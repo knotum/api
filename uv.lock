@@ -1255,7 +1255,7 @@ wheels = [
 [[package]]
 name = "skillcore"
 version = "0.2.0"
-source = { git = "https://github.com/Nachhilfe-Leon-Weimann/skillcore.git?tag=v0.2.0#d51a0a515ccfe00056ab204c1ecf4a3cccfeff2a" }
+source = { git = "https://github.com/knotum/core.git?tag=v0.2.0#d51a0a515ccfe00056ab204c1ecf4a3cccfeff2a" }
 dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1307,7 +1307,7 @@ requires-dist = [
     { name = "pwdlib", extras = ["argon2"], specifier = ">=0.4.2" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
-    { name = "skillcore", git = "https://github.com/Nachhilfe-Leon-Weimann/skillcore.git?tag=v0.2.0" },
+    { name = "skillcore", git = "https://github.com/knotum/core.git?tag=v0.2.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
 ]
 
