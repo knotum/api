@@ -9,7 +9,7 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "fastapi[standard]>=0.165.0",
-    "httpx>=0.28.1",
+    "httpx>=0.29.0",
     "phonenumbers>=9.0.44",
     "pwdlib[argon2]>=0.4.2",
     "pydantic-settings>=2.16.3",
@@ -28,7 +28,7 @@ skillcore = { git = "https://github.com/Nachhilfe-Leon-Weimann/skillcore.git", t
 [dependency-groups]
 dev = [{ include-group = "tests" }, "ruff>=0.17.6"]
 tests = [
-    "ty>=0.0.107",
+    "ty>=0.0.112",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
