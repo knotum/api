@@ -23,7 +23,7 @@ Repository = "https://github.com/Nachhilfe-Leon-Weimann/skillforge"
 Issues     = "https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues"
 
 [tool.uv.sources]
-skillcore = { git = "https://github.com/Nachhilfe-Leon-Weimann/skillcore.git", tag = "v0.2.0" }
+skillcore = { git = "https://github.com/knotum/core.git", tag = "v0.2.0" }
 
 [dependency-groups]
 dev = [{ include-group = "tests" }, "ruff>=0.17.6"]

@@ -193,8 +193,8 @@ sevdesk-spike *args:
 # --- Docker ---
 
 docker-build image="skillforge:local":
-    @test -n "${SKILLPLATFORM_READ_TOKEN:-}" || (echo 'Set SKILLPLATFORM_READ_TOKEN, for example: export SKILLPLATFORM_READ_TOKEN=$(gh auth token)' >&2; exit 1)
-    docker build --secret id=github_token,env=SKILLPLATFORM_READ_TOKEN -f dockerfile -t ghcr.io/skillforge:sha-$(git rev-parse --short=12 HEAD) .
+    @test -n "${KNOTUM_READ_TOKEN:-}" || (echo 'Set KNOTUM_READ_TOKEN, for example: export KNOTUM_READ_TOKEN=$(gh auth token)' >&2; exit 1)
+    docker build --secret id=github_token,env=KNOTUM_READ_TOKEN -f dockerfile -t ghcr.io/skillforge:sha-$(git rev-parse --short=12 HEAD) .
     docker tag ghcr.io/skillforge:sha-$(git rev-parse --short=12 HEAD) {{ image }}
 
 docker-run image="skillforge:local":

@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "triage.yml"
-SHARED_WORKFLOW = "Nachhilfe-Leon-Weimann/skill-platform-workflows/.github/workflows/triage.yml@v1"
+SHARED_WORKFLOW = "knotum/workflows/.github/workflows/triage.yml@v1"
 
 
 def _lines() -> list[str]:
