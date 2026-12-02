@@ -1,13 +1,13 @@
 # Spec: Cancel a prepared operation
 
 > Status: Superseded by [bot-decoupling.md](bot-decoupling.md) (2026-09); was Implemented
-> Tracking: [#50](https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues/50)
+> Tracking: [#50](https://github.com/knotum/api/issues/50)
 > Write counterpart to [`ops-read-plane.md`](ops-read-plane.md); continues **Arc 2 (ops plane)**
 > from [`lifecycle-guardian.md`](lifecycle-guardian.md).
 
 ## Problem statement
 
-When SkillBot `prepare`s an operation and the action is then aborted (e.g. the user cancels the
+When knotum Bot `prepare`s an operation and the action is then aborted (e.g. the user cancels the
 slash command before the bot commits), there is no explicit release. The reservation lingers as
 `PREPARED`, holding its capacity slot and the `(guild, subject, kind)` reservation, until it
 expires by TTL (`OPERATION_TTL` = 10 min) and the sweeper materializes it to `EXPIRED`. Until
@@ -104,7 +104,7 @@ sweeper would.
 - **Per-kind cancel endpoints.** Cancel is uniform across kinds; one generic by-id endpoint
   replaces six.
 - **Auto-cancel hooks.** Forge exposes the endpoint; deciding *when* to cancel (slash-command
-  abort, bot-side timeout) is SkillBot's call.
+  abort, bot-side timeout) is knotum Bot's call.
 
 ## Decisions
 

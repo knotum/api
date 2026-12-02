@@ -6,7 +6,7 @@ Status: Superseded by [0009](0009-bot-owns-its-discord-workflows.md) (2026-09); 
 
 Discord state changes (create a tutor workspace, activate/stash/pop a student channel) touch two
 systems: Forge's database and the Discord API. Forge **never touches the Discord API itself** -
-that's SkillBot's job. Still, Forge must be the source of truth for the desired state and enforce
+that's knotum Bot's job. Still, Forge must be the source of truth for the desired state and enforce
 capacities (e.g. max student channels per tutor, archive slots) in a concurrency-safe way. A naive
 single step would either pull Discord calls into the DB transaction or leave inconsistent state on
 a bot crash.
@@ -18,9 +18,9 @@ State transitions run in **two phases** via the `bot.operation` table
 
 1. **`prepare`** - validates preconditions, locks the affected rows (tutor workspace or archive
    categories) with `FOR UPDATE`, reserves capacity, and writes a `PREPARED` operation with a
-   `plan` (JSONB) and `expires_at` (TTL **10 min**, `OPERATION_TTL`). Forge hands SkillBot an
+   `plan` (JSONB) and `expires_at` (TTL **10 min**, `OPERATION_TTL`). Forge hands knotum Bot an
    executable plan in return.
-2. **`commit`** - SkillBot reports the confirmed Discord results; Forge persists the final
+2. **`commit`** - knotum Bot reports the confirmed Discord results; Forge persists the final
    workspace state and marks the operation `COMMITTED`.
 
 The `operation` table deliberately has **no foreign keys** - it's a transient

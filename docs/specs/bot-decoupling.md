@@ -2,7 +2,7 @@
 
 > Status: Implemented - P0 and P1 on `main`, released as `v0.6.0` (2026-10); open: the link review before the
 > exchange grant | Arc `bot`
-> Tracking: [#166](https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues/166)
+> Tracking: [#166](https://github.com/knotum/api/issues/166)
 > Builds on the [project sketch](../PROJECT.md), [ADR 0009](../decisions/0009-bot-owns-its-discord-workflows.md),
 > [ADR 0008](../decisions/0008-user-authentication-and-reach.md) with its spec's
 > [Designed for the bot arc](user-authentication.md#designed-for-the-bot-arc), [`crm-api.md`](crm-api.md) and
@@ -11,15 +11,15 @@
 
 ## Problem statement
 
-The project sketch makes SkillForge the hub for central data, identity, permissions and domain rules - not the
-backend of any frontend. A third of SkillForge is still SkillBot's backend: the `bot` schema (14 tables, 9 enum
+The project sketch makes the knotum API the hub for central data, identity, permissions and domain rules - not the
+backend of any frontend. A third of the knotum API is still knotum Bot's backend: the `bot` schema (14 tables, 9 enum
 types), 36 operations under `/api/v1/bot` guarded by `bot:read` / `bot:write`, two-phase transitions
 ([ADR 0003](../decisions/0003-two-phase-transitions.md)), a job queue
 ([ADR 0004](../decisions/0004-forge-first-job-queue.md)), a grant engine beside the scopes, the reaper and a
 dead-letter CLI - about 4,500 lines of code and 6,000 lines of tests.
 
-None of it runs. SkillBot calls no SkillForge route, nothing enqueues a job, the guild, grant and role-binding
-tables have no writer, and the flows cannot run end to end. What the bot really needs from SkillForge does not
+None of it runs. knotum Bot calls no knotum API route, nothing enqueues a job, the guild, grant and role-binding
+tables have no writer, and the flows cannot run end to end. What the bot really needs from the knotum API does not
 exist:
 
 - **It cannot act for a person.** The token exchange of ADR 0008 is designed, not built.
@@ -31,24 +31,24 @@ Nothing of the bot is used in production, so this arc removes and rebuilds freel
 
 ## Goals
 
-1. **SkillForge holds nothing of the bot's:** no `bot` schema, no `/api/v1/bot`, no `bot:*` scope, no jobs, no
+1. **The knotum API holds nothing of the bot's:** no `bot` schema, no `/api/v1/bot`, no `bot:*` scope, no jobs, no
    operations, no grant engine.
 2. **Discord links are identity:** one writer in auth, written by admins (later by the person with a one-time
    code), audited, readable as a feed.
 3. **The bot acts as the person:** a token exchange gives the bot a token for the person who sent a command, under
    the same rules as the portal.
 4. **Frontends can pull:** every feed item carries `updated_at`, and one written contract says how to pull.
-5. **Nothing central is lost:** the rules the portal needs too stay in or move into SkillForge; the rules only the
-   bot needs are written into skillbot's docs before the code leaves.
-6. **The worker lives on as housekeeping** of SkillForge's own data ([#159](https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues/159)).
+5. **Nothing central is lost:** the rules the portal needs too stay in or move into the knotum API; the rules only the
+   bot needs are written into knotum Bot's docs before the code leaves.
+6. **The worker lives on as housekeeping** of the knotum API's own data ([#159](https://github.com/knotum/api/issues/159)).
 
 ## Non-goals
 
 - **Tutor reach** ("only the student's own tutor may act on the student"), rules per reach basis and scope, and the
   restricted views of relations and subjects (#160, #161). They form their own reach arc; the portal needs them as
   much as the bot.
-- **The bot's rebuild** - its database, pull loop, saga and workflows. That is skillbot's arc; this spec states only
-  the contract and the handover ([Handover to skillbot](#handover-to-skillbot)).
+- **The bot's rebuild** - its database, pull loop, saga and workflows. That is knotum Bot's arc; this spec states only
+  the contract and the handover ([Handover to knotum Bot](#handover-to-knotum-bot)).
 - **Discord OAuth in the portal** and self-service link codes (`POST /auth/me/discord-link-code`).
 - **Accounts created by tutors.**
 - **Webhooks, an outbox, tombstones, a relation feed, keyset paging.**
@@ -60,16 +60,16 @@ Nothing of the bot is used in production, so this arc removes and rebuilds freel
 
 | Topic                                | Decision                                                                                                                                                                                                                                       | Rationale                                                                                                                                                                  |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **A - Scope of the arc**             | Remove the bot domain and build what the bot needs from SkillForge: Discord links, pull signals, the token exchange. Tutor reach is its own arc with #160 and #161.                                                                            | Tutor reach is a reach rule the portal needs too; it needs rules per basis and per scope, not a bot deadline.                                                              |
+| **A - Scope of the arc**             | Remove the bot domain and build what the bot needs from the knotum API: Discord links, pull signals, the token exchange. Tutor reach is its own arc with #160 and #161.                                                                            | Tutor reach is a reach rule the portal needs too; it needs rules per basis and per scope, not a bot deadline.                                                              |
 | **B - Order**                        | Remove first: links move to auth, the worker becomes housekeeping, the bot API goes, the schema and scopes go; then pull signals, the exchange and the link code.                                                                              | Nothing is live. New code is built on a third less code, never beside `bot:*`, and `ext.discord_account` always has exactly one writer.                                    |
-| **C - Trigger**                      | The CRM. The tutor role and `TUTOR_OF` are the intended state; the bot pulls them and brings Discord in line, onboarding and off-boarding. Later Discord convenience commands (enabling a student, say) write the CRM with the person's token. | Principles 3 and 4 of the sketch. SkillForge decides once, for every frontend.                                                                                             |
+| **C - Trigger**                      | The CRM. The tutor role and `TUTOR_OF` are the intended state; the bot pulls them and brings Discord in line, onboarding and off-boarding. Later Discord convenience commands (enabling a student, say) write the CRM with the person's token. | Principles 3 and 4 of the sketch. The knotum API decides once, for every frontend.                                                                                             |
 | **D - Where a link lives**           | On the party, in `ext.discord_account` as today (`discord_id` key, `party_id` with `ON DELETE CASCADE`, `active`, `is_primary`). `app/services/auth/discord_links.py` is its only writer. A link needs no account; the exchange needs one.     | Links to outside accounts are identity (sketch); after the exchange a link is also a credential.                                                                           |
 | **E - Who links**                    | P0: an admin (`auth:users:manage`) by Discord user ID. P1: the person, by redeeming a one-time code in the bot. Never the bot as itself; the `skillbot` client never holds `auth:users:manage`.                                                | Whoever writes a link decides for whom the bot gets tokens.                                                                                                                |
 | **F - Several links per person**     | A person party may have several active links. `is_primary` stays in the table, unexposed: no route sets it, and every write that activates, moves or unlinks a row writes `false`.                                                             | Links stay as today; how the bot treats several Discord accounts of one person is the bot's choice.                                                                        |
 | **G - Conflicts**                    | A Discord user actively linked to another party is `409 discord_account_already_linked`: unlink first. An inactive row moves to the new party, audited with both parties.                                                                      | Silently re-pointing a credential is an account takeover.                                                                                                                  |
 | **H - Delete guard**                 | Only an **active** link blocks `delete_party` (`party_in_use`); inactive rows cascade with the party.                                                                                                                                          | Otherwise a person who ever linked Discord could never be erased. "Unlink, then delete" stays visible to the bot through the feed.                                         |
 | **I - Discord IDs on the wire**      | Decimal strings (`^[0-9]{1,19}$`, at most 2^63 - 1), parsed to `int` at the boundary; the column stays `BIGINT`.                                                                                                                               | Snowflakes exceed 2^53: JavaScript - the portal, release-please's rewrite of `openapi.json` - corrupts such integers. Discord's own API sends strings for the same reason. |
-| **J - Reading links**                | `GET /auth/discord-links` (a feed, unlinked rows included) and `GET /auth/discord-links/{discord_user_id}` need the new `auth:discord-links:read`: in the admin role, granted to skillbot in `application` mode, grantable in both modes.      | The bot's sync needs the mapping; `auth:users:manage` is far too broad for it.                                                                                             |
+| **J - Reading links**                | `GET /auth/discord-links` (a feed, unlinked rows included) and `GET /auth/discord-links/{discord_user_id}` need the new `auth:discord-links:read`: in the admin role, granted to the `skillbot` client in `application` mode, grantable in both modes.      | The bot's sync needs the mapping; `auth:users:manage` is far too broad for it.                                                                                             |
 | **K - Housekeeping**                 | The reaper becomes the `housekeeping` worker: it deletes sessions and one-time tokens 30 days after `expires_at` (#159). Its own slice, before the bot API goes.                                                                               | The worker never runs empty; `/health` and the deploy gate stay green.                                                                                                     |
 | **L - Migration chain**              | `0001_baseline` creates the `bot` schema itself (`IF NOT EXISTS`) and drops it on downgrade. `get_schemata()` counts only packages (folders with `__init__.py`). `migrations/env.py` is unchanged.                                             | `alembic upgrade head` from an empty database keeps working without `models/bot/`. The smallest change; a leftover `bot/__pycache__/` can no longer bring the schema back. |
 | **M - Retiring the schema**          | One revision, `0013_retire_bot`: an audited delete of every `bot:*` grant, the two scope rows, 14 tables, 9 enum types, `DROP SCHEMA bot` without `CASCADE`. The downgrade restores the empty 0011 structure and the scope rows, no data.      | An unknown object fails the upgrade instead of vanishing silently; the README rollback keeps working.                                                                      |
@@ -81,7 +81,7 @@ Nothing of the bot is used in production, so this arc removes and rebuilds freel
 | **S - Principal**                    | `UserPrincipal.login: PasswordLogin \| DiscordLogin` replaces `session_id` and `auth_methods`. `pwd` requires `sid`; `discord` forbids it.                                                                                                     | A typed sum type instead of optional fields; password tokens stay byte-identical.                                                                                          |
 | **T - Login vs. exchange clients**   | `grant_client_scopes` refuses to give one client both `auth:users:login` and `auth:users:exchange`.                                                                                                                                            | The portal can never vouch, the bot can never take passwords - by code, not by discipline.                                                                                 |
 | **U - Commit types**                 | Plain `feat` / `refactor` / `docs`, no `!` and no `BREAKING CHANGE`: nothing is used in production. The PR bodies name what disappears from the contract.                                                                                      | Version 1.x comes with production use.                                                                                                                                     |
-| **V - Handover**                     | skillbot's docs record the Discord rules (capacity, archive, teardown, reservations, command environments) before P0-4 removes the code. Every reference points to tag `v0.5.0`, which keeps the code, its tests and the six bot specs.        | These rules live only in code, tests and commit messages today.                                                                                                            |
+| **V - Handover**                     | knotum Bot's docs record the Discord rules (capacity, archive, teardown, reservations, command environments) before P0-4 removes the code. Every reference points to tag `v0.5.0`, which keeps the code, its tests and the six bot specs.        | These rules live only in code, tests and commit messages today.                                                                                                            |
 
 ## Discord links
 
@@ -270,13 +270,13 @@ Tests that change:
   ADR 0008 gives `Party` no relationship to identity rows.
 - **Scopes.** `Scope.BOT_READ` and `Scope.BOT_WRITE` go; the admin role becomes exactly `crm:read`, `crm:write`,
   `auth:users:manage`, `auth:clients:manage`, `auth:discord-links:read`. `seed_default_scopes` stays additive.
-- **Bootstrap.** `bootstrap_skillbot`, its subcommand and `just bootstrap-skillbot` go; skillbot's client is set up
+- **Bootstrap.** `bootstrap_skillbot`, its subcommand and `just bootstrap-skillbot` go; knotum Bot's client is set up
   with `just bootstrap-client` when the bot needs it ([Operating](#operating)). Parameters only
   `bootstrap_skillbot` used go with it.
 - **Sample scopes in tests.** 18 test files use `bot:read` / `bot:write` as sample scopes: `bot:read` becomes
   `auth:clients:manage`, `bot:write` becomes `auth:users:manage`; where such a scope sits on a fixture client named
   `skillbot`, the client is renamed (`operator`, `portal`, `integration`). No assertion gets weaker, and the test
-  count only drops by the deleted skillbot bootstrap tests.
+  count only drops by the deleted bootstrap tests of the bot client.
 - **Migration chain (decision L).** `0001_baseline.py` starts `upgrade()` with `CREATE SCHEMA IF NOT EXISTS bot` and
   ends `downgrade()` with `DROP SCHEMA IF EXISTS bot` (no `CASCADE`); prod never reruns it (precedent #25).
   `get_schemata()` in [`schemata.py`](../../app/core/db/models/schemata.py) counts only folders with an
@@ -311,7 +311,7 @@ def upgrade() -> None:
 ### The pull contract
 
 It lives in [`ARCHITECTURE.md`](../ARCHITECTURE.md) under "Change signals" - its one living home; this spec,
-`crm-api.md`, skillbot's docs and the `UpdatedSince` description link to it. It covers every SkillForge feed: the
+`crm-api.md`, knotum Bot's docs and the `UpdatedSince` description link to it. It covers every knotum API feed: the
 party list and the Discord link feed.
 
 1. **Signals, not events.** An item means "look again" and carries current state. Bring the whole current state of
@@ -322,7 +322,7 @@ party list and the Discord link feed.
 4. **One cursor per feed:** the newest `updated_at` seen. Ask from `cursor - overlap` and keep `updated_since` fixed
    while paging. An empty page leaves the cursor alone; an error (5xx, timeout) never advances it. Without a cursor,
    start with a full comparison.
-5. **Overlap:** at least the longest writing transaction plus one poll pass, 5 minutes by default. SkillForge keeps
+5. **Overlap:** at least the longest writing transaction plus one poll pass, 5 minutes by default. The knotum API keeps
    writing transactions short; a change delayed longer is repaired by the next full comparison. A data migration
    that writes parties is announced, so consumers run a full comparison afterwards.
 6. **Filter only by what never changes** - `type=person`, never `role`, `subject_id` or `q`: a party that stops
@@ -344,7 +344,7 @@ party list and the Discord link feed.
 12. **Nothing flows back.** The sync only reads. CRM changes from commands go through the CRM routes with the
     person's token.
 
-Consumer defaults (skillbot's configuration): poll every 60 s, overlap 5 minutes, full comparison every 30 minutes,
+Consumer defaults (knotum Bot's configuration): poll every 60 s, overlap 5 minutes, full comparison every 30 minutes,
 skip an item whose (`id`, `updated_at`) equals the stored one.
 
 ### What moves what
@@ -495,7 +495,7 @@ rest in P0-4.
   user IDs appear in audit rows, never in the request log or in claims.
 - **Before `auth:users:exchange` is granted** in prod, an admin reviews every row of `ext.discord_account` and
   deactivates every link nobody can vouch for.
-- **skillbot's secret is rotated** with its first new grant: the deployed v0.1.0 holds the current one.
+- **knotum Bot's secret is rotated** with its first new grant: the deployed v0.1.0 holds the current one.
 
 ## Operating
 
@@ -505,7 +505,7 @@ rest in P0-4.
   documented line in `user-authentication.md` becomes `--delegated "account:self crm:read crm:write auth:users:manage
 auth:clients:manage auth:discord-links:read"`. Admins log in again. _(Done on 2026-10-01 after `v0.6.0`, recorded
   in #166.)_
-- When skillbot's pull loop is ready: rotate its secret (`POST /auth/clients/skillbot/secrets`, then delete the old
+- When knotum Bot's pull loop is ready: rotate its secret (`POST /auth/clients/skillbot/secrets`, then delete the old
   ones) and grant `application` `crm:read auth:discord-links:read`.
 - After the release that carries P0-7 and the link review: add `application` `auth:users:exchange` and `delegated`
   `crm:read`. Check with `GET /auth/clients/skillbot` that nothing from the security rules is granted and that no other
@@ -566,9 +566,9 @@ then drop its tables and the schema by hand without `CASCADE`; record it in the 
 `alembic_version` is the head, there is no `bot` namespace, `/health` reports `ok` with
 `workers.checks == {"housekeeping": "ok"}`.
 
-## Handover to skillbot
+## Handover to knotum Bot
 
-Before P0-4 merges, skillbot has a `docs/` (specs and decisions) that records, with references to SkillForge tag
+Before P0-4 merges, knotum Bot has a `docs/` (specs and decisions) that records, with references to the knotum API tag
 `v0.5.0`:
 
 - **Discord medium rules:** tutor capacity 0..49 (students in the tutor category plus live activate/pop reservations;
@@ -581,14 +581,14 @@ Before P0-4 merges, skillbot has a `docs/` (specs and decisions) that records, w
   race (commit `072c3b7`); the lease and sweeper of `lifecycle-guardian.md`.
 - **Command environments:** at most one per kind per owner per guild, keyed by `party_id`; `teacher_cmd` becomes
   `tutor_cmd`.
-- **Topology and roles:** keyed by `party_id` and Discord role IDs; roles project from SkillForge to Discord only,
+- **Topology and roles:** keyed by `party_id` and Discord role IDs; roles project from the knotum API to Discord only,
   never back - `_fallback_role_from_discord` (a role _name_ granting admin) goes.
 - **Off-boarding:** never touches CRM data; a removed role, `TUTOR_OF` or active link triggers teardown; archive vs.
   delete and retention are the bot's decision.
 - **Open for the business:** one tutor per student or several (the CRM allows several `TUTOR_OF`); an explicit deny
   for one person has no successor.
-- **Contracts with SkillForge:** the pull contract, the exchange contract above, error handling on the ADR 0006
-  `code`, the `/link` command, and "no tutor command acts on a student through SkillForge until the reach arc".
+- **Contracts with the knotum API:** the pull contract, the exchange contract above, error handling on the ADR 0006
+  `code`, the `/link` command, and "no tutor command acts on a student through the knotum API until the reach arc".
 - **Reference material at `v0.5.0`:** `tests/db/test_bot_transitions_service.py` (55 items, concurrency included),
   `test_bot_operations_service.py`, `test_bot_reaper_service.py`, `test_bot_jobs_service.py`, the six bot specs and
   ADRs 0003 and 0004. Closed issues #4, #47, #48, #50 and #52 carry unticked criteria - their rules are not done.
@@ -619,19 +619,19 @@ by 0009` - and the decisions README (rows, new row 0009, the status value `Amend
   (`lifecycle-guardian`, `off-boarding-transitions`, `operation-cancel`, `ops-read-plane`,
   `principals-and-provisioning`, `batch-lookups`) get `Status: Superseded by [bot-decoupling.md](bot-decoupling.md)
 (2026-09)`, bodies untouched; `user-authentication.md` marks superseded its non-goal "Any change to the `bot`
-  schema or the grant engine", the criterion "SkillBot keeps working", "The bot's delegation check answers exactly as
+  schema or the grant engine", the criterion "knotum Bot keeps working", "The bot's delegation check answers exactly as
   before", the `bootstrap-skillbot` criterion of P0-4, the admin row's `bot:read`, "Open: whether `admin` also
   carries `bot:write`" and the agent rule "Do not touch the `bot` schema, the grant engine or `delete_party`", and
   points "Designed for the bot arc" to this spec and to the reach arc; `crm-api.md` amends decision J (decision O)
   and adds the active-link qualifier to its delete rules (decision H); `CLAUDE.md` drops "Discord state changes run
-  in two phases" and "Jobs are at-least-once", adds "Frontends pull; SkillForge pushes nothing (ADR 0009)", takes
+  in two phases" and "Jobs are at-least-once", adds "Frontends pull; the knotum API pushes nothing (ADR 0009)", takes
   `user-authentication.md` as the spec-first reference and `MAX_PAGE_LIMIT` in `pagination.py` as its symbol
   example; `ARCHITECTURE.md` drops "Roadmap: capability arcs" and points to the sketch's roadmap; `PROJECT.md`
   roadmap item 2 loses tutor reach, which becomes its own item with #160 and #161.
 - _Acceptance criteria:_
   - [x] This spec and ADR 0009 are on `main`; the decisions index lists 0009 and the new status values.
   - [x] No accepted ADR's body changed; only status lines.
-  - [x] The epic exists, links this spec and the ADR, and holds #159 and the skillbot issues (handover, rebuild).
+  - [x] The epic exists, links this spec and the ADR, and holds #159 and the knotum Bot issues (handover, rebuild).
 
 **P0-2 - Discord links in auth.** PR `feat(auth): manage Discord links as identities`.
 
@@ -701,7 +701,7 @@ worker`, `Closes #159`.
 the published client loses `api.bot`.
 
 - _Technique:_ [The bot API and services](#the-bot-api-and-services-p0-4); `CLAUDE.md` layout; `ARCHITECTURE.md`
-  ("What is SkillForge?", layers, "The bot as a consumer" becomes "Frontends pull"); the README's "on its way out"
+  ("What is the knotum API?", layers, "The bot as a consumer" becomes "Frontends pull"); the README's "on its way out"
   sentence.
 - _Acceptance criteria:_
   - [x] No `/api/v1/bot` path, no `bot` tag, no bot schema in `openapi.json`; every operation ID matches
@@ -711,7 +711,7 @@ the published client loses `api.bot`.
   - [x] The allow-list test passes and its self-test rejects auth, system and worker imports.
   - [x] `test_error_envelope.py` runs its 11 items against `/api/v1/auth/users`; no bare-array 2xx remains.
   - [x] The exact reach is asserted, `TUTOR_OF` lending none.
-  - [x] skillbot's handover docs are merged and reference `v0.5.0`. *(skillbot#23, 2026-10-01 - after P0-4 had
+  - [x] knotum Bot's handover docs are merged and reference `v0.5.0`. *(knotum/bot#23, 2026-10-01 - after P0-4 had
         merged; the code stayed readable at `v0.5.0` in between)*
 
 **P0-5 - Drop the bot schema, retire the bot scopes.** PR `feat(db): drop the bot schema and retire the bot scopes`.
@@ -726,7 +726,7 @@ the published client loses `api.bot`.
   assert no `bot` namespace, only the unrelated grant, one `scope_grant.removed` per deleted grant; downgrade to 0011;
   assert the catalog fingerprint - columns, constraints, indexes, enum labels - equals the recorded one), and a
   refusal test (`CREATE TABLE bot.stray` makes the upgrade fail and change nothing). The sample-scope swap; the
-  skillbot bootstrap tests go.
+  bootstrap tests of the bot client go.
 - _Acceptance criteria:_
   - [x] `alembic upgrade head` from an empty database works without `models/bot/`, also with a leftover
         `bot/__pycache__/`.
@@ -808,10 +808,10 @@ One PR per requirement, all in one GitHub stack (`gh stack`), bottom to top in t
 
 | Slice    | Needs                                   | Notes                                                            |
 | -------- | --------------------------------------- | ---------------------------------------------------------------- |
-| **P0-1** | nothing                                 | skillbot's handover docs start in parallel                       |
+| **P0-1** | nothing                                 | knotum Bot's handover docs start in parallel                       |
 | **P0-2** | P0-1                                    | before P0-4, so `ext.discord_account` never lacks a writer       |
 | **P0-3** | P0-1                                    | independent of P0-2 in code                                      |
-| **P0-4** | P0-2, P0-3; skillbot's handover merged  | the cross-repo gate lives in the PR's criteria, not in the stack |
+| **P0-4** | P0-2, P0-3; knotum Bot's handover merged  | the cross-repo gate lives in the PR's criteria, not in the stack |
 | **P0-5** | P0-4                                    | the release after it needs the pre-flight                        |
 | **P0-6** | P0-2 (`UpdatedSince`, "Change signals") | can be written beside P0-3 to P0-5                               |
 | **P0-7** | P0-2                                    | coordinate with #158                                             |
@@ -837,22 +837,22 @@ One PR per requirement, all in one GitHub stack (`gh stack`), bottom to top in t
 - Edit `0001_baseline.py` only for the two schema lines.
 - Keep the compose service name `worker`.
 - No tombstones, no webhooks, no relation feed.
-- The code that leaves stays reachable at tag `v0.5.0`; take nothing back from it into SkillForge.
+- The code that leaves stays reachable at tag `v0.5.0`; take nothing back from it into the knotum API.
 
 ## Follow-ups outside this arc
 
-- **skillbot's rebuild arc:** handover docs; cleanup (grant engine, the role-name fallback, `CustomerResolver`, the
-  commented stubs, `tree.on_error`, narrower intents, tutor instead of teacher, `skillforge-client` 0.6 or later);
-  its own database (same server, own role without `CONNECT` on SkillForge's database, Alembic, a `migrate` service);
+- **knotum Bot's rebuild arc:** handover docs; cleanup (grant engine, the role-name fallback, `CustomerResolver`, the
+  commented stubs, `tree.on_error`, narrower intents, tutor instead of teacher, `knotum-api-client` 0.6 or later);
+  its own database (same server, own role without `CONNECT` on the knotum API's database, Alembic, a `migrate` service);
   the pull loop; person tokens; the tutor and student workspaces; guild setup. Until its cleanup, Dependabot bumps of
-  `skillforge-client` are ignored - the cleanup release removes `api.bot`.
-- **skillbot v0.1.0 runs in prod** (deployed 2026-09-21) with commands that crash; stop it or unsync its commands
+  `knotum-api-client` are ignored - the cleanup release removes `api.bot`.
+- **knotum Bot v0.1.0 runs in prod** (deployed 2026-09-21) with commands that crash; stop it or unsync its commands
   until its cleanup.
 - **The legacy `skillbot` schema:** run P7 now - a `RESTRICT` foreign key into `core.party` may block CRM deletes
   today.
-- **skillsite's privacy text** before the bot goes live: the bot's copy of CRM data and its lifetime, Discord as a
+- **knotum Site's privacy text** before the bot goes live: the bot's copy of CRM data and its lifetime, Discord as a
   login, Discord IDs in `auth_audit_log` and in unlinked rows, session and token retention.
 - **The reach arc:** tutor reach with rules per basis and scope, #160, #161, `VOUCHED_SCOPES` for new `:own` writes.
-- **SkillForge issues:** `auth_audit_log` retention; the Dockerfile `HEALTHCHECK` on `/health/live`;
+- **knotum API issues:** `auth_audit_log` retention; the Dockerfile `HEALTHCHECK` on `/health/live`;
   `transaction_timeout` on the app role once Neon's Postgres version is confirmed; #164 learns that the bot's
   savepoint sites leave.
