@@ -16,7 +16,7 @@ Today each endpoint re-declares that behavior by hand, so it drifts:
   typed response.
 - **Errors are wired three times per endpoint:** the service exception, a `try/except` raising
   `HTTPException`, and `responses={404: error_response(...)}` (`complete_job_endpoint` in
-  [`jobs.py`](https://github.com/Nachhilfe-Leon-Weimann/skillforge/blob/v0.5.0/app/api/v1/bot/jobs.py)). 422 has two
+  [`jobs.py`](https://github.com/knotum/api/blob/v0.5.0/app/api/v1/bot/jobs.py)). 422 has two
   body shapes (see ADR 0006).
 - **Operation IDs are unusable as client names:** `list_jobs_endpoint_api_v1_bot_jobs_get`. Per
   [ADR 0001](../decisions/0001-openapi-as-contract.md) these become the function names of the generated client.
@@ -35,8 +35,8 @@ Today each endpoint re-declares that behavior by hand, so it drifts:
 3. **One error contract** across all domains (ADR 0006).
 4. **Clean, stable contract names.** Operation IDs are short, predictable, and survive function renames.
 5. **Uniform, evolvable lists.** Same parameters, same envelope, never a bare JSON array.
-6. **Use the pre-launch window, then stay stable.** Neither SkillForge nor SkillBot is live yet, so contract
-   renames (operation IDs, schema names) cost a SkillBot source update, not a broken deployment. Do all renames
+6. **Use the pre-launch window, then stay stable.** Neither the knotum API nor knotum Bot is live yet, so contract
+   renames (operation IDs, schema names) cost a knotum Bot source update, not a broken deployment. Do all renames
    now, once. Paths, status codes and query parameter names stay as they are - nothing is gained by moving them.
 
 ## Non-goals
@@ -153,7 +153,7 @@ Domain-specific vocabulary (`PartyId`, `PartyListParams`) lives in the domain pa
   domains do not copy boilerplate that then drifts.
 
 **API consumer (generated client)**
-- As SkillBot I want every status code I can receive to be documented, so the generated client returns typed
+- As knotum Bot I want every status code I can receive to be documented, so the generated client returns typed
   responses instead of raising `UnexpectedStatus`.
 - As a consumer I want a stable `code` on every error, so I never match on prose.
 
@@ -300,7 +300,7 @@ surfaces `str(exc)` today. Then delete the per-endpoint `try/except`, `transitio
 the CRM one (CRM owns parties).
 - [x] `git diff openapi.json` shows no status-code change; every `detail` string observable today is unchanged
       (pinned per endpoint and error by
-      [`test_bot_error_contract.py`](https://github.com/Nachhilfe-Leon-Weimann/skillforge/blob/v0.5.0/tests/api/test_bot_error_contract.py)). *One deliberate exception,
+      [`test_bot_error_contract.py`](https://github.com/knotum/api/blob/v0.5.0/tests/api/test_bot_error_contract.py)). *One deliberate exception,
       approved 2026-09-18:* `PrincipalNotFoundError` surfaced as three endpoint-specific strings ("Discord
       principal not found", "Discord user not found", "Actor principal not found"); one class has one `code` and
       now one `detail`, "Discord principal not found".
@@ -322,7 +322,7 @@ PR: unknown query parameters become 422.
 (`invalid_client`, `invalid_scope`, `unsupported_grant_type`); status codes and `WWW-Authenticate` unchanged.
 - [x] Done via `ApiError` declarations in `app/api/v1/auth/errors.py`. Beyond the three codes: the missing
       credentials 422 gets the RFC 6749 code `invalid_request`, and the endpoint now *documents* its 400/401/422
-      (they were undocumented, so the generated client raised `UnexpectedStatus`; SkillBot reads
+      (they were undocumented, so the generated client raised `UnexpectedStatus`; knotum Bot reads
       `response.status_code` and is unaffected). The two denials stay *returned* rather than raised - the
       `TOKEN_DENIED` audit entry must commit - which
       `test_auth_token_denial_commits_the_session_so_the_audit_entry_survives` guards.
@@ -344,7 +344,7 @@ keeps a local 400 mapping (non-goal: changing status codes).
       the shared `INVALID_SCOPE` declaration (`code="invalid_scope"`); it is raised, not returned, so scopes granted
       before the invalid one roll back.
 - [x] `GET /auth/clients` returns `Page[ApplicationClientResponse]` instead of a bare JSON array (decided
-      2026-09-18; a response-shape change, free pre-launch and unused by SkillBot). `list_application_clients`
+      2026-09-18; a response-shape change, free pre-launch and unused by knotum Bot). `list_application_clients`
       follows the list-service rule: `limit`/`offset`, `(page, total)`, ordered by the unique `client_id`.
       `test_no_operation_returns_a_bare_array` guards goal 5 from now on.
 
@@ -364,10 +364,10 @@ keeps a local 400 mapping (non-goal: changing status codes).
 
 ## Consumer impact
 
-**Nothing is live (2026-09), so no change in this spec breaks a deployed consumer.** SkillBot's source builds on
-the generated `skillforge-client` (`just generate-python-client`, `openapi-python-client`). It branches on status
-codes only and never parses error bodies, so P0-2 to P0-5 need no SkillBot change. P0-1 renames the generated
-names it imports; SkillBot updates them when it picks up the regenerated client:
+**Nothing is live (2026-09), so no change in this spec breaks a deployed consumer.** knotum Bot's source builds on
+the generated `knotum-api-client` (`just generate-python-client`, `openapi-python-client`). It branches on status
+codes only and never parses error bodies, so P0-2 to P0-5 need no knotum Bot change. P0-1 renames the generated
+names it imports; knotum Bot updates them when it picks up the regenerated client:
 
 | Today | After P0-1 |
 |---|---|
@@ -377,7 +377,7 @@ names it imports; SkillBot updates them when it picks up the regenerated client:
 | `liveness_check_health_live_get` | `system_liveness_check` |
 | model `BodyCreateTokenApiV1AuthTokenPost` | derived from `Body_auth_create_token` |
 
-These five are all the generated names SkillBot imports today. The cost grows with every feature it adds and
+These five are all the generated names knotum Bot imports today. The cost grows with every feature it adds and
 jumps once either side is live, which is why the rename happens first.
 
 ## Success metrics
@@ -391,9 +391,9 @@ jumps once either side is live, which is why the rename happens first.
 
 ## Decided (formerly open questions)
 
-- **422:** keep the status for domain validation, unify the body (ADR 0006) - *not* a move to 400. SkillBot reads
+- **422:** keep the status for domain validation, unify the body (ADR 0006) - *not* a move to 400. knotum Bot reads
   status codes, not bodies, so this is the variant without consumer impact.
-- **Operation IDs now, not later** - nothing is live, SkillBot imports only five generated names; both facts
+- **Operation IDs now, not later** - nothing is live, knotum Bot imports only five generated names; both facts
   have an expiry date.
 - **`code` is auto-derived** from the class name, overridable explicitly; examples in `openapi.json` make renames
   visible in review.
@@ -405,7 +405,7 @@ jumps once either side is live, which is why the rename happens first.
 
 One PR per requirement, in this order; each keeps `just check` green and regenerates `openapi.json`:
 
-1. **P0-1** alone - it rewrites every operation ID in `openapi.json`; SkillBot updates its five imports when it
+1. **P0-1** alone - it rewrites every operation ID in `openapi.json`; knotum Bot updates its five imports when it
    regenerates the client.
 2. **P0-2** - security declaration + derived 401/403.
 3. **P0-3** - envelope, handlers, docs helper (ADR 0006).

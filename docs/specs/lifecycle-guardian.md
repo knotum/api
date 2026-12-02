@@ -12,7 +12,7 @@
 
 ## Problem statement
 
-SkillForge orchestrates SkillBot through a job queue (`bot.job`) and two-phase transitions (`bot.operation`).
+The knotum API orchestrates knotum Bot through a job queue (`bot.job`) and two-phase transitions (`bot.operation`).
 Neither state machine can **clean up after itself** today: if the worker dies between `claim` and
 `complete`/`fail`, the job stays in `CLAIMED` forever (`claim_jobs` in [`jobs.py`](../../app/services/bot/jobs.py)); if the bot crashes after
 `prepare`, the operation stays in `PREPARED` forever - `EXPIRED` is only set lazily on the commit attempt
@@ -40,7 +40,7 @@ strand work that nobody sees. With every planned integration (arc 3/4) this risk
 - **Eventing / outbox / webhooks (Arc 3).** No outward push in this phase.
 - **Retention / archiving / purge** of terminal rows. The sweeper *marks*, it does *not delete*. Cleanup is a
   deliberate later step.
-- **Bot-side idempotency implementation.** Lives in the SkillBot repo. Forge only documents the contract (at-least-once).
+- **Bot-side idempotency implementation.** Lives in the knotum Bot repo. Forge only documents the contract (at-least-once).
 
 ## Decided defaults
 
@@ -65,8 +65,8 @@ strand work that nobody sees. With every planned integration (arc 3/4) this risk
 - As the author of a Forge-internal workflow I want to trust that an enqueued job is delivered *at least once*,
   so I don't have to guard business logic against worker crashes myself.
 
-**SkillBot (consumer)**
-- As SkillBot I need to know that delivery is *at-least-once* and my handler must be idempotent, so a reclaimed
+**knotum Bot (consumer)**
+- As knotum Bot I need to know that delivery is *at-least-once* and my handler must be idempotent, so a reclaimed
   job doesn't trigger a duplicate Discord action.
 
 ## Requirements

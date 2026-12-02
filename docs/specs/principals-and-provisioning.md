@@ -1,9 +1,9 @@
 # Spec: Principals & Provisioning (identity, account linking, delegated actors)
 
 > Status: Superseded by [bot-decoupling.md](bot-decoupling.md) (2026-09); was Implemented (P0-P2 shipped on #4)
-> Tracking: [#4](https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues/4)
+> Tracking: [#4](https://github.com/knotum/api/issues/4)
 > Foundational capability: the transition flows already require an **active** principal that the API
-> cannot create today. Adjacent to the off-boarding arc ([#47](https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues/47)),
+> cannot create today. Adjacent to the off-boarding arc ([#47](https://github.com/knotum/api/issues/47)),
 > which flips the same `active` flags in the other direction.
 
 ## Problem statement
@@ -72,7 +72,7 @@ The gap is the **write surface** over this model and the **delegation semantics*
 |---|---|---|
 | **Source of truth** | **Bot-driven upsert.** The bot observes Discord events and `PUT`s the `DiscordUser`; Forge does not poll Discord. It registers **only relevant roles** (student, tutor). | The bot is the only component that sees Discord membership; mirrors the prepare/commit "bot acts, Forge records" split. |
 | **Party precondition** | **Account linking requires an existing party. No auto-creation.** The CRM party (student/tutor) must already be in the DB; the bot links a `DiscordAccount` to it, never creates it. | Party/CRM ownership stays on the CRM side; Forge only links identities. |
-| **Idempotency** | Register/link are **idempotent upserts** (re-register = update, not 409), keyed on `discord_id`. | Same at-least-once retry reality as jobs ([#48](https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues/48)); no double rows. |
+| **Idempotency** | Register/link are **idempotent upserts** (re-register = update, not 409), keyed on `discord_id`. | Same at-least-once retry reality as jobs ([#48](https://github.com/knotum/api/issues/48)); no double rows. |
 | **Identity decoupling** | Two steps: register `DiscordUser` (bot identity), then link `DiscordAccount -> Party`. A registered user may exist before its link, but the link's party must pre-exist. | `BotPrincipal.profile` is already `| None`; registration and CRM linkage are distinct. |
 | **Auth scope** | Provisioning (register / link / manage users) = **`BOT_WRITE`**. No new admin scope. `BOT_ADMIN`, if ever, is only for client management - already covered by existing client endpoints + permission grants. | The bot is a trusted `BOT_WRITE` client; per-human gating is by grants (below), not by OAuth scope. |
 | **Role & privileged changes** | `DiscordUser.role` and similar privileged mutations are set by **workflows gated by permission grants** in the `bot` schema, not a bespoke admin endpoint. Forge exposes the effective `permissions` on the principal; "who may run which workflow" is evaluated against the grant engine. | The grant engine (`PermissionGrant`, USER/GROUP/ROLE, priority/DENY) already ships and is the single authz mechanism. |
@@ -92,13 +92,13 @@ which target party*. The delegation layer adds that missing "on whose behalf" di
 
 ## User stories
 
-- *As SkillBot* I want to register a member the moment they join, so a subsequent activation doesn't
+- *As knotum Bot* I want to register a member the moment they join, so a subsequent activation doesn't
   fail on an unknown/inactive principal.
-- *As SkillBot* I want to link a member's Discord account to their CRM party, so the principal view
+- *As knotum Bot* I want to link a member's Discord account to their CRM party, so the principal view
   carries the operational profile.
 - *As an operator* I want role and active-state changes to go through the API (and into the OpenAPI
   contract), not raw SQL, so identity changes are auditable and reproducible.
-- *As SkillBot* I want to ask whether a parent/payer may act for a student, so delegated commands are
+- *As knotum Bot* I want to ask whether a parent/payer may act for a student, so delegated commands are
   authorized consistently with direct ones.
 
 ## Requirements
