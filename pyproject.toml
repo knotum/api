@@ -38,6 +38,9 @@ tests = [
 [tool.ruff]
 line-length = 120
 preview     = true
+# Placeholders an agent sandbox mounts unreadable into the checkout; exact paths only, tracked files stay checked.
+# Only the one ruff reads: preview mode formats Markdown.
+extend-exclude = [".claude/loop.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I", "UP"]
