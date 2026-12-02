@@ -74,6 +74,10 @@ export const CONFIRM = new Set([
 
 const CONFIRM_NOTE =
   "Allow it only if you asked for it in this session; otherwise deny it.";
+// What the maintainer checks before allowing, where it is not their request.
+const CONFIRM_NOTES = {
+  "configured-db": "Allow it only if DB__URL is local; otherwise deny it.",
+};
 
 export const RULES = {
   "pr-merge":
@@ -91,11 +95,11 @@ export const RULES = {
   "sevdesk-trial":
     "This calls the sevDesk trial, a live system (sevdesk-spike writes there); it runs only after the maintainer's go in the session.",
   "cal-key":
-    "Without an empty CAL_API_KEY= in front, this runs the site with the real Cal.com key, and a booking flow could book for real. Prefix it with CAL_API_KEY= unless the maintainer asked for the real key.",
+    "Without an empty CAL_API_KEY= in front, this runs the site with the real Cal.com key, and a booking flow could book for real; agents prefix CAL_API_KEY= unless the maintainer asked for the real key.",
   "sevdesk-live":
     "Only just sevdesk-doctor trial may run, after the maintainer's go; the live account, or an account the guard cannot read, is left to the maintainer.",
   "unsigned-commit":
-    "Commits are signed as configured; agents never turn signing off or change how commits are signed (--no-gpg-sign, -c commit.gpgsign=false, -c gpg.*). A signing prompt or error means stop and ask.",
+    "Commits are signed as configured; agents never turn signing off or change how commits are signed (--no-gpg-sign, -c commit.gpgsign=false, -c gpg.*, git config, GIT_CONFIG_*). A signing prompt or error means stop and ask.",
   secrets:
     "Agents never read, print, copy or source secrets: .env files other than *.example, ~/.config/knotum/, the environment, secret variables and tokens. Find env files with ls or git check-ignore, never by reading them.",
   "remote-shell":
@@ -134,7 +138,7 @@ export function message({ rule, command, detail, also = [] }) {
     lines.push(
       `Also needs confirmation, rule "${other.rule}": ${other.command}`,
     );
-  if (confirm) lines.push(CONFIRM_NOTE);
+  if (confirm) lines.push(CONFIRM_NOTES[rule] ?? CONFIRM_NOTE);
   else if (!SELF_EXPLAINING.has(rule)) lines.push(ASK);
   return lines.join("\n");
 }
@@ -467,6 +471,8 @@ const WRAPPERS = {
   sudo: ["-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t", "-T", "-D", "-R"],
   time: ["-f", "-o"],
   xargs: ["-I", "-J", "-L", "-R", "-n", "-P", "-s", "-E", "-d", "-a"],
+  // The sandbox's test-database runner sets TEST_DB__URL, not DB__URL.
+  "with-test-db": [],
 };
 
 // Package runners that run their arguments as a command: the subcommand that
@@ -1078,11 +1084,7 @@ function checkProgram(program, args, invocation, context) {
         ? { rule: "remote-shell", detail: "rsync to or from a host" }
         : null;
     case "git":
-      return checkGit(args);
-    case "fastapi":
-      return context.repo === "api" && ["dev", "run"].includes(args[0])
-        ? { rule: "configured-db", detail: `fastapi ${args[0]}` }
-        : null;
+      return checkGit(args, invocation);
     case "gh":
     case "gh.exe":
       return checkGh(args, invocation.stdin, context);
@@ -1096,7 +1098,8 @@ function checkProgram(program, args, invocation, context) {
       return REMOTE_SHELLS.has(program)
         ? { rule: "remote-shell", detail: program }
         : (checkDataModule(program, args) ??
-            checkDatabaseCommand(program, args, context));
+            checkDatabaseCommand(invocation.words[0].text, args, context) ??
+            checkSiteCommand(program, args, invocation, context));
   }
 }
 
@@ -1278,7 +1281,20 @@ const SEVDESK_RECIPES = new Set([
 ]);
 // knotum Site recipes that load the real Cal.com key unless CAL_API_KEY is
 // set empty in front of them.
-const CAL_RECIPES = new Set(["dev", "build", "smoke", "check"]);
+const CAL_RECIPES = new Set(["dev", "build", "smoke", "check", "check-repeat"]);
+// The package scripts and tools behind them: next dev, build and start, and
+// the root and workspace scripts that run them (smoke and e2e start a
+// production server).
+const CAL_SCRIPTS = new Set(["dev", "build", "start", "smoke", "e2e"]);
+const CAL_SCRIPT_VALUES = [
+  "--filter",
+  "-F",
+  "-C",
+  "--dir",
+  "-w",
+  "--workspace",
+];
+const NEXT_SERVERS = new Set(["dev", "build", "start"]);
 
 // The first recipe of names that just runs, as { at, name }, or null. just
 // runs every recipe its words name, also as dir/recipe. Its own options come
@@ -1305,16 +1321,23 @@ function checkJust(args, invocation, context) {
     return { rule: "data-recipe", detail: `just ${data.name}` };
   if (context.repo === "api") {
     const sevdesk = justRecipe(args, SEVDESK_RECIPES);
-    if (sevdesk?.name === "sevdesk-doctor") {
-      const account = args[sevdesk.at + 1];
-      if (account !== "trial")
-        return {
-          rule: "sevdesk-live",
-          detail: `just sevdesk-doctor ${account ?? "without an account"}`,
-        };
-    }
+    // Every sevdesk-doctor in the words runs (just contract-sevdesk
+    // sevdesk-doctor live); only the trial asks.
     if (sevdesk !== null)
-      return { rule: "sevdesk-trial", detail: `just ${sevdesk.name}` };
+      for (let at = sevdesk.at; at < args.length; at++) {
+        if (basename(args[at]) !== "sevdesk-doctor") continue;
+        const account = args[at + 1];
+        if (account !== "trial")
+          return {
+            rule: "sevdesk-live",
+            detail: `just sevdesk-doctor ${account ?? "without an account"}`,
+          };
+      }
+    if (sevdesk !== null)
+      return {
+        rule: "sevdesk-trial",
+        detail: `just ${sevdesk.name}${sevdesk.name === "sevdesk-doctor" ? " trial" : ""}`,
+      };
     const database = justRecipe(args, DATABASE_RECIPES);
     if (database !== null)
       return { rule: "configured-db", detail: `just ${database.name}` };
@@ -1330,6 +1353,24 @@ function checkJust(args, invocation, context) {
   return null;
 }
 
+// knotum Site: the package scripts and next commands that load the real
+// Cal.com key unless CAL_API_KEY is set empty in front (pnpm build, pnpm
+// --filter @knotum/marketing dev, turbo run build, pnpm exec next build).
+function checkSiteCommand(program, args, invocation, context) {
+  if (context.repo !== "site" || calKeyCleared(invocation)) return null;
+  if (!["pnpm", "npm", "turbo", "next"].includes(program)) return null;
+  let at = firstPositional(args, CAL_SCRIPT_VALUES);
+  if (["run", "run-script"].includes(args[at]))
+    at = firstPositional(args.slice(at + 1), CAL_SCRIPT_VALUES) + at + 1;
+  const script = args[at];
+  return (program === "next" ? NEXT_SERVERS : CAL_SCRIPTS).has(script)
+    ? {
+        rule: "cal-key",
+        detail: `${program} ${script} without CAL_API_KEY= in front`,
+      }
+    : null;
+}
+
 // Returns what python runs: the module of -m, or the script file.
 function pythonTarget(args) {
   for (let i = 0; i < args.length; i++) {
@@ -1343,14 +1384,27 @@ function pythonTarget(args) {
   return null;
 }
 
-// Alembic and the modules behind the knotum API's database recipes, run
-// directly; python -m alembic leaves alembic as the target.
-function checkDatabaseCommand(program, args, context) {
+// Alembic, the app server and the modules behind the knotum API's database
+// recipes, run directly; python -m alembic leaves alembic as the target.
+// command is the first word as written, so a path to a module counts.
+function checkDatabaseCommand(command, args, context) {
   if (context.repo !== "api") return null;
-  const target = PYTHON.test(program) ? pythonTarget(args) : program;
+  const program = basename(command);
+  const target = PYTHON.test(program) ? pythonTarget(args) : command;
   if (target === null) return null;
-  if (basename(target) === "alembic")
-    return { rule: "configured-db", detail: "alembic" };
+  const name = basename(target);
+  if (["alembic", "uvicorn"].includes(name))
+    return { rule: "configured-db", detail: name };
+  if (name === "fastapi") {
+    // fastapi dev and run start the app; python -m fastapi has its
+    // subcommand after the module.
+    const rest =
+      target === command ? args : args.slice(args.indexOf("fastapi") + 1);
+    const sub = rest.find((arg) => !arg.startsWith("-"));
+    return ["dev", "run"].includes(sub)
+      ? { rule: "configured-db", detail: `fastapi ${sub}` }
+      : null;
+  }
   const module = DATABASE_MODULES.find(
     (candidate) =>
       target === candidate ||
@@ -1406,10 +1460,42 @@ const signingKey = (key) => {
   return lower === "commit.gpgsign" || lower.startsWith("gpg.");
 };
 
+// Subcommands that only read: signing options on them create no commit
+// (git -c gpg.ssh.allowedSignersFile=f log --show-signature).
+const GIT_READS = new Set([
+  "log",
+  "show",
+  "verify-commit",
+  "verify-tag",
+  "cat-file",
+  "diff",
+  "status",
+  "grep",
+  "blame",
+  "rev-parse",
+  "describe",
+  "shortlog",
+  "reflog",
+  "ls-files",
+  "ls-tree",
+]);
+// --no-gpg-sign and the abbreviations git accepts for it (--no-gpg).
+const NO_GPG_SIGN = (arg) =>
+  arg.length >= "--no-g".length && "--no-gpg-sign".startsWith(arg);
+
 // Returns what makes a git command skip or change commit signing, or null:
-// -c commit.gpgsign=<false>, -c gpg.*, --config-env for either, and
-// --no-gpg-sign on any subcommand.
-function unsignedCommit(args) {
+// -c commit.gpgsign=<false>, -c gpg.*, --config-env for either, GIT_CONFIG_*
+// in front of it, and --no-gpg-sign; git config that writes one of the keys.
+function unsignedCommit(args, assigned) {
+  const { sub, rest } = gitCommand(args);
+  if (sub === "config") return signingConfig(rest);
+  if (GIT_READS.has(sub)) return null;
+  for (const text of assigned) {
+    const key = /^GIT_CONFIG_KEY_\d+=(.*)$/s.exec(text)?.[1];
+    if (key !== undefined && signingKey(key)) return text;
+    if (/^GIT_CONFIG_(?:GLOBAL|SYSTEM|NOSYSTEM|PARAMETERS)=/.test(text))
+      return text;
+  }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (
@@ -1437,11 +1523,28 @@ function unsignedCommit(args) {
     if (GIT_VALUES.includes(arg)) i++;
     else if (!arg.startsWith("-")) break;
   }
-  return args.includes("--no-gpg-sign") ? "--no-gpg-sign" : null;
+  return rest.find(NO_GPG_SIGN) ?? null;
 }
 
-function checkGit(args) {
-  const unsigned = unsignedCommit(args);
+// git config that sets, unsets or edits commit.gpgsign or gpg.*: a key with a
+// value (git config commit.gpgsign false, git config set …), --unset,
+// --replace-all, --add, and git config unset. Reading a key stays allowed.
+function signingConfig(rest) {
+  const words = rest.filter((arg) => !arg.startsWith("-"));
+  const writes =
+    rest.some((arg) =>
+      ["--unset", "--unset-all", "--replace-all", "--add"].includes(arg),
+    ) ||
+    ["set", "unset"].includes(words[0]) ||
+    (words.length >= 2 && !["get", "get-all", "list"].includes(words[0]));
+  const key = ["set", "unset"].includes(words[0]) ? words[1] : words[0];
+  return writes && key !== undefined && signingKey(key)
+    ? `git config ${key}`
+    : null;
+}
+
+function checkGit(args, invocation) {
+  const unsigned = unsignedCommit(args, invocation.assigned ?? []);
   if (unsigned !== null) return { rule: "unsigned-commit", detail: unsigned };
   const { sub, rest } = gitCommand(args);
   if (sub === "tag") return { rule: "repo-admin", detail: "git tag" };
@@ -2371,14 +2474,19 @@ export function check(
   return first === undefined ? null : { ...first, also };
 }
 
-// The repository named by --repo api or --repo=site, or null.
+// The repository named by --repo api or --repo=site, or null without --repo.
+// Throws on another value, so a typo in the settings blocks every command
+// instead of turning the repository's rules off.
 function repoArgument(args) {
   const at = args.indexOf("--repo");
   const value =
     at === -1
       ? args.find((arg) => arg.startsWith("--repo="))?.slice("--repo=".length)
-      : args[at + 1];
-  return ["api", "site"].includes(value) ? value : null;
+      : (args[at + 1] ?? "");
+  if (value === undefined) return null;
+  if (!["api", "site"].includes(value))
+    throw new Error(`unknown --repo ${JSON.stringify(value)}`);
+  return value;
 }
 
 // The Monitor tool runs a shell command too.

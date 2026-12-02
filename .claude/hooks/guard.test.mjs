@@ -246,6 +246,12 @@ describe("knotum API commands that use the configured database", () => {
       ],
       ["uv run python -m app.workers.housekeeping", "configured-db"],
       ["uv run fastapi dev --reload-dir app", "configured-db"],
+      ["uv run python -m fastapi run", "configured-db"],
+      ["uv run uvicorn app.main:app --port 8000", "configured-db"],
+      ["uv run app/workers/housekeeping.py", "configured-db"],
+      ["./app/cli/bootstrap.py admin --email a@example.com", "configured-db"],
+      ["with-test-db uv run alembic upgrade head", "configured-db"],
+      ["with-test-db just dev", "configured-db"],
       ["DB__URL=$TEST_DB__URL uv run alembic upgrade head", "configured-db"],
     ],
     api,
@@ -259,6 +265,9 @@ describe("knotum API commands that use the configured database", () => {
       "just --show dev",
       "just -n bootstrap-admin",
       "uv run pytest tests/db/test_migrations.py",
+      "uv run fastapi --help",
+      "with-test-db just check-all",
+      "with-test-db uv run pytest -m db",
     ],
     api,
   );
@@ -285,6 +294,9 @@ describe("the sevDesk recipes", () => {
       ["just sevdesk-doctor", "sevdesk-live"],
       ['just sevdesk-doctor "$ACCOUNT"', "sevdesk-live"],
       ["just sevdesk-doctor trial && just sevdesk-doctor live", "sevdesk-live"],
+      ["just contract-sevdesk sevdesk-doctor live", "sevdesk-live"],
+      ["just sevdesk-spike sevdesk-doctor", "sevdesk-live"],
+      ["with-test-db just seed-demo", "data-recipe"],
     ],
     api,
   );
@@ -305,6 +317,16 @@ describe("knotum Site recipes that load the real Cal.com key", () => {
       ["export CAL_API_KEY=; just check", "cal-key"],
       ["CAL_API_KEY= true && just check", "cal-key"],
       ["git status && just dev", "cal-key"],
+      ["just check-repeat", "cal-key"],
+      ["pnpm dev", "cal-key"],
+      ["pnpm build", "cal-key"],
+      ["pnpm run smoke", "cal-key"],
+      ["pnpm --filter @knotum/marketing build", "cal-key"],
+      ["pnpm -F @knotum/marketing start", "cal-key"],
+      ["pnpm exec next build", "cal-key"],
+      ["npx next dev", "cal-key"],
+      ["turbo run build", "cal-key"],
+      ["turbo e2e --filter=@knotum/marketing", "cal-key"],
     ],
     site,
   );
@@ -322,6 +344,15 @@ describe("knotum Site recipes that load the real Cal.com key", () => {
       "just test",
       "just static-checks",
       "just --show check",
+      "CAL_API_KEY= just check-repeat",
+      "CAL_API_KEY= pnpm build",
+      "CAL_API_KEY= pnpm --filter @knotum/marketing dev",
+      "CAL_API_KEY= npx next build",
+      "pnpm test",
+      "pnpm lint",
+      "pnpm --filter @knotum/ui storybook",
+      "pnpm exec playwright --version",
+      "next lint",
     ],
     site,
   );
@@ -347,6 +378,23 @@ describe("commits without a signature", () => {
     ["git cherry-pick --no-gpg-sign abc123", "unsigned-commit"],
     ["git commit --amend --no-edit --no-gpg-sign", "unsigned-commit"],
     ["bash -c 'git commit --no-gpg-sign -m x'", "unsigned-commit"],
+    // Abbreviations git accepts.
+    ["git commit --no-gpg -m x", "unsigned-commit"],
+    ["git merge --no-gp origin/main", "unsigned-commit"],
+    ["git pull --no-gpg-s", "unsigned-commit"],
+    // Lasting ways to turn signing off.
+    ["git config commit.gpgsign false", "unsigned-commit"],
+    ["git config --global commit.gpgSign false", "unsigned-commit"],
+    ["git config --unset commit.gpgsign", "unsigned-commit"],
+    ["git config gpg.program cat", "unsigned-commit"],
+    ["git config set gpg.format openpgp", "unsigned-commit"],
+    ["git config unset commit.gpgsign", "unsigned-commit"],
+    [
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false git commit -m x",
+      "unsigned-commit",
+    ],
+    ["GIT_CONFIG_GLOBAL=/dev/null git commit -m x", "unsigned-commit"],
+    ["env GIT_CONFIG_NOSYSTEM=1 git commit -m x", "unsigned-commit"],
   ]);
   expectAllowed([
     "git commit -m 'chore: x'",
@@ -356,6 +404,13 @@ describe("commits without a signature", () => {
     "git commit -m 'docs: never use --no-gpg-sign'",
     "git log --show-signature -1",
     "git rebase origin/main",
+    "git -c gpg.ssh.allowedSignersFile=signers log --show-signature -1",
+    "git grep -- --no-gpg-sign",
+    "git config --get gpg.format",
+    "git config get commit.gpgsign",
+    "git config gpg.format",
+    "git config user.name x",
+    "git commit --no-edit --amend",
   ]);
 });
 
@@ -1225,7 +1280,12 @@ describe("message", () => {
         text,
         /^Needs confirmation from \.claude\/hooks\/guard\.mjs/,
       );
-      assert.match(text, /only if you asked for it in this session/);
+      assert.match(
+        text,
+        rule === "configured-db"
+          ? /only if DB__URL is local/
+          : /only if you asked for it in this session/,
+      );
       assert.doesNotMatch(text, /Stop and ask/);
     }
   });
@@ -1321,6 +1381,12 @@ describe("hook", () => {
       runIn(["--repo", "api"], "just sevdesk-doctor live").status,
       2,
     );
+    // A value it does not know blocks every command.
+    for (const repo of [["--repo", "API"], ["--repo"], ["--repo=web"]]) {
+      const result = runIn(repo, "git status");
+      assert.equal(result.status, 2);
+      assert.match(result.stderr, /rule "guard-error"/);
+    }
   });
 
   it("blocks a merge that shares the call with a blocked command", () => {
