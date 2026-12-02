@@ -69,10 +69,10 @@ writeFileSync(
 );
 writeFileSync(path.join(cwd, "not-json.json"), "query {");
 
-function expectBlocked(cases) {
+function expectBlocked(cases, given = options) {
   for (const [command, rule] of cases) {
     it(`blocks ${JSON.stringify(command)}`, () => {
-      const result = check(command, options);
+      const result = check(command, given);
       assert.notEqual(result, null, "expected the command to be blocked");
       assert.equal(result.rule, rule);
       assert.ok(!CONFIRM.has(rule), `${rule} asks instead of blocking`);
@@ -80,10 +80,10 @@ function expectBlocked(cases) {
   }
 }
 
-function expectConfirmed(cases) {
+function expectConfirmed(cases, given = options) {
   for (const [command, rule] of cases) {
     it(`asks to confirm ${JSON.stringify(command)}`, () => {
-      const result = check(command, options);
+      const result = check(command, given);
       assert.notEqual(
         result,
         null,
@@ -95,10 +95,10 @@ function expectConfirmed(cases) {
   }
 }
 
-function expectAllowed(commands) {
+function expectAllowed(commands, given = options) {
   for (const command of commands) {
     it(`allows ${JSON.stringify(command)}`, () => {
-      assert.equal(check(command, options), null);
+      assert.equal(check(command, given), null);
     });
   }
 }
@@ -183,6 +183,179 @@ describe("edits and deletions of existing comments, which need confirmation", ()
       `gh api graphql -f query='mutation { deleteIssueComment(input: {}) { clientMutationId } mergePullRequest(input: {}) { clientMutationId } }'`,
       "pr-merge",
     ],
+  ]);
+});
+
+const api = { ...options, repo: "api" };
+const site = { ...options, repo: "site" };
+
+describe("approvals and workflow runs, which need confirmation", () => {
+  expectConfirmed([
+    ["gh pr review 12 --approve", "pr-approve"],
+    ["gh pr review --approve --body 'LGTM'", "pr-approve"],
+    ["gh pr review 12 -a", "pr-approve"],
+    ["gh pr review 12 -ab 'LGTM'", "pr-approve"],
+    ["gh pr review 12 --approve=true", "pr-approve"],
+    ["gh -R o/r pr review 12 -a", "pr-approve"],
+    ["gh pr --approve 12 review", "pr-approve"],
+    ["gh workflow run ci.yml --ref feat/42-x", "workflow-run"],
+    ["gh workflow run deploy.yml -f version=v1.2.3", "workflow-run"],
+    ["gh workflow enable deploy.yml", "workflow-run"],
+    ["gh workflow disable ci.yml", "workflow-run"],
+    ["gh run rerun 123", "workflow-run"],
+    ["gh run rerun 123 --failed", "workflow-run"],
+    ["gh -R o/r run rerun 123 --job 456", "workflow-run"],
+    ["bash -c 'gh workflow run deploy.yml'", "workflow-run"],
+  ]);
+  expectAllowed([
+    "gh pr review 12 --comment --body 'Approve once CI is green'",
+    "gh pr review 12 -b approve -c",
+    "gh pr review 12 --request-changes -b 'See -a'",
+    "gh pr review 12 --approve=false --comment -b x",
+    "gh workflow list",
+    "gh workflow view deploy.yml",
+    "gh run list --workflow deploy.yml",
+    "gh run view 123 --log-failed",
+    "gh run watch 123",
+  ]);
+});
+
+describe("knotum API commands that use the configured database", () => {
+  expectConfirmed(
+    [
+      ["just dev", "configured-db"],
+      ["just dev-local-core", "configured-db"],
+      ["just docker-run", "configured-db"],
+      ["just docker-run knotum-api:test", "configured-db"],
+      [
+        "just bootstrap-client c1 --application 'a' --delegated 'b'",
+        "configured-db",
+      ],
+      [
+        "just bootstrap-admin --party-id 1 --email a@example.com",
+        "configured-db",
+      ],
+      ["just worker-housekeeping", "configured-db"],
+      ["just --justfile justfile dev", "configured-db"],
+      ["alembic upgrade head", "configured-db"],
+      ["uv run alembic downgrade -1", "configured-db"],
+      ["uv run python -m alembic current", "configured-db"],
+      [
+        "uv run python -m app.cli.bootstrap admin --email a@example.com",
+        "configured-db",
+      ],
+      ["uv run python -m app.workers.housekeeping", "configured-db"],
+      ["uv run fastapi dev --reload-dir app", "configured-db"],
+      ["DB__URL=$TEST_DB__URL uv run alembic upgrade head", "configured-db"],
+    ],
+    api,
+  );
+  expectAllowed(
+    [
+      "just check",
+      "just check-all",
+      "just test-db",
+      "just openapi",
+      "just --show dev",
+      "just -n bootstrap-admin",
+      "uv run pytest tests/db/test_migrations.py",
+    ],
+    api,
+  );
+  // knotum Site has none of these commands, and its just dev is the Cal rule's.
+  expectAllowed(["alembic upgrade head", "just worker-housekeeping"], site);
+  expectAllowed(["just dev", "alembic upgrade head"]);
+});
+
+describe("the sevDesk recipes", () => {
+  expectConfirmed(
+    [
+      ["just contract-sevdesk", "sevdesk-trial"],
+      ["just sevdesk-spike", "sevdesk-trial"],
+      ["just sevdesk-spike --step contact", "sevdesk-trial"],
+      ["just sevdesk-doctor trial", "sevdesk-trial"],
+      ["just sevdesk-doctor trial --discover", "sevdesk-trial"],
+    ],
+    api,
+  );
+  expectBlocked(
+    [
+      ["just sevdesk-doctor live", "sevdesk-live"],
+      ["just sevdesk-doctor live --discover", "sevdesk-live"],
+      ["just sevdesk-doctor", "sevdesk-live"],
+      ['just sevdesk-doctor "$ACCOUNT"', "sevdesk-live"],
+      ["just sevdesk-doctor trial && just sevdesk-doctor live", "sevdesk-live"],
+    ],
+    api,
+  );
+  expectAllowed(["just --show sevdesk-spike"], api);
+});
+
+describe("knotum Site recipes that load the real Cal.com key", () => {
+  expectConfirmed(
+    [
+      ["just dev", "cal-key"],
+      ["just build", "cal-key"],
+      ["just smoke", "cal-key"],
+      ["just check", "cal-key"],
+      ["CAL_API_KEY=x just check", "cal-key"],
+      ["CAL_API_KEY=$KEY just dev", "cal-key"],
+      ["CAL_API_KEY= CAL_API_KEY=x just build", "cal-key"],
+      ["env -u CAL_API_KEY just smoke", "cal-key"],
+      ["export CAL_API_KEY=; just check", "cal-key"],
+      ["CAL_API_KEY= true && just check", "cal-key"],
+      ["git status && just dev", "cal-key"],
+    ],
+    site,
+  );
+  expectAllowed(
+    [
+      "CAL_API_KEY= just dev",
+      "CAL_API_KEY= just build",
+      "CAL_API_KEY= just smoke",
+      "CAL_API_KEY= just check",
+      "CAL_API_KEY='' just check",
+      'CAL_API_KEY="" just check',
+      "env CAL_API_KEY= just check",
+      "CAL_API_KEY= timeout 900 just check",
+      "CAL_API_KEY=x CAL_API_KEY= just dev",
+      "just test",
+      "just static-checks",
+      "just --show check",
+    ],
+    site,
+  );
+  // The knotum API's just check needs no Cal.com prefix.
+  expectAllowed(["just check", "just build-clients"], api);
+});
+
+describe("commits without a signature", () => {
+  expectBlocked([
+    ["git commit --no-gpg-sign -m 'chore: x'", "unsigned-commit"],
+    ["git commit -m 'chore: x' --no-gpg-sign", "unsigned-commit"],
+    ["git -c commit.gpgsign=false commit -m x", "unsigned-commit"],
+    ["git -c commit.gpgSign=no commit -m x", "unsigned-commit"],
+    ["git -c commit.gpgsign= commit -m x", "unsigned-commit"],
+    ["git -c gpg.format=openpgp commit -m x", "unsigned-commit"],
+    ["git -c gpg.ssh.program=true commit -m x", "unsigned-commit"],
+    ["git -c gpg.program=cat commit -m x", "unsigned-commit"],
+    ["git -C ../other -c commit.gpgsign=false commit", "unsigned-commit"],
+    ["git --config-env=commit.gpgsign=SIGN commit -m x", "unsigned-commit"],
+    ["git --config-env gpg.format=FORMAT commit -m x", "unsigned-commit"],
+    ["git rebase --no-gpg-sign main", "unsigned-commit"],
+    ["git merge --no-gpg-sign origin/main", "unsigned-commit"],
+    ["git cherry-pick --no-gpg-sign abc123", "unsigned-commit"],
+    ["git commit --amend --no-edit --no-gpg-sign", "unsigned-commit"],
+    ["bash -c 'git commit --no-gpg-sign -m x'", "unsigned-commit"],
+  ]);
+  expectAllowed([
+    "git commit -m 'chore: x'",
+    "git commit -S -m x",
+    "git -c commit.gpgsign=true commit -m x",
+    "git -c user.name=x commit -m x",
+    "git commit -m 'docs: never use --no-gpg-sign'",
+    "git log --show-signature -1",
+    "git rebase origin/main",
   ]);
 });
 
@@ -800,7 +973,6 @@ describe("allowed gh commands", () => {
     "gh run list --branch chore/30-x",
     "gh run view 123 --log-failed",
     "gh run watch 123",
-    "gh workflow run ci.yml --ref feat/42-x",
     "gh label list",
     "gh alias list",
     "gh repo view --json name",
@@ -1131,6 +1303,24 @@ describe("hook", () => {
         new RegExp(`rule "${rule}"`),
       );
     }
+  });
+
+  it("turns on a repository's rules with --repo", () => {
+    const runIn = (repo, command) =>
+      spawnSync(process.execPath, [HOOK, ...repo], {
+        input: JSON.stringify(bash(command)),
+        encoding: "utf8",
+      });
+    const ask = (result) =>
+      JSON.parse(result.stdout).hookSpecificOutput.permissionDecisionReason;
+    assert.match(ask(runIn(["--repo", "api"], "just dev")), /configured-db/);
+    assert.match(ask(runIn(["--repo=site"], "just dev")), /cal-key/);
+    assert.equal(runIn(["--repo", "site"], "CAL_API_KEY= just dev").stdout, "");
+    assert.equal(runIn([], "just dev").stdout, "");
+    assert.equal(
+      runIn(["--repo", "api"], "just sevdesk-doctor live").status,
+      2,
+    );
   });
 
   it("blocks a merge that shares the call with a blocked command", () => {
