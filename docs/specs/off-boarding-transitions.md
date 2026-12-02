@@ -1,7 +1,7 @@
 # Spec: Off-boarding transitions (tear down student & tutor workspaces)
 
 > Status: Superseded by [bot-decoupling.md](bot-decoupling.md) (2026-09); was Implemented
-> Tracking: [#47](https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues/47)
+> Tracking: [#47](https://github.com/knotum/api/issues/47)
 > Counterpart of [principals & provisioning](principals-and-provisioning.md), whose
 > "(de)activation ownership" decision explicitly hands *flipping `active` off + teardown* to this arc.
 > Builds on the two-phase substrate of [ADR 0003](../decisions/0003-two-phase-transitions.md).
@@ -43,7 +43,7 @@ discipline the rest of the bot lifecycle follows.
 ## Goals
 
 1. **Off-board a student.** A two-phase `student_deactivate` tears down a `StudentWorkspace` and hands
-   SkillBot a Discord delete plan, from either channel state (tutor category or archive).
+   knotum Bot a Discord delete plan, from either channel state (tutor category or archive).
 2. **Retire a tutor.** A two-phase `tutor_deactivate` tears down a `TutorWorkspace`, **refusing** while
    any student workspace still hangs under the tutor.
 3. **Reclaim capacity.** Once a student is deactivated, the freed slot is immediately available to the
@@ -56,7 +56,7 @@ discipline the rest of the bot lifecycle follows.
 
 ## Non-goals
 
-- **Discord-side deletion.** Forge plans the delete; SkillBot executes it. Forge never calls Discord
+- **Discord-side deletion.** Forge plans the delete; knotum Bot executes it. Forge never calls Discord
   (ADR 0003 holds).
 - **Cascading tutor teardown.** A `tutor_deactivate` does **not** mass-delete its students; the tutor
   refuses while occupied (see decision table). Cascade can be a later enhancement.
@@ -83,9 +83,9 @@ discipline the rest of the bot lifecycle follows.
 
 ## User stories
 
-- *As SkillBot* I want a `student_deactivate` plan when a tutoring relationship ends, so I can delete
+- *As knotum Bot* I want a `student_deactivate` plan when a tutoring relationship ends, so I can delete
   the channel and Forge reclaims the tutor's slot - without a manual DB edit.
-- *As SkillBot* I want `tutor_deactivate` to refuse while students still hang under the tutor, so I
+- *As knotum Bot* I want `tutor_deactivate` to refuse while students still hang under the tutor, so I
   never accidentally orphan student channels by retiring their tutor first.
 - *As an operator* I want off-boarding to flip `active` off and keep the operation record, so a
   wind-down is auditable and the identity can be re-onboarded later without resurrecting stale state.
@@ -149,6 +149,6 @@ One cut: **P0-1 + P0-2 + P0-3 + P0-4** together - the model enum value, the migr
 functions, the four endpoints, the OpenAPI/doc sync, and tests. The teardown is small and symmetric to
 the existing activation flow; splitting it would ship a half-usable off-boarding.
 
-**Depends on:** the provisioning arc ([#4](https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues/4),
+**Depends on:** the provisioning arc ([#4](https://github.com/knotum/api/issues/4),
 shipped) for the `active`-flag write surface used to re-onboard. **Relates to:** the lifecycle guardian
 (expired teardown reservations are swept by the existing operation sweeper - no new reaper logic).

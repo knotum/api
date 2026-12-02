@@ -4,9 +4,9 @@ import re
 from typing import Annotated
 from uuid import UUID
 
+from knotum_core.config import CoreSettings
 from pydantic import AfterValidator, Field, SecretStr
 from pydantic_settings import SettingsConfigDict
-from skillcore.config import CoreSettings
 
 from app.integrations.config import EmptyIsDefault, IntegrationMode
 

@@ -150,7 +150,7 @@ def _auth_headers(scopes: tuple[Scope, ...] | None) -> dict[str, str]:
     if scopes is None:
         return {}
 
-    # An operator tool, not skillbot: the skillbot client never holds `auth:*` (bot-decoupling, "Security rules").
+    # An operator tool, not knotum Bot: the bot's client never holds `auth:*` (bot-decoupling, "Security rules").
     token = create_application_access_token(
         _auth_settings(),
         principal_id=UUID("00000000-0000-0000-0000-000000000001"),

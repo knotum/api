@@ -1,4 +1,4 @@
-"""The one way out of SkillForge: an HTTP client bound to one integration's base URL, host allowlist and mode.
+"""The one way out of the knotum API: an HTTP client bound to one integration's base URL, host allowlist and mode.
 
 The only module in ``app/`` that imports httpx (``tests/integrations/test_integrations_architecture.py``).
 Every request passes ``_GuardedTransport``, which refuses a URL outside the base URL and the host allowlist and,
@@ -20,7 +20,7 @@ from types import TracebackType
 from typing import Literal, Self
 
 import httpx
-from skillcore.logging.redaction import REDACTED
+from knotum_core.logging.redaction import REDACTED
 
 from app.core.logging import get_logger
 

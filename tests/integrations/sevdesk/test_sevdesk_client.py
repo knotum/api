@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from skillcore.logging.redaction import REDACTED
+from knotum_core.logging.redaction import REDACTED
 
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
 from app.integrations.errors import (
@@ -114,7 +114,7 @@ async def test_requests_carry_the_raw_token_and_neutral_headers(settings, fake_s
 
     headers = fake_sevdesk.requests[0].headers
     assert headers["authorization"] == TOKEN
-    assert (headers["accept"], headers["user-agent"]) == ("application/json", "skillforge")
+    assert (headers["accept"], headers["user-agent"]) == ("application/json", "knotum-api")
     assert str(fake_sevdesk.requests[0].url) == "https://my.sevdesk.de/api/v1/SevClient"
 
 
@@ -217,11 +217,11 @@ async def test_contacts_by_custom_field_send_the_field_and_value(settings, fake_
     fake_sevdesk.on("GET", "/Contact/Factory/findContactsByCustomFieldValue", objects([contact]))
 
     async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
-        found = await client.find_contacts_by_custom_field("skillforge_party", "party-0001")
+        found = await client.find_contacts_by_custom_field("knotum_api_party", "party-0001")
 
     assert [(item.id, item.customer_number) for item in found] == [(21, "1001")]
     params = dict(fake_sevdesk.requests[-1].url.params)
-    assert params == {"customFieldName": "skillforge_party", "value": "party-0001"}
+    assert params == {"customFieldName": "knotum_api_party", "value": "party-0001"}
 
 
 async def test_custom_fields_of_another_contact_are_dropped(settings, fake_sevdesk: FakeSevdesk):

@@ -1,4 +1,4 @@
-"""The draft invoice SkillForge hands to sevDesk, and the ``saveInvoice`` body built from it.
+"""The draft invoice the knotum API hands to sevDesk, and the ``saveInvoice`` body built from it.
 
 Texts and amounts come from the caller; this module knows only sevDesk's wire format. On bookkeeping
 System 2.0 ``saveInvoice`` creates drafts only and the VAT regulation is a ``taxRule``. Of the invoice fields
@@ -23,7 +23,7 @@ SMALL_BUSINESS_TAX_RULE = 11
 SMALL_BUSINESS_TAX_RATE = 0
 """The tax rate under § 19 UStG, on the invoice and on every position."""
 NO_DISCOUNT = 0
-"""The invoice's discount in percent: SkillForge gives none."""
+"""The invoice's discount in percent: the knotum API gives none."""
 MINUTES_PER_HOUR = 60
 MINUTE_STEP = 15
 """A position's minutes come in quarter hours."""

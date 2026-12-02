@@ -34,22 +34,22 @@ ENV PATH="/app/.venv/bin:${PATH}" \
 
 WORKDIR /app
 
-RUN useradd --create-home --shell /usr/sbin/nologin skillforge
+RUN useradd --create-home --shell /usr/sbin/nologin knotum
 
-COPY --from=builder --chown=skillforge:skillforge /app/.venv ./.venv
-COPY --from=builder --chown=skillforge:skillforge /app/app ./app
+COPY --from=builder --chown=knotum:knotum /app/.venv ./.venv
+COPY --from=builder --chown=knotum:knotum /app/app ./app
 
 # pyproject.toml stays in the runtime image: the app resolves its version from it at
-# startup (skillcore.get_project_version).
-COPY --chown=skillforge:skillforge pyproject.toml ./pyproject.toml
+# startup (knotum_core.get_project_version).
+COPY --chown=knotum:knotum pyproject.toml ./pyproject.toml
 
 # Migrations + Alembic config so the migrate service can run `alembic upgrade head`.
-COPY --chown=skillforge:skillforge alembic.ini ./alembic.ini
-COPY --chown=skillforge:skillforge migrations ./migrations
+COPY --chown=knotum:knotum alembic.ini ./alembic.ini
+COPY --chown=knotum:knotum migrations ./migrations
 
-RUN mkdir -p /app/logs && chown -R skillforge:skillforge /app
+RUN mkdir -p /app/logs && chown -R knotum:knotum /app
 
-USER skillforge
+USER knotum
 
 EXPOSE 8000
 

@@ -3,9 +3,9 @@
 > Status: Implemented (2026-09) | Domain arc `auth`
 > Code moved on 2026-09-25: the auth services went from `app/core/auth/services/` to `app/services/auth/` and the
 > operator commands from `app/core/auth/bootstrap.py` to `app/cli/bootstrap.py`; the paths below name the new home.
-> Tracking: [#85](https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues/85)
+> Tracking: [#85](https://github.com/knotum/api/issues/85)
 > The bot parts are superseded by [`bot-decoupling.md`](bot-decoupling.md) (2026-09): the bot schema, the grant
-> engine and `bot:*` leave SkillForge; the token exchange and Discord links are built there, tutor reach in its own arc.
+> engine and `bot:*` leave the knotum API; the token exchange and Discord links are built there, tutor reach in its own arc.
 > Builds on the [project sketch](../PROJECT.md), [`api-conventions.md`](api-conventions.md), goal 4 of
 > [`crm-api.md`](crm-api.md) ("exactly one target party per route") and
 > [ADR 0008](../decisions/0008-user-authentication-and-reach.md).
@@ -13,10 +13,10 @@
 
 ## Problem statement
 
-SkillForge authenticates applications only. `POST /auth/token` knows one grant (`client_credentials`), a client
+The knotum API authenticates applications only. `POST /auth/token` knows one grant (`client_credentials`), a client
 has one list of scope grants, and a scope such as `crm:read` means _every record_.
 
-The project sketch asks for more. People use SkillForge through frontends - the portal acts for the person who
+The project sketch asks for more. People use the knotum API through frontends - the portal acts for the person who
 logged in, the bot (in its own arc) for the person who typed a command - and the same person gets the same rights
 through either. The frontend is the ceiling, some frontends also work for themselves, and a person may be
 restricted to their own data. None of that can be expressed today:
@@ -28,7 +28,7 @@ restricted to their own data. None of that can be expressed today:
 
 The first consumer of this arc is the operator in Swagger UI: creating accounts, logging in through the
 "Authorize" dialog, watching a restricted token get a filtered answer. The portal follows in its own arc in
-skillsite; the bot's use of person tokens follows in the bot arc (see
+knotum Site; the bot's use of person tokens follows in the bot arc (see
 [Designed for the bot arc](#designed-for-the-bot-arc)).
 
 ## Goals
@@ -49,7 +49,7 @@ skillsite; the bot's use of person tokens follows in the bot arc (see
 
 ## Non-goals
 
-- **The portal itself** and its backend-for-frontend. This spec only records what SkillForge expects from it
+- **The portal itself** and its backend-for-frontend. This spec only records what the knotum API expects from it
   ([BFF contract](#bff-contract)).
 - **Building the bot's side:** token exchange, Discord as a login method, tutor reach, account creation by tutors,
   retiring the bot's `PermissionGrant` engine. Designed here, built in the bot arc.
@@ -66,7 +66,7 @@ skillsite; the bot's use of person tokens follows in the bot arc (see
 
 | Topic                                    | Decision                                                                                                                                                                                                                                                  | Rationale                                                                                                                                                                                                             |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **A - Identity provider**                | SkillForge itself. Accounts, hashes and sessions live in the `auth` schema.                                                                                                                                                                               | No second service, no second user store (ADR 0008).                                                                                                                                                                   |
+| **A - Identity provider**                | The knotum API itself. Accounts, hashes and sessions live in the `auth` schema.                                                                                                                                                                               | No second service, no second user store (ADR 0008).                                                                                                                                                                   |
 | **B - Password**                         | Argon2 via `hash_secret` in [`secrets.py`](../../app/core/auth/secrets.py); 8 to 128 characters, no composition rules, no list of forbidden passwords.                                                                                                    | One hashing home; a length rule people can live with. The portal's per-IP limit is the only brake on guessing across accounts; MFA for stored roles is P2.                                                            |
 | **C - Account origin**                   | Accounts are created through `auth:users:manage` only: by admins, or by a client an admin grants it in `application` mode (an automated intake, for instance). Always for an existing person party. No self-signup.                                       | The account is the door (sketch, principle 8). Granting the scope is an admin act, and it weighs as much as `admin`: its holder can assign stored roles.                                                              |
 | **D - Login identifier**                 | `user_account.email`: optional, stored lowercased, unique when set. Not a reference to `ContactInfo`.                                                                                                                                                     | CRM addresses are unique per party only, and must not be changeable through `crm:write`. People who only use Discord may have none.                                                                                   |
@@ -92,7 +92,7 @@ skillsite; the bot's use of person tokens follows in the bot arc (see
 `DELEGATED = "delegated"`); the primary key becomes `(application_client_id, scope_key, mode)`, so a scope can be
 granted in both modes. `mode` is `NOT NULL` with `default=GrantMode.APPLICATION` and
 `server_default=text("'application'")` (the `ApplicationClient.status` pattern). The server default turns every
-existing grant into an `application` grant - SkillBot keeps exactly the rights it has; the Python default keeps
+existing grant into an `application` grant - knotum Bot keeps exactly the rights it has; the Python default keeps
 every caller that passes no mode inserting `application` grants until P0-4.
 
 The downgrade deletes every `delegated` grant before it restores the two-column primary key. The old model cannot
@@ -166,19 +166,19 @@ only widens (a client granted `crm:read` may now request `crm:read:own`).
 `Role` (`StrEnum`), `STORED_ROLES`, `BASE_USER_SCOPES`, `ROLE_SCOPES` and `scopes_for(roles)` live in
 `app/core/auth/roles.py`; the derivation that reads the CRM tables lives in `app/services/auth/roles.py`.
 
-| Role           | Source                                                       | Scopes                                                                                         |
-| -------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| _(every user)_ | -                                                            | `account:self`, `crm:read:own`                                                                 |
-| `student`      | the party's person has a `Student` row                       | -                                                                                              |
-| `tutor`        | the party's person has a `Tutor` row                         | -                                                                                              |
-| `guardian`     | the party has an outgoing `PARENT_OF` or `PAYS_FOR` relation | -                                                                                              |
-| `admin`        | row in `auth.user_account_role`                              | `crm:read`, `crm:write`, `auth:users:manage`, `auth:clients:manage`, `auth:discord-links:read` |
+| Role           | Source                                                       | Scopes                                                                                                                          |
+| -------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| _(every user)_ | -                                                            | `account:self`, `crm:read:own`                                                                                                  |
+| `student`      | the party's person has a `Student` row                       | -                                                                                                                               |
+| `tutor`        | the party's person has a `Tutor` row                         | -                                                                                                                               |
+| `guardian`     | the party has an outgoing `PARENT_OF` or `PAYS_FOR` relation | -                                                                                                                               |
+| `admin`        | row in `auth.user_account_role`                              | `crm:read`, `crm:write`, `auth:users:manage`, `auth:clients:manage`, `auth:discord-links:read`, `billing:read`, `billing:write` |
 
-`bot:read` left the `admin` row with P0-5 of [`bot-decoupling.md`](bot-decoupling.md), and bot-decoupling's P0-2 added
-`auth:discord-links:read`.
+`bot:read` left the `admin` row with P0-5 of [`bot-decoupling.md`](bot-decoupling.md), bot-decoupling's P0-2 added
+`auth:discord-links:read`, and SF2-1 of [`billing.md`](billing.md) added `billing:read` and `billing:write`.
 
 The derived roles carry no scopes of their own yet; they tell `/auth/me` and the token's `roles` claim which views
-to offer. **SkillForge authorizes by scope only; it never branches on a role.**
+to offer. **The knotum API authorizes by scope only; it never branches on a role.**
 
 `DELEGATION_RELATION_TYPES` (`PARENT_OF`, `PAYS_FOR`) lives in `app/core/auth/reach.py`. The guardian derivation
 (`derive_roles_for` in `app/services/auth/roles.py`) and the reach both import it, so the guardian role and the
@@ -481,7 +481,7 @@ The catalog is closed: a requirement that seems to need another class or `code` 
   one policy in `passwords.py` and the portal can branch on one `code`.
 - **No enumeration:** `invalid_grant` and `invalid_action_token` have one body each; the dummy-hash verification
   keeps "unknown account" as slow as "wrong password".
-- **Lockout is per account.** SkillForge sees only the portal's address; limiting by client IP is the job of the
+- **Lockout is per account.** The knotum API sees only the portal's address; limiting by client IP is the job of the
   portal and the reverse proxy. Accepted trade-off: whoever knows an e-mail can keep its password login locked (15
   minutes per attempt); existing sessions are unaffected.
 - **Plaintext exists once.** Refresh and action tokens appear in the response that creates them and are stored as
@@ -495,9 +495,9 @@ The catalog is closed: a requirement that seems to need another class or `code` 
 
 ## BFF contract
 
-What SkillForge expects from the portal's backend-for-frontend; implemented in the skillsite arc.
+What the knotum API expects from the portal's backend-for-frontend; implemented in the knotum Site arc.
 
-- The browser talks to the portal only. SkillForge gets no CORS configuration and sets no cookies.
+- The browser talks to the portal only. The knotum API gets no CORS configuration and sets no cookies.
 - The client secret and both tokens stay on the server; the browser holds an `HttpOnly`, `Secure`, `SameSite=Lax`
   session cookie - the portal's own session, with a `user_session` behind it.
 - Refresh is **single-flight** per session. The 10-second grace only absorbs an accidental race.
@@ -507,7 +507,7 @@ What SkillForge expects from the portal's backend-for-frontend; implemented in t
   and the unqualified scopes its users may hold at most (`crm:read`, `crm:write`, ...). The ceiling is not what a
   student gets.
 - The portal also holds a `client_credentials` token of its own for redeem and revoke.
-- The portal or its reverse proxy limits login attempts per client IP; SkillForge locks per account only.
+- The portal or its reverse proxy limits login attempts per client IP; the knotum API locks per account only.
 - For a narrowed view the portal refreshes with `scope=...` instead of filtering on its side; to follow a role
   change it refreshes without `scope`.
 
@@ -517,7 +517,7 @@ What SkillForge expects from the portal's backend-for-frontend; implemented in t
 
    ```
    just bootstrap-client operator --application "auth:users:login crm:write" \
-     --delegated "account:self crm:read crm:write auth:users:manage auth:clients:manage auth:discord-links:read"
+     --delegated "account:self crm:read crm:write auth:users:manage auth:clients:manage auth:discord-links:read billing:read billing:write"
    ```
 
    The `delegated` set is `BASE_USER_SCOPES` plus `ROLE_SCOPES[admin]`; `crm:write` in `application` mode exists
@@ -545,7 +545,7 @@ exchange, Discord links, the retirement of the grant engine and the change signa
 
 - **Token exchange.** An extension grant (RFC 6749, section 4.5) on `POST /auth/token`: the bot authenticates as a
   client holding `auth:users:exchange` (an `application`, client-only scope) and names the Discord user who sent a
-  command, optionally with the scopes the command needs. SkillForge follows active `ext.discord_account` -> party
+  command, optionally with the scopes the command needs. The knotum API follows active `ext.discord_account` -> party
   -> account -> `active`, computes the scopes from the bot's `delegated` grants and the person's roles, and issues a
   token with `amr: ["discord"]` and no refresh token; `sid` becomes optional for such tokens. Any broken link is
   the same `invalid_grant`; the bot then offers only what needs no identity.
@@ -572,12 +572,12 @@ exchange, Discord links, the retirement of the grant engine and the change signa
       parameter has a description in `openapi.json`; an auth schema a slice changes derives from `ApiModel`; the
       operation IDs of the auth routes match `^auth_[a-z_]+$`.
 - [x] `just check-all` is green; `openapi.json` is regenerated with `just openapi`, never edited.
-- [x] **SkillBot keeps working.** `client_credentials`, the claims of an application token and every `/bot` route
+- [x] **knotum Bot keeps working.** `client_credentials`, the claims of an application token and every `/bot` route
       behave exactly as before for an application principal: the `client_credentials` response body keeps exactly
       its four keys, the bot-domain tests pass **unmodified**, and `issue_client_token` keeps its signature and its
-      `CreatedAccessToken` result. The only contract changes SkillBot can see are additive - two optional
+      `CreatedAccessToken` result. The only contract changes knotum Bot can see are additive - two optional
       properties of `AccessTokenResponse`, the new fields of `MeResponse` - plus the one-time scheme rename of P0-5.
-      SkillBot does not call the client routes, so their new grant shape does not reach it. _(Superseded by [bot-decoupling.md](bot-decoupling.md).)_
+      knotum Bot does not call the client routes, so their new grant shape does not reach it. _(Superseded by [bot-decoupling.md](bot-decoupling.md).)_
 
 **P0-1 - Spec and ADR.** _Docs only._
 
@@ -588,7 +588,7 @@ exchange, Discord links, the retirement of the grant engine and the change signa
 - _Technique:_ the four new `Scope` members, `CLIENT_ONLY_SCOPES`, `OWN_VARIANT`, `expand`, `canonical`,
   `parse_scopes`, `format_scopes` in `scopes.py`; `app/core/auth/roles.py`; `resolve_token_scopes` as specified;
   `get_current_principal` expands before comparing; `require_scopes` refuses a `:own` scope;
-  `DELEGATION_RELATION_TYPES` moves from [`authz.py`](https://github.com/Nachhilfe-Leon-Weimann/skillforge/blob/v0.5.0/app/services/bot/authz.py) to `app/core/auth/reach.py`
+  `DELEGATION_RELATION_TYPES` moves from [`authz.py`](https://github.com/knotum/api/blob/v0.5.0/app/services/bot/authz.py) to `app/core/auth/reach.py`
   and `authz.py` imports it. A test tying `STORED_ROLES` to `UserAccountRoleName` needs P0-3 and lands with P0-6.
 - _Tests that change:_ `test_seed_default_scopes_is_idempotent` (`tests/db/test_auth_service.py`): the seeded set
   grows by the four scopes.
@@ -835,7 +835,7 @@ exchange, Discord links, the retirement of the grant engine and the change signa
 
 - The bot arc items of [Designed for the bot arc](#designed-for-the-bot-arc).
 - **MFA** for accounts holding a stored role.
-- **Asymmetric signing + JWKS** once a second service validates SkillForge's tokens.
+- **Asymmetric signing + JWKS** once a second service validates the knotum API's tokens.
 
 ## Timeline / phasing
 

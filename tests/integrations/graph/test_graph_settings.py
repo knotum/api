@@ -71,7 +71,7 @@ def test_an_empty_variable_means_unset(clean_env):
     [
         ("MODE", "write"),
         ("TENANT_ID", "contoso.example.org"),
-        ("CLIENT_ID", "skillforge"),
+        ("CLIENT_ID", "knotum-api"),
         ("MAILBOX", "lessons"),
         ("MAILBOX", "lessons@example.org/../other@example.org"),
         ("MAILBOX", "lessons@example.org?$select=id"),
