@@ -31,7 +31,7 @@ DRAFT = InvoiceDraft(
     header="Invoice 2026-10",
     tax_text="Synthetic tax text",
     positions=(POSITION_DRAFT,),
-    customer_internal_note="skillforge:run-0001",
+    customer_internal_note="knotum-api:run-0001",
     foot_text="Synthetic foot text",
 )
 
@@ -64,7 +64,7 @@ def test_the_body_is_a_draft_under_section_19():
         "taxText": "Synthetic tax text",
         "header": "Invoice 2026-10",
         "footText": "Synthetic foot text",
-        "customerInternalNote": "skillforge:run-0001",
+        "customerInternalNote": "knotum-api:run-0001",
     }
     invoice = body["invoice"]
     assert isinstance(invoice, dict)
@@ -246,7 +246,7 @@ INVOICE = {
     "smallSettlement": "1",
     "sumNet": "45.00",
     "sumGross": "45.00",
-    "customerInternalNote": "skillforge:run-0001",
+    "customerInternalNote": "knotum-api:run-0001",
     "sevClient": {"id": str(ACCOUNT_ID), "objectName": "SevClient"},
 }
 POSITION = {
@@ -316,18 +316,18 @@ async def test_an_invoice_read_by_id_must_be_the_one_asked_for(settings, fake_se
 
 async def test_find_invoices_pages_and_filters_by_the_note_itself(settings, fake_sevdesk: FakeSevdesk, monkeypatch):
     monkeypatch.setattr(sevdesk_client, "PAGE_LIMIT", 2)
-    other = {**INVOICE, "id": "502", "customerInternalNote": "skillforge:run-0002"}
+    other = {**INVOICE, "id": "502", "customerInternalNote": "knotum-api:run-0002"}
     pages = {"0": [INVOICE, other], "2": [{**INVOICE, "id": "503"}]}
     fake_sevdesk.on("GET", "/Invoice", lambda request: page(pages[request.url.params["offset"]], total=3))
 
     async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
-        found = await client.find_invoices("skillforge:run-0001")
+        found = await client.find_invoices("knotum-api:run-0001")
 
     assert [invoice.id for invoice in found] == [501, 503]
     params = [dict(request.url.params) for request in fake_sevdesk.requests[1:]]
     assert params == [
-        {"customerInternalNote": "skillforge:run-0001", "limit": "2", "offset": "0", "countAll": "true"},
-        {"customerInternalNote": "skillforge:run-0001", "limit": "2", "offset": "2", "countAll": "true"},
+        {"customerInternalNote": "knotum-api:run-0001", "limit": "2", "offset": "0", "countAll": "true"},
+        {"customerInternalNote": "knotum-api:run-0001", "limit": "2", "offset": "2", "countAll": "true"},
     ]
 
 
@@ -384,7 +384,7 @@ async def test_a_live_save_returns_the_saved_draft(live_settings, fake_sevdesk: 
     assert not isinstance(result, PlannedRequest)
     assert (result.invoice.id, result.invoice.status, [p.id for p in result.positions]) == (501, 100, [601])
     sent = json.loads(fake_sevdesk.requests[-1].content)
-    assert sent["invoice"]["customerInternalNote"] == "skillforge:run-0001"
+    assert sent["invoice"]["customerInternalNote"] == "knotum-api:run-0001"
     assert (sent["invoicePosSave"][0]["quantity"], sent["invoicePosSave"][0]["price"]) == ("1.5", "30.00")
 
 

@@ -39,7 +39,7 @@ from tests.db.auth.logins import LoginClientCredentials, bootstrap_login_client
 
 pytestmark = pytest.mark.db
 
-DISCORD_USER_GRANT = "urn:skillforge:params:oauth:grant-type:discord-user"
+DISCORD_USER_GRANT = "urn:knotum:params:oauth:grant-type:discord-user"
 # Snowflake-sized IDs (> 2**53): the tests fail if an ID passes through a float or a 32-bit integer.
 DISCORD_ID = 123456789012345678
 OTHER_ID = 987654321098765432
@@ -52,7 +52,7 @@ UNAUTHORIZED_CLIENT = {"detail": "Client may not use this grant", "code": "unaut
 
 @pytest.fixture
 def make_client(session: AsyncSession) -> Callable[..., Awaitable[LoginClientCredentials]]:
-    """Create a client with a secret; by default with the grants the spec plans for skillbot ("Operating")."""
+    """Create a client with a secret; by default with the grants the spec plans for knotum Bot ("Operating")."""
 
     async def _make_client(
         *, application: Iterable[Scope] = (Scope.AUTH_USERS_EXCHANGE,), delegated: Iterable[Scope] = (Scope.CRM_READ,)
@@ -66,7 +66,7 @@ def make_client(session: AsyncSession) -> Callable[..., Awaitable[LoginClientCre
 
 @pytest.fixture
 async def bot(make_client) -> LoginClientCredentials:
-    """An exchange client as skillbot will be set up: `application` `auth:users:exchange`, `delegated` `crm:read` -
+    """An exchange client as knotum Bot's will be set up: `application` `auth:users:exchange`, `delegated` `crm:read` -
     never `auth:users:manage`, `auth:clients:manage` or `auth:users:login` (spec, "Security rules")."""
     return await make_client()
 

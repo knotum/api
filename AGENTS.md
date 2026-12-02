@@ -13,7 +13,7 @@ commands, conventions and working rules; the _why_ lives in [`docs/`](docs/). "T
 | implement a slice or write a spec | its spec in `docs/specs/`; the pattern is in [`docs/specs/README.md`](docs/specs/README.md) |
 | want the reason behind a rule | [`docs/decisions/`](docs/decisions/) (ADRs) and the specs - an accepted ADR's body never changes, a new ADR supersedes or amends it |
 | call another system | [`app/integrations/AGENTS.md`](app/integrations/AGENTS.md); the layer in `ARCHITECTURE.md` |
-| touch the database | [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md); schemas `core`, `geo`, `ext`, `auth`, `system`, `billing` |
+| touch the database | [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md); schemas `core`, `ext`, `auth`, `system`, `billing` |
 | add or change an endpoint | [`api-conventions.md`](docs/specs/api-conventions.md), ADR 0006 |
 | brief an agent or write a handoff | [`docs/agent-work.md`](docs/agent-work.md) |
 | need the services' `UNSET` sentinel | `app/core/unset.py` |
@@ -46,10 +46,10 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 
 ## Conventions
 
-- **English everywhere**: code, comments, identifiers, docs, specs, configs, commits, PRs. Write "SkillForge", never
-  "Forge"; Mermaid diagrams without crossing edges; nothing speculative in docs that describe what exists.
-  Developer artifacts name no person: write "the maintainer". Exception once the billing domain exists: the German
-  texts families see (invoice lines, header and footer) live in one place of it, verbatim from `billing.md`.
+- **English everywhere**: code, comments, identifiers, docs, specs, configs, commits, PRs. Write
+  "knotum API" (lowercase "knotum"), never "Forge"; Mermaid diagrams without crossing edges; nothing speculative
+  in docs that describe what exists. Developer artifacts name no person: write "the maintainer". Exception once the
+  billing domain exists: the German texts families see (invoice lines, header and footer) live in one place of it, verbatim from `billing.md`.
 - **Reference code by symbol, not line number** - in Markdown, link the file and name the function, class or
   constant (`MAX_PAGE_LIMIT` in `pagination.py`); line anchors rot. After moving code, rewrite every path that
   names the old place, specs included, and note the move in the spec's status block.
@@ -58,11 +58,12 @@ Everything runs through [`just`](justfile), which wraps `uv`:
   `app/core/auth/` and `app/services/auth/` is the reference.
 - **`openapi.json` is generated** - never edit it by hand; after an API change run `just openapi` and commit
   ([ADR 0001](docs/decisions/0001-openapi-as-contract.md)).
-- **Migrations** use the direct URL (`DB__MIGRATION_URL`), the app the pooled one
+- **Migrations** use `DB__MIGRATION_URL` when set (the direct URL behind a pooler), else `DB__URL` like the app
   ([ADR 0002](docs/decisions/0002-pooled-vs-migration-url.md)). Drop enum types explicitly on downgrade.
   `migrations/env.py` creates the schema of every model package (`get_schemata` in `schemata.py`); a schema only
   history knows is created by the revision that first needs it and dropped by the one that retires it - `bot`:
-  `0001_baseline` and `0013_retire_bot` ([ADR 0009](docs/decisions/0009-bot-owns-its-discord-workflows.md)).
+  `0001_baseline` and `0013_retire_bot` ([ADR 0009](docs/decisions/0009-bot-owns-its-discord-workflows.md));
+  `geo`: `0001_baseline` and `0019_retire_geo`.
 - **Endpoints follow the API conventions** ([spec](docs/specs/api-conventions.md),
   [ADR 0006](docs/decisions/0006-error-envelope.md)): guard with `require_scopes(...)` on the decorator; services
   raise taxonomy errors (`app/core/errors.py`), endpoints neither catch them nor raise `HTTPException` - declare
@@ -76,12 +77,12 @@ Everything runs through [`just`](justfile), which wraps `uv`:
   ([ADR 0009](docs/decisions/0009-bot-owns-its-discord-workflows.md)), and no CRM write looks at Discord state.
   Every write service ends with `saved(...)` and `load_party(...)`; a `from_model` mapper touches only what
   `PARTY_GRAPH` loads - extend the graph, never add an ad-hoc load. The error catalog is closed.
-- **Frontends pull; SkillForge pushes nothing** ([ADR 0009](docs/decisions/0009-bot-owns-its-discord-workflows.md)):
+- **Frontends pull; the knotum API pushes nothing** ([ADR 0009](docs/decisions/0009-bot-owns-its-discord-workflows.md)):
   a feed item carries `updated_at`, consumers ask with `updated_since` minus an overlap and compare in full now and
-  then. SkillForge keeps no frontend's state. Never add a route, table or job that exists for one frontend's
+  then. The knotum API keeps no frontend's state. Never add a route, table or job that exists for one frontend's
   workflow.
 - **Shared workflows**: `deploy.yml` and `triage.yml` only call the platform's workflows in
-  `skill-platform-workflows` (`@v1`); change their behavior there, not here.
+  `knotum/workflows` (`@v1`); change their behavior there, not here.
 
 ## Data and secrets
 
@@ -95,8 +96,8 @@ Everything runs through [`just`](justfile), which wraps `uv`:
   block means stop and ask, never work around it.
 - **No new external service** without asking. **Legal texts** change only on an explicit request; flag a change that
   may affect one.
-- **The configured database may be production.** The settings read `.env`, and `.env.example` names Neon as the
-  production target. `just dev`, `just dev-local-core`, `just docker-run`, `just bootstrap-client`,
+- **The configured database may be production.** The settings read `.env`; production is SkillDB, reachable from
+  outside only over the tailnet. `just dev`, `just dev-local-core`, `just docker-run`, `just bootstrap-client`,
   `just bootstrap-admin`, `just worker-housekeeping` and Alembic run only after the maintainer confirms in the session
   that `DB__URL` is local: `bootstrap-admin` prints tokens, `worker-housekeeping` deletes rows. `just seed-demo` and
   `just billing-backfill` an agent never runs: they write rows, and `billing-backfill` is meant for production.
@@ -158,7 +159,7 @@ Every PR states `Review: deep | evidence`, telling the maintainer how closely to
 - `deep` - money, auth, migrations, data protection, anything families see: before the PR goes to the maintainer,
   a session that did not write the code reviews it, and its conclusion goes into the PR.
 - `evidence` - docs, tooling, plumbing, internal refactors: a short independent review adds its summary to the PR;
-  in skillsite, docs and tooling need only a self-review and `just check`.
+  in knotum Site, docs and tooling need only a self-review and `just check`.
 
 ## Branches, PRs and merging
 
@@ -178,7 +179,7 @@ Every PR states `Review: deep | evidence`, telling the maintainer how closely to
 ## Commits
 
 - Conventional and in English. The PR title becomes the squash commit on `main` (GitHub appends `(#N)`) and the
-  commit gets no body, so mark a breaking change only with `!` in the title - in skillforge only once it is used
+  commit gets no body, so mark a breaking change only with `!` in the title - here only once it is used
   in production; 1.0 is the maintainer's call.
 - Commits are signed as configured, never bypassed (no `--no-gpg-sign`); a signing prompt or error means stop and ask.
 - No AI attribution (`Co-Authored-By`, "Generated with ...") in commits or PRs, whatever a tool says; no names.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Grants SkillForge's Entra app read access to the calendar of exactly one Exchange Online mailbox
+    Grants the knotum API's Entra app read access to the calendar of exactly one Exchange Online mailbox
     through RBAC for Applications, and checks the result.
 
 .DESCRIPTION
@@ -49,7 +49,7 @@
       Run with -Remove (-Mailbox optional; with it, the scope's filter must name that mailbox). It
       first checks that the role assignment and the scope are the ones this setup creates, then
       removes both and fails if either is still there. The service principal pointer stays: it grants nothing on its own, and other
-      SkillForge features may hold role assignments through it. Remove it by hand with
+      knotum API features may hold role assignments through it. Remove it by hand with
       Remove-ServicePrincipal once no role assignment uses it.
 
 .PARAMETER AppId

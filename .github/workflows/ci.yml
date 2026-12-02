@@ -54,9 +54,9 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_USER: skillforge
-          POSTGRES_PASSWORD: skillforge
-          POSTGRES_DB: skillforge
+          POSTGRES_USER: knotum_api
+          POSTGRES_PASSWORD: knotum_api
+          POSTGRES_DB: knotum_api
         ports:
           - 5432:5432
         options: >-
@@ -71,13 +71,13 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Configure skill-platform access
+      - name: Configure knotum platform access
         env:
-          SKILLPLATFORM_READ_TOKEN: ${{ secrets.SKILLPLATFORM_READ_TOKEN }}
+          KNOTUM_READ_TOKEN: ${{ secrets.KNOTUM_READ_TOKEN }}
         run: |
           set -euo pipefail
 
-          git config --global url."https://x-access-token:${SKILLPLATFORM_READ_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git config --global url."https://x-access-token:${KNOTUM_READ_TOKEN}@github.com/".insteadOf "https://github.com/"
 
       - name: Install just
         uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
@@ -93,7 +93,7 @@ jobs:
       - name: Run static checks
         run: just static-checks
 
-      # The agent guard hook is plain node; skillsite pins the same version.
+      # The agent guard hook is plain node; knotum Site pins the same version.
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -107,7 +107,7 @@ jobs:
 
       - name: Run tests with coverage
         env:
-          TEST_DB__URL: postgresql+asyncpg://skillforge:skillforge@localhost:5432/skillforge
+          TEST_DB__URL: postgresql+asyncpg://knotum_api:knotum_api@localhost:5432/knotum_api
         run: just test-coverage
 
       - name: Upload coverage report

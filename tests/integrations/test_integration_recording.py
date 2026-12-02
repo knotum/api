@@ -401,7 +401,7 @@ def test_a_run_id_outside_the_format_is_refused(run_id: str, tmp_path: Path):
 
 
 async def test_the_recorder_writes_one_fixture_per_exchange_into_the_run_directory(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("SKILLFORGE_CONTRACT_RUN", "1")
+    monkeypatch.setenv("KNOTUM_API_CONTRACT_RUN", "1")
     recorder = _recorder(tmp_path / "sevdesk")
     recorder.arm()
     recorder.step = "version"

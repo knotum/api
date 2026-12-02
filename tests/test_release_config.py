@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PINNED_IMAGE_LINE = re.compile(
-    r"^\s+image: ghcr\.io/nachhilfe-leon-weimann/skillforge:v(?P<version>\d+\.\d+\.\d+) # x-release-please-version$"
+    r"^\s+image: ghcr\.io/knotum/api:v(?P<version>\d+\.\d+\.\d+) # x-release-please-version$"
 )
 
 

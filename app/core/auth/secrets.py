@@ -9,7 +9,7 @@ Two hash families, chosen by what they protect:
   tokens. They carry full entropy, so a fast, deterministic hash is enough.
 
 Argon2 takes tens of milliseconds of CPU by design. On the event loop that would stall every request the
-process serves - SkillBot's included - so request code awaits the ``*_async`` variants, which run the work
+process serves - knotum Bot's included - so request code awaits the ``*_async`` variants, which run the work
 in the framework's thread pool (``run_in_threadpool``).
 """
 

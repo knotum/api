@@ -12,7 +12,7 @@ if compgen -e | grep -i '^SEVDESK__' >/dev/null; then
     echo "unset the SEVDESK__ variables of this shell first" >&2
     exit 1
 fi
-env_file="${SKILLFORGE_SEVDESK_TRIAL_ENV:-$HOME/.config/skillforge/sevdesk-trial.env}"
+env_file="${KNOTUM_API_SEVDESK_TRIAL_ENV:-$HOME/.config/knotum/sevdesk-trial.env}"
 case "$env_file" in
     *[[:space:]]*) echo "the trial env file's path must not contain whitespace" >&2; exit 1 ;;
 esac

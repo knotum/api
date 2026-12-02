@@ -30,8 +30,10 @@ pytestmark = pytest.mark.db
 
 _REVISION_0010 = "0010_subject_title_unique"
 _REVISION_0011 = "0011_grant_mode_user_accounts"
-# The schemas of today's models. `bot` is history: 0001_baseline creates it, 0013_retire_bot drops it.
-_APPLICATION_SCHEMAS = {"auth", "billing", "core", "ext", "geo", "system"}
+# The schemas of today's models. `bot` and `geo` are history: 0001_baseline creates both, 0013_retire_bot drops
+# `bot` and 0019_retire_geo drops `geo`.
+_APPLICATION_SCHEMAS = {"auth", "billing", "core", "ext", "system"}
+_RETIRED_SCHEMAS = {"bot", "geo"}
 
 
 def _asyncpg_dsn(url: str) -> str:
@@ -111,12 +113,12 @@ async def _schemas(url: str) -> set[str]:
 
 
 async def _leftovers(url: str) -> list[str]:
-    """Every relation in an application schema and every enum type, `bot` and `public` included.
+    """Every relation in an application schema and every enum type, the retired schemas and `public` included.
 
     The schemas come from `_APPLICATION_SCHEMAS`, which the test checks against the database after the upgrade:
     a new model package cannot be missed here.
     """
-    schemas = _APPLICATION_SCHEMAS | {"bot"}
+    schemas = _APPLICATION_SCHEMAS | _RETIRED_SCHEMAS
     rows = await _rows(
         url,
         """
@@ -133,33 +135,33 @@ async def _leftovers(url: str) -> list[str]:
 
 
 # What `alembic check` cannot see: every column with its type, nullability and default, every constraint and
-# index by name and definition, and every enum type with its labels in order - of the `bot` schema.
-_BOT_CATALOG = """
+# index by name and definition, and every enum type with its labels in order - of the schema passed as $1.
+_SCHEMA_CATALOG = """
 SELECT 'column', c.relname, a.attnum || ' ' || a.attname,
        format_type(a.atttypid, a.atttypmod) || CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END
        || coalesce(' DEFAULT ' || pg_get_expr(d.adbin, d.adrelid), '')
 FROM pg_attribute a
 JOIN pg_class c ON c.oid = a.attrelid
 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-WHERE c.relnamespace = 'bot'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+WHERE c.relnamespace = $1::text::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
 UNION ALL
 SELECT 'constraint', c.relname, k.conname, pg_get_constraintdef(k.oid)
 FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
-WHERE k.connamespace = 'bot'::regnamespace
+WHERE k.connamespace = $1::text::regnamespace
 UNION ALL
 SELECT 'index', c.relname, i.relname, pg_get_indexdef(i.oid)
 FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class c ON c.oid = x.indrelid
-WHERE c.relnamespace = 'bot'::regnamespace
+WHERE c.relnamespace = $1::text::regnamespace
 UNION ALL
 SELECT 'enum', t.typname, '', string_agg(e.enumlabel, ', ' ORDER BY e.enumsortorder)
 FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid
-WHERE t.typnamespace = 'bot'::regnamespace
+WHERE t.typnamespace = $1::text::regnamespace
 GROUP BY t.typname
 """
 
 
-async def _bot_catalog(url: str) -> list[tuple[object, ...]]:
-    return sorted(await _rows(url, _BOT_CATALOG))
+async def _catalog(url: str, schema: str) -> list[tuple[object, ...]]:
+    return sorted(await _rows(url, _SCHEMA_CATALOG, schema))
 
 
 @pytest.fixture
@@ -190,16 +192,17 @@ def _alembic(db_url: str, *args: str) -> None:
 
 
 def test_migrations_apply_match_models_and_reverse(migration_db_url: str) -> None:
-    # 1. Every migration applies cleanly from an empty database - without the bot models: 0001_baseline
-    #    creates the `bot` schema itself and 0013_retire_bot drops it (bot-decoupling spec, decision L).
+    # 1. Every migration applies cleanly from an empty database - without the bot and geo models: 0001_baseline
+    #    creates the `bot` and `geo` schemas itself, 0013_retire_bot drops `bot` (bot-decoupling spec, decision L)
+    #    and 0019_retire_geo drops `geo`.
     _alembic(migration_db_url, "upgrade", "head")
     # 2. The migrated schema matches the models - fails if a revision is missing or
     #    incomplete (drift), which create_all-based tests cannot detect. `check` runs env.py once
-    #    more: a leftover `models/bot/__pycache__/` must not bring the schema back.
+    #    more: a leftover `models/bot/__pycache__/` or `models/geo/__pycache__/` must not bring a schema back.
     _alembic(migration_db_url, "check")
     assert asyncio.run(_schemas(migration_db_url)) == _APPLICATION_SCHEMAS
     # 3. The chain is reversible and can be rebuilt from scratch. env.py creates the schemas of
-    #    today's models on every run, so they stay behind, empty; `bot` goes with 0001's downgrade.
+    #    today's models on every run, so they stay behind, empty; `bot` and `geo` go with 0001's downgrade.
     _alembic(migration_db_url, "downgrade", "base")
     assert asyncio.run(_schemas(migration_db_url)) == _APPLICATION_SCHEMAS
     assert asyncio.run(_leftovers(migration_db_url)) == []
@@ -335,7 +338,7 @@ def test_grant_mode_and_user_account_migration_is_reversible(migration_db_url: s
 
 # --- 0013_retire_bot (bot-decoupling spec, decision M) ---
 
-_SKILLBOT_ID = "55555555-5555-5555-5555-555555555555"
+_BOT_ID = "55555555-5555-5555-5555-555555555555"
 _OPERATOR_ID = "66666666-6666-6666-6666-666666666666"
 
 # What the revision meets in production: the bot scopes granted in both modes, a grant of another scope,
@@ -344,10 +347,10 @@ _SEED_BOT_STATE = f"""
 INSERT INTO auth.permission_scope (key, description) VALUES
     ('bot:read', 'Read bot API surface.'), ('bot:write', 'Write bot API surface.'), ('crm:read', 'Read the CRM');
 INSERT INTO auth.application_client (id, client_id, name) VALUES
-    ('{_SKILLBOT_ID}', 'skillbot', 'SkillBot'), ('{_OPERATOR_ID}', 'operator', 'Operator');
+    ('{_BOT_ID}', 'skillbot', 'SkillBot'), ('{_OPERATOR_ID}', 'operator', 'Operator');
 INSERT INTO auth.application_client_scope_grant (application_client_id, scope_key, mode) VALUES
-    ('{_SKILLBOT_ID}', 'bot:read', 'application'),
-    ('{_SKILLBOT_ID}', 'bot:write', 'application'),
+    ('{_BOT_ID}', 'bot:read', 'application'),
+    ('{_BOT_ID}', 'bot:write', 'application'),
     ('{_OPERATOR_ID}', 'bot:read', 'delegated'),
     ('{_OPERATOR_ID}', 'crm:read', 'delegated');
 INSERT INTO bot.job (job_id, kind) VALUES (gen_random_uuid(), 'sync_roles');
@@ -359,7 +362,11 @@ FROM auth.application_client_scope_grant g JOIN auth.application_client c ON c.i
 ORDER BY 1, 2, 3
 """
 _SCOPES = "SELECT key, description, active FROM auth.permission_scope ORDER BY key"
-_AUDIT = "SELECT principal_type, principal_id, event_type, success, detail FROM auth.auth_audit_log ORDER BY detail"
+# The removals only: 0020_rename_bot_client renames the seeded `skillbot` on the way to head and audits that too.
+_AUDIT = """
+SELECT principal_type, principal_id, event_type, success, detail FROM auth.auth_audit_log
+WHERE event_type = 'scope_grant.removed' ORDER BY detail
+"""
 
 _ALL_SEEDED_GRANTS = [
     ("operator", "bot:read", "delegated"),
@@ -376,7 +383,7 @@ _ALL_SEEDED_SCOPES = [
 
 def test_retiring_the_bot_schema_is_audited_and_reversible(migration_db_url: str) -> None:
     _alembic(migration_db_url, "upgrade", _REVISION_0011)
-    catalog_at_0011 = asyncio.run(_bot_catalog(migration_db_url))
+    catalog_at_0011 = asyncio.run(_catalog(migration_db_url, "bot"))
     asyncio.run(_run_on_server(migration_db_url, _SEED_BOT_STATE))
 
     _alembic(migration_db_url, "upgrade", "head")
@@ -388,7 +395,7 @@ def test_retiring_the_bot_schema_is_audited_and_reversible(migration_db_url: str
     assert asyncio.run(_rows(migration_db_url, _AUDIT)) == [
         (
             "application",
-            _SKILLBOT_ID,
+            _BOT_ID,
             "scope_grant.removed",
             True,
             "Removed scope bot:read in application mode from application client skillbot.",
@@ -402,7 +409,7 @@ def test_retiring_the_bot_schema_is_audited_and_reversible(migration_db_url: str
         ),
         (
             "application",
-            _SKILLBOT_ID,
+            _BOT_ID,
             "scope_grant.removed",
             True,
             "Removed scope bot:write in application mode from application client skillbot.",
@@ -412,7 +419,7 @@ def test_retiring_the_bot_schema_is_audited_and_reversible(migration_db_url: str
     _alembic(migration_db_url, "downgrade", _REVISION_0011)
 
     # The structure of 0011 and the two scope rows come back - no data, no grant.
-    assert asyncio.run(_bot_catalog(migration_db_url)) == catalog_at_0011
+    assert asyncio.run(_catalog(migration_db_url, "bot")) == catalog_at_0011
     assert asyncio.run(_rows(migration_db_url, _SCOPES)) == _ALL_SEEDED_SCOPES
     assert asyncio.run(_rows(migration_db_url, _GRANTS)) == [("operator", "crm:read", "delegated")]
     assert asyncio.run(_rows(migration_db_url, "SELECT count(*) FROM bot.job")) == [(0,)]
@@ -427,7 +434,7 @@ def test_an_unknown_object_in_the_bot_schema_fails_the_upgrade_and_changes_nothi
     _alembic(migration_db_url, "upgrade", _REVISION_0011)
     asyncio.run(_run_on_server(migration_db_url, _SEED_BOT_STATE))
     asyncio.run(_run_on_server(migration_db_url, "CREATE TABLE bot.stray (id integer PRIMARY KEY)"))
-    catalog_before = asyncio.run(_bot_catalog(migration_db_url))
+    catalog_before = asyncio.run(_catalog(migration_db_url, "bot"))
 
     refused = _alembic_result(migration_db_url, "upgrade", "head")
 
@@ -436,7 +443,7 @@ def test_an_unknown_object_in_the_bot_schema_fails_the_upgrade_and_changes_nothi
     # One transaction: neither 0012 nor 0013 happened, and every grant, scope, row and table is still there.
     version = "SELECT version_num FROM public.alembic_version"
     assert asyncio.run(_rows(migration_db_url, version)) == [(_REVISION_0011,)]
-    assert asyncio.run(_bot_catalog(migration_db_url)) == catalog_before
+    assert asyncio.run(_catalog(migration_db_url, "bot")) == catalog_before
     assert asyncio.run(_rows(migration_db_url, _GRANTS)) == _ALL_SEEDED_GRANTS
     assert asyncio.run(_rows(migration_db_url, _SCOPES)) == _ALL_SEEDED_SCOPES
     assert asyncio.run(_rows(migration_db_url, _AUDIT)) == []
@@ -852,3 +859,204 @@ def test_the_calendar_event_revision_is_reversible_and_keeps_names_only_while_wa
 
     _alembic(migration_db_url, "upgrade", _REVISION_0018)
     assert _billing_constraints(migration_db_url) == sorted(_BILLING_CONSTRAINTS_AT_0018)
+
+
+# --- 0019_retire_geo ---
+
+_REVISION_0019 = "0019_retire_geo"
+
+# Synthetic reference data: the upgrade drops whatever the table holds.
+_SEED_GEO_ROW = "INSERT INTO geo.plz_ort (plz, ort, landkreis, bundesland) VALUES ('00000', 'Town', 'County', 'State')"
+
+
+def test_retiring_the_geo_schema_is_reversible(migration_db_url: str) -> None:
+    _alembic(migration_db_url, "upgrade", _REVISION_0018)
+    catalog_at_0018 = asyncio.run(_catalog(migration_db_url, "geo"))
+    assert ("constraint", "plz_ort", "plz_ort_pkey", "PRIMARY KEY (plz, ort)") in catalog_at_0018
+    asyncio.run(_run_on_server(migration_db_url, _SEED_GEO_ROW))
+
+    _alembic(migration_db_url, "upgrade", _REVISION_0019)
+    assert "geo" not in asyncio.run(_schemas(migration_db_url))
+
+    # The structure of 0018 comes back - no data.
+    _alembic(migration_db_url, "downgrade", _REVISION_0018)
+    assert asyncio.run(_catalog(migration_db_url, "geo")) == catalog_at_0018
+    assert asyncio.run(_rows(migration_db_url, "SELECT count(*) FROM geo.plz_ort")) == [(0,)]
+
+    _alembic(migration_db_url, "upgrade", _REVISION_0019)
+    assert "geo" not in asyncio.run(_schemas(migration_db_url))
+
+
+def test_an_unknown_object_in_the_geo_schema_fails_the_upgrade_and_changes_nothing(migration_db_url: str) -> None:
+    _alembic(migration_db_url, "upgrade", _REVISION_0018)
+    asyncio.run(_run_on_server(migration_db_url, _SEED_GEO_ROW))
+    asyncio.run(_run_on_server(migration_db_url, "CREATE TABLE geo.stray (id integer PRIMARY KEY)"))
+    catalog_before = asyncio.run(_catalog(migration_db_url, "geo"))
+
+    refused = _alembic_result(migration_db_url, "upgrade", _REVISION_0019)
+
+    assert refused.returncode != 0
+    assert "cannot drop schema geo because other objects depend on it" in refused.stderr
+    # One transaction: the table and its row are still there.
+    version = "SELECT version_num FROM public.alembic_version"
+    assert asyncio.run(_rows(migration_db_url, version)) == [(_REVISION_0018,)]
+    assert asyncio.run(_catalog(migration_db_url, "geo")) == catalog_before
+    assert asyncio.run(_rows(migration_db_url, "SELECT count(*) FROM geo.plz_ort")) == [(1,)]
+
+
+# --- 0020_rename_bot_client ---
+
+_REVISION_0020 = "0020_rename_bot_client"
+_BOT_SECRET_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+_BOT_SESSION_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+_ISSUED_TOKEN_AUDIT = "Issued client credentials token for skillbot."
+
+# What the revision meets in production: the bot's client under its old id and name, with grants in both modes, a
+# secret, a session, an action token it issued, a Discord link and an audit row - and another client next to it.
+_SEED_OLD_BOT_CLIENT = f"""
+INSERT INTO auth.permission_scope (key, description) VALUES
+    ('crm:read', 'Read the CRM'), ('auth:discord-links:read', 'Read Discord links');
+INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+INSERT INTO auth.user_account (id, party_id) VALUES ('{_ACCOUNT_ID}', '{_PARTY_ID}');
+INSERT INTO ext.discord_account (discord_id, party_id, is_primary, active) VALUES (123456789012345678, '{_PARTY_ID}',
+    true, true);
+INSERT INTO auth.application_client (id, client_id, name, description) VALUES
+    ('{_BOT_ID}', 'skillbot', 'SkillBot', 'The Discord bot'), ('{_OPERATOR_ID}', 'operator', 'Operator', NULL);
+INSERT INTO auth.application_client_scope_grant (application_client_id, scope_key, mode) VALUES
+    ('{_BOT_ID}', 'crm:read', 'application'),
+    ('{_BOT_ID}', 'auth:discord-links:read', 'application'),
+    ('{_BOT_ID}', 'crm:read', 'delegated'),
+    ('{_OPERATOR_ID}', 'crm:read', 'delegated');
+INSERT INTO auth.application_client_secret (id, application_client_id, secret_hash, label) VALUES
+    ('{_BOT_SECRET_ID}', '{_BOT_ID}', 'secret-hash', 'prod');
+INSERT INTO auth.user_session (id, user_account_id, application_client_id, scope, refresh_token_hash, expires_at)
+    VALUES ('{_BOT_SESSION_ID}', '{_ACCOUNT_ID}', '{_BOT_ID}', 'crm:read', 'refresh-hash', now() + interval '30 days');
+INSERT INTO auth.user_action_token (id, user_account_id, purpose, token_hash, expires_at, issued_by)
+    VALUES (gen_random_uuid(), '{_ACCOUNT_ID}', 'discord_link', 'link-code-hash', now() + interval '1 day',
+            'application:{_BOT_ID}');
+INSERT INTO auth.auth_audit_log (id, principal_type, principal_id, event_type, success, detail) VALUES
+    (gen_random_uuid(), 'application', '{_BOT_ID}', 'token.issued', true, '{_ISSUED_TOKEN_AUDIT}');
+"""
+
+_CLIENTS = "SELECT id::text, client_id, name, description FROM auth.application_client ORDER BY client_id"
+# Every child of a client, named by the client's current `client_id`.
+_CLIENT_CHILDREN = """
+SELECT 'grant', c.client_id, g.scope_key || ' ' || g.mode::text
+FROM auth.application_client_scope_grant g JOIN auth.application_client c ON c.id = g.application_client_id
+UNION ALL
+SELECT 'secret', c.client_id, s.id::text
+FROM auth.application_client_secret s JOIN auth.application_client c ON c.id = s.application_client_id
+UNION ALL
+SELECT 'session', c.client_id, s.id::text
+FROM auth.user_session s JOIN auth.application_client c ON c.id = s.application_client_id
+UNION ALL
+SELECT 'action token', c.client_id, t.purpose::text
+FROM auth.user_action_token t JOIN auth.application_client c ON 'application:' || c.id::text = t.issued_by
+ORDER BY 1, 2, 3
+"""
+_RENAME_AUDIT = """
+SELECT principal_type, principal_id, event_type, success, detail FROM auth.auth_audit_log
+ORDER BY created_at, detail
+"""
+_CLIENT_FK = "(application_client_id) REFERENCES auth.application_client(id)"
+_FOREIGN_KEYS_INTO_CLIENTS = """
+SELECT conrelid::regclass::text, pg_get_constraintdef(oid) FROM pg_constraint
+WHERE contype = 'f' AND confrelid = 'auth.application_client'::regclass ORDER BY 1
+"""
+
+
+def _bot_children(client_id: str) -> list[tuple[object, ...]]:
+    return sorted([
+        ("action token", client_id, "discord_link"),
+        ("grant", client_id, "auth:discord-links:read application"),
+        ("grant", client_id, "crm:read application"),
+        ("grant", client_id, "crm:read delegated"),
+        ("grant", "operator", "crm:read delegated"),
+        ("secret", client_id, _BOT_SECRET_ID),
+        ("session", client_id, _BOT_SESSION_ID),
+    ])
+
+
+def _audit_row(detail: str, event_type: str = "application_client.updated") -> tuple[object, ...]:
+    return ("application", _BOT_ID, event_type, True, detail)
+
+
+def test_renaming_the_bot_client_carries_every_child_and_is_reversible(migration_db_url: str) -> None:
+    _alembic(migration_db_url, "upgrade", _REVISION_0019)
+    # Every reference to a client is by its UUID `id`, never by `client_id`: renaming the row in place is enough.
+    assert asyncio.run(_rows(migration_db_url, _FOREIGN_KEYS_INTO_CLIENTS)) == [
+        ("auth.application_client_scope_grant", f"FOREIGN KEY {_CLIENT_FK} ON DELETE CASCADE"),
+        ("auth.application_client_secret", f"FOREIGN KEY {_CLIENT_FK} ON DELETE CASCADE"),
+        ("auth.user_session", f"FOREIGN KEY {_CLIENT_FK} ON DELETE CASCADE"),
+    ]
+    asyncio.run(_run_on_server(migration_db_url, _SEED_OLD_BOT_CLIENT))
+    discord_links = "SELECT discord_id, party_id::text, active FROM ext.discord_account"
+    seeded_links = asyncio.run(_rows(migration_db_url, discord_links))
+    assert asyncio.run(_rows(migration_db_url, _CLIENT_CHILDREN)) == _bot_children("skillbot")
+
+    _alembic(migration_db_url, "upgrade", _REVISION_0020)
+
+    assert asyncio.run(_rows(migration_db_url, _CLIENTS)) == [
+        (_BOT_ID, "knotum-bot", "knotum Bot", "The Discord bot"),
+        (_OPERATOR_ID, "operator", "Operator", None),
+    ]
+    assert asyncio.run(_rows(migration_db_url, _CLIENT_CHILDREN)) == _bot_children("knotum-bot")
+    assert asyncio.run(_rows(migration_db_url, discord_links)) == seeded_links
+    # History keeps the old name; the rename adds one entry.
+    assert asyncio.run(_rows(migration_db_url, _RENAME_AUDIT)) == [
+        _audit_row(_ISSUED_TOKEN_AUDIT, "token.issued"),
+        _audit_row("Renamed application client skillbot to knotum-bot."),
+    ]
+
+    _alembic(migration_db_url, "downgrade", _REVISION_0019)
+
+    assert asyncio.run(_rows(migration_db_url, _CLIENTS)) == [
+        (_OPERATOR_ID, "operator", "Operator", None),
+        (_BOT_ID, "skillbot", "SkillBot", "The Discord bot"),
+    ]
+    assert asyncio.run(_rows(migration_db_url, _CLIENT_CHILDREN)) == _bot_children("skillbot")
+    assert asyncio.run(_rows(migration_db_url, discord_links)) == seeded_links
+    assert asyncio.run(_rows(migration_db_url, _RENAME_AUDIT))[2:] == [
+        _audit_row("Renamed application client knotum-bot to skillbot.")
+    ]
+
+    _alembic(migration_db_url, "upgrade", _REVISION_0020)
+    assert [client_id for _, client_id, _, _ in asyncio.run(_rows(migration_db_url, _CLIENTS))] == [
+        "knotum-bot",
+        "operator",
+    ]
+    assert asyncio.run(_rows(migration_db_url, _CLIENT_CHILDREN)) == _bot_children("knotum-bot")
+
+
+def test_renaming_the_bot_client_is_a_no_op_without_it(migration_db_url: str) -> None:
+    # A fresh or development database: no `skillbot` to rename, and a `knotum-bot` created there is no rename to undo.
+    _alembic(migration_db_url, "upgrade", _REVISION_0020)
+    fresh_bot = (
+        f"INSERT INTO auth.application_client (id, client_id, name) VALUES ('{_BOT_ID}', 'knotum-bot', 'knotum-bot')"
+    )
+    asyncio.run(_run_on_server(migration_db_url, fresh_bot))
+
+    _alembic(migration_db_url, "downgrade", _REVISION_0019)
+    _alembic(migration_db_url, "upgrade", _REVISION_0020)
+
+    assert asyncio.run(_rows(migration_db_url, _CLIENTS)) == [(_BOT_ID, "knotum-bot", "knotum-bot", None)]
+    assert asyncio.run(_rows(migration_db_url, _RENAME_AUDIT)) == []
+
+
+def test_renaming_the_bot_client_next_to_a_knotum_bot_fails_and_changes_nothing(migration_db_url: str) -> None:
+    _alembic(migration_db_url, "upgrade", _REVISION_0019)
+    asyncio.run(_run_on_server(migration_db_url, _SEED_OLD_BOT_CLIENT))
+    other_bot = (
+        "INSERT INTO auth.application_client (id, client_id, name) VALUES (gen_random_uuid(), 'knotum-bot', 'x')"
+    )
+    asyncio.run(_run_on_server(migration_db_url, other_bot))
+    clients_before = asyncio.run(_rows(migration_db_url, _CLIENTS))
+
+    refused = _alembic_result(migration_db_url, "upgrade", _REVISION_0020)
+
+    assert refused.returncode != 0
+    assert "application_client_client_id_key" in refused.stderr
+    version = "SELECT version_num FROM public.alembic_version"
+    assert asyncio.run(_rows(migration_db_url, version)) == [(_REVISION_0019,)]
+    assert asyncio.run(_rows(migration_db_url, _CLIENTS)) == clients_before
+    assert asyncio.run(_rows(migration_db_url, _RENAME_AUDIT)) == [_audit_row(_ISSUED_TOKEN_AUDIT, "token.issued")]

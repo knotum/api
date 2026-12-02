@@ -20,9 +20,9 @@ The contract has two concrete defects today:
   that wants to branch on *which* 404/409 it got would have to string-match prose.
 
 Context for the timing: `openapi.json` is the contract ([ADR 0001](0001-openapi-as-contract.md)) and
-SkillBot's source already builds on the generated `skillforge-client`, but **neither SkillForge nor
-SkillBot is live yet**. Contract changes cost a SkillBot source update today, not a broken
-deployment - the cheapest moment to settle the error contract. SkillBot's code branches on
+knotum Bot's source already builds on the generated `knotum-api-client`, but **neither the knotum API nor
+knotum Bot is live yet**. Contract changes cost a knotum Bot source update today, not a broken
+deployment - the cheapest moment to settle the error contract. knotum Bot's code branches on
 **status codes only** and never parses error bodies.
 
 ## Decision
@@ -59,7 +59,7 @@ Deliberately *not*:
   `detail` already has RFC 9457 semantics, and `type`/`title`/`status` can be added additively. The
   media-type switch is a consumer-visible change that nothing needs today.
 - **No moving domain validation to 400** to dodge the 422 collision. It would change status codes
-  (the one thing SkillBot's code actually reads) to fix what is a body-shape problem.
+  (the one thing knotum Bot's code actually reads) to fix what is a body-shape problem.
 - **No status codes on service exceptions.** HTTP knowledge stays in `app/api/`.
 
 ## Consequences

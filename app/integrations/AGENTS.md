@@ -7,7 +7,7 @@ too. The layer is described in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.
   imports `httpx` (`tests/integrations/test_integrations_architecture.py`). A client brings its base URL and host
   allowlist and never builds its own HTTP client.
 - **`dry_run` is the default.** In `dry_run` reads go out and writes do not: `write` returns the `PlannedRequest`.
-  Under pytest real network and `live` are refused, except in the contract run (`SKILLFORGE_CONTRACT_RUN=1`, set
+  Under pytest real network and `live` are refused, except in the contract run (`KNOTUM_API_CONTRACT_RUN=1`, set
   only by `just contract-sevdesk`) against a `trial` account. Tests use `httpx.MockTransport` and synthetic data.
 - **Never retry a write.** A write that may have reached the remote system is an `OutcomeUnknownError`; the calling
   service records it for a later reconcile. Calls run synchronously from services - no job queue - so a client that
@@ -28,6 +28,6 @@ too. The layer is described in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.
   skipped in every other run) and `just sevdesk-spike` (`scripts/sevdesk_spike.py`) reach sevDesk; an agent runs
   the trial recipes only after the maintainer's go in the session, and `just sevdesk-doctor live` never. No test,
   CI job or agent session reaches Microsoft Graph - only the maintainer's runs of `scripts/graph/` and the deployed
-  SkillForge do: `GraphClient` treats the tenant as a `live` account, which no test run, the contract run included,
+  knotum API do: `GraphClient` treats the tenant as a `live` account, which no test run, the contract run included,
   may reach. `read_form` (a POST sent as a read) is the Graph token request's alone
   (`tests/integrations/test_integrations_read_form.py`).

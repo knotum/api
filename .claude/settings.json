@@ -31,7 +31,7 @@
       "Read(**/.env.local)",
       "Read(**/.env.*.local)",
       "Read(~/.ssh/**)",
-      "Read(~/.config/skillforge/**)",
+      "Read(~/.config/knotum/**)",
       "WebFetch(domain:my.sevdesk.de)",
       "WebFetch(domain:graph.microsoft.com)",
       "WebFetch(domain:login.microsoftonline.com)",
@@ -43,7 +43,7 @@
       "Bash(uv run --env-file *)",
       "Bash(uv run python -m app.cli.sevdesk_doctor *)",
       "Bash(uv run python -m scripts.sevdesk_spike *)",
-      "Bash(SKILLFORGE_CONTRACT_RUN=1 *)",
+      "Bash(KNOTUM_API_CONTRACT_RUN=1 *)",
       "Bash(uv run scripts/graph/*)",
       "Bash(pwsh *)"
     ]

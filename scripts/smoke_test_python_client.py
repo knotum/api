@@ -1,14 +1,14 @@
 from importlib import import_module
 from importlib.metadata import distribution
 
-PACKAGE_NAME = "skillforge-client"
-README_TITLE = "# Skillforge Python Client"
-REPOSITORY_URL = "Repository, https://github.com/Nachhilfe-Leon-Weimann/skillforge"
+PACKAGE_NAME = "knotum-api-client"
+README_TITLE = "# knotum API Python Client"
+REPOSITORY_URL = "Repository, https://github.com/knotum/api"
 
 
 def main() -> None:
-    client_module = import_module("skillforge_client")
-    endpoint_module = import_module("skillforge_client.api.system.system_liveness_check")
+    client_module = import_module("knotum_api_client")
+    endpoint_module = import_module("knotum_api_client.api.system.system_liveness_check")
 
     client_module.Client(base_url="https://api.example.com")
     client_module.AuthenticatedClient(base_url="https://api.example.com", token="test-token")

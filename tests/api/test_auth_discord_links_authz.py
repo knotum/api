@@ -105,7 +105,7 @@ async def test_the_redeem_route_is_403_for_a_persons_token_whatever_it_carries()
     carry the client-only `auth:users:exchange`."""
     exchanged = UserPrincipal(
         principal_id=uuid4(),
-        client_id="skillbot",
+        client_id="knotum-bot",
         scopes=frozenset(VOUCHED_SCOPES),
         party_id=uuid4(),
         roles=frozenset(),
