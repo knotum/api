@@ -51,7 +51,7 @@ on:
         default: "linux/amd64,linux/arm64"
         type: string
     secrets:
-      SKILLPLATFORM_READ_TOKEN:
+      KNOTUM_READ_TOKEN:
         required: true
 
 permissions:
@@ -107,11 +107,11 @@ jobs:
 
       - name: Validate build secret
         env:
-          SKILLPLATFORM_READ_TOKEN: ${{ secrets.SKILLPLATFORM_READ_TOKEN }}
+          KNOTUM_READ_TOKEN: ${{ secrets.KNOTUM_READ_TOKEN }}
         shell: bash
         run: |
-          if [[ -z "${SKILLPLATFORM_READ_TOKEN}" ]]; then
-            echo "SKILLPLATFORM_READ_TOKEN is required to build the image." >&2
+          if [[ -z "${KNOTUM_READ_TOKEN}" ]]; then
+            echo "KNOTUM_READ_TOKEN is required to build the image." >&2
             exit 1
           fi
 
@@ -140,6 +140,6 @@ jobs:
           tags: ${{ steps.image.outputs.tags }}
           provenance: false
           secrets: |
-            github_token=${{ secrets.SKILLPLATFORM_READ_TOKEN }}
+            github_token=${{ secrets.KNOTUM_READ_TOKEN }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

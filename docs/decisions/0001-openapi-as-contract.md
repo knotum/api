@@ -4,7 +4,7 @@ Status: Accepted, 2026-05
 
 ## Context
 
-SkillForge is the backend; SkillBot (and potentially other consumers) speak its REST API.
+The knotum API is the backend; knotum Bot (and potentially other consumers) speak its REST API.
 Without a pinned contract, server and client drift apart: a renamed field or changed status code
 only surfaces at runtime. A hand-maintained SDK would be extra, quickly-stale maintenance burden
 alongside the actual code.

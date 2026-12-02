@@ -1,11 +1,11 @@
 [project]
 name = "{{ project_name }}"
 version = "{{ package_version }}"
-description = "Official Python client for the Skillforge API."
+description = "Official Python client for the knotum API."
 authors = [{ name = "Leon Weimann", email = "coding@leonweimann.de" }]
 requires-python = ">=3.11"
 readme = "README.md"
-keywords = ["skillforge", "api", "client", "openapi"]
+keywords = ["knotum", "knotum-api", "api", "client", "openapi"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -19,9 +19,9 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/Nachhilfe-Leon-Weimann/skillforge"
-Issues = "https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues"
-"OpenAPI contract" = "https://github.com/Nachhilfe-Leon-Weimann/skillforge/blob/v{{ package_version }}/openapi.json"
+Repository = "https://github.com/knotum/api"
+Issues = "https://github.com/knotum/api/issues"
+"OpenAPI contract" = "https://github.com/knotum/api/blob/v{{ package_version }}/openapi.json"
 
 [tool.uv.build-backend]
 module-name = "{{ package_name }}"

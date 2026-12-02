@@ -1,4 +1,4 @@
-"""The sevDesk client: sevDesk's API as SkillForge uses it, nothing more.
+"""The sevDesk client: sevDesk's API as the knotum API uses it, nothing more.
 
 sevDesk wraps a result in ``{"objects": ...}``, types numbers as strings, answers some validation errors with a
 500 and ``{"error": {"message": ...}}``, and pages with ``limit`` (1 to 1000), ``offset`` and ``countAll``. A
@@ -52,7 +52,7 @@ from .models import (
 
 BASE_URL = "https://my.sevdesk.de/api/v1"
 ALLOWED_HOSTS = frozenset({"my.sevdesk.de"})
-USER_AGENT = "skillforge"
+USER_AGENT = "knotum-api"
 PAGE_LIMIT = 100
 """Page size for listing reads; sevDesk accepts 1 to 1000."""
 MAX_PAGES = 100

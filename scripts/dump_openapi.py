@@ -1,6 +1,6 @@
 """Dump the FastAPI OpenAPI schema to ``openapi.json``.
 
-This is the source of truth for API consumers (e.g. skillbot generates its
+This is the source of truth for API consumers (e.g. knotum Bot generates its
 client from it). Importing ``app.main`` runs settings loading at module level
 but never opens a DB connection, so the dump needs satisfiable settings but no
 running database. CI provides dummy values; see the ``openapi`` Just recipe.

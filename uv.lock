@@ -678,6 +678,82 @@ wheels = [
 ]
 
 [[package]]
+name = "knotum-api"
+version = "0.6.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "alembic" },
+    { name = "asyncpg" },
+    { name = "fastapi", extra = ["standard"] },
+    { name = "httpx" },
+    { name = "knotum-core" },
+    { name = "phonenumbers" },
+    { name = "pwdlib", extra = ["argon2"] },
+    { name = "pydantic-settings" },
+    { name = "pyjwt", extra = ["crypto"] },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "testcontainers" },
+    { name = "ty" },
+]
+tests = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "testcontainers" },
+    { name = "ty" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", specifier = ">=1.20.1" },
+    { name = "asyncpg", specifier = ">=0.32.0" },
+    { name = "fastapi", extras = ["standard"], specifier = ">=0.165.0" },
+    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "knotum-core", git = "https://github.com/knotum/core.git?tag=v0.3.0" },
+    { name = "phonenumbers", specifier = ">=9.0.44" },
+    { name = "pwdlib", extras = ["argon2"], specifier = ">=0.4.2" },
+    { name = "pydantic-settings", specifier = ">=2.16.3" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-asyncio", specifier = ">=1.5.0" },
+    { name = "pytest-cov", specifier = ">=7.1.0" },
+    { name = "ruff", specifier = ">=0.17.6" },
+    { name = "testcontainers", specifier = ">=4.15.0" },
+    { name = "ty", specifier = ">=0.0.107" },
+]
+tests = [
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-asyncio", specifier = ">=1.5.0" },
+    { name = "pytest-cov", specifier = ">=7.1.0" },
+    { name = "testcontainers", specifier = ">=4.15.0" },
+    { name = "ty", specifier = ">=0.0.107" },
+]
+
+[[package]]
+name = "knotum-core"
+version = "0.3.0"
+source = { git = "https://github.com/knotum/core.git?tag=v0.3.0#4fe3363ac91eab8d8a80f732d405452d25562a34" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "rich" },
+    { name = "structlog" },
+]
+
+[[package]]
 name = "mako"
 version = "1.4.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1250,82 +1326,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/58/15/8b3609fd3830ef7b27b655beb4b4e9c62313a4e8da8c676e142cc210d58e/shellingham-1.5.4.tar.gz", hash = "sha256:8dbca0739d487e5bd35ab3ca4b36e11c4078f3a234bfce294b0a0291363404de", size = 10310, upload-time = "2023-10-24T04:13:40.426Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e0/f9/0595336914c5619e5f28a1fb793285925a8cd4b432c9da0a987836c7f822/shellingham-1.5.4-py2.py3-none-any.whl", hash = "sha256:7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686", size = 9755, upload-time = "2023-10-24T04:13:38.866Z" },
-]
-
-[[package]]
-name = "skillcore"
-version = "0.2.0"
-source = { git = "https://github.com/Nachhilfe-Leon-Weimann/skillcore.git?tag=v0.2.0#d51a0a515ccfe00056ab204c1ecf4a3cccfeff2a" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "rich" },
-    { name = "structlog" },
-]
-
-[[package]]
-name = "skillforge"
-version = "0.6.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "alembic" },
-    { name = "asyncpg" },
-    { name = "fastapi", extra = ["standard"] },
-    { name = "httpx" },
-    { name = "phonenumbers" },
-    { name = "pwdlib", extra = ["argon2"] },
-    { name = "pydantic-settings" },
-    { name = "pyjwt", extra = ["crypto"] },
-    { name = "skillcore" },
-    { name = "sqlalchemy", extra = ["asyncio"] },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-    { name = "testcontainers" },
-    { name = "ty" },
-]
-tests = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "pytest-cov" },
-    { name = "testcontainers" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "alembic", specifier = ">=1.20.1" },
-    { name = "asyncpg", specifier = ">=0.32.0" },
-    { name = "fastapi", extras = ["standard"], specifier = ">=0.165.0" },
-    { name = "httpx", specifier = ">=0.28.1" },
-    { name = "phonenumbers", specifier = ">=9.0.44" },
-    { name = "pwdlib", extras = ["argon2"], specifier = ">=0.4.2" },
-    { name = "pydantic-settings", specifier = ">=2.16.3" },
-    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
-    { name = "skillcore", git = "https://github.com/Nachhilfe-Leon-Weimann/skillcore.git?tag=v0.2.0" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-asyncio", specifier = ">=1.5.0" },
-    { name = "pytest-cov", specifier = ">=7.1.0" },
-    { name = "ruff", specifier = ">=0.17.6" },
-    { name = "testcontainers", specifier = ">=4.15.0" },
-    { name = "ty", specifier = ">=0.0.107" },
-]
-tests = [
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-asyncio", specifier = ">=1.5.0" },
-    { name = "pytest-cov", specifier = ">=7.1.0" },
-    { name = "testcontainers", specifier = ">=4.15.0" },
-    { name = "ty", specifier = ">=0.0.107" },
 ]
 
 [[package]]

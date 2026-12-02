@@ -9,8 +9,8 @@ never see raw calendar data. It reads one calendar of one mailbox through Micros
 credentials (a certificate, no secret), pseudonymizes every event in memory and only then writes a JSON
 fixture and prints a summary that is safe to paste into an agent chat:
 
-    uv run scripts/graph/record_calendar.py --env-file ~/.config/skillforge/graph-spike.env \\
-        --start 2026-09-01 --end 2026-10-31 --out ~/skillforge-spike [--probe-mailbox <other address>] \\
+    uv run scripts/graph/record_calendar.py --env-file ~/.config/knotum/graph-spike.env \\
+        --start 2026-09-01 --end 2026-10-31 --out ~/knotum-api-spike [--probe-mailbox <other address>] \\
         [--subject <prefix> ...] [--category <label> ...]
 
 Names, ids and categories off the allowlist map to keyed pseudonyms that stay stable across recordings (the
@@ -60,7 +60,7 @@ GRAPH_SCOPE = "https://graph.microsoft.com/.default"
 
 LOCAL_TZ = ZoneInfo("Europe/Berlin")
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SALT_FILE = Path("~/.config/skillforge/graph-pseudonym.salt")
+DEFAULT_SALT_FILE = Path("~/.config/knotum/graph-pseudonym.salt")
 FIXTURE_NAME = "calendar-fixture.json"
 FIXTURE_FORMAT = 1
 
@@ -781,7 +781,7 @@ def summarize(events: Sequence[dict[str, Any]], *, window_days: int, probe: str 
         minutes for e in events if not e.get("isAllDay") and (minutes := _duration_minutes(e)) is not None
     )
     lines = [
-        "SkillForge calendar spike - summary (pseudonymized; read it before you share it)",
+        "knotum API calendar spike - summary (pseudonymized; read it before you share it)",
         f"window: {window_days} days",
         f"events: {len(events)}",
         f"  lessons (<subject> mit <name>): {titles['lesson']}",

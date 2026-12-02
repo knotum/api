@@ -1,7 +1,7 @@
-"""sevDesk's objects as SkillForge reads them.
+"""sevDesk's objects as the knotum API reads them.
 
 sevDesk types numbers and booleans as strings (``"12.50"``, ``"0"``/``"1"``): the models accept them through
-pydantic's lax mode but hold strict types. They declare only the fields SkillForge uses and ignore the rest,
+pydantic's lax mode but hold strict types. They declare only the fields the knotum API uses and ignore the rest,
 so a person's name, address or bank data is never read where it is not needed; a declared name stays out of
 ``repr``. An amount (``Money``) is ``int`` cents, read from sevDesk's euros through ``Decimal`` once: a sub-cent
 value and a ``float`` are refused, never rounded.

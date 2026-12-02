@@ -2,9 +2,9 @@
 
 ``issues`` and ``pull_request_target`` execute the workflow from ``main`` with access to secrets, even for an
 outsider. The work - and the rules that make it safe: no checkout, no event data in a shell - lives in the
-platform's shared workflow, which guards them with its own tests (``skill-platform-workflows``,
+platform's shared workflow, which guards them with its own tests (``knotum/workflows``,
 ``tests/test_workflows.py``). That only holds while this file stays a caller
-(skillforge, ``docs/specs/project-intake.md``, platform contract). These tests turn a slip into a red ``check``.
+(knotum/api, ``docs/specs/project-intake.md``, platform contract). These tests turn a slip into a red ``check``.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "triage.yml"
-SHARED_WORKFLOW = "Nachhilfe-Leon-Weimann/skill-platform-workflows/.github/workflows/triage.yml@v1"
+SHARED_WORKFLOW = "knotum/workflows/.github/workflows/triage.yml@v1"
 
 
 def _lines() -> list[str]:

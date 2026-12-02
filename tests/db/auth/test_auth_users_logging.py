@@ -78,7 +78,8 @@ async def test_the_link_code_flow_logs_neither_the_code_nor_the_discord_user_id(
 
     output = capsys.readouterr().out
     lines = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
-    # The test's own HTTP client logs every URL it calls (logger `httpx`); SkillForge's lines must hold no Discord ID.
+    # The test's own HTTP client logs every URL it calls (logger `httpx`); the knotum API's lines must hold no
+    # Discord ID.
     served = json.dumps([line for line in lines if line.get("logger") != "httpx"])
     paths = [line["path"] for line in lines if line["event"].startswith("http_request_")]
     assert [r.status_code for r in (redeemed, again, read)] == [200, 422, 200]

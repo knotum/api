@@ -137,7 +137,7 @@ class Credential:
     @classmethod
     def generate(cls) -> Credential:
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "skillforge synthetic test")])
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "knotum-api synthetic test")])
         now = dt.datetime.now(dt.UTC)
         certificate = (
             x509

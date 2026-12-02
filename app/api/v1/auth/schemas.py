@@ -34,7 +34,7 @@ class AccessTokenResponse(ApiModel):
     """Scopes the token grants, space-separated and canonical: an unqualified scope implies its `:own` form."""
     refresh_token: str | None = None
     """Only for the `password` and `refresh_token` grants: the session's new refresh token. It replaces the one
-    presented, which stops working; SkillForge stores only its hash, so this is the one time it can be read."""
+    presented, which stops working; the knotum API stores only its hash, so this is the one time it can be read."""
     refresh_expires_in: int | None = None
     """Only with `refresh_token`: seconds until the session ends for good - it expires absolutely, refreshing
     does not extend it."""
@@ -268,7 +268,7 @@ class ActionTokenResponse(ApiModel):
     """A one-time token to hand to the person: an invitation, a password reset or a Discord link code."""
 
     token: str
-    """The token. SkillForge stores only its hash, so this is the one time it can be read."""
+    """The token. The knotum API stores only its hash, so this is the one time it can be read."""
     expires_at: datetime
     """When the token stops working. Issuing another of the same purpose invalidates it earlier."""
 
@@ -291,7 +291,7 @@ class RefreshTokenRevokeRequest(ApiModel):
 
     refresh_token: str = Field(examples=["sf_rt_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"])
     """A refresh token of the session - the current one or the one it replaced. A token of another client's
-    session, or one SkillForge does not know, ends nothing and is answered the same."""
+    session, or one the knotum API does not know, ends nothing and is answered the same."""
 
 
 class DiscordLinkRequest(ApiModel):

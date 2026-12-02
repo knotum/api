@@ -44,7 +44,7 @@ from .models import Calendar, CalendarEvent, GraphModel
 
 GRAPH_HOST = "graph.microsoft.com"
 BASE_URL = f"https://{GRAPH_HOST}/v1.0"
-USER_AGENT = "skillforge"
+USER_AGENT = "knotum-api"
 EVENT_FIELDS = (
     "id",
     "iCalUId",

@@ -53,7 +53,7 @@ jobs:
       tag_latest: true
       platforms: "linux/amd64"
     secrets:
-      SKILLPLATFORM_READ_TOKEN: ${{ secrets.SKILLPLATFORM_READ_TOKEN }}
+      KNOTUM_READ_TOKEN: ${{ secrets.KNOTUM_READ_TOKEN }}
     permissions:
       contents: read
       packages: write

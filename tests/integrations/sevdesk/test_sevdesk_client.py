@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from skillcore.logging.redaction import REDACTED
+from knotum_core.logging.redaction import REDACTED
 
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
 from app.integrations.errors import (
@@ -113,7 +113,7 @@ async def test_requests_carry_the_raw_token_and_neutral_headers(settings, fake_s
 
     headers = fake_sevdesk.requests[0].headers
     assert headers["authorization"] == TOKEN
-    assert (headers["accept"], headers["user-agent"]) == ("application/json", "skillforge")
+    assert (headers["accept"], headers["user-agent"]) == ("application/json", "knotum-api")
     assert str(fake_sevdesk.requests[0].url) == "https://my.sevdesk.de/api/v1/SevClient"
 
 

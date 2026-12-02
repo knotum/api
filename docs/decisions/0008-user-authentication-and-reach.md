@@ -1,4 +1,4 @@
-# ADR 0008 - SkillForge authenticates people itself; client grants have a mode; scopes carry a reach qualifier
+# ADR 0008 - The knotum API authenticates people itself; client grants have a mode; scopes carry a reach qualifier
 
 Status: Accepted, 2026-09; amended by [0009](0009-bot-owns-its-discord-workflows.md) (2026-09)
 
@@ -9,11 +9,11 @@ password. Both no longer fit the [project sketch](../PROJECT.md).
 
 ## Context
 
-SkillForge authenticates applications only: `POST /auth/token` knows `client_credentials`, and a
+The knotum API authenticates applications only: `POST /auth/token` knows `client_credentials`, and a
 scope such as `crm:read` means every record. The project sketch sets the direction this has to
 serve:
 
-- **People use SkillForge through frontends.** The portal acts for the person who logged in. The bot
+- **People use the knotum API through frontends.** The portal acts for the person who logged in. The bot
   acts for the person who typed a command. Both are clients acting on behalf of a person, and the
   same person must get the same rights through either (principles 5 and 6 of the sketch).
 - **The client is the ceiling.** A frontend may never do more for a person than it may do for
@@ -24,12 +24,12 @@ serve:
   record-level rule today is the bot's delegation check (`check_authorization` in
   [`authz.py`](../../app/services/bot/authz.py)), keyed on Discord users.
 
-Neither SkillForge's user-facing surface nor the portal exists yet; nothing but SkillBot's
+Neither the knotum API's user-facing surface nor the portal exists yet; nothing but knotum Bot's
 `client_credentials` flow depends on the auth core. Reshaping it costs nothing now.
 
 ## Decision
 
-**1. SkillForge is the identity provider for people.** Accounts, password hashes and sessions live
+**1. The knotum API is the identity provider for people.** Accounts, password hashes and sessions live
 in the `auth` schema. An account belongs to exactly one person party. Accounts are created only
 through `auth:users:manage`: by admins, or by a client an admin entrusts with it, such as an
 automated intake.
@@ -47,7 +47,7 @@ of token.
 
 **4. The account is not the login.** An account is `active` or `disabled`; how a person proves who
 they are hangs off it. In this arc that is a password, used by the portal. The bot arc adds Discord:
-the bot tells SkillForge which linked Discord user sent a command and receives a token for that
+the bot tells the knotum API which linked Discord user sent a command and receives a token for that
 person (a token exchange). The two ways differ in strength - with a password the person proves
 something, with Discord the bot vouches for them - so every token for a person records how it was
 obtained (`amr`), and sensitive account changes can demand a password.
@@ -64,13 +64,13 @@ that tutor reach can later show a tutor fewer fields than a guardian sees.
 
 **7. Roles are derived from the CRM - except `admin`.** `student`, `tutor` and `guardian` follow from
 CRM data; `admin` is stored on the account. A role maps to scopes in code. Roles are a set, and
-SkillForge authorizes by scope, never by role.
+The knotum API authorizes by scope, never by role.
 
 Deliberately _not_:
 
 - **No external identity provider** (Keycloak, Authentik, Zitadel): a second stateful service and a
   second user store to keep in line with the CRM, for a few hundred accounts.
-- **No identity in skillsite:** identity would live outside the system of record, and SkillForge
+- **No identity in knotum Site:** identity would live outside the system of record, and the knotum API
   would have to believe the portal about who is calling.
 - **No `admin` in the CRM:** it is an access right, not a fact about a person. As a CRM role, anyone
   holding `crm:write` could make anyone an admin.
@@ -79,7 +79,7 @@ Deliberately _not_:
   for. The portal cannot.
 - **No global reach claim.** A route that forgets to filter answers `403` instead of showing
   everything.
-- **No asymmetric signing, no JWKS:** SkillForge is the only party that validates its tokens.
+- **No asymmetric signing, no JWKS:** the knotum API is the only party that validates its tokens.
 - **No password rules beyond length:** 8 to 128 characters, no composition rules, no list of
   forbidden passwords. Lockout and the portal's per-IP limit throttle guessing, a restricted
   person only reads their own data, and MFA for stored roles is planned.
@@ -96,7 +96,7 @@ Deliberately _not_:
 - **The bot's secret speaks for every linked person** once the token exchange exists. Accepted for
   this platform; the ceiling keeps it to what the bot may do for people, and `amr` keeps
   password-only actions out of its reach.
-- SkillForge now owns security-sensitive code: password hashing, lockout, refresh rotation with
+- The knotum API now owns security-sensitive code: password hashing, lockout, refresh rotation with
   reuse detection, one-time tokens. The spec pins each of them down.
 - **Access tokens stay stateless** (15 minutes). Disabling an account or removing a role takes effect
   at the next refresh at the latest.

@@ -11,11 +11,11 @@ import sys
 from .config import IntegrationAccount
 from .errors import IntegrationRefusedError
 
-CONTRACT_RUN_ENV = "SKILLFORGE_CONTRACT_RUN"
+CONTRACT_RUN_ENV = "KNOTUM_API_CONTRACT_RUN"
 
 
 def running_under_pytest() -> bool:
-    """Whether this process runs tests or was started by one; no SkillForge process outside tests does either."""
+    """Whether this process runs tests or was started by one; no knotum API process outside tests does either."""
     return "pytest" in sys.modules or "PYTEST_VERSION" in os.environ
 
 

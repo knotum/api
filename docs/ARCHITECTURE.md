@@ -1,16 +1,16 @@
 # Architecture
 
-This file describes the **living structure** of SkillForge - what exists *now* and how it fits
-together. What SkillForge is *for*, its borders and principles, is in the [project sketch](PROJECT.md);
+This file describes the **living structure** of the knotum API - what exists *now* and how it fits
+together. What the knotum API is *for*, its borders and principles, is in the [project sketch](PROJECT.md);
 the *why* behind larger decisions lives in [`decisions/`](decisions/) (ADRs), forward-looking
 design in [`specs/`](specs/).
 
-## What is SkillForge?
+## What is the knotum API?
 
-The central service of the skill-platform: the **hub for central data, identity, permissions and domain
-rules** ([project sketch](PROJECT.md), principle 1). Frontends - SkillBot (the Discord bot) and the portal
-(skillsite) - reach it through one channel, the **REST API** (`/api/v1`, OAuth2-protected), and keep their
-own state themselves. SkillForge **pushes nothing**: frontends pull what changed
+The central service of the knotum platform: the **hub for central data, identity, permissions and domain
+rules** ([project sketch](PROJECT.md), principle 1). Frontends - knotum Bot (the Discord bot) and the portal
+(knotum Site) - reach it through one channel, the **REST API** (`/api/v1`, OAuth2-protected), and keep their
+own state themselves. The knotum API **pushes nothing**: frontends pull what changed
 ([Change signals](#change-signals), [ADR 0009](decisions/0009-bot-owns-its-discord-workflows.md)). It never
 touches the Discord API.
 
@@ -25,7 +25,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
         app/services/system  health aggregation + worker heartbeats
         app/integrations  the only way out to other systems (guarded HTTP transport)
         app/core          cross-cutting: auth, db, logging, config
-                          `-> Postgres (schemas: core/geo/ext/auth/system/billing)
+                          `-> Postgres (schemas: core/ext/auth/system/billing)
 ```
 
 - **`app/main.py`** - FastAPI entry point. Mounts the top-level `app.api` router (which aggregates
@@ -67,12 +67,12 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/core/`** - `auth/` (what validates a request: OAuth2 scheme, JWT, principals, scopes, roles, reach,
   guards; plus the secret, password and e-mail primitives),
-  `db/` (async engine, sessions, models), `logging/` (structured logging via `skillcore`), `errors.py`
+  `db/` (async engine, sessions, models), `logging/` (structured logging via `knotum-core`), `errors.py`
   (HTTP-agnostic error taxonomy), `config.py` (settings).
 
 ## Integrations
 
-`app/integrations/` is the only place SkillForge calls another system; its rules for agents are in
+`app/integrations/` is the only place the knotum API calls another system; its rules for agents are in
 [`app/integrations/AGENTS.md`](../app/integrations/AGENTS.md). Services call it synchronously: write a pending
 row, commit, call, record the outcome - there is no job queue.
 
@@ -83,7 +83,7 @@ row, commit, call, record the outcome - there is no job queue.
   No retry (`NETWORK_RETRIES`), no redirect followed.
 - **Modes** (`IntegrationMode` in `config.py`): `dry_run`, the default, sends reads and returns a write as the
   `PlannedRequest` it would have sent; `live` sends both. Under pytest `live` is refused except in the contract
-  run (`SKILLFORGE_CONTRACT_RUN=1`) against a `trial` account (`IntegrationAccount`).
+  run (`KNOTUM_API_CONTRACT_RUN=1`) against a `trial` account (`IntegrationAccount`).
 - **No retry.** A failed read is `IntegrationUnavailableError` and may be repeated by its caller; a write that may
   have reached the remote system is `OutcomeUnknownError` and is never repeated - the service reconciles it. A
   4xx is `IntegrationRejectedError`; an error carries the response's `Retry-After` for a caller that repeats a
@@ -104,7 +104,7 @@ row, commit, call, record the outcome - there is no job queue.
   failed read included, is an `IdentityCheckError`, and an unconfirmed client refuses every other call. A listing
   is read whole or refused (`countAll` total, no repeated id, at most `MAX_PAGES`). The models (`models.py`) parse
   sevDesk's string-typed numbers and booleans into strict types, hold amounts in whole cents and read no field
-  SkillForge does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11)
+  the knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11)
   with its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float;
   a position keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4).
 - **Microsoft Graph** (`graph/`): the read of the one lesson calendar. Settings `GRAPH__*` (`GraphSettings`, all
@@ -206,7 +206,7 @@ CRM rules only, never against Discord state. The full design is in the [CRM API 
 
 ## Billing
 
-Lessons are central data: SkillForge knows which lessons took place, for whom and how long. The full design is in the
+Lessons are central data: the knotum API knows which lessons took place, for whom and how long. The full design is in the
 [billing spec](specs/billing.md); the routes live under `/api/v1/billing` (tag `billing`), reads need `billing:read`,
 writes `billing:write`, and the payment-request lookup `billing:payment:read` - an `application` grant of the
 payment page's client, in no role and never vouched.
@@ -334,13 +334,14 @@ payment page's client, in no role and never vouched.
 
 ## Database
 
-One Postgres DB, six schemas by domain - details in
-[`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md):
+One Postgres DB, five schemas by domain - details in
+[`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md). In prod it is SkillDB: Postgres 17 as a Dokploy database service on the
+VPS, reachable over the internal Docker network `dokploy-network`, which every service in
+[`compose.yml`](../compose.yml) joins; admin access only over the tailnet.
 
 | Schema | Contents |
 |---|---|
 | `core` | Central business domain: party/person/company, students, tutors, subjects |
-| `geo`  | Geographic reference data (PLZ/Ort) |
 | `ext`  | Links from external system ids (Discord, sevDesk, Clockodo, Microsoft) to a `core.party` |
 | `auth` | OAuth2 clients, secrets, scope grants, user accounts, roles, sessions, one-time tokens, audit |
 | `system` | Runtime/operational state: background-worker liveness heartbeats |
@@ -348,15 +349,16 @@ One Postgres DB, six schemas by domain - details in
 
 - **Async SQLAlchemy 2** over `asyncpg`; models under `app/core/db/models/<schema>/`, one
   `*Base` class per schema with `{"schema": ...}`.
-- **Migrations** via Alembic (`migrations/`). The app uses the pooled connection, migrations the
-  direct one - see [ADR 0002](decisions/0002-pooled-vs-migration-url.md). Schema/baseline
+- **Migrations** via Alembic (`migrations/`). Behind a transaction pooler the app uses the pooled
+  connection, migrations the direct one (`DB__MIGRATION_URL`) - see
+  [ADR 0002](decisions/0002-pooled-vs-migration-url.md); SkillDB has no pooler, so both use `DB__URL`. Schema/baseline
   convention: [ADR 0005](decisions/0005-multi-schema-db.md), amended by
   [ADR 0009](decisions/0009-bot-owns-its-discord-workflows.md): a schema only history knows (`bot`) is created
   and dropped by revisions, not by `migrations/env.py`.
 
 ## Auth
 
-SkillForge is its own identity provider ([ADR 0008](decisions/0008-user-authentication-and-reach.md),
+The knotum API is its own identity provider ([ADR 0008](decisions/0008-user-authentication-and-reach.md),
 [spec](specs/user-authentication.md)). What validates a request is in `app/core/auth/`, the services are in
 `app/services/auth/`, the data is in the `auth` schema.
 Every grant at `POST /api/v1/auth/token` authenticates the client (`client_id` + Argon2-hashed secret):
@@ -366,7 +368,7 @@ Every grant at `POST /api/v1/auth/token` authenticates the client (`client_id` +
 | `client_credentials` | the client itself | access token from its `application` grants |
 | `password` | a person, through a login client | access + refresh token; opens a `user_session` |
 | `refresh_token` | the same person, same client | new access token; the refresh token rotates |
-| `urn:skillforge:params:oauth:grant-type:discord-user` | a person a client vouches for | access token only, no session |
+| `urn:knotum:params:oauth:grant-type:discord-user` | a person a client vouches for | access token only, no session |
 
 The password and refresh grants need `auth:users:login` in `application` mode, the Discord-user exchange
 `auth:users:exchange` - and no client holds both (`grant_client_scopes`). Their services (`issue_user_token`,
@@ -405,7 +407,7 @@ read nor written.
   appears in audit rows only - never in the request log, a token or an error.
 
 `just bootstrap-client` and `just bootstrap-admin` ([`app/cli/bootstrap.py`](../app/cli/bootstrap.py)) seed the
-first clients - skillbot's too, once the bot needs one - and the first admin.
+first clients - knotum Bot's too, once the bot needs one - and the first admin.
 
 ## API contract
 
@@ -443,7 +445,7 @@ declaration. The full rules, with the *why*, are in the
 One flow for the whole platform ([spec](specs/release-flow.md)): release-please maintains a release PR;
 shipping it creates the tag and GitHub release, and the `Release` workflow builds the image, publishes
 the Python client and calls `deploy.yml`, which hands over to the platform's shared deploy workflow
-([`skill-platform-workflows`](https://github.com/Nachhilfe-Leon-Weimann/skill-platform-workflows), the same
+([`knotum/workflows`](https://github.com/knotum/workflows), the same
 for every repo). Its script triggers `compose.deploy` over the Dokploy API, waits for the deployment to
 finish and then requires `GET /health` to answer `ok` with the released `version` - a failed migration or
 a stale container is a red workflow. Dokploy runs the compose it stores, so the deploy first stores the
@@ -454,7 +456,7 @@ rollback would not roll back an Alembic migration; the manual procedure is in th
 
 ## Change signals
 
-SkillForge pushes nothing ([ADR 0009](decisions/0009-bot-owns-its-discord-workflows.md)): a frontend asks what
+The knotum API pushes nothing ([ADR 0009](decisions/0009-bot-owns-its-discord-workflows.md)): a frontend asks what
 changed and brings its own state in line. The feeds are the party list (`GET /api/v1/crm/parties`, ordered by name)
 and the Discord link feed (`GET /api/v1/auth/discord-links`, which returns unlinked rows too, ordered by Discord
 user ID); every item of both carries `updated_at`. Every `updated_since` parameter is the shared `UpdatedSince` of
@@ -468,7 +470,7 @@ user ID); every item of both carries `updated_at`. Every `updated_since` paramet
 4. **One cursor per feed:** the newest `updated_at` seen. Ask from `cursor - overlap` and keep `updated_since` fixed
    while paging. An empty page leaves the cursor alone; an error (5xx, timeout) never advances it. Without a cursor,
    start with a full comparison.
-5. **Overlap:** at least the longest writing transaction plus one poll pass, 5 minutes by default. SkillForge keeps
+5. **Overlap:** at least the longest writing transaction plus one poll pass, 5 minutes by default. The knotum API keeps
    writing transactions short; a change delayed longer is repaired by the next full comparison. A data migration
    that writes parties is announced, so consumers run a full comparison afterwards.
 6. **Filter only by what never changes** - `type=person`, never `role`, `subject_id` or `q`: a party that stops
@@ -490,7 +492,7 @@ user ID); every item of both carries `updated_at`. Every `updated_since` paramet
 12. **Nothing flows back.** The sync only reads. CRM changes from commands go through the CRM routes with the
     person's token.
 
-Consumer defaults (skillbot's configuration): poll every 60 s, overlap 5 minutes, full comparison every 30 minutes,
+Consumer defaults (knotum Bot's configuration): poll every 60 s, overlap 5 minutes, full comparison every 30 minutes,
 skip an item whose (`id`, `updated_at`) equals the stored one.
 
 ### The party feed
@@ -521,7 +523,7 @@ parties on their other side move too - so every `tutor_of` a consumer reads is a
 
 The roadmap lives in the [project sketch](PROJECT.md#roadmap). The capability arcs this section used to list -
 guardian, ops plane, eventing, integration sync - rested on the bot's job and operation substrate, which
-[ADR 0009](decisions/0009-bot-owns-its-discord-workflows.md) retires: frontends pull, SkillForge pushes nothing.
+[ADR 0009](decisions/0009-bot-owns-its-discord-workflows.md) retires: frontends pull, the knotum API pushes nothing.
 
 ## Where do I find...?
 

@@ -48,7 +48,7 @@ from app.integrations.transport import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RECORD_DIR = REPO_ROOT / "tests" / "fixtures" / "sevdesk"
-PDF_DIR = Path("~/skillforge-sevdesk-spike")
+PDF_DIR = Path("~/knotum-api-sevdesk-spike")
 CUSTOMER_CATEGORY_ID = 3
 """sevDesk's default contact category "customer" - a spike question."""
 LINE = "<br>\n"
@@ -78,7 +78,7 @@ PDF_MAGIC = b"%PDF-"
 """How a PDF starts: ``getPdf`` with ``download`` answers with the document itself, not with JSON."""
 LISTING_LIMIT = 1000
 SAVE = "POST /Invoice/Factory/saveInvoice"
-WRONG_TOKEN = "skillforge-spike-wrong-token"
+WRONG_TOKEN = "knotum-api-spike-wrong-token"
 
 
 class CutConnection(httpx.AsyncBaseTransport):

@@ -28,11 +28,11 @@ ManageUsersPrincipal = Annotated[Principal, require_scopes("auth:users:manage")]
 AccountSelfPrincipal = Annotated[Principal, require_scopes("account:self")]
 
 
-def test_logging_settings_default_to_skillforge_app_name():
+def test_logging_settings_default_to_knotum_api_app_name():
     settings = LoggingSettings()
 
-    assert settings.app_name == "skillforge"
-    assert settings.file_path.name == "skillforge.jsonl"
+    assert settings.app_name == "knotum-api"
+    assert settings.file_path.name == "knotum-api.jsonl"
 
 
 async def test_request_logging_logs_not_found_with_request_id(capsys):

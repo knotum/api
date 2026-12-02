@@ -4,7 +4,7 @@ Status: Superseded by [0009](0009-bot-owns-its-discord-workflows.md) (2026-09); 
 
 ## Context
 
-Forge needs to hand SkillBot work (e.g. trigger Discord actions) without calling the bot directly -
+Forge needs to hand knotum Bot work (e.g. trigger Discord actions) without calling the bot directly -
 the bot isn't necessarily reachable, and Forge should remain the driving side. This needs a
 mechanism that delivers work reliably, survives worker crashes, and avoids extra infrastructure
 (a broker like Redis/RabbitMQ).
@@ -13,12 +13,12 @@ mechanism that delivers work reliably, survives worker crashes, and avoids extra
 
 A **Forge-first job queue in Postgres** (`bot.job`, `app/services/bot/jobs.py`):
 
-- Forge `enqueue`s jobs (`kind` + `payload` JSONB); SkillBot **polls and claims** them.
+- Forge `enqueue`s jobs (`kind` + `payload` JSONB); knotum Bot **polls and claims** them.
 - Claiming is atomic via **`SELECT ... FOR UPDATE SKIP LOCKED`** - multiple workers never grab the
   same job. Index `ix_job_claimable` covers the claim query (pending, ordered by `available_at`).
 - Lifecycle: `PENDING -> CLAIMED -> COMPLETED | FAILED`. Failures requeue with backoff
   (`RETRY_BACKOFF = 60 s`) until `max_attempts` is exhausted -> `FAILED`.
-- **At-least-once**: delivery is guaranteed at least once; SkillBot's handlers **must be
+- **At-least-once**: delivery is guaranteed at least once; knotum Bot's handlers **must be
   idempotent**, since a reclaimed job can be redelivered.
 
 Deliberately *no* external message broker - Postgres is enough for the current load and keeps the

@@ -1,6 +1,6 @@
 # Agent work
 
-How agents hand work to each other and back, for skillforge and skillsite alike. The rules are in each repo's
+How agents hand work to each other and back, for the knotum API and knotum Site alike. The rules are in each repo's
 `AGENTS.md`; this page holds the templates and the reasons. Briefs and handoffs live in the chat or on a PR, never
 as a file in the repository.
 

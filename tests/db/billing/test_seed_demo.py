@@ -104,7 +104,7 @@ async def test_the_demo_set_has_what_the_screens_need(session: AsyncSession):
 async def test_the_command_seeds_through_the_checked_url_and_prints_counts_only(
     session: AsyncSession, monkeypatch, capsys
 ):
-    url = "postgresql+asyncpg://demo:secret-pw-4711@db:5432/skillforge"
+    url = "postgresql+asyncpg://demo:secret-pw-4711@db:5432/knotum_api"
     opened: list[str] = []
 
     class TestDatabase:

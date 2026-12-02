@@ -11,7 +11,7 @@
     },
     "headers": {
       "accept": "application/json",
-      "user-agent": "skillforge"
+      "user-agent": "knotum-api"
     },
     "body": null
   },

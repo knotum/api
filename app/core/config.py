@@ -2,9 +2,9 @@ import re
 from functools import lru_cache
 from typing import Annotated
 
+from knotum_core.config import CoreSettings
 from pydantic import AfterValidator, BeforeValidator, Field, StrictInt
 from pydantic_settings import NoDecode, SettingsConfigDict
-from skillcore.config import CoreSettings
 
 from app.integrations.graph.config import GraphSettings
 from app.integrations.sevdesk.config import SevdeskSettings
