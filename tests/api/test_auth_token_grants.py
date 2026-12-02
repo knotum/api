@@ -23,7 +23,7 @@ from tests.api.test_auth_endpoint import _post as _post_to
 ISSUED = IssuedUserToken(
     token=_token(scope="account:self crm:read:own"), refresh_token="sf_rt_refresh", refresh_expires_in=2592000
 )
-DISCORD_USER_GRANT = "urn:skillforge:params:oauth:grant-type:discord-user"
+DISCORD_USER_GRANT = "urn:knotum:params:oauth:grant-type:discord-user"
 SNOWFLAKE = 123456789012345678
 """A Discord user ID above 2**53: a float or a JavaScript number would round it."""
 EXCHANGED = _token(scope="crm:read:own")

@@ -353,7 +353,7 @@ Every grant at `POST /api/v1/auth/token` authenticates the client (`client_id` +
 | `client_credentials` | the client itself | access token from its `application` grants |
 | `password` | a person, through a login client | access + refresh token; opens a `user_session` |
 | `refresh_token` | the same person, same client | new access token; the refresh token rotates |
-| `urn:skillforge:params:oauth:grant-type:discord-user` | a person a client vouches for | access token only, no session |
+| `urn:knotum:params:oauth:grant-type:discord-user` | a person a client vouches for | access token only, no session |
 
 The password and refresh grants need `auth:users:login` in `application` mode, the Discord-user exchange
 `auth:users:exchange` - and no client holds both (`grant_client_scopes`). Their services (`issue_user_token`,

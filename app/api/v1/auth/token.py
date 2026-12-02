@@ -62,7 +62,7 @@ class GrantType(StrEnum):
     CLIENT_CREDENTIALS = "client_credentials"
     PASSWORD = "password"
     REFRESH_TOKEN = "refresh_token"
-    DISCORD_USER = "urn:skillforge:params:oauth:grant-type:discord-user"
+    DISCORD_USER = "urn:knotum:params:oauth:grant-type:discord-user"
 
 
 @dataclass(frozen=True)
@@ -139,7 +139,7 @@ async def get_token_form(
         str,
         Form(
             description="`client_credentials`, `password` (a person's login), `refresh_token` or "
-            "`urn:skillforge:params:oauth:grant-type:discord-user` (a person's token for a linked Discord user)."
+            "`urn:knotum:params:oauth:grant-type:discord-user` (a person's token for a linked Discord user)."
         ),
     ],
     client_id: Annotated[
@@ -169,7 +169,7 @@ async def get_token_form(
     discord_user_id: Annotated[
         str | None,
         Form(
-            description="`urn:skillforge:params:oauth:grant-type:discord-user` grant only, required there: the "
+            description="`urn:knotum:params:oauth:grant-type:discord-user` grant only, required there: the "
             "Discord user who sent the command, as a decimal string."
         ),
     ] = None,
@@ -285,7 +285,7 @@ async def create_token(
     in `application` mode. Every failure of the person's credentials or refresh token is the same
     `invalid_grant`.
 
-    `urn:skillforge:params:oauth:grant-type:discord-user` exchanges the Discord user in `discord_user_id` - the one
+    `urn:knotum:params:oauth:grant-type:discord-user` exchanges the Discord user in `discord_user_id` - the one
     who sent a command, never one named in it - for a token of the person party it is actively linked to. It needs
     `auth:users:exchange` granted to the client in `application` mode. The token carries `amr: ["discord"]` and at
     most `crm:read`, `crm:read:own` and `crm:write`, within the client's `delegated` grants and the person's roles.
