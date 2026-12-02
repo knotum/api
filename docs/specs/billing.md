@@ -4,10 +4,10 @@
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
-> prints the GiroCode and the PayPal link itself, so SkillForge reads no payment method and sets no link (decision K,
+> prints the GiroCode and the PayPal link itself, so the knotum API reads no payment method and sets no link (decision K,
 > SF1-4 removes the reads; the spike's S15 texts follow the new blocks). Head text, foot text and position
 > description follow the maintainer's templates of 2026-11-18, with one foot text for everyone
-> ([Family-visible texts](#family-visible-texts)). A new slice, SF-PAY, answers skillsite's `/zahlung` with an
+> ([Family-visible texts](#family-visible-texts)). A new slice, SF-PAY, answers knotum Site's `/zahlung` with an
 > invoice's payment state under the new scope `billing:payment:read`
 > ([Payment-request lookup](#payment-request-lookup)), for `RE` invoices only, built on SP-SD's fixtures and checked
 > against the real account by the maintainer's read-only doctor run (Q19) before its release.
@@ -81,7 +81,7 @@ them.
 | **H - Duration** | A lesson is billed with its planned calendar duration, correctable in 15-minute steps. One position per lesson, quantity = minutes / 60, computed per position and never across a sum. | The appointment is what was agreed, and the correction covers a lesson that ran differently. Arithmetic per position keeps rule G exact; a sum of rounded parts would not be. |
 | **I - Payer** | The payer is the party with a `pays_for` relation to the student, otherwise the student. A student has exactly one payer at a time. When the payer changes, the new one applies from a date and older lessons stay with the old one ([PD1](#approved-by-the-maintainer)). An authority that pays is a company party with `pays_for`. | The CRM already holds who pays (ADR 0007). |
 | **J - Recipient** | The invoice goes to the payer's sevDesk contact (`ext.sevdesk_contact`). Without that link there is no draft. | sevDesk addresses an invoice to a contact, and the `ext` link is the one place a party meets its contact - nothing is looked up by name. |
-| **K - One invoice layout, no payment method** | Since 2026-11-18 every invoice uses one sevDesk layout. It always prints the GiroCode and a PayPal link to `/zahlung`, which it builds itself ([Not set by SkillForge](#not-set-by-skillforge)). No payment method appears on an invoice: SkillForge reads none, freezes none and sets no PayPal link. The maintainer no longer maintains the contact field "Zahlungsverfahren". Which customers may not pay by PayPal is configuration (`BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS`), read only by the payment-request lookup (SF-PAY). | One layout for every family; the payment page, not the invoice, asks a blocked customer to transfer. _Amended 2026-11-25: replaces "Payment method" - the contact's custom field "Zahlungsverfahren", frozen at the preview, with the PayPal link only for `PayPal`._ |
+| **K - One invoice layout, no payment method** | Since 2026-11-18 every invoice uses one sevDesk layout. It always prints the GiroCode and a PayPal link to `/zahlung`, which it builds itself ([Not set by the knotum API](#not-set-by-the-knotum-api)). No payment method appears on an invoice: the knotum API reads none, freezes none and sets no PayPal link. The maintainer no longer maintains the contact field "Zahlungsverfahren". Which customers may not pay by PayPal is configuration (`BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS`), read only by the payment-request lookup (SF-PAY). | One layout for every family; the payment page, not the invoice, asks a blocked customer to transfer. _Amended 2026-11-25: replaces "Payment method" - the contact's custom field "Zahlungsverfahren", frozen at the preview, with the PayPal link only for `PayPal`._ |
 | **L - Dates and tax** | Invoice date: the day the draft is created. Delivery date: the lesson's day, or the range from the first to the last lesson; a top-up's is the day of the draft (Q15). A lesson that has not ended is never billed. Payment term: 14 days for everyone. § 19 UStG: `taxRule` 11. | A normal sevDesk invoice refuses a delivery date after its invoice date. |
 | **M - Cancellations** | A late cancellation or a no-show is never billable by itself. It shows as cancelled, and the maintainer makes it billable per lesson with one click; it is then the same position as any lesson. A lesson the maintainer cancelled costs nothing, and its replacement is a normal lesson. | Each case is the maintainer's own decision. |
 | **N - Calendar** | Lessons come from one Microsoft 365 calendar, read through Microsoft Graph without a signed-in user. Titles follow `<Fach> mit <Vorname Nachname>`. Lessons are online (Discord or Teams), cost the same and all count. A phone appointment and the free first meeting (`Kennenlernen mit <Name>`) are never proposed as a lesson but can be added by hand. A title without ` mit ` shows as unassigned; there is no ignore list. An alias table maps calendar names to students. | The lesson calendar holds lessons and first meetings only. Names can carry typos or belong to a student not yet in the CRM. |
@@ -177,7 +177,7 @@ the vendor's published description.
 - **Draft**: an invoice created in sevDesk and not sent.
 - **Issued**: sevDesk reports status 200 or higher for the invoice.
 - **Top-up**: an invoice that adds credit to a credit account.
-- **Payment request**: what skillsite's `/zahlung` asks about one invoice number - its state, its open amount and
+- **Payment request**: what knotum Site's `/zahlung` asks about one invoice number - its state, its open amount and
   whether PayPal is allowed (SF-PAY).
 
 ### Tables
@@ -581,9 +581,9 @@ billing services translate them; no endpoint catches one.
 
 ## Payment-request lookup
 
-skillsite's `/zahlung` (its `docs/specs/payment-page.md`) asks SkillForge for the payment state of one invoice
+knotum Site's `/zahlung` (its `docs/specs/payment-page.md`) asks the knotum API for the payment state of one invoice
 before it redirects to PayPal (SF-PAY). The lookup is billing's read of an invoice under its own scope, not a
-frontend's workflow: it keeps no state of skillsite's, and any client granted the scope gets the same answer.
+frontend's workflow: it keeps no state of knotum Site's, and any client granted the scope gets the same answer.
 
 - **Route.** `GET /api/v1/billing/payment-requests/{invoice_number}` under `billing:payment:read` (decision X).
   `{invoice_number}` is one path segment that matches `^[A-Z0-9][A-Z0-9._-]{0,31}$` - no `/`; sevDesk's numbers
@@ -607,18 +607,18 @@ frontend's workflow: it keeps no state of skillsite's, and any client granted th
   | A read that fails or is refused | `502 sevdesk_unavailable` or `502 sevdesk_refused` (PD6, [Errors from an integration](#errors-from-an-integration)). |
 
   Only an invoice of type `RE` is ever `open` or `paid`. Dunning stays in sevDesk (decision B): a dunning letter
-  carries the `/zahlung` link too, and its number ends on skillsite's "not found" page. `404` never says which case
+  carries the `/zahlung` link too, and its number ends on knotum Site's "not found" page. `404` never says which case
   it was. Anything the table does not name - several invoices under one number, another status, an open amount
   below 0, a sum that does not parse - is `502 sevdesk_unavailable`: the page then fails closed and redirects
   nobody.
 - **PayPal blocked.** `paypal` is `blocked` when the contact's `customerNumber` is one of
   `BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS`, compared exactly; otherwise `allowed`. A contact without a customer
   number is `allowed`. The setting is never logged.
-- **No own limit in v1.** SkillForge does not limit the lookups itself: the page's traffic is tiny, and a lookup
+- **No own limit in v1.** The knotum API does not limit the lookups itself: the page's traffic is tiny, and a lookup
   costs up to three reads (identity, invoice, contact). A throttle of sevDesk's (its own `429`) is
-  `502 sevdesk_unavailable` (PD6), which skillsite shows as "not reachable". Revisit if sevDesk throttling is
+  `502 sevdesk_unavailable` (PD6), which knotum Site shows as "not reachable". Revisit if sevDesk throttling is
   observed.
-- **Production reads the real account first.** Before skillsite releases the page, production SkillForge reads the
+- **Production reads the real account first.** Before knotum Site releases the page, the production knotum API reads the
   real sevDesk account (`SEVDESK__ACCOUNT=live`) - earlier than SF7 planned it (the maintainer's decision,
   2026-11-25). Writes stay `dry_run` until SF7.
 
@@ -637,7 +637,7 @@ What is _not_ family-visible text and lives elsewhere - German words included, b
   for the user behind `SEVDESK__CONTACT_PERSON_ID` - and never from `texts.py` or any file of the repository.
 - **The layout's lines.** "Überweisung · mit der Banking-App scannen" under the GiroCode and "Oder bequem online
   bezahlen (PayPal) →" with the `/zahlung` link are printed by the invoice layout in sevDesk
-  ([Not set by SkillForge](#not-set-by-skillforge)), not sent by SkillForge: they never go into `texts.py`.
+  ([Not set by the knotum API](#not-set-by-the-knotum-api)), not sent by the knotum API: they never go into `texts.py`.
 
 ### Position
 
@@ -821,7 +821,7 @@ Target shape, under `/api/v1/billing`, tag `billing`. R is `billing:read`, W is 
 | `POST /invoices/{invoice_id}/refresh` | W | SF6-2 | Reads status, number, positions and sums from sevDesk. |
 | `POST /invoices/{invoice_id}/mark-cancelled` | W | SF6-2 | Reads the frozen contact's invoices whole; voids the charges only if an `SR` names the invoice as its `origin` and negates its sum exactly. |
 | `POST /invoices/{invoice_id}/discard` | W | SF6-2 | Reads that the draft is gone in sevDesk, then voids the charges. |
-| `GET /payment-requests/{invoice_number}` | P | SF-PAY | The payment state of one invoice for skillsite's `/zahlung`: state, open amount, whether PayPal is allowed ([Payment-request lookup](#payment-request-lookup)). Reads sevDesk, writes nothing. |
+| `GET /payment-requests/{invoice_number}` | P | SF-PAY | The payment state of one invoice for knotum Site's `/zahlung`: state, open amount, whether PayPal is allowed ([Payment-request lookup](#payment-request-lookup)). Reads sevDesk, writes nothing. |
 | `GET`, `POST /prepaid-accounts`, `GET`, `PATCH /prepaid-accounts/{account_id}` | R, W, R, W | SFP-1a | Credit accounts with balance and flags. |
 | `POST /prepaid-accounts/{account_id}/settle` | W | SFP-1b | Charges every open lesson in the account's window; idempotent. |
 | `GET /prepaid-accounts/{account_id}/statement` | R | SFP-1c | The statement in sections. |
@@ -1583,7 +1583,7 @@ write (`invoices.py`)._
 
 **SF-PAY - The payment-request lookup.** _Added 2026-11-25. Needs SF1-2 and SF1-4; independent of SF5; its release
 waits for Q19.
-skillsite's `docs/specs/payment-page.md` consumes it.
+knotum Site's `docs/specs/payment-page.md` consumes it.
 The route is a read of the billing domain - is an invoice open, how much is left, may it be paid
 by PayPal - not one frontend's workflow ([`AGENTS.md`](../../AGENTS.md)); confirmed by the maintainer on 2026-11-25._
 
@@ -1627,10 +1627,10 @@ by PayPal - not one frontend's workflow ([`AGENTS.md`](../../AGENTS.md)); confir
   - [ ] Before the release that carries SF-PAY - not before its merge - Q19 is answered in this spec from the
         maintainer's `just sevdesk-doctor live --invoice-number` run with one of his numbers and one that does not
         exist; a mismatch stops the release, and the filter is fixed first.
-  - [ ] _For the maintainer_ names: the doctor run of Q19 on the real account before the release; skillsite's
+  - [ ] _For the maintainer_ names: the doctor run of Q19 on the real account before the release; knotum Site's
         client with the `application` grant `billing:payment:read` (`just bootstrap-client`); the blocked customer
         numbers; production reading the real account (`SEVDESK__ACCOUNT=live`, `SEVDESK__MODE=dry_run`, token,
-        expected account id) before skillsite releases the page.
+        expected account id) before knotum Site releases the page.
 
 **SFP-1a - Credit accounts.** _After SF6-2; needs PD12. The slices before it hold no prepaid code._
 
