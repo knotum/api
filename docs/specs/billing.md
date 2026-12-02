@@ -7,7 +7,7 @@
 > integrations), [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
 > [`api-conventions.md`](api-conventions.md), [`crm-api.md`](crm-api.md) and
 > [`user-authentication.md`](user-authentication.md).
-> The screens are skillsite's arc (its admin-helper spec); this spec holds no UI.
+> The screens are knotum Site's arc (its admin-helper spec); this spec holds no UI.
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
 
 ## Problem statement
@@ -16,7 +16,7 @@ The maintainer bills lessons by hand. An appointment sits in the Outlook calenda
 tracker (Clockodo), the tracker hands the positions to sevDesk, and for a PayPal customer the foot text is swapped
 by hand. Families that pay in advance are a project with a budget per cycle in the tracker.
 
-SkillForge cannot help today:
+The knotum API cannot help today:
 
 - **It knows no lesson.** There is no lesson, no rate, no invoice and no credit in its data.
 - **It calls nobody.** `ext.sevdesk_contact` has no writer, and no route reads a calendar or writes an invoice.
@@ -25,7 +25,7 @@ SkillForge cannot help today:
 
 ## Goals
 
-1. **Lessons are central data.** SkillForge knows which lessons took place, for whom and how long.
+1. **Lessons are central data.** The knotum API knows which lessons took place, for whom and how long.
 2. **The calendar proposes, a person confirms.** Lessons are imported from the lesson calendar; only a lesson the
    maintainer ticked is billed.
 3. **One rate per student**, with a valid-from date, frozen on every position.
@@ -37,10 +37,10 @@ SkillForge cannot help today:
 
 ## Non-goals
 
-- **The screens.** Lists, previews and dialogs are skillsite's admin helper. A check of PR titles and bodies is
+- **The screens.** Lists, previews and dialogs are knotum Site's admin helper. A check of PR titles and bodies is
   repository tooling: it is not part of this spec, and no slice waits for it.
 - **Sending, cancelling, dunning.** v1 creates drafts. The maintainer sends, cancels (Storno) and reminds in
-  sevDesk, and picks the mail template there. SkillForge never calls sevDesk's send, enshrine, cancel or booking
+  sevDesk, and picks the mail template there. The knotum API never calls sevDesk's send, enshrine, cancel or booking
   endpoints and sets no mail text.
 - **Detecting payments.** Paid and partly paid show as a badge after a refresh; nothing is booked.
 - **Billing an authority (BuT).** By hand in v1 (decision V); no e-invoice.
@@ -52,7 +52,7 @@ SkillForge cannot help today:
   student portal.
 - **Import from or write-back to the time tracker, and writing to the calendar.**
 - **A job queue, a background sync, webhooks** (ADR 0010).
-- **Hosting the admin screens.** In v1 they run on the maintainer's machine against the production SkillForge, over
+- **Hosting the admin screens.** In v1 they run on the maintainer's machine against the production knotum API, over
   a connection the maintainer sets up. Agents never work against production.
 - **The move of the production database** off Neon. It happens outside this arc and before the first real invoice.
 
@@ -63,13 +63,13 @@ them.
 
 | Topic | Decision | Rationale |
 |---|---|---|
-| **A - Home** | Billing lives in SkillForge: services in `app/services/billing/`, routes in `app/api/v1/billing/` (tag `billing`), models in `app/core/db/models/billing/` (schema `billing`), third-party calls in `app/integrations/`. The portal is UI and backend-for-frontend only. | Both frontends would need the same rules (sketch); ADR 0010. |
-| **B - Drafts only** | SkillForge creates invoice drafts. Sending, Storno, dunning and the mail stay in sevDesk, with the maintainer. | A draft reaches no family; what cannot be undone stays a human step. |
+| **A - Home** | Billing lives in the knotum API: services in `app/services/billing/`, routes in `app/api/v1/billing/` (tag `billing`), models in `app/core/db/models/billing/` (schema `billing`), third-party calls in `app/integrations/`. The portal is UI and backend-for-frontend only. | Both frontends would need the same rules (sketch); ADR 0010. |
+| **B - Drafts only** | The knotum API creates invoice drafts. Sending, Storno, dunning and the mail stay in sevDesk, with the maintainer. | A draft reaches no family; what cannot be undone stays a human step. |
 | **C - One invoice per lesson** | By default every lesson gets its own invoice. Several open lessons of one payer can be combined into one invoice by selection. Nothing is preselected by calendar month. | Today's practice. |
-| **D - Invoices look as today** | Positions, head text and foot text follow today's invoices ([Family-visible texts](#family-visible-texts)). From its first draft on SkillForge sets head and foot text itself; the text templates in sevDesk are no longer picked by hand. | Families see no change, and the API cannot read the templates. |
+| **D - Invoices look as today** | Positions, head text and foot text follow today's invoices ([Family-visible texts](#family-visible-texts)). From its first draft on the knotum API sets head and foot text itself; the text templates in sevDesk are no longer picked by hand. | Families see no change, and the API cannot read the templates. |
 | **E - Rate** | The default rate is 30 EUR per 60 minutes, from configuration. A student can have an own rate with a valid-from date: one rate per student, not per subject. 45 and 90 minutes are priced linearly. Resolution: the lesson's own rate, else the student's rate valid on the lesson's day, else the default. | The rate belongs to the student, so siblings with different prices can share a payer; valid-from keeps old lessons at their old price. |
 | **F - Frozen rate** | The rate is frozen on each position when the preview is built. A later rate change touches no existing charge. | What the maintainer confirmed is what is billed. |
-| **G - Quarter-hour rule** | A rate in cents per hour is divisible by 4 and a lesson's minutes by 15. Every amount is then a whole cent. | No rounding code exists, so SkillForge and sevDesk agree to the cent by construction. No rate in use today breaks the rule. |
+| **G - Quarter-hour rule** | A rate in cents per hour is divisible by 4 and a lesson's minutes by 15. Every amount is then a whole cent. | No rounding code exists, so the knotum API and sevDesk agree to the cent by construction. No rate in use today breaks the rule. |
 | **H - Duration** | A lesson is billed with its planned calendar duration, correctable in 15-minute steps. One position per lesson, quantity = minutes / 60, computed per position and never across a sum. | The appointment is what was agreed, and the correction covers a lesson that ran differently. Arithmetic per position keeps rule G exact; a sum of rounded parts would not be. |
 | **I - Payer** | The payer is the party with a `pays_for` relation to the student, otherwise the student. A student has exactly one payer at a time. When the payer changes, the new one applies from a date and older lessons stay with the old one ([PD1](#approved-by-the-maintainer)). An authority that pays is a company party with `pays_for`. | The CRM already holds who pays (ADR 0007). |
 | **J - Recipient** | The invoice goes to the payer's sevDesk contact (`ext.sevdesk_contact`). Without that link there is no draft. | sevDesk addresses an invoice to a contact, and the `ext` link is the one place a party meets its contact - nothing is looked up by name. |
@@ -78,16 +78,16 @@ them.
 | **M - Cancellations** | A late cancellation or a no-show is never billable by itself. It shows as cancelled, and the maintainer makes it billable per lesson with one click; it is then the same position as any lesson. A lesson the maintainer cancelled costs nothing, and its replacement is a normal lesson. | Each case is the maintainer's own decision. |
 | **N - Calendar** | Lessons come from one Microsoft 365 calendar, read through Microsoft Graph without a signed-in user. Titles follow `<Fach> mit <Vorname Nachname>`. Lessons are online (Discord or Teams), cost the same and all count. A phone appointment and the free first meeting (`Kennenlernen mit <Name>`) are never proposed as a lesson but can be added by hand. A title without ` mit ` shows as unassigned; there is no ignore list. An alias table maps calendar names to students. | The lesson calendar holds lessons and first meetings only. Names can carry typos or belong to a student not yet in the CRM. |
 | **O - One charge per lesson** | One table, `billing.lesson_charge`, holds every lesson's invoice position and prepaid debit alike. A unique index allows one active charge per lesson. "Billed" is derived from it and never stored. A top-up's positions bill no lesson and are frozen in `billing.topup_position` (SFP-2a). | The database rules out a lesson charged twice, not service discipline. _Amended at the freeze (2026-11): top-up positions._ |
-| **P - Corrections** | A correction voids a charge and books a new one. An issued invoice never changes: a Storno happens in sevDesk and is recorded in SkillForge with one click, which reopens its lessons. A lesson with charge history is never hard-deleted. The calendar import never changes a ticked or charged lesson; it flags the difference. | Every charge keeps its trail. |
+| **P - Corrections** | A correction voids a charge and books a new one. An issued invoice never changes: a Storno happens in sevDesk and is recorded in the knotum API with one click, which reopens its lessons. A lesson with charge history is never hard-deleted. The calendar import never changes a ticked or charged lesson; it flags the difference. | Every charge keeps its trail. |
 | **Q - Outbound writes** | Pending row, commit, call, outcome. A write is never retried. An unknown outcome is a state that a reconcile resolves. A sevDesk read error never changes money. | ADR 0010. |
-| **R - Number, no reference** | The invoice number is sevDesk's: its editor assigns it before preview or issue (Q1). SkillForge never sets one: title and PayPal link carry sevDesk's placeholders, which sevDesk fills when it renders (Q1 to Q3). SkillForge writes no reference: `customerInternalNote` stays empty, because sevDesk prints it on the invoice (S14, [M8](#for-the-maintainer)). | A number is never invented, and families see no token of SkillForge's. _Amended at the freeze (2026-11): the reference and the sequence fallback are gone._ |
+| **R - Number, no reference** | The invoice number is sevDesk's: its editor assigns it before preview or issue (Q1). The knotum API never sets one: title and PayPal link carry sevDesk's placeholders, which sevDesk fills when it renders (Q1 to Q3). The knotum API writes no reference: `customerInternalNote` stays empty, because sevDesk prints it on the invoice (S14, [M8](#for-the-maintainer)). | A number is never invented, and families see no token of the knotum API's. _Amended at the freeze (2026-11): the reference and the sequence fallback are gone._ |
 | **S - Credit account** | One credit account per payer, for every child the payer pays for, shown as a statement. Credit is money, not hours. A prepaid lesson is charged to the account when it is ticked and never appears on a normal invoice. Ticking is never blocked: the balance may go negative, and the minus carries into the next top-up. No balance is stored. An account closes only at balance 0. | Replaces a project and a budget per cycle. |
 | **T - Top-up** | A top-up is a normal invoice with positions "N x subject" at the child's rate, without a date. Credit counts once the invoice is issued (sevDesk status >= 200), with the amount sevDesk reports; payment is only a badge. The amount per family defaults to 100 EUR and is free on every top-up, small amounts included. The helper hints when the remaining credit is one hour or less at the highest rate valid today among the account's children ([M11](#for-the-maintainer)), and the maintainer triggers the top-up. A prepaid family that wants single lessons for a while stays prepaid and gets a small top-up. | Today's practice. A draft is no invoice, so it is no credit. _Amended 2026-11 by M11: the hint follows the children's rate instead of a fixed 30 EUR._ |
-| **U - No opening balance** | A prepaid family moves to SkillForge when its running cycle in the time tracker is used up: it starts at balance 0 with a new top-up. Nothing is computed from the tracker. | No figure has to be verified per family. |
+| **U - No opening balance** | A prepaid family moves to the knotum API when its running cycle in the time tracker is used up: it starts at balance 0 with a new top-up. Nothing is computed from the tracker. | No figure has to be verified per family. |
 | **V - Authorities** | Lessons an authority pays for (BuT) are billed by hand in v1: they show as "bill manually" and get no draft. | Rare, and an authority may ask for an e-invoice ([L2](#recorded-not-resolved)). |
 | **W - What families see** | Nothing new in v1. The maintainer reads a balance from the statement when a family asks. | The admin helper comes first. |
 | **X - Scopes** | `billing:read` and `billing:write` on `Scope`; the `admin` role holds both. | One permission system (sketch, principle 5). |
-| **Y - Testing** | Every write test against sevDesk runs on a synthetic trial account, through the two trial recipes only - `just contract-sevdesk` (SF1-3a) and `just sevdesk-spike` (SF1-3b) - and an agent runs either only after the maintainer's go in the session. The real account never gets a test object. Checks of the admin screens run only against a local SkillForge with `just seed-demo` data (SF2-3). `httpx` becomes a direct runtime dependency with SF1-1 (it is already installed through `fastapi[standard]`); any other new runtime dependency is asked first. | ADR 0010; a draft cannot be deleted through the documented API. |
+| **Y - Testing** | Every write test against sevDesk runs on a synthetic trial account, through the two trial recipes only - `just contract-sevdesk` (SF1-3a) and `just sevdesk-spike` (SF1-3b) - and an agent runs either only after the maintainer's go in the session. The real account never gets a test object. Checks of the admin screens run only against a local knotum API with `just seed-demo` data (SF2-3). `httpx` becomes a direct runtime dependency with SF1-1 (it is already installed through `fastapi[standard]`); any other new runtime dependency is asked first. | ADR 0010; a draft cannot be deleted through the documented API. |
 | **Z - Cut-over** | The time tracker ends in a hard cut-over on the first day of a month, after one month in parallel and a full export. No import, no write-back. | One month side by side shows every difference while the old way still works; after it, a lesson has one system of record. The export keeps the old records. |
 
 ### Proposed with SF0
@@ -105,7 +105,7 @@ maintainer approved every row below in the review of SF0 (2026-11); the last col
 | **PD3 - A lesson's own rate** | A lesson can carry its own rate in cents per hour, 0 included, under the same rule G. | One invariant for every amount. An own _total_ would not fit a quantity in hours. | Approved; no flat price per lesson is needed. |
 | **PD6 - Upstream errors** | A fourth category joins the API's error taxonomy: `UpstreamError`, mapped to 502. It is decided in [ADR 0010](../decisions/0010-outbound-integrations.md) (point 10), which amends [ADR 0006](../decisions/0006-error-envelope.md). | Endpoints stay free of `try/except`; 502 says "not your request, not our bug". | Approved, as point 10 of ADR 0010, accepted with the freeze of SP-SD. |
 | **PD9 - Party references** | Billing tables reference `core.party(id)` with `ON DELETE RESTRICT`, never `core.student`, and join `EXTERNAL_LINKS`: a party with billing rows cannot be deleted. This amends decision K of [`crm-api.md`](crm-api.md), which guards a delete by `ext` links only. | Taking a student role away must not fail on a lesson, and a charge must not lose its party. | Approved, together with the retention answer of [M10](#for-the-maintainer). |
-| **PD12 - Credit entries** | `billing.prepaid_entry` knows two kinds: `topup`, always from a top-up invoice SkillForge created, and `adjustment`, a manual correction with a mandatory note. A top-up invoice written by hand in sevDesk is entered as an adjustment that names it in the note. | A correction needs a trail. With no opening balance (decision U) nothing else has to be registered from outside. Refunds are v1.1. | Approved in this form: no top-up "registered by number" in v1. |
+| **PD12 - Credit entries** | `billing.prepaid_entry` knows two kinds: `topup`, always from a top-up invoice the knotum API created, and `adjustment`, a manual correction with a mandatory note. A top-up invoice written by hand in sevDesk is entered as an adjustment that names it in the note. | A correction needs a trail. With no opening balance (decision U) nothing else has to be registered from outside. Refunds are v1.1. | Approved in this form: no top-up "registered by number" in v1. |
 | **PD13 - Calendar data kept** | `calendar_event.title_name` is kept only while an occurrence waits for an assignment. It is never stored for all-day, phone and first-meeting occurrences and is cleared when the occurrence is assigned. Unassigned and dismissed occurrences are deleted 90 days after their start, with the next import. | A calendar title holds a name, sometimes of a person who never becomes a student. Keep what the next step needs, and no longer. | Approved with 90 days. |
 
 #### Decided at the freeze
@@ -145,7 +145,7 @@ the vendor's published description.
 | How are values typed? | Recorded: sums, prices, quantities, rates and statuses arrive as strings (`"97.5"`, `"1.5"`, `"1000"`), `paidAmount` as a JSON number; no `5xx` was met (Q14). |
 | What does sevDesk's UI do to a draft from the API? | Recorded: the new invoice editor rewrites it when the maintainer opens it - the account's text templates replace head and foot text, `customerInternalNote` is emptied, an empty position is added, the delivery range becomes one day, `timeToPay` becomes 14 and a number is assigned (`read-back-61`, `-62`). The old editor ("Alte Version") keeps it; when the maintainer saves there it drops `<em>` (`<i>` stays), wraps the text in `<p>` and stores it HTML-escaped, and the PDF looks the same (the read-back's log of 139163231 and 139163755; `pdf-224`). Issuing needs an address on the contact and a number. |
 | What do today's invoices look like? | Observed on two redacted invoices, one per payment method: number `RE-<n>`; one position per lesson (name `<Fach>-Online`, the description of [Family-visible texts](#family-visible-texts), quantity `1,00`, unit `Std`); the § 19 line; a GiroCode and the bank block on both variants; the PayPal link rendered as `…/zahlung?re=<number>&betrag=<d,dd>%20EUR`. |
-| What does `/zahlung` accept? | Read in skillsite's code (`parsePaymentRequest` in `invoice-link.ts`): `re` matches `INVOICE_PATTERN` (letters, digits, `. _ - /`, at most 32 characters); `betrag` is an unambiguous euro figure (`90,00`, `90,00 EUR`, `1.234,56`, `90.00`; a bare `1.234` is refused) within `AMOUNT_LIMITS`. |
+| What does `/zahlung` accept? | Read in knotum Site's code (`parsePaymentRequest` in `invoice-link.ts`): `re` matches `INVOICE_PATTERN` (letters, digits, `. _ - /`, at most 32 characters); `betrag` is an unambiguous euro figure (`90,00`, `90,00 EUR`, `1.234,56`, `90.00`; a bare `1.234` is refused) within `AMOUNT_LIMITS`. |
 | How is one mailbox opened to an app? | Documented (Microsoft Learn, "Role Based Access Control for Applications in Exchange Online"): it replaces Application Access Policies; Entra grants and Exchange grants are a union; a change takes 30 minutes to 2 hours to apply. Run: `exchange-rbac-calendar.ps1` set it up; the service principal pointer takes the object id of the enterprise application, not of the app registration (`AADServicePrincipalNotFound` otherwise). `Test-ServicePrincipalAuthorization` answers `InScope` true for the lesson mailbox and false for the other; the recorder's read of the other mailbox got `403` (G6). The app holds no application permission in Entra (the maintainer's statement). |
 | How does Graph return recurring lessons? | Documented: `calendarView` expands a series into occurrences; `originalStart` holds an occurrence's planned start. Run: 70 days held 63 single instances, 48 occurrences and 14 exceptions. An occurrence moved in Outlook keeps its `id`, `iCalUId` and `seriesMasterId` and becomes an `exception` (Q16, G2). |
 | What does a lesson event carry? | Run, on 125 events over 70 days: `categories` arrive (50 events had at least one); the late-cancellation category is `Abgesagt` (Q9). `isCancelled` was never true, no event was all-day, `showAs` was always `busy`. 44 Teams meetings carry `isOnlineMeeting` and `teamsForBusiness`; a "Teams" category only colours them. Durations: 15, 30, 45, 60 and 120 minutes. Titles: 122 `<subject> mit <name>`, 1 `Kennenlernen`, 2 without the pattern. |
@@ -361,7 +361,7 @@ What happens to an occurrence, first match wins:
 - **Matching.** An alias (`billing.calendar_alias`) wins. Otherwise the name is compared with the students'
   `firstname lastname` after normalisation: NFKC, casefold, `ä ö ü ß` to `ae oe ue ss`, hyphens and underscores to
   spaces, single spaces. First an exact match; then the one student whose name tokens contain all tokens of the
-  calendar name, if that name has at least two tokens. These are the rules of the legacy SkillBot's matcher
+  calendar name, if that name has at least two tokens. These are the rules of the legacy knotum Bot's matcher
   (`extract_student_name`, `normalize_name`, `match_name` in its `schedule.py`) - with one difference: the legacy
   code skipped Teams meetings, billing must not. An alias counts only if its party is among the current students: a
   former student's alias leaves the name `unmatched`. A name that normalises to nothing matches nobody.
@@ -453,7 +453,7 @@ What happens to an occurrence, first match wins:
   the part's name from sevDesk (`Mathe-Online`), freezes it, and the draft sends it as the position's `name`.
 - **Payment link.** `PAYMENT_LINK` in `texts.py` is the `/zahlung` link of
   [Family-visible texts](#family-visible-texts) with sevDesk's placeholders for number and amount; sevDesk fills
-  them when it renders (Q2). SkillForge neither knows nor sends the number.
+  them when it renders (Q2). The knotum API neither knows nor sends the number.
 
 ### sevDesk in `dry_run` and without a token
 
@@ -477,11 +477,11 @@ What happens to an occurrence, first match wins:
 |---|---|---|
 | `pending` | Row and charges are committed; the call has no stored outcome. Seen only if the process died in between. | Reconcile, like `unknown`. |
 | `created` | The draft exists in sevDesk; `sevdesk_invoice_id` is stored. | Refresh sees status >= 200: `issued`. `discard`: `discarded`. |
-| `failed` | sevDesk provably rejected the request, or SkillForge refused to send it: nothing exists. The charges are voided, the lessons are open again. | Final. |
+| `failed` | sevDesk provably rejected the request, or the knotum API refused to send it: nothing exists. The charges are voided, the lessons are open again. | Final. |
 | `unknown` | The outcome is not proven: the draft may exist. The charges stay active, so the lessons cannot be billed again. | Reconcile finds its draft: `created`. Proves there is none: `failed`. Anything else: stays. |
 | `issued` | Sent in sevDesk. The number is final; charges and snapshot never change again. | `mark-cancelled`: `cancelled`. |
-| `cancelled` | The maintainer cancelled the invoice in sevDesk, and SkillForge read that from sevDesk. The charges are voided. | Final. |
-| `discarded` | A draft the maintainer deleted in sevDesk, and SkillForge read that it is gone. The charges are voided. | Final. |
+| `cancelled` | The maintainer cancelled the invoice in sevDesk, and the knotum API read that from sevDesk. The charges are voided. | Final. |
+| `discarded` | A draft the maintainer deleted in sevDesk, and the knotum API read that it is gone. The charges are voided. | Final. |
 
 - **`failed` needs proof.** Only a `4xx` proves that nothing was created: sevDesk refused a missing column with
   `400` and a validation error with `422`, and no `5xx` was met (Q14). The client raises
@@ -490,7 +490,7 @@ What happens to an occurrence, first match wins:
   `unknown`.
 - **Reconcile** has no reference to look for (decision R). It reads the invoices of the contact frozen on the
   invoice (`sevdesk_contact_id`, never the payer's current link) whole - every status and type, `total` equal to the
-  count (Q10, `deleted-read-187`) - and keeps as candidates those of type `RE` that no invoice row of SkillForge
+  count (Q10, `deleted-read-187`) - and keeps as candidates those of type `RE` that no invoice row of the knotum API
   names and that sevDesk created no earlier than five minutes before the pending row. A candidate matches when its
   sum equals the snapshot's and its positions equal the charges - for a top-up its `topup_position` rows - in
   quantity, price and description (`text`, which
@@ -590,7 +590,7 @@ What is _not_ family-visible text and lives elsewhere - German words included, b
 ### Position
 
 The position's name is the sevDesk part of the subject (`<Fach>-Online`: `Mathe-Online`, `Informatik-Online`, ...).
-SkillForge sends the part's name read at the preview (PD4). Quantity: `minutes / 60` with two decimals (`1,00`,
+The knotum API sends the part's name read at the preview (PD4). Quantity: `minutes / 60` with two decimals (`1,00`,
 `1,50`), unit `Std`.
 
 `POSITION_DESCRIPTION` - a lesson:
@@ -614,7 +614,7 @@ SkillForge sends the part's name read at the preview (PD4). Quantity: `minutes /
 - A billable cancellation uses the same description (decision M).
 
 A top-up position has the subject's part as its name and quantity N. Today's top-up invoices carry no
-description; from SkillForge's first top-up on it carries one (M4, approved). A remainder top-up (M6) uses the same.
+description; from the knotum API's first top-up on it carries one (M4, approved). A remainder top-up (M6) uses the same.
 
 `TOPUP_POSITION_DESCRIPTION` - a top-up for one child:
 
@@ -647,8 +647,8 @@ sevDesk resolves the placeholder in a `header` set through the API when it rende
 Umsatzsteuer nicht erhoben gemäß §19UStG.
 ```
 
-sevDesk prints its own line for tax rule 11, which reads exactly so; the `taxText` SkillForge sends is not printed
-(S14). SkillForge still sends `TAX_TEXT` as `taxText`, a field sevDesk requires.
+sevDesk prints its own line for tax rule 11, which reads exactly so; the `taxText` the knotum API sends is not printed
+(S14). The knotum API still sends `TAX_TEXT` as `taxText`, a field sevDesk requires.
 
 ### Head text
 
@@ -664,7 +664,7 @@ Nachfolgend finden Sie die Abrechnung der vereinbarten Leistungen im oben genann
 
 A top-up uses the same head text, as today (approved, M3).
 
-`HEAD_TEXT` - the markup SkillForge sends; approved as today's look (M7):
+`HEAD_TEXT` - the markup the knotum API sends; approved as today's look (M7):
 
 ```html
 {Vollanrede},<br>
@@ -697,7 +697,7 @@ Zahlungsverfahren: [%KONTAKT.ZAHLUNGSVERFAHREN%] (Weiter mit PayPal)
 Rendered today, `Zahlungsverfahren:` is bold, its value italic - the link included - and `bis zum <Datum>` bold;
 the due date is the invoice date plus 14 days.
 
-From SkillForge's first draft on the first line no longer comes from the contact's field: SkillForge writes
+From the knotum API's first draft on the first line no longer comes from the contact's field: the knotum API writes
 `Überweisung` or `PayPal (Weiter mit PayPal)` itself (decided). The rest keeps today's wording word for word
 (approved, M1); a modernised wording is the maintainer's to give. The markup is approved as today's look (M7): S15
 changed how it is written (`<i>` for italic), not how it looks.
@@ -749,13 +749,13 @@ then a top-up carries today's foot text. One more line in the foot text of a top
 Der Rechnungsbetrag wird Ihrem Guthaben gutgeschrieben und mit den kommenden Unterrichtsstunden verrechnet.<br>
 ```
 
-### Not set by SkillForge
+### Not set by the knotum API
 
 The mail a family receives with its invoice is sent from sevDesk with sevDesk's mail templates (decision B).
 
-What the maintainer keeps so in sevDesk, because SkillForge cannot set it per invoice:
+What the maintainer keeps so in sevDesk, because the knotum API cannot set it per invoice:
 
-- **The old editor.** A draft of SkillForge's is opened in the old invoice editor ("Alte Version"). The new one
+- **The old editor.** A draft of the knotum API's is opened in the old invoice editor ("Alte Version"). The new one
   rewrites it on opening: the account's text templates, an empty position, one delivery day instead of the range
   (Verified behavior). Drift shows such a change; the way out is the one for any drift.
 - **sevDesk's own PayPal display** stays at "Ausblenden": the PayPal link is the one in the foot text.
@@ -820,7 +820,7 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 - A preview never raises for a blocker: it lists them. `InvoiceBlockedError` answers a create whose preview has
   one - a lesson that is not open included.
 - `LessonNotBillableError` answers `billable` set on a `planned` or `not_held` lesson.
-- `InvoiceStateError` answers an action that does not fit the invoice's state, in SkillForge or in sevDesk - a
+- `InvoiceStateError` answers an action that does not fit the invoice's state, in the knotum API or in sevDesk - a
   discard of a draft that still exists, for instance.
 - Creating a draft answers `201` with the invoice in state `created`, `failed` or `unknown`: the row exists in all
   three, so the outcome is returned, not raised (the pattern of decision O in
@@ -829,7 +829,7 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 
 ## Configuration
 
-Settings are nested in `Settings` (`app/core/config.py`) and optional: SkillForge starts without them (ADR 0010).
+Settings are nested in `Settings` (`app/core/config.py`) and optional: the knotum API starts without them (ADR 0010).
 Every key gets its line in `.env.example` with the slice that adds it; no real value appears anywhere in the
 repository.
 
@@ -849,9 +849,9 @@ repository.
 | `GRAPH__MAILBOX`, `GRAPH__CALENDAR_NAME` | SF4-1 | The one lesson calendar. |
 | `BILLING__DEFAULT_RATE_CENTS_PER_HOUR` | SF2-1 | The default rate; default `3000`. |
 
-- `SKILLFORGE_CONTRACT_RUN=1` is no setting: only the two trial recipes set it, and it is what lets a test reach
+- `KNOTUM_API_CONTRACT_RUN=1` is no setting: only the two trial recipes set it, and it is what lets a test reach
   the trial.
-- The trial's settings live in `~/.config/skillforge/sevdesk-trial.env`, outside the repository; only the two
+- The trial's settings live in `~/.config/knotum/sevdesk-trial.env`, outside the repository; only the two
   trial recipes load it. The recorder of SP-CAL reads its own env file with paths to this location's certificate
   and key.
 
@@ -953,9 +953,9 @@ on a live trial.
 
 ## Requirements
 
-Slice ids follow the arc: `SF` is SkillForge, `SP` a spike, `SFP` prepaid. Every slice is one PR of at most about
-400 lines of code ([`README.md`](README.md)); a slice that outgrows that is split into a stack, with the reason in
-the PR. A slice without a _Tests that change_ line edits no existing test.
+Slice ids follow the arc: `SF` is the knotum API (SkillForge when the arc began), `SP` a spike, `SFP` prepaid. Every
+slice is one PR of at most about 400 lines of code ([`README.md`](README.md)); a slice that outgrows that is split
+into a stack, with the reason in the PR. A slice without a _Tests that change_ line edits no existing test.
 
 ### Must-have (P0)
 
@@ -982,7 +982,7 @@ the PR. A slice without a _Tests that change_ line edits no existing test.
 
 - _Technique:_ this spec as a Draft; [ADR 0010](../decisions/0010-outbound-integrations.md) as `Proposed`, with its
   row in the decisions index; [`PROJECT.md`](../PROJECT.md): the billing arc in the roadmap, lessons out of
-  "Later", the two rows of "What SkillForge owns", principle 3, the words, "Where we are".
+  "Later", the two rows of "What the knotum API owns", principle 3, the words, "Where we are".
 - _Acceptance criteria:_
   - [x] This spec is on the branch in the shape of [`README.md`](README.md), status Draft; every point that waits
         for a spike or an approval is marked **open** or **pending approval**.
@@ -1026,7 +1026,7 @@ the PR. A slice without a _Tests that change_ line edits no existing test.
   (POST, PUT, DELETE). Every request writes one `integration_request` log line: method, path template
   (`/Contact/{id}`, never an id), status, duration.
   Under pytest the transport refuses any real network and refuses `live`, unless the contract run is active
-  (`SKILLFORGE_CONTRACT_RUN=1`; the gate is in `tests/conftest.py`). Integration settings are nested in `Settings`
+  (`KNOTUM_API_CONTRACT_RUN=1`; the gate is in `tests/conftest.py`). Integration settings are nested in `Settings`
   and optional. `httpx` becomes a direct runtime dependency (decision Y). A nested `app/integrations/AGENTS.md`,
   with a `CLAUDE.md` that holds `@AGENTS.md`.
 - _Acceptance criteria:_
@@ -1069,8 +1069,8 @@ write (`invoices.py`)._
   `--discover` mode is how the expected account id is first learned: it reads `GET /SevClient`, `GET /SevUser` and
   `GET /ContactCustomFieldSetting`, and prints the `sevClient` ids they report and "TRIAL marker: yes/no". It is
   the one path that reads before an expected id is configured. The live run is the maintainer's, from the
-  maintainer's own terminal. The recipe `just contract-sevdesk`: loads `~/.config/skillforge/sevdesk-trial.env`
-  (`SKILLFORGE_SEVDESK_TRIAL_ENV` overrides the path), sets the contract run, runs `pytest -m contract`. The trial
+  maintainer's own terminal. The recipe `just contract-sevdesk`: loads `~/.config/knotum/sevdesk-trial.env`
+  (`KNOTUM_API_SEVDESK_TRIAL_ENV` overrides the path), sets the contract run, runs `pytest -m contract`. The trial
   recipes refuse in CI, when any `SEVDESK__*` variable is already set in the shell - in any letter case - and an env
   file inside the repository or any other git work tree, symlinks resolved, or with whitespace in its path
   (`scripts/sevdesk_trial_env.sh`); a `401` on the
@@ -1590,7 +1590,7 @@ write (`invoices.py`)._
 v1.1 and later, none of it designed here: how long billing data is kept and how a person's data is erased
 ([M10](#for-the-maintainer)); the statement for families (text, PDF, mail, the portal with `billing:read:own`);
 detecting payments and Storno; a low-balance forecast; reopening an account; refunding credit and the Storno path
-when closing; hour packs; prepaid and postpaid under one payer; an overdraft limit; a mail text from SkillForge;
+when closing; hour packs; prepaid and postpaid under one payer; an overdraft limit; a mail text from the knotum API;
 e-invoices for authorities; bookings made in the portal so that names always match; a tutor per lesson.
 
 ## Decided (formerly open questions)
@@ -1631,14 +1631,14 @@ The maintainer answered every item in the review of SF0 (2026-11), as the six ro
 
 | Id | Point | Answer |
 |---|---|---|
-| M1 | The foot text SkillForge sets after its first line. | Approved: today's wording word for word (`FOOT_TRANSFER`, `FOOT_PAYPAL`). |
+| M1 | The foot text the knotum API sets after its first line. | Approved: today's wording word for word (`FOOT_TRANSFER`, `FOOT_PAYPAL`). |
 | M2 | The sentence about credit on a top-up. | Deferred to SFP: `TOPUP_CREDIT_SENTENCE` stays a proposal; until then a top-up carries today's foot text. |
 | M3 | The head text's raw template, and a top-up's head text. | Given: [Head text](#head-text) with `[%VOLLEANREDE%]`; a top-up uses the same head text, as today. |
 | M4 | The description of a top-up position. | Approved: `TOPUP_POSITION_DESCRIPTION`, and `TOPUP_POSITION_DESCRIPTION_WITH_NAME` for several children; today's top-ups carry none. |
-| M5 | How SkillForge gets its Graph token with a certificate. Signing the request needs `cryptography`, a new runtime dependency; Microsoft's own library (`msal`) brings its own HTTP client, past the guarded transport. | Approved: the token request goes through the guarded transport, signed with `pyjwt[crypto]`; the dependency is added with SF4-1. |
+| M5 | How the knotum API gets its Graph token with a certificate. Signing the request needs `cryptography`, a new runtime dependency; Microsoft's own library (`msal`) brings its own HTTP client, past the guarded transport. | Approved: the token request goes through the guarded transport, signed with `pyjwt[crypto]`; the dependency is added with SF4-1. |
 | M6 | A remainder top-up whose amount is not a whole number of hours at the child's rate. | Approved: positions in quarter hours at each child's rate, described as any top-up. If none add up to the minus exactly, the helper blocks instead of rounding and the maintainer settles it with an `adjustment`; SFP works the case out. |
 | M7 | The markup of head and foot text (bold, italic, link, line breaks). | Approved as today's look: S15 changed how the blocks are written (`<i>`), not how they look; a visible difference is asked again. |
-| M8 | The reference in `customerInternalNote`. If sevDesk prints it (S14), a family sees it. | Changed at the freeze: S14 shows it printed, so SkillForge writes no reference; reconcile matches the contact's invoices by positions and sum (decision R, [Invoice states](#invoice-states)). |
+| M8 | The reference in `customerInternalNote`. If sevDesk prints it (S14), a family sees it. | Changed at the freeze: S14 shows it printed, so the knotum API writes no reference; reconcile matches the contact's invoices by positions and sum (decision R, [Invoice states](#invoice-states)). |
 | M9 | The document title (`header`). | Approved: as today, `DOCUMENT_TITLE`; its placeholder resolves through the API (Q2). |
 | M11 | The hint at low credit. | Changed: the helper hints at one hour or less at the highest rate valid today among the account's children; no threshold is stored. |
 | M10 | Data protection: how long lessons, charges, invoices and calendar occurrences are kept, and what erasing a person means while a party with billing rows cannot be deleted (PD9). | Approved: v1 deletes no billing row; the maintainer sets the periods before the cut-over. Not built in v1 (P2). |
@@ -1653,7 +1653,7 @@ These are observations, not legal advice, and no slice depends on them.
 - **L2 - E-invoices for authorities.** Whether an authority that pays for a student (BuT) requires an e-invoice
   (XRechnung) is unclear. v1 bills those lessons by hand (decision V).
 - **L3 - Privacy text.** Before the first real invoice, the privacy text should mention lessons and billing data
-  in SkillForge, the read of the lesson calendar through Microsoft Graph, and the periods of M10. It is a legal
+  in the knotum API, the read of the lesson calendar through Microsoft Graph, and the periods of M10. It is a legal
   text: it changes only on the maintainer's request.
 
 ## Timeline / phasing
@@ -1685,7 +1685,7 @@ No slice waits for a merge: dependent PRs form a stack ([`AGENTS.md`](../../AGEN
 - **Shared files:** `openapi.json` is never merged by hand - take either side, run `just openapi` and
   `just check-all`. `app/core/config.py`, `.env.example`, `justfile`, `pyproject.toml` and `scopes.py` are touched
   by several slices; the later one rebases.
-- **skillsite** builds each module after the release that carries its SkillForge slices, starting with a sync of
+- **knotum Site** builds each module after the release that carries its knotum API slices, starting with a sync of
   the contract.
 - **Cut-over:** families billed after the lesson switch on the first day of a month, after one month in parallel
   and the full export from the time tracker. A prepaid family switches when its running cycle is used up

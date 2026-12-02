@@ -1,17 +1,17 @@
-# ADR 0010 - SkillForge calls third-party systems itself, through one guarded transport
+# ADR 0010 - The knotum API calls third-party systems itself, through one guarded transport
 
 Status: Accepted, 2026-11, with the freeze of [`billing.md`](../specs/billing.md) (SP-SD). Amends
 [0006](0006-error-envelope.md) (point 10).
 
 ## Context
 
-The billing arc ([`billing.md`](../specs/billing.md)) is the first time SkillForge needs another company's system:
+The billing arc ([`billing.md`](../specs/billing.md)) is the first time the knotum API needs another company's system:
 sevDesk, where invoices are written, and Microsoft 365, where the lesson calendar lives. The package
 `app/integrations/` has been reserved for this since the first commit.
 
 What frames the decision:
 
-- **The sketch says SkillForge pushes nothing** ([`PROJECT.md`](../PROJECT.md), principle 3), and
+- **The sketch says the knotum API pushes nothing** ([`PROJECT.md`](../PROJECT.md), principle 3), and
   [ADR 0009](0009-bot-owns-its-discord-workflows.md) removed the job queue: "A future integration sync (sevDesk,
   Clockodo, Microsoft) gets its own decision." This is that decision.
 - **sevDesk does not forgive.** Its API has no sandbox, creating an invoice is not idempotent, no documented call
@@ -26,25 +26,25 @@ What frames the decision:
 
 ## Decision
 
-**SkillForge calls third-party systems itself, synchronously, from the service that needs the result - and every
+**The knotum API calls third-party systems itself, synchronously, from the service that needs the result - and every
 call leaves through one guarded transport.**
 
 1. **Only `app/integrations/` talks to a third-party system.** Services call an integration client; nothing else
-   in `app/` opens an outbound connection. Frontends never call these systems, and SkillForge offers no route that
+   in `app/` opens an outbound connection. Frontends never call these systems, and the knotum API offers no route that
    passes a request through to one.
 2. **A write is four steps: pending row, commit, call, record the outcome.** The row that describes the intended
    write is committed before the call, the outcome is stored in a second transaction. An outcome is _succeeded_,
    _failed_ or _unknown_. _Failed_ needs proof that nothing was created: the system refused the request, or
-   SkillForge never sent it. Everything unproven - no answer, an answer that cannot be read, an error that does
+   the knotum API never sent it. Everything unproven - no answer, an answer that cannot be read, an error that does
    not say what happened - is _unknown_. Unknown is a state of its own: a reconcile - a read that finds the
-   object again by what SkillForge sent - resolves it to one of the other two, or leaves it unknown while the
+   object again by what the knotum API sent - resolves it to one of the other two, or leaves it unknown while the
    answer is ambiguous.
 3. **A write is never retried** - not by the client, not by the transport, not by a worker. A read may be repeated,
    and a failed read never changes stored money or state.
 4. **No job queue, no outbox, no background sync** - in line with ADR 0009. A call happens in the request, or the
    command-line run, of the person who wants its result.
-5. **This is not pushing.** Principle 3 is about SkillForge's consumers: it does not know them and sends them
-   nothing. In a call to sevDesk or Microsoft Graph, SkillForge is the client of a system that one of its own
+5. **This is not pushing.** Principle 3 is about the knotum API's consumers: it does not know them and sends them
+   nothing. In a call to sevDesk or Microsoft Graph, the knotum API is the client of a system that one of its own
    domain rules needs - writing an invoice draft is the domain action, the calendar is its input. No frontend is
    told anything, and frontends keep pulling. The sketch says so in principle 3.
 6. **One guarded HTTP transport.** Each client names the hosts it may reach; a request to any other host is
@@ -62,23 +62,23 @@ call leaves through one guarded transport.**
    reach it only through the three trial recipes - `just sevdesk-doctor trial` and `just contract-sevdesk`, read
    only, and `just sevdesk-spike`, introduced by SF1-3a and SF1-3b of `billing.md`, never in CI - and only after
    the maintainer's go in the session. `just sevdesk-doctor live` is the maintainer's alone.
-9. **The Entra app `skillforge` is SkillForge's identity in Microsoft 365** - not an app for the calendar alone.
+9. **The Entra app `skillforge` is the knotum API's identity in Microsoft 365** - not an app for the calendar alone.
    Every feature adds its own Exchange "RBAC for Applications" role assignment, restricted by its own management
    scope; the first is `Application Calendars.Read` on the one lesson mailbox. The app never receives an org-wide
    application permission in Entra (`Calendars.Read`, for instance): Entra grants and Exchange grants are a union,
-   so one Entra grant lifts every restriction. Each place SkillForge is deployed to - the spike on the maintainer's
+   so one Entra grant lifts every restriction. Each place the knotum API is deployed to - the spike on the maintainer's
    machine, production - has its own credential, a certificate, with a reminder before it expires.
 10. **A failing third-party system is its own kind of API error.** The taxonomy of
     [ADR 0006](0006-error-envelope.md) gains a fourth category, `UpstreamError`, mapped to `502` in
     `STATUS_BY_ERROR`. Integration clients raise their own errors, which are no `DomainError`; the service that
     called translates them, and endpoints still catch nothing. This amends ADR 0006.
 11. **Credentials and account-specific ids are configuration** (`SEVDESK__*`, `GRAPH__*`), never literals in code,
-    tests or docs. The integration settings are optional: SkillForge starts without them.
+    tests or docs. The integration settings are optional: the knotum API starts without them.
 
 Deliberately _not_:
 
 - **No retry of a write, and no worker that finishes one later.** A second request could create a second invoice.
-- **No call from a frontend,** no pass-through route, no token of a third-party system outside SkillForge.
+- **No call from a frontend,** no pass-through route, no token of a third-party system outside the knotum API.
 - **No webhooks,** in either direction.
 - **No generic integration framework.** A client is thin and hand-written and covers the calls a slice needs.
 - **No call to a real account from a test, from CI or from an agent session,** and no test object in one. The
@@ -104,7 +104,7 @@ Deliberately _not_:
   and checks it with `Test-ServicePrincipalAuthorization`, and a change takes up to two hours to apply. One
   certificate per location makes expiry a calendar entry per location - and a leaked one is revoked alone.
 - A client of the API sees a `502` with its own `code` when a third-party system fails, and can tell it from its
-  own mistake (`4xx`) and from a bug in SkillForge (`500`).
+  own mistake (`4xx`) and from a bug in the knotum API (`500`).
 - `httpx` becomes a direct runtime dependency (it is already installed through `fastapi[standard]`).
 
 Implementation: [`billing.md`](../specs/billing.md), slices SP-CAL, SP-SD, SF1-1 to SF1-3b, SF4-1, SF5-4, SF6-1

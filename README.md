@@ -1,11 +1,11 @@
-# SkillForge
+# knotum API
 
-The central service of the skill-platform. SkillForge keeps the data the tutoring business runs on -
-people, organisations and how they relate - and decides who may do what with it. SkillBot and the web
-portal (skillsite) are frontends: they come to SkillForge for central data and decisions.
+The central service of the knotum platform. The knotum API keeps the data the tutoring business runs on -
+people, organisations and how they relate - and decides who may do what with it. knotum Bot and the web
+portal (knotum Site) are frontends: they come to the knotum API for central data and decisions.
 
-What SkillForge is for, where its borders are and what comes next is in the
-[project sketch](docs/PROJECT.md). SkillForge no longer runs SkillBot's Discord workflows - its state, the job
+What the knotum API is for, where its borders are and what comes next is in the
+[project sketch](docs/PROJECT.md). The knotum API no longer runs knotum Bot's Discord workflows - its state, the job
 queue, the two-phase operations: the bot owns them
 ([ADR 0009](docs/decisions/0009-bot-owns-its-discord-workflows.md)), and the old code stays readable at tag
 `v0.5.0`.
@@ -28,8 +28,8 @@ Everything else is in the [`justfile`](justfile).
 `just dev` needs a Postgres at `DB__URL`, migrated and with the auth state seeded:
 
 ```bash
-docker run -d --name skillforge-pg -p 5432:5432 \
-  -e POSTGRES_USER=skillforge -e POSTGRES_PASSWORD=skillforge -e POSTGRES_DB=skillforge \
+docker run -d --name knotum-api-pg -p 5432:5432 \
+  -e POSTGRES_USER=knotum_api -e POSTGRES_PASSWORD=knotum_api -e POSTGRES_DB=knotum_api \
   postgres:17
 cp .env.example .env
 uv run alembic upgrade head
@@ -46,7 +46,7 @@ The last command prints the operator client's secret once;
 
 [`openapi.json`](openapi.json) is the contract the frontends build on. It is generated, never edited by hand.
 Every release publishes a matching Python client,
-[`skillforge-client`](https://pypi.org/project/skillforge-client/).
+[`knotum-api-client`](https://pypi.org/project/knotum-api-client/).
 
 ## Releasing
 
@@ -79,7 +79,7 @@ Fix forward instead, or first run `alembic downgrade <revision>` from the newer 
 
 ## Docs
 
-- [`PROJECT.md`](docs/PROJECT.md) - what SkillForge is for, its borders and principles
+- [`PROJECT.md`](docs/PROJECT.md) - what the knotum API is for, its borders and principles
 - [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) - how it is built today
 - [`DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md) - the database
 - [`decisions/`](docs/decisions/) - why things were decided (ADRs)
