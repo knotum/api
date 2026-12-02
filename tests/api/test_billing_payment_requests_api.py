@@ -45,7 +45,7 @@ CONTACT = f"GET /Contact/{CONTACT_ID}"
 NOT_PAYABLE = {"detail": "No payable invoice has this number", "code": "invoice_not_payable"}
 UNAVAILABLE = {"detail": "sevDesk could not be read", "code": "sevdesk_unavailable"}
 REFUSED = {
-    "detail": "SkillForge refused to use sevDesk: the configuration or the account could not be confirmed",
+    "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed",
     "code": "sevdesk_refused",
 }
 
@@ -453,7 +453,7 @@ def _auth_headers(*scopes: Scope) -> dict[str, str]:
     token = create_application_access_token(
         _auth_settings(),
         principal_id=UUID("00000000-0000-0000-0000-000000000001"),
-        client_id="skillsite",
+        client_id="knotum-site",
         scopes=[str(scope) for scope in scopes],
     )
     return {"Authorization": f"Bearer {token.access_token}"}

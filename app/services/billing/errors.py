@@ -97,18 +97,18 @@ class InvoiceNotPayableError(NotFoundError):
 
 class SevdeskUnavailableError(UpstreamError):
     """sevDesk could not be read: a read failed or was rejected - its own throttle (429) included - or answered
-    something SkillForge does not accept. Nothing was changed. The instance message names the integration error's
+    something the knotum API does not accept. Nothing was changed. The instance message names the integration error's
     class or the case, never a name, a customer number or a sevDesk id."""
 
     message = "sevDesk could not be read"
 
 
 class SevdeskRefusedError(UpstreamError):
-    """SkillForge refused to use sevDesk: the configuration was refused - no token, mode or allowlist - or the account
-    could not be confirmed by the identity check, whose read may have failed. Nothing but the identity read was
-    sent."""
+    """The knotum API refused to use sevDesk: the configuration was refused - no token, mode or allowlist - or the
+    account could not be confirmed by the identity check, whose read may have failed. Nothing but the identity read
+    was sent."""
 
-    message = "SkillForge refused to use sevDesk: the configuration or the account could not be confirmed"
+    message = "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
 
 
 class CalendarUnavailableError(UpstreamError):

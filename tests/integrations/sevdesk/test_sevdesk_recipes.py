@@ -275,7 +275,7 @@ def test_the_doctor_passes_repeated_invoice_numbers_on(recipes: Recipes, trial_e
 
     assert result.returncode == 0, result.stderr
     assert recipes.uv_calls() == [
-        "SKILLFORGE_CONTRACT_RUN= uv run python -m app.cli.sevdesk_doctor --account live"
+        "KNOTUM_API_CONTRACT_RUN= uv run python -m app.cli.sevdesk_doctor --account live"
         " --invoice-number RE-1000 --invoice-number RE.9_9-9"
     ]
 

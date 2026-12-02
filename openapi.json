@@ -9246,7 +9246,7 @@
                   "sevdesk_refused": {
                     "value": {
                       "code": "sevdesk_refused",
-                      "detail": "SkillForge refused to use sevDesk: the configuration or the account could not be confirmed"
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
                     }
                   },
                   "sevdesk_unavailable": {
@@ -9261,7 +9261,7 @@
                 }
               }
             },
-            "description": "sevDesk could not be read / SkillForge refused to use sevDesk: the configuration or the account could not be confirmed"
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
           }
         },
         "security": [

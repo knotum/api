@@ -294,7 +294,7 @@ payment page's client, in no role and never vouched.
   cleared on assign and dismiss; occurrences without a lesson are deleted 90 Berlin days after their start, with the
   next import. No log line holds a title or a name.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
-  `payment_requests.py`) answers skillsite's `/zahlung` with four fields: the number, `open` or `paid`, the open
+  `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no
   sevDesk. After the identity check it reads `GET /Invoice` with the `invoiceNumber` filter (`invoices_by_number`)
   and, for an answer, the invoice's contact; it writes nothing and opens no database session. Only a listed invoice
