@@ -1,9 +1,10 @@
-// PreToolUse hook for the Bash and Monitor tools: stops merges, secret reads,
-// remote shells, repository administration and the data recipes before they
-// run. Agents act with the maintainer's logins, so neither GitHub nor this
-// machine can tell them apart. The hook catches accidents and is not a
-// security boundary: a command that computes its target at run time, or a
-// program that reads a secret on its own, gets through.
+// PreToolUse hook for the Bash and Monitor tools: stops secret reads, remote
+// shells, repository administration and the data recipes before they run, and
+// holds merges and edits or deletions of existing GitHub comments for the
+// maintainer's confirmation. Agents act with the maintainer's logins, so
+// neither GitHub nor this machine can tell them apart. The hook catches
+// accidents and is not a security boundary: a command that computes its target
+// at run time, or a program that reads a secret on its own, gets through.
 //
 // Claude Code passes the tool call as JSON on stdin. The hook splits the
 // command line into simple commands the way a POSIX shell does (quotes,
@@ -11,8 +12,11 @@
 // wrappers such as env, command, xargs, find -exec, and sh -c, follows cd and
 // plain variable assignments, and checks every command it finds. A blocked
 // call exits with code 2 and a message on stderr, which Claude Code shows to
-// Claude as the reason; anything else exits 0 and the normal permission flow
-// applies. A command the guard fails to check is blocked.
+// Claude as the reason. A call that only needs confirmation exits 0 with
+// permissionDecision "ask" on stdout, so Claude Code shows the maintainer a
+// dialog; a blocked command elsewhere in the same call still blocks it.
+// Anything else exits 0 without output and the normal permission flow applies.
+// A command the guard fails to check is blocked.
 //
 // Only node: built-ins and no network, so it stays fast: a hook that times out
 // does not block. knotum/api and knotum/site carry the same file and tests;
@@ -38,12 +42,36 @@ const REST_WRITES = [
   ["DELETE", /^repos\/[^/]+\/[^/]+\/issues\/[^/]+\/sub_issue$/],
 ];
 
+// Writes that edit or delete an existing comment and need the maintainer's
+// confirmation: issue and pull request comments, and pull request review
+// comments, as REST routes and GraphQL mutations.
+const COMMENT_ROUTE =
+  /^repos\/[^/]+\/[^/]+\/(?:issues|pulls)\/comments\/[^/]+$/;
+const COMMENT_EDIT_METHODS = ["PATCH", "DELETE"];
+const GRAPHQL_COMMENT_EDITS = [
+  "updateIssueComment",
+  "deleteIssueComment",
+  "updatePullRequestReviewComment",
+  "deletePullRequestReviewComment",
+];
+
 const ASK =
   "Stop and ask the maintainer instead. The guard prevents accidents and is not a security boundary; never work around it.";
 
+// Rules that ask the maintainer to confirm in Claude Code's permission dialog
+// instead of blocking.
+export const CONFIRM = new Set(["pr-merge", "stack-merge", "comment-edit"]);
+
+const CONFIRM_NOTE =
+  "Allow it only if you asked for it in this session; otherwise deny it.";
+
 export const RULES = {
-  "pr-merge": "Only the maintainer merges pull requests.",
-  "stack-merge": "Only the maintainer merges pull requests, stacks included.",
+  "pr-merge":
+    "Agents merge pull requests only when the maintainer asks for it in the session, and only after this confirmation.",
+  "stack-merge":
+    "Agents merge pull requests, stacks included, only when the maintainer asks for it in the session, and only after this confirmation.",
+  "comment-edit":
+    "Agents edit or delete existing GitHub comments only when the maintainer asks for it in the session, and only after this confirmation.",
   secrets:
     "Agents never read, print, copy or source secrets: .env files other than *.example, ~/.config/knotum/, the environment, secret variables and tokens. Find env files with ls or git check-ignore, never by reading them.",
   "remote-shell":
@@ -61,7 +89,7 @@ export const RULES = {
   "label-delete": "Deleting labels is left to the maintainer.",
   "gh-alias":
     "A gh alias could hide a blocked command from the guard; aliases are left to the maintainer.",
-  "api-write": `gh api may only read (GET), plus these writes: issue comments, sub-issues, and the GraphQL mutations ${GRAPHQL_MUTATIONS.join(" and ")}.`,
+  "api-write": `gh api may only read (GET), plus these writes: new issue comments, sub-issues, and the GraphQL mutations ${GRAPHQL_MUTATIONS.join(" and ")}. Merges and edits or deletions of existing comments need the maintainer's confirmation; nothing else does.`,
   "api-unreadable":
     "The guard cannot read the GraphQL document, so it cannot tell a query from a mutation. Pass the document inline with -f query='…' (or -F query=@file with a file it can read), or ask the maintainer.",
   "guard-error":
@@ -72,12 +100,14 @@ const SELF_EXPLAINING = new Set(["api-unreadable", "guard-error"]);
 
 export function message({ rule, command, detail }) {
   const shown = command.length > 200 ? `${command.slice(0, 200)}…` : command;
+  const confirm = CONFIRM.has(rule);
   const lines = [
-    `Blocked by .claude/hooks/guard.mjs, rule "${rule}": ${shown}`,
+    `${confirm ? "Needs confirmation from" : "Blocked by"} .claude/hooks/guard.mjs, rule "${rule}": ${shown}`,
   ];
   if (detail) lines.push(`Found: ${detail}.`);
   lines.push(RULES[rule]);
-  if (!SELF_EXPLAINING.has(rule)) lines.push(ASK);
+  if (confirm) lines.push(CONFIRM_NOTE);
+  else if (!SELF_EXPLAINING.has(rule)) lines.push(ASK);
   return lines.join("\n");
 }
 
@@ -1711,6 +1741,15 @@ function checkGh(args, stdin, context) {
   if (group === "project" && ["delete", "field-delete"].includes(sub))
     return { rule: "project-destructive" };
   if (group === "label" && sub === "delete") return { rule: "label-delete" };
+  // --edit-last and --delete-last change the last comment, not a new one.
+  const last = args
+    .slice(commandAt + 1)
+    .find((arg) => /^--(?:edit|delete)-last(?:=|$)/.test(arg));
+  if (["pr", "issue"].includes(group) && sub === "comment" && last)
+    return {
+      rule: "comment-edit",
+      detail: `gh ${group} comment ${last.replace(/=.*$/, "")}`,
+    };
   if (group === "api") {
     const rest = [...args.slice(0, groupAt), ...args.slice(groupAt + 1)];
     return checkApi(rest, stdin, context);
@@ -1793,31 +1832,46 @@ function checkApi(args, stdin, context) {
     )
   )
     return null;
-  return {
-    rule: /^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/merge$/.test(endpoint)
-      ? "pr-merge"
-      : "api-write",
-    detail: `${method} ${endpoint}`,
-  };
+  const detail = `${method} ${endpoint}`;
+  if (/^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/merge$/.test(endpoint))
+    return { rule: "pr-merge", detail };
+  if (COMMENT_EDIT_METHODS.includes(method) && COMMENT_ROUTE.test(endpoint))
+    return { rule: "comment-edit", detail };
+  return { rule: "api-write", detail };
+}
+
+// The rule that asks for confirmation of a mutation field, or null when the
+// field is blocked.
+function confirmRule(field) {
+  if (/merge/i.test(field) && /pullrequest/i.test(field)) return "pr-merge";
+  if (GRAPHQL_COMMENT_EDITS.includes(field)) return "comment-edit";
+  return null;
 }
 
 function checkGraphql(request, stdin, context) {
   const document = graphqlDocument(request, stdin, context);
   const operations = document === null ? null : parseGraphql(document);
   if (operations === null) return { rule: "api-unreadable" };
-  const blocked = operations
+  const writes = operations
     .filter((operation) => operation.type !== "query")
-    .flatMap((operation) => operation.fields)
+    .flatMap((operation) =>
+      operation.fields.map((field) => ({ field, type: operation.type })),
+    )
     .filter(
-      (field) => !GRAPHQL_MUTATIONS.includes(field) && field !== "__typename",
+      ({ field }) =>
+        !GRAPHQL_MUTATIONS.includes(field) && field !== "__typename",
     );
-  if (blocked.length === 0) return null;
-  const merge = blocked.some(
-    (field) => /merge/i.test(field) && /pullrequest/i.test(field),
+  if (writes.length === 0) return null;
+  const detail = `mutation ${writes.map(({ field }) => (field === "..." ? "fragment spread" : field)).join(", ")}`;
+  // One field the guard blocks blocks the whole document; a merge goes first
+  // when the rest only needs confirmation too.
+  const rules = writes.map(({ field, type }) =>
+    type === "mutation" ? confirmRule(field) : null,
   );
+  if (rules.includes(null)) return { rule: "api-write", detail };
   return {
-    rule: merge ? "pr-merge" : "api-write",
-    detail: `mutation ${blocked.map((field) => (field === "..." ? "fragment spread" : field)).join(", ")}`,
+    rule: rules.includes("pr-merge") ? "pr-merge" : "comment-edit",
+    detail,
   };
 }
 
@@ -2005,6 +2059,8 @@ function createContext({ cwd, home, xdgConfigHome }) {
     ]),
     // Variables assigned from a secret one.
     secretVars: new Set(),
+    // The first invocation that needs confirmation, once the guard found one.
+    confirm: null,
     shown: (dir) =>
       dir.startsWith(`${home}/`) ? `~/${path.relative(home, dir)}` : dir,
   };
@@ -2094,8 +2150,12 @@ function inspect(command, context, level) {
   for (const found of expand(command, level, nested)) {
     const invocation = { ...found, piped };
     const result = checkInvocation(invocation, context);
-    if (result !== null)
-      return { ...result, command: shownWords(invocation.words) };
+    if (result === null) continue;
+    const hit = { ...result, command: shownWords(invocation.words) };
+    // A command that needs confirmation is remembered, and the rest is still
+    // checked: a blocked command anywhere in the call wins.
+    if (!CONFIRM.has(result.rule)) return hit;
+    context.confirm ??= hit;
   }
   track(command, context);
   return inspectAll(nested, context);
@@ -2110,16 +2170,20 @@ function inspectAll(items, context) {
 }
 
 // Returns null when the command may run, or { rule, command, detail } for the
-// first invocation the guard blocks. Throws when it cannot check the command.
+// first invocation the guard blocks or, when it blocks none, the first one
+// that needs confirmation (a rule in CONFIRM). Throws when it cannot check the
+// command.
 export function check(
   source,
   { cwd = process.cwd(), home = homedir(), xdgConfigHome } = {},
 ) {
   const context = createContext({ cwd, home, xdgConfigHome });
   const commands = parseShell(source).commands;
-  return inspectAll(
-    commands.map((command) => ({ command, level: 0 })),
-    context,
+  return (
+    inspectAll(
+      commands.map((command) => ({ command, level: 0 })),
+      context,
+    ) ?? context.confirm
   );
 }
 
@@ -2146,6 +2210,18 @@ function main() {
     result = { rule: "guard-error", command: source, detail: error.message };
   }
   if (result === null) return;
+  if (CONFIRM.has(result.rule)) {
+    // Claude Code shows the reason to the maintainer in its permission dialog.
+    const output = {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason: message(result),
+      },
+    };
+    process.stdout.write(`${JSON.stringify(output)}\n`);
+    return;
+  }
   process.stderr.write(`${message(result)}\n`);
   process.exitCode = 2;
 }
