@@ -1,5 +1,5 @@
 [project]
-name = "skillforge"
+name = "knotum-api"
 version = "0.6.0"
 description = "The platform's hub for central data, identity, permissions and domain rules."
 authors = [{ name = "Leon Weimann", email = "coding@leonweimann.de" }]
@@ -14,16 +14,16 @@ dependencies = [
     "pwdlib[argon2]>=0.4.2",
     "pydantic-settings>=2.16.3",
     "pyjwt[crypto]>=2.15.1",
-    "skillcore>=0.2.0",
+    "knotum-core>=0.3.0",
     "sqlalchemy[asyncio]>=2.1.9",
 ]
 
 [project.urls]
-Repository = "https://github.com/Nachhilfe-Leon-Weimann/skillforge"
-Issues     = "https://github.com/Nachhilfe-Leon-Weimann/skillforge/issues"
+Repository = "https://github.com/knotum/api"
+Issues     = "https://github.com/knotum/api/issues"
 
 [tool.uv.sources]
-skillcore = { git = "https://github.com/knotum/core.git", tag = "v0.2.0" }
+knotum-core = { git = "https://github.com/knotum/core.git", tag = "v0.3.0" }
 
 [dependency-groups]
 dev = [{ include-group = "tests" }, "ruff>=0.17.6"]
@@ -67,7 +67,7 @@ pythonpath   = ["."]
 
 markers = [
     "db: tests that require a database connection",
-    "contract: tests against a synthetic trial account; run only with SKILLFORGE_CONTRACT_RUN=1 and -m contract",
+    "contract: tests against a synthetic trial account; run only with KNOTUM_API_CONTRACT_RUN=1 and -m contract",
 ]
 
 [tool.ty.terminal]

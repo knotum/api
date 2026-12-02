@@ -195,7 +195,8 @@ def _person_auth_headers(*, roles: set[Role]) -> dict[str, str]:
 
 
 def _hand_signed_person_auth_headers(*, without: str | None = None, **overrides: object) -> dict[str, str]:
-    """A correctly signed person's token with the claims SkillForge writes, but for ``overrides`` and ``without``."""
+    """A correctly signed person's token with the claims the knotum API writes, but for ``overrides``
+    and ``without``."""
     settings = _auth_settings()
     now = datetime.now(UTC)
     claims: dict[str, object] = {

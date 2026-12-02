@@ -2,7 +2,7 @@ name: Deploy
 run-name: Deploy v${{ inputs.version }} to production
 
 # The repo's entry point for a deploy: release.yml calls it after a release, and it can be dispatched by hand
-# for the current release. The deploy itself is the platform's shared workflow (skill-platform-workflows); what
+# for the current release. The deploy itself is the platform's shared workflow (knotum/workflows); what
 # it needs from this repo is configuration: the `production` environment and the org variable DOKPLOY_BASE_URL.
 
 on:

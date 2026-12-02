@@ -7,8 +7,8 @@ from app.core.config import Settings
 from app.core.db.config import DatabaseSettings
 
 PASSWORD = "synthetic-password"
-VALID_URL = f"postgresql+asyncpg://skillforge:{PASSWORD}@db.example.org/skillforge"
-VALID_MIGRATION_URL = f"postgresql+asyncpg://skillforge:{PASSWORD}@direct.db.example.org/skillforge"
+VALID_URL = f"postgresql+asyncpg://knotum_api:{PASSWORD}@db.example.org/knotum_api"
+VALID_MIGRATION_URL = f"postgresql+asyncpg://knotum_api:{PASSWORD}@direct.db.example.org/knotum_api"
 MALFORMED_URL = f"postgresql://u:{PASSWORD}@:x/db"
 """Short enough that pydantic would repeat it whole, password included."""
 

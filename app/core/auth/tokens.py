@@ -111,8 +111,8 @@ class _Claims(BaseModel):
 
     @model_validator(mode="after")
     def _subject_names_the_principal(self) -> Self:
-        # Compared with the canonical spelling: SkillForge writes ``sub`` from the principal, so a
-        # token whose ``sub`` spells it any other way was not written by SkillForge.
+        # Compared with the canonical spelling: the knotum API writes ``sub`` from the principal, so a
+        # token whose ``sub`` spells it any other way was not written by the knotum API.
         if self.sub != self.to_principal().subject:
             raise ValueError("sub does not name the principal of the token")
 
@@ -137,7 +137,7 @@ class _UserClaims(_Claims):
     @field_validator("sid", mode="before")
     @classmethod
     def _sid_is_left_out_never_null(cls, sid: object) -> object:
-        # SkillForge leaves out the ``sid`` of a token without a session; a ``null`` was not written here.
+        # The knotum API leaves out the ``sid`` of a token without a session; a ``null`` was not written here.
         if sid is None:
             raise ValueError("sid is left out, never null")
 
@@ -241,7 +241,7 @@ def create_application_access_token(
 
 
 def validate_access_token(token: str, settings: AuthSettings) -> Principal:
-    """Return the principal ``token`` speaks for; any token SkillForge did not issue as it stands is a
+    """Return the principal ``token`` speaks for; any token the knotum API did not issue as it stands is a
     ``TokenValidationError``."""
     try:
         claims = jwt.decode(

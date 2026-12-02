@@ -36,7 +36,7 @@ const files = {
   "repo/docs/guide.md": "# Guide\n",
   "repo/clean/notes.txt": "nothing here\n",
   "repo/node_modules/pkg/.env": "EXAMPLE=placeholder\n",
-  "home/.config/skillforge/token": "placeholder\n",
+  "home/.config/knotum/token": "placeholder\n",
 };
 for (const [file, content] of Object.entries(files)) {
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -46,7 +46,7 @@ for (const [file, content] of Object.entries(files)) {
 mkdirSync(path.join(root, "links/sub"), { recursive: true });
 symlinkSync(path.join(cwd, ".env"), path.join(root, "links/settings.txt"));
 symlinkSync(
-  path.join(home, ".config/skillforge"),
+  path.join(home, ".config/knotum"),
   path.join(root, "links/sub/cfg"),
 );
 
@@ -396,20 +396,20 @@ describe("env files", () => {
 
 describe("the secrets directory", () => {
   expectBlocked([
-    ["cat ~/.config/skillforge/token", "secrets"],
-    ["cat $HOME/.config/skillforge/token", "secrets"],
-    ['cat "${HOME}/.config/skillforge/token"', "secrets"],
-    ["cat $XDG_CONFIG_HOME/skillforge/token", "secrets"],
-    ["cat ~/.config/skillforge/*", "secrets"],
+    ["cat ~/.config/knotum/token", "secrets"],
+    ["cat $HOME/.config/knotum/token", "secrets"],
+    ['cat "${HOME}/.config/knotum/token"', "secrets"],
+    ["cat $XDG_CONFIG_HOME/knotum/token", "secrets"],
+    ["cat ~/.config/knotum/*", "secrets"],
     ["cat ~/.config/*/token", "secrets"],
-    ["cat ~/.c*/skill*/token", "secrets"],
-    ["cd ~/.config/skillforge && cat token", "secrets"],
-    ["cd ~/.config && cat skillforge/token", "secrets"],
-    ["cp -r ~/.config/skillforge /tmp/x", "secrets"],
+    ["cat ~/.c*/knot*/token", "secrets"],
+    ["cd ~/.config/knotum && cat token", "secrets"],
+    ["cd ~/.config && cat knotum/token", "secrets"],
+    ["cp -r ~/.config/knotum /tmp/x", "secrets"],
     ["grep -r x ~/.config", "secrets"],
     ["grep -r x ~", "secrets"],
-    [`cat ${home}/.config/skillforge/token`, "secrets"],
-    ["python3 -c \"open('/x/.config/skillforge/token')\"", "secrets"],
+    [`cat ${home}/.config/knotum/token`, "secrets"],
+    ["python3 -c \"open('/x/.config/knotum/token')\"", "secrets"],
   ]);
 });
 
@@ -687,7 +687,7 @@ describe("commands that only name env files or read templates", () => {
     "diff .env.example apps/marketing/.env.local.example",
     "ls -la .env*",
     "ls -a apps/marketing",
-    "ls ~/.config/skillforge",
+    "ls ~/.config/knotum",
     "git check-ignore -v .env .env.local apps/marketing/.env",
     "git ls-files .env.example",
     "git status --ignored",
@@ -765,19 +765,19 @@ describe("bypasses found in review", () => {
     ["diff apps/marketing/.env{.local,.local.example}", "secrets"],
     ["cat .{e,}nv", "secrets"],
     ["cat .env{,}", "secrets"],
-    ['cat "${XDG_CONFIG_HOME:-$HOME/.config}/skillforge/token"', "secrets"],
+    ['cat "${XDG_CONFIG_HOME:-$HOME/.config}/knotum/token"', "secrets"],
     ["cat ${ENV_FILE:-.env}", "secrets"],
-    [`cat ${path.dirname(home)}/$USER/.config/skillforge/token`, "secrets"],
+    [`cat ${path.dirname(home)}/$USER/.config/knotum/token`, "secrets"],
     // Case, links and arguments after a shell script.
     ["cat .ENV", "secrets"],
-    ["cat ~/.config/SkillForge/token", "secrets"],
+    ["cat ~/.config/Knotum/token", "secrets"],
     ["cd ../links && cat settings.txt", "secrets"],
     ["grep -R x ../links/sub", "secrets"],
     ["cp -RL ../links/sub /tmp/x", "secrets"],
     ["sh -c 'cat \"$1\"' _ .env", "secrets"],
     ["csh -c 'cat .env'", "secrets"],
     ["bash --rcfile x -c 'cat .env'", "secrets"],
-    ["builtin cd ~/.config/skillforge; cat token", "secrets"],
+    ["builtin cd ~/.config/knotum; cat token", "secrets"],
     // Substitutions inside arithmetic and defaults.
     ["echo $(( $(wc -l < .env) + 1 ))", "secrets"],
     ["echo ${x:-$(cat .env)}", "secrets"],

@@ -35,8 +35,9 @@ openapi-check: openapi
 
 # --- Clients ---
 
-python_client_dir := "build/clients/python/skillforge-client"
+python_client_dir := "build/clients/python/knotum-api-client"
 python_client_templates := "clients/python/templates"
+python_client_config := "clients/python/config.yml"
 
 # Generate the clients from the openapi.json contract.
 generate-clients: generate-python-client
@@ -49,6 +50,7 @@ generate-python-client:
         --with "ruff==0.16.2" \
         openapi-python-client generate \
         --path openapi.json \
+        --config "{{ python_client_config }}" \
         --custom-template-path "{{ python_client_templates }}" \
         --meta uv \
         --fail-on-warning \
@@ -72,15 +74,16 @@ test-python-client: build-python-client
 
 # --- FastAPI ---
 
-skillcore := "../skillcore"
+# A local clone of knotum/core; KNOTUM_CORE_DIR points elsewhere.
+knotum_core := env("KNOTUM_CORE_DIR", "../core")
 
 dev:
-    @echo "Starting the SkillForge API server..."
+    @echo "Starting the knotum API server..."
     @uv run fastapi dev --reload-dir app
 
 dev-local-core:
-    @echo "Starting the SkillForge API server with editable SkillCore..."
-    @uv run --with-editable {{ skillcore }} fastapi dev --reload-dir app --reload-dir {{ skillcore }}/src
+    @echo "Starting the knotum API server with editable knotum-core..."
+    @uv run --with-editable {{ knotum_core }} fastapi dev --reload-dir app --reload-dir {{ knotum_core }}/src
 
 # --- Testing ---
 
@@ -145,7 +148,7 @@ billing-backfill *args:
 
 # --- sevDesk ---
 # These call sevDesk: only the maintainer runs them, never CI. The trial's settings come from its env file, outside
-# the repository (SKILLFORGE_SEVDESK_TRIAL_ENV overrides the path), and never mix with SEVDESK__ variables of the
+# the repository (KNOTUM_API_SEVDESK_TRIAL_ENV overrides the path), and never mix with SEVDESK__ variables of the
 # shell, which would take precedence over the file.
 
 # Read-only contract tests against the synthetic sevDesk trial account; without a trial env file, nothing runs.
@@ -155,7 +158,7 @@ contract-sevdesk:
     if [ -n "${CI:-}" ]; then echo "contract-sevdesk never runs in CI" >&2; exit 1; fi
     source "{{justfile_directory()}}/scripts/sevdesk_trial_env.sh" "{{justfile_directory()}}"
     if [ ! -f "$env_file" ]; then echo "no trial configured: $env_file does not exist"; exit 0; fi
-    SKILLFORGE_CONTRACT_RUN=1 uv run --env-file "$env_file" pytest -m contract
+    KNOTUM_API_CONTRACT_RUN=1 uv run --env-file "$env_file" pytest -m contract
 
 # Check the configured sevDesk ids, read-only: `just sevdesk-doctor trial|live [--discover]`.
 [positional-arguments]
@@ -192,12 +195,12 @@ sevdesk-spike *args:
 
 # --- Docker ---
 
-docker-build image="skillforge:local":
+docker-build image="knotum-api:local":
     @test -n "${KNOTUM_READ_TOKEN:-}" || (echo 'Set KNOTUM_READ_TOKEN, for example: export KNOTUM_READ_TOKEN=$(gh auth token)' >&2; exit 1)
-    docker build --secret id=github_token,env=KNOTUM_READ_TOKEN -f dockerfile -t ghcr.io/skillforge:sha-$(git rev-parse --short=12 HEAD) .
-    docker tag ghcr.io/skillforge:sha-$(git rev-parse --short=12 HEAD) {{ image }}
+    docker build --secret id=github_token,env=KNOTUM_READ_TOKEN -f dockerfile -t ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) .
+    docker tag ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) {{ image }}
 
-docker-run image="skillforge:local":
+docker-run image="knotum-api:local":
     docker run --rm --env-file .env -p 8000:8000 {{ image }}
 
 # --- Local Postgres ---

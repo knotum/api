@@ -2,7 +2,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from skillcore import get_project_version
+from knotum_core import get_project_version
 
 from app.api import router
 from app.api.v1.common import OPENAPI_TAGS, customize_openapi, operation_id, register_exception_handlers
@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(
-    title="skillforge",
+    title="knotum-api",
     version=get_project_version(),
     description="The platform's hub for central data, identity, permissions and domain rules",
     lifespan=lifespan,
@@ -49,7 +49,7 @@ app.include_router(router)
 
 @app.get("/", tags=["system"])
 async def root():
-    return {"message": "Welcome to the skillforge API!"}
+    return {"message": "Welcome to the knotum API!"}
 
 
 # Last, once every route is registered: it builds the schema right away.

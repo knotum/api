@@ -1,4 +1,4 @@
-"""SkillForge's housekeeping worker (bot-decoupling spec, P0-3).
+"""The knotum API's housekeeping worker (bot-decoupling spec, P0-3).
 
 Started as the compose service ``worker`` (same image as the app, its own entrypoint, the DB connection) via
 ``python -m app.workers.housekeeping``. Each cycle runs every pass of ``PASSES`` once - one bounded batch in its own

@@ -1,4 +1,4 @@
-"""Graph's calendars and events as SkillForge reads them.
+"""Graph's calendars and events as the knotum API reads them.
 
 The models declare only what the import uses and ignore the rest. Times arrive in UTC (the client asks for it)
 with seven fractional digits; ``originalStart`` may be missing or ``null``, and an empty subject or location may be

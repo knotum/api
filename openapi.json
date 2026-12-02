@@ -35,7 +35,7 @@
                 "type": "null"
               }
             ],
-            "description": "Only for the `password` and `refresh_token` grants: the session's new refresh token. It replaces the one\npresented, which stops working; SkillForge stores only its hash, so this is the one time it can be read.",
+            "description": "Only for the `password` and `refresh_token` grants: the session's new refresh token. It replaces the one\npresented, which stops working; the knotum API stores only its hash, so this is the one time it can be read.",
             "title": "Refresh Token"
           },
           "scope": {
@@ -68,7 +68,7 @@
             "type": "string"
           },
           "token": {
-            "description": "The token. SkillForge stores only its hash, so this is the one time it can be read.",
+            "description": "The token. The knotum API stores only its hash, so this is the one time it can be read.",
             "title": "Token",
             "type": "string"
           }
@@ -2477,7 +2477,7 @@
         "description": "Body of `POST /revoke`: the refresh token of the session to end.",
         "properties": {
           "refresh_token": {
-            "description": "A refresh token of the session - the current one or the one it replaced. A token of another client's\nsession, or one SkillForge does not know, ends nothing and is answered the same.",
+            "description": "A refresh token of the session - the current one or the one it replaced. A token of another client's\nsession, or one the knotum API does not know, ends nothing and is answered the same.",
             "examples": [
               "sf_rt_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
             ],
@@ -3174,7 +3174,7 @@
   },
   "info": {
     "description": "The platform's hub for central data, identity, permissions and domain rules",
-    "title": "skillforge",
+    "title": "knotum-api",
     "version": "0.6.0"
   },
   "openapi": "3.1.0",

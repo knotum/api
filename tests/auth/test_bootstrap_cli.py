@@ -11,8 +11,9 @@ from app.cli.bootstrap import build_parser
 JUSTFILE = Path(__file__).resolve().parents[2] / "justfile"
 
 
-def test_there_is_no_skillbot_command(capsys):
-    """skillbot's client is set up with the client command like any other (bot-decoupling spec, P0-5)."""
+def test_the_retired_bot_command_is_gone(capsys):
+    """The retired `skillbot` subcommand is gone: knotum Bot's client is set up with the client command like any
+    other (bot-decoupling spec, P0-5)."""
     with pytest.raises(SystemExit) as exit_code:
         build_parser().parse_args(["skillbot"])
 

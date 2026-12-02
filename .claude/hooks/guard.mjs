@@ -15,7 +15,7 @@
 // applies. A command the guard fails to check is blocked.
 //
 // Only node: built-ins and no network, so it stays fast: a hook that times out
-// does not block. skillforge and skillsite carry the same file and tests;
+// does not block. knotum/api and knotum/site carry the same file and tests;
 // change both together.
 
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -45,7 +45,7 @@ export const RULES = {
   "pr-merge": "Only the maintainer merges pull requests.",
   "stack-merge": "Only the maintainer merges pull requests, stacks included.",
   secrets:
-    "Agents never read, print, copy or source secrets: .env files other than *.example, ~/.config/skillforge/, the environment, secret variables and tokens. Find env files with ls or git check-ignore, never by reading them.",
+    "Agents never read, print, copy or source secrets: .env files other than *.example, ~/.config/knotum/, the environment, secret variables and tokens. Find env files with ls or git check-ignore, never by reading them.",
   "remote-shell":
     "Agents open no remote shells and copy nothing to or from other hosts (ssh, scp, sftp, ssh-add, rsync to a host).",
   "data-recipe":
@@ -948,10 +948,10 @@ function checkInlineCode(words, stdin) {
       .find(isEnvFile);
     if (file !== undefined)
       return { rule: "secrets", detail: `inline code that names ${file}` };
-    if (/\.config\/skillforge/i.test(text))
+    if (/\.config\/knotum/i.test(text))
       return {
         rule: "secrets",
-        detail: "inline code that names ~/.config/skillforge",
+        detail: "inline code that names ~/.config/knotum",
       };
     if (ENVIRONMENT_ACCESS.test(text))
       return {
@@ -1986,8 +1986,8 @@ function createContext({ cwd, home, xdgConfigHome }) {
   const secretDirs = [
     ...new Set(
       [
-        path.join(home, ".config", "skillforge"),
-        path.join(config, "skillforge"),
+        path.join(home, ".config", "knotum"),
+        path.join(config, "knotum"),
       ].flatMap((dir) => [dir, realpath(dir)]),
     ),
   ];

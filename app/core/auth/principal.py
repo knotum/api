@@ -86,7 +86,7 @@ class UserPrincipal(Principal):
 
     party_id: uuid.UUID
     roles: frozenset[Role]
-    """Which views to offer. Informational only: SkillForge authorizes by scope and never branches on a role."""
+    """Which views to offer. Informational only: the knotum API authorizes by scope and never branches on a role."""
     login: Login
     """How the token was obtained: a password login with its session, or a Discord user a client vouched for."""
 

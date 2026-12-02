@@ -47,7 +47,7 @@ from tests.db.billing.test_seed_demo import _snapshot
 pytestmark = pytest.mark.db
 
 PASSWORD = "secret-pw-4711"
-URL = f"postgresql+asyncpg://maintainer:{PASSWORD}@db.example.org:5432/skillforge"
+URL = f"postgresql+asyncpg://maintainer:{PASSWORD}@db.example.org:5432/knotum_api"
 CONTACT = "4242424201"
 OTHER_CONTACT = "4242424202"
 THIRD_CONTACT = "4242424203"

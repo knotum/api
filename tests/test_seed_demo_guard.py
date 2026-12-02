@@ -18,7 +18,7 @@ JUSTFILE = Path(__file__).resolve().parents[1] / "justfile"
 
 
 def _url(host: str) -> str:
-    return f"postgresql+asyncpg://demo:{PASSWORD}@{host}/skillforge"
+    return f"postgresql+asyncpg://demo:{PASSWORD}@{host}/knotum_api"
 
 
 def test_localhost_is_accepted():
@@ -31,7 +31,7 @@ def test_a_loopback_address_is_accepted(host: str):
     assert local_host_class(_url(host)) is HostClass.LOOPBACK
 
 
-@pytest.mark.parametrize("host", ["db:5432", "postgres-17", "skillforge_db"])
+@pytest.mark.parametrize("host", ["db:5432", "postgres-17", "knotum_api_db"])
 def test_a_compose_host_name_is_accepted(host: str):
     assert local_host_class(_url(host)) is HostClass.SINGLE_LABEL
 
@@ -64,7 +64,7 @@ def test_a_label_outside_the_plain_ascii_name_is_refused(host: str):
         local_host_class(_url(host))
 
 
-@pytest.mark.parametrize("url", ["postgresql+asyncpg://demo@/skillforge", "postgresql+asyncpg://demo@:5432/skillforge"])
+@pytest.mark.parametrize("url", ["postgresql+asyncpg://demo@/knotum_api", "postgresql+asyncpg://demo@:5432/knotum_api"])
 def test_a_url_without_a_host_is_refused(url: str):
     """Without a host the driver falls back to its environment (`PGHOST`), which the guard cannot see."""
     with pytest.raises(NotLocalError, match="^the database URL names no host$"):
@@ -84,7 +84,7 @@ def test_a_url_that_cannot_be_parsed_is_refused(url: str):
 def test_another_driver_than_the_apps_is_refused(scheme: str):
     """A libpq driver reads `PGHOSTADDR` and `PGSERVICE` from the environment, past a `localhost` in the URL."""
     with pytest.raises(NotLocalError, match=r"^the database URL does not use the driver postgresql\+asyncpg$"):
-        local_host_class(f"{scheme}://demo:{PASSWORD}@localhost:5432/skillforge")
+        local_host_class(f"{scheme}://demo:{PASSWORD}@localhost:5432/knotum_api")
 
 
 @pytest.mark.parametrize("query", ["?host=db.example.org", "?ssl=disable"])

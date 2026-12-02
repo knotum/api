@@ -338,7 +338,7 @@ def test_grant_mode_and_user_account_migration_is_reversible(migration_db_url: s
 
 # --- 0013_retire_bot (bot-decoupling spec, decision M) ---
 
-_SKILLBOT_ID = "55555555-5555-5555-5555-555555555555"
+_BOT_ID = "55555555-5555-5555-5555-555555555555"
 _OPERATOR_ID = "66666666-6666-6666-6666-666666666666"
 
 # What the revision meets in production: the bot scopes granted in both modes, a grant of another scope,
@@ -347,10 +347,10 @@ _SEED_BOT_STATE = f"""
 INSERT INTO auth.permission_scope (key, description) VALUES
     ('bot:read', 'Read bot API surface.'), ('bot:write', 'Write bot API surface.'), ('crm:read', 'Read the CRM');
 INSERT INTO auth.application_client (id, client_id, name) VALUES
-    ('{_SKILLBOT_ID}', 'skillbot', 'SkillBot'), ('{_OPERATOR_ID}', 'operator', 'Operator');
+    ('{_BOT_ID}', 'skillbot', 'SkillBot'), ('{_OPERATOR_ID}', 'operator', 'Operator');
 INSERT INTO auth.application_client_scope_grant (application_client_id, scope_key, mode) VALUES
-    ('{_SKILLBOT_ID}', 'bot:read', 'application'),
-    ('{_SKILLBOT_ID}', 'bot:write', 'application'),
+    ('{_BOT_ID}', 'bot:read', 'application'),
+    ('{_BOT_ID}', 'bot:write', 'application'),
     ('{_OPERATOR_ID}', 'bot:read', 'delegated'),
     ('{_OPERATOR_ID}', 'crm:read', 'delegated');
 INSERT INTO bot.job (job_id, kind) VALUES (gen_random_uuid(), 'sync_roles');
@@ -391,7 +391,7 @@ def test_retiring_the_bot_schema_is_audited_and_reversible(migration_db_url: str
     assert asyncio.run(_rows(migration_db_url, _AUDIT)) == [
         (
             "application",
-            _SKILLBOT_ID,
+            _BOT_ID,
             "scope_grant.removed",
             True,
             "Removed scope bot:read in application mode from application client skillbot.",
@@ -405,7 +405,7 @@ def test_retiring_the_bot_schema_is_audited_and_reversible(migration_db_url: str
         ),
         (
             "application",
-            _SKILLBOT_ID,
+            _BOT_ID,
             "scope_grant.removed",
             True,
             "Removed scope bot:write in application mode from application client skillbot.",

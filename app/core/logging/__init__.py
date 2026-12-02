@@ -1,4 +1,4 @@
-from skillcore.logging import LogFormat, LogLevel, get_logger
+from knotum_core.logging import LogFormat, LogLevel, get_logger
 
 from .config import LoggingSettings
 from .logging import configure_logging
