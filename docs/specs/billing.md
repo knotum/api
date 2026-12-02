@@ -880,7 +880,7 @@ repository.
 | `SEVDESK__HOUR_UNIT_ID` | SF1-2 | The unit `Std`. |
 | `SEVDESK__PART_IDS` | SF5-4 | Subject label to sevDesk part id (PD4). |
 | `GRAPH__MODE` | SF4-1 | As for sevDesk. The calendar client has no write - its token request is declared a read - so both values behave alike today. |
-| `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID` | SF4-1 | The Entra app `skillforge`. |
+| `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID` | SF4-1 | The Entra app `knotum-api`. |
 | `GRAPH__CERTIFICATE_PEM`, `GRAPH__PRIVATE_KEY_PEM` | SF4-1 | This location's credential in secret settings: the PEM text, base64-encoded into one line. No file is mounted. |
 | `GRAPH__MAILBOX`, `GRAPH__CALENDAR_NAME` | SF4-1 | The one lesson calendar. |
 | `BILLING__DEFAULT_RATE_CENTS_PER_HOUR` | SF2-1 | The default rate; default `3000`. |
@@ -1044,7 +1044,7 @@ into a stack, with the reason in the PR. A slice without a _Tests that change_ l
 **SP-CAL - Calendar spike.** _Scripts by agents, run by the maintainer._
 
 - _Technique:_ `scripts/graph/exchange-rbac-calendar.ps1` sets up Exchange "RBAC for Applications" for the Entra app
-  `skillforge`: the service principal pointer, a management scope that filters on the lesson mailbox's
+  `knotum-api`: the service principal pointer, a management scope that filters on the lesson mailbox's
   `ExternalDirectoryObjectId`, the role assignment `Application Calendars.Read`. `-OutOfScopeMailbox` is mandatory,
   and the script verifies both mailboxes with `Test-ServicePrincipalAuthorization`; it is idempotent and can undo
   itself. `scripts/graph/record_calendar.py` declares its own dependencies (`msal`, `httpx`) as script metadata, so
