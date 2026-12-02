@@ -35,7 +35,7 @@ permissions:
 jobs:
   deploy:
     name: Deploy
-    uses: Nachhilfe-Leon-Weimann/skill-platform-workflows/.github/workflows/deploy.yml@v1
+    uses: knotum/workflows/.github/workflows/deploy.yml@v1
     with:
       version: ${{ inputs.version }}
       sha: ${{ inputs.sha || github.sha }}
