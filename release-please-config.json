@@ -18,9 +18,9 @@
   "packages": {
     ".": {
       "release-type": "python",
-      "package-name": "skillforge",
+      "package-name": "knotum-api",
       "extra-files": [
-        { "type": "toml", "path": "uv.lock", "jsonpath": "$.package[?(@.name.value=='skillforge')].version" },
+        { "type": "toml", "path": "uv.lock", "jsonpath": "$.package[?(@.name.value=='knotum-api')].version" },
         { "type": "json", "path": "openapi.json", "jsonpath": "$.info.version" },
         { "type": "generic", "path": "compose.yml" }
       ]

@@ -168,7 +168,7 @@ async def test_an_unreadable_file_is_refused_without_its_path_and_before_anythin
 
 # --- The connection ---------------------------------------------------------------------------------------------
 
-SECRET_URL = "postgresql+asyncpg://maintainer:secret-pw-4711@127.0.0.1:1/skillforge"
+SECRET_URL = "postgresql+asyncpg://maintainer:secret-pw-4711@127.0.0.1:1/knotum_api"
 
 
 def _broken_settings() -> SimpleNamespace:

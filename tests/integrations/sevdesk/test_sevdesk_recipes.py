@@ -1,6 +1,6 @@
 """The sevDesk recipes and the contract run's connect, without sevDesk: `uv` is a stand-in that records its call.
 
-Every run points ``SKILLFORGE_SEVDESK_TRIAL_ENV`` at a temporary synthetic file, so no test reads the real one.
+Every run points ``KNOTUM_API_SEVDESK_TRIAL_ENV`` at a temporary synthetic file, so no test reads the real one.
 """
 
 import os
@@ -16,7 +16,7 @@ from tests.contract.sevdesk_trial import connect_trial
 from tests.integrations.sevdesk.fake_sevdesk import FakeSevdesk, objects
 
 ROOT = Path(__file__).resolve().parents[3]
-FAKE_UV = '#!/bin/sh\necho "SKILLFORGE_CONTRACT_RUN=${SKILLFORGE_CONTRACT_RUN:-} uv $*" >> "$UV_CALLS"\n'
+FAKE_UV = '#!/bin/sh\necho "KNOTUM_API_CONTRACT_RUN=${KNOTUM_API_CONTRACT_RUN:-} uv $*" >> "$UV_CALLS"\n'
 
 
 class Recipes:
@@ -47,7 +47,7 @@ def recipes(tmp_path: Path, monkeypatch) -> Recipes:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PATH", recipes.path)
     monkeypatch.setenv("UV_CALLS", str(recipes.calls))
-    monkeypatch.setenv("SKILLFORGE_SEVDESK_TRIAL_ENV", str(recipes.env_file))
+    monkeypatch.setenv("KNOTUM_API_SEVDESK_TRIAL_ENV", str(recipes.env_file))
     return recipes
 
 
@@ -106,7 +106,7 @@ def test_a_trial_recipe_refuses_an_env_file_path_with_whitespace(recipe, recipes
     spaced = tmp_path / "trial settings" / "sevdesk-trial.env"
     spaced.parent.mkdir()
     spaced.write_text("SEVDESK__ACCOUNT=trial\n")
-    monkeypatch.setenv("SKILLFORGE_SEVDESK_TRIAL_ENV", str(spaced))
+    monkeypatch.setenv("KNOTUM_API_SEVDESK_TRIAL_ENV", str(spaced))
 
     result = recipes.run(*recipe)
 
@@ -118,7 +118,7 @@ def test_a_trial_recipe_refuses_an_env_file_path_with_whitespace(recipe, recipes
 @pytest.mark.parametrize("recipe", TRIAL_RECIPES.values(), ids=TRIAL_RECIPES.keys())
 def test_a_trial_recipe_refuses_an_env_file_inside_the_repository(recipe, inside: str, recipes: Recipes, monkeypatch):
     # The file need not exist: the recipe refuses the path before it looks for the file.
-    monkeypatch.setenv("SKILLFORGE_SEVDESK_TRIAL_ENV", str(ROOT / inside))
+    monkeypatch.setenv("KNOTUM_API_SEVDESK_TRIAL_ENV", str(ROOT / inside))
 
     result = recipes.run(*recipe)
 
@@ -135,7 +135,7 @@ def test_a_trial_recipe_refuses_a_file_symlink_into_the_repository(
     link = tmp_path / "config" / "sevdesk-trial.env"
     # A relative target counts from the link's directory, never from where the recipe runs.
     link.symlink_to("../repository/tests/sevdesk-trial.env" if relative else ROOT / "tests" / "sevdesk-trial.env")
-    monkeypatch.setenv("SKILLFORGE_SEVDESK_TRIAL_ENV", str(link))
+    monkeypatch.setenv("KNOTUM_API_SEVDESK_TRIAL_ENV", str(link))
 
     result = recipes.run("contract-sevdesk")
 
@@ -149,9 +149,9 @@ def test_a_trial_recipe_follows_a_chain_of_symlinks_and_refuses_a_loop(recipes: 
     (tmp_path / "loop-a.env").symlink_to(tmp_path / "loop-b.env")
     (tmp_path / "loop-b.env").symlink_to(tmp_path / "loop-a.env")
 
-    monkeypatch.setenv("SKILLFORGE_SEVDESK_TRIAL_ENV", str(tmp_path / "first.env"))
+    monkeypatch.setenv("KNOTUM_API_SEVDESK_TRIAL_ENV", str(tmp_path / "first.env"))
     chain = recipes.run("contract-sevdesk")
-    monkeypatch.setenv("SKILLFORGE_SEVDESK_TRIAL_ENV", str(tmp_path / "loop-a.env"))
+    monkeypatch.setenv("KNOTUM_API_SEVDESK_TRIAL_ENV", str(tmp_path / "loop-a.env"))
     loop = recipes.run("contract-sevdesk")
 
     assert chain.returncode == 1 and "must live outside the repository" in chain.stderr
@@ -162,7 +162,7 @@ def test_a_trial_recipe_follows_a_chain_of_symlinks_and_refuses_a_loop(recipes: 
 def test_a_trial_recipe_resolves_dot_dot_after_a_symlinked_directory(recipes: Recipes, tmp_path, monkeypatch):
     (tmp_path / "into-tests").symlink_to(ROOT / "tests", target_is_directory=True)
     # The kernel reads into-tests/.. as the repository root; a lexical `..` would read it as tmp_path.
-    monkeypatch.setenv("SKILLFORGE_SEVDESK_TRIAL_ENV", str(tmp_path / "into-tests" / ".." / "sevdesk-trial.env"))
+    monkeypatch.setenv("KNOTUM_API_SEVDESK_TRIAL_ENV", str(tmp_path / "into-tests" / ".." / "sevdesk-trial.env"))
 
     result = recipes.run("contract-sevdesk")
 
@@ -184,7 +184,7 @@ def test_a_trial_recipe_refuses_an_env_file_in_any_git_work_tree(
 ):
     env_file = other_repository / "config" / "sevdesk-trial.env"
     env_file.write_text("SEVDESK__ACCOUNT=trial\n")
-    monkeypatch.setenv("SKILLFORGE_SEVDESK_TRIAL_ENV", str(env_file))
+    monkeypatch.setenv("KNOTUM_API_SEVDESK_TRIAL_ENV", str(env_file))
     if ceiling:
         monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(other_repository))
 
@@ -218,7 +218,7 @@ def test_a_trial_recipe_sees_through_a_symlink_to_the_repository(linked: str, re
     link.symlink_to(ROOT, target_is_directory=True)
     env_file = (link if linked == "env file" else ROOT) / "sevdesk-trial.env"
     justfile = (link if linked == "justfile" else ROOT) / "justfile"
-    monkeypatch.setenv("SKILLFORGE_SEVDESK_TRIAL_ENV", str(env_file))
+    monkeypatch.setenv("KNOTUM_API_SEVDESK_TRIAL_ENV", str(env_file))
 
     result = subprocess.run(["just", "--justfile", str(justfile), "contract-sevdesk"], capture_output=True, text=True)
 
@@ -245,7 +245,7 @@ def test_the_spike_loads_the_trial_env_file(recipes: Recipes, trial_env_file):
     assert recipes.run("sevdesk-spike", "--step", "version").returncode == 0
 
     assert recipes.uv_calls() == [
-        f"SKILLFORGE_CONTRACT_RUN= uv run --env-file {trial_env_file} python -m scripts.sevdesk_spike --step version"
+        f"KNOTUM_API_CONTRACT_RUN= uv run --env-file {trial_env_file} python -m scripts.sevdesk_spike --step version"
     ]
 
 
@@ -253,7 +253,7 @@ def test_the_contract_run_loads_the_trial_env_file_and_runs_the_contract_tests_o
     result = recipes.run("contract-sevdesk")
 
     assert result.returncode == 0, result.stderr
-    assert recipes.uv_calls() == [f"SKILLFORGE_CONTRACT_RUN=1 uv run --env-file {trial_env_file} pytest -m contract"]
+    assert recipes.uv_calls() == [f"KNOTUM_API_CONTRACT_RUN=1 uv run --env-file {trial_env_file} pytest -m contract"]
 
 
 def test_the_doctor_loads_the_trial_env_file_for_the_trial_only(recipes: Recipes, trial_env_file, monkeypatch):
@@ -262,9 +262,9 @@ def test_the_doctor_loads_the_trial_env_file_for_the_trial_only(recipes: Recipes
     assert recipes.run("sevdesk-doctor", "live").returncode == 0
 
     assert recipes.uv_calls() == [
-        f"SKILLFORGE_CONTRACT_RUN= uv run --env-file {trial_env_file} python -m app.cli.sevdesk_doctor --account trial"
+        f"KNOTUM_API_CONTRACT_RUN= uv run --env-file {trial_env_file} python -m app.cli.sevdesk_doctor --account trial"
         " --discover",
-        "SKILLFORGE_CONTRACT_RUN= uv run python -m app.cli.sevdesk_doctor --account live",
+        "KNOTUM_API_CONTRACT_RUN= uv run python -m app.cli.sevdesk_doctor --account live",
     ]
 
 

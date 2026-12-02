@@ -1,9 +1,9 @@
 from enum import StrEnum
 from typing import Annotated
 
+from knotum_core.config import CoreSettings
 from pydantic import BeforeValidator
 from pydantic_core import PydanticUseDefault
-from skillcore.config import CoreSettings
 
 
 class IntegrationMode(StrEnum):

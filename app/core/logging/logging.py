@@ -1,6 +1,6 @@
 import logging
 
-from skillcore.logging import configure_logging as configure_logging_core
+from knotum_core.logging import configure_logging as configure_logging_core
 
 from .config import LoggingSettings
 

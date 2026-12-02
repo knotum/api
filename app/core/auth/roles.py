@@ -38,7 +38,7 @@ ROLE_SCOPES: dict[Role, frozenset[Scope]] = {
 }
 """Scopes a role adds on top of ``BASE_USER_SCOPES``; the derived roles add none yet.
 
-SkillForge authorizes by scope only and never branches on a role.
+The knotum API authorizes by scope only and never branches on a role.
 """
 
 

@@ -1,6 +1,6 @@
+from knotum_core.config import CoreSettings
 from pydantic import Field, PostgresDsn
 from pydantic_settings import SettingsConfigDict
-from skillcore.config import CoreSettings
 
 
 class DatabaseSettings(CoreSettings):

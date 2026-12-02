@@ -1,6 +1,6 @@
 """Access tokens of both principal types: what `create_access_token` writes and what validation accepts back.
 
-The application token is pinned here too: its claims are the contract SkillBot already lives on, so
+The application token is pinned here too: its claims are the contract knotum Bot already lives on, so
 this file asserts them against a fixture that a new claim would break.
 """
 
@@ -39,7 +39,7 @@ DISCORD = {"amr": ["discord"], "scope": "crm:read:own"}
 
 
 def test_application_access_token_claims_match_the_fixture():
-    """The shape SkillBot's tokens have today. A new claim on an application token breaks this."""
+    """The shape knotum Bot's tokens have today. A new claim on an application token breaks this."""
     settings = _settings()
 
     created = create_application_access_token(
@@ -260,7 +260,7 @@ def test_validate_access_token_rejects_a_person_token_whose_amr_and_sid_name_no_
     ],
 )
 def test_validate_access_token_rejects_a_person_token_whose_subject_is_not_its_principal(subject: str):
-    """`sub` names the principal in the one spelling SkillForge writes: `user:<principal_id>`."""
+    """`sub` names the principal in the one spelling the knotum API writes: `user:<principal_id>`."""
     settings = _settings()
     token = _encode_person_claims(settings, sub=subject)
 
@@ -383,7 +383,8 @@ def _encode_person_claims(
     without: str | None = None,
     **overrides: object,
 ) -> str:
-    """A correctly signed person's token with the claims SkillForge writes, but for ``overrides`` and ``without``."""
+    """A correctly signed person's token with the claims the knotum API writes, but for ``overrides``
+    and ``without``."""
     now = datetime.now(UTC)
     claims: dict[str, object] = {
         "iss": settings.issuer,

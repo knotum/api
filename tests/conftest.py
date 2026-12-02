@@ -7,7 +7,7 @@ from app.integrations.guards import CONTRACT_RUN_ENV, contract_run_active
 from tests.network_guard import stays_local
 
 os.environ.setdefault("AUTH__SECRET_KEY", "test-signing-secret-with-at-least-32-bytes")
-os.environ.setdefault("DB__URL", "postgresql+asyncpg://skillforge:skillforge@localhost:5432/skillforge")
+os.environ.setdefault("DB__URL", "postgresql+asyncpg://knotum_api:knotum_api@localhost:5432/knotum_api")
 
 SKIP_CONTRACT = pytest.mark.skip(reason=f"contract tests run only in a contract run ({CONTRACT_RUN_ENV}=1)")
 

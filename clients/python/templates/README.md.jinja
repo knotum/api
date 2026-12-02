@@ -1,6 +1,6 @@
-# Skillforge Python Client
+# knotum API Python Client
 
-Official, typed Python client for the Skillforge HTTP API. The package is generated from Skillforge's versioned OpenAPI contract and released with the matching Skillforge version.
+Official, typed Python client for the knotum API. The package is generated from the knotum API's versioned OpenAPI contract and released with the matching knotum API version.
 
 ## Installation
 
@@ -18,7 +18,7 @@ python -m pip install {{ project_name }}
 
 ## Quick start
 
-Use `AuthenticatedClient` for endpoints protected by a Skillforge bearer token:
+Use `AuthenticatedClient` for endpoints protected by a knotum API bearer token:
 
 ```python
 import os
@@ -26,8 +26,8 @@ import os
 from {{ package_name }} import AuthenticatedClient
 
 client = AuthenticatedClient(
-    base_url=os.environ["SKILLFORGE_URL"],
-    token=os.environ["SKILLFORGE_TOKEN"],
+    base_url=os.environ["KNOTUM_API_URL"],
+    token=os.environ["KNOTUM_API_TOKEN"],
 )
 ```
 
@@ -39,7 +39,7 @@ import os
 from {{ package_name }} import Client
 from {{ package_name }}.api.system import system_liveness_check
 
-with Client(base_url=os.environ["SKILLFORGE_URL"]) as client:
+with Client(base_url=os.environ["KNOTUM_API_URL"]) as client:
     health = system_liveness_check.sync(client=client)
 
 if health is not None:
@@ -57,7 +57,7 @@ Generated request and response models are available from `{{ package_name }}.mod
 
 ## Versioning and source
 
-Client versions follow Skillforge releases. This package was generated from the [`openapi.json`](https://github.com/knotum/api/blob/v{{ package_version }}/openapi.json) contract for Skillforge v{{ package_version }}; generated source is not maintained by hand.
+Client versions follow knotum API releases. This package was generated from the [`openapi.json`](https://github.com/knotum/api/blob/v{{ package_version }}/openapi.json) contract for knotum API v{{ package_version }}; generated source is not maintained by hand.
 
-- [Skillforge repository](https://github.com/knotum/api)
+- [knotum API repository](https://github.com/knotum/api)
 - [Issue tracker](https://github.com/knotum/api/issues)

@@ -1,6 +1,6 @@
+from knotum_core.config import CoreSettings
 from pydantic import PositiveInt, SecretStr
 from pydantic_settings import SettingsConfigDict
-from skillcore.config import CoreSettings
 
 
 class AuthSettings(CoreSettings):

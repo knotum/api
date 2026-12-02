@@ -3,7 +3,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response
-from skillcore.logging import get_logger
+from knotum_core.logging import get_logger
 from structlog import contextvars
 
 request_logger = get_logger("app.request")

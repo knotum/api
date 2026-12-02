@@ -1,7 +1,7 @@
-from skillcore.logging import LoggingSettings as CoreLoggingSettings
+from knotum_core.logging import LoggingSettings as CoreLoggingSettings
 
 
 class LoggingSettings(CoreLoggingSettings):
-    """SkillForge logging settings."""
+    """knotum API logging settings."""
 
-    app_name: str = "skillforge"
+    app_name: str = "knotum-api"
