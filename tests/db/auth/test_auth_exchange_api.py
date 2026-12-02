@@ -39,7 +39,7 @@ from tests.db.auth.logins import LoginClientCredentials, bootstrap_login_client
 
 pytestmark = pytest.mark.db
 
-DISCORD_USER_GRANT = "urn:skillforge:params:oauth:grant-type:discord-user"
+DISCORD_USER_GRANT = "urn:knotum:params:oauth:grant-type:discord-user"
 # Snowflake-sized IDs (> 2**53): the tests fail if an ID passes through a float or a 32-bit integer.
 DISCORD_ID = 123456789012345678
 OTHER_ID = 987654321098765432

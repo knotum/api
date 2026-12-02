@@ -362,7 +362,11 @@ FROM auth.application_client_scope_grant g JOIN auth.application_client c ON c.i
 ORDER BY 1, 2, 3
 """
 _SCOPES = "SELECT key, description, active FROM auth.permission_scope ORDER BY key"
-_AUDIT = "SELECT principal_type, principal_id, event_type, success, detail FROM auth.auth_audit_log ORDER BY detail"
+# The removals only: 0020_rename_bot_client renames the seeded `skillbot` on the way to head and audits that too.
+_AUDIT = """
+SELECT principal_type, principal_id, event_type, success, detail FROM auth.auth_audit_log
+WHERE event_type = 'scope_grant.removed' ORDER BY detail
+"""
 
 _ALL_SEEDED_GRANTS = [
     ("operator", "bot:read", "delegated"),
@@ -898,3 +902,161 @@ def test_an_unknown_object_in_the_geo_schema_fails_the_upgrade_and_changes_nothi
     assert asyncio.run(_rows(migration_db_url, version)) == [(_REVISION_0018,)]
     assert asyncio.run(_catalog(migration_db_url, "geo")) == catalog_before
     assert asyncio.run(_rows(migration_db_url, "SELECT count(*) FROM geo.plz_ort")) == [(1,)]
+
+
+# --- 0020_rename_bot_client ---
+
+_REVISION_0020 = "0020_rename_bot_client"
+_BOT_SECRET_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+_BOT_SESSION_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+_ISSUED_TOKEN_AUDIT = "Issued client credentials token for skillbot."
+
+# What the revision meets in production: the bot's client under its old id and name, with grants in both modes, a
+# secret, a session, an action token it issued, a Discord link and an audit row - and another client next to it.
+_SEED_OLD_BOT_CLIENT = f"""
+INSERT INTO auth.permission_scope (key, description) VALUES
+    ('crm:read', 'Read the CRM'), ('auth:discord-links:read', 'Read Discord links');
+INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+INSERT INTO auth.user_account (id, party_id) VALUES ('{_ACCOUNT_ID}', '{_PARTY_ID}');
+INSERT INTO ext.discord_account (discord_id, party_id, is_primary, active) VALUES (123456789012345678, '{_PARTY_ID}',
+    true, true);
+INSERT INTO auth.application_client (id, client_id, name, description) VALUES
+    ('{_BOT_ID}', 'skillbot', 'SkillBot', 'The Discord bot'), ('{_OPERATOR_ID}', 'operator', 'Operator', NULL);
+INSERT INTO auth.application_client_scope_grant (application_client_id, scope_key, mode) VALUES
+    ('{_BOT_ID}', 'crm:read', 'application'),
+    ('{_BOT_ID}', 'auth:discord-links:read', 'application'),
+    ('{_BOT_ID}', 'crm:read', 'delegated'),
+    ('{_OPERATOR_ID}', 'crm:read', 'delegated');
+INSERT INTO auth.application_client_secret (id, application_client_id, secret_hash, label) VALUES
+    ('{_BOT_SECRET_ID}', '{_BOT_ID}', 'secret-hash', 'prod');
+INSERT INTO auth.user_session (id, user_account_id, application_client_id, scope, refresh_token_hash, expires_at)
+    VALUES ('{_BOT_SESSION_ID}', '{_ACCOUNT_ID}', '{_BOT_ID}', 'crm:read', 'refresh-hash', now() + interval '30 days');
+INSERT INTO auth.user_action_token (id, user_account_id, purpose, token_hash, expires_at, issued_by)
+    VALUES (gen_random_uuid(), '{_ACCOUNT_ID}', 'discord_link', 'link-code-hash', now() + interval '1 day',
+            'application:{_BOT_ID}');
+INSERT INTO auth.auth_audit_log (id, principal_type, principal_id, event_type, success, detail) VALUES
+    (gen_random_uuid(), 'application', '{_BOT_ID}', 'token.issued', true, '{_ISSUED_TOKEN_AUDIT}');
+"""
+
+_CLIENTS = "SELECT id::text, client_id, name, description FROM auth.application_client ORDER BY client_id"
+# Every child of a client, named by the client's current `client_id`.
+_CLIENT_CHILDREN = """
+SELECT 'grant', c.client_id, g.scope_key || ' ' || g.mode::text
+FROM auth.application_client_scope_grant g JOIN auth.application_client c ON c.id = g.application_client_id
+UNION ALL
+SELECT 'secret', c.client_id, s.id::text
+FROM auth.application_client_secret s JOIN auth.application_client c ON c.id = s.application_client_id
+UNION ALL
+SELECT 'session', c.client_id, s.id::text
+FROM auth.user_session s JOIN auth.application_client c ON c.id = s.application_client_id
+UNION ALL
+SELECT 'action token', c.client_id, t.purpose::text
+FROM auth.user_action_token t JOIN auth.application_client c ON 'application:' || c.id::text = t.issued_by
+ORDER BY 1, 2, 3
+"""
+_RENAME_AUDIT = """
+SELECT principal_type, principal_id, event_type, success, detail FROM auth.auth_audit_log
+ORDER BY created_at, detail
+"""
+_CLIENT_FK = "(application_client_id) REFERENCES auth.application_client(id)"
+_FOREIGN_KEYS_INTO_CLIENTS = """
+SELECT conrelid::regclass::text, pg_get_constraintdef(oid) FROM pg_constraint
+WHERE contype = 'f' AND confrelid = 'auth.application_client'::regclass ORDER BY 1
+"""
+
+
+def _bot_children(client_id: str) -> list[tuple[object, ...]]:
+    return sorted([
+        ("action token", client_id, "discord_link"),
+        ("grant", client_id, "auth:discord-links:read application"),
+        ("grant", client_id, "crm:read application"),
+        ("grant", client_id, "crm:read delegated"),
+        ("grant", "operator", "crm:read delegated"),
+        ("secret", client_id, _BOT_SECRET_ID),
+        ("session", client_id, _BOT_SESSION_ID),
+    ])
+
+
+def _audit_row(detail: str, event_type: str = "application_client.updated") -> tuple[object, ...]:
+    return ("application", _BOT_ID, event_type, True, detail)
+
+
+def test_renaming_the_bot_client_carries_every_child_and_is_reversible(migration_db_url: str) -> None:
+    _alembic(migration_db_url, "upgrade", _REVISION_0019)
+    # Every reference to a client is by its UUID `id`, never by `client_id`: renaming the row in place is enough.
+    assert asyncio.run(_rows(migration_db_url, _FOREIGN_KEYS_INTO_CLIENTS)) == [
+        ("auth.application_client_scope_grant", f"FOREIGN KEY {_CLIENT_FK} ON DELETE CASCADE"),
+        ("auth.application_client_secret", f"FOREIGN KEY {_CLIENT_FK} ON DELETE CASCADE"),
+        ("auth.user_session", f"FOREIGN KEY {_CLIENT_FK} ON DELETE CASCADE"),
+    ]
+    asyncio.run(_run_on_server(migration_db_url, _SEED_OLD_BOT_CLIENT))
+    discord_links = "SELECT discord_id, party_id::text, active FROM ext.discord_account"
+    seeded_links = asyncio.run(_rows(migration_db_url, discord_links))
+    assert asyncio.run(_rows(migration_db_url, _CLIENT_CHILDREN)) == _bot_children("skillbot")
+
+    _alembic(migration_db_url, "upgrade", _REVISION_0020)
+
+    assert asyncio.run(_rows(migration_db_url, _CLIENTS)) == [
+        (_BOT_ID, "knotum-bot", "knotum Bot", "The Discord bot"),
+        (_OPERATOR_ID, "operator", "Operator", None),
+    ]
+    assert asyncio.run(_rows(migration_db_url, _CLIENT_CHILDREN)) == _bot_children("knotum-bot")
+    assert asyncio.run(_rows(migration_db_url, discord_links)) == seeded_links
+    # History keeps the old name; the rename adds one entry.
+    assert asyncio.run(_rows(migration_db_url, _RENAME_AUDIT)) == [
+        _audit_row(_ISSUED_TOKEN_AUDIT, "token.issued"),
+        _audit_row("Renamed application client skillbot to knotum-bot."),
+    ]
+
+    _alembic(migration_db_url, "downgrade", _REVISION_0019)
+
+    assert asyncio.run(_rows(migration_db_url, _CLIENTS)) == [
+        (_OPERATOR_ID, "operator", "Operator", None),
+        (_BOT_ID, "skillbot", "SkillBot", "The Discord bot"),
+    ]
+    assert asyncio.run(_rows(migration_db_url, _CLIENT_CHILDREN)) == _bot_children("skillbot")
+    assert asyncio.run(_rows(migration_db_url, discord_links)) == seeded_links
+    assert asyncio.run(_rows(migration_db_url, _RENAME_AUDIT))[2:] == [
+        _audit_row("Renamed application client knotum-bot to skillbot.")
+    ]
+
+    _alembic(migration_db_url, "upgrade", _REVISION_0020)
+    assert [client_id for _, client_id, _, _ in asyncio.run(_rows(migration_db_url, _CLIENTS))] == [
+        "knotum-bot",
+        "operator",
+    ]
+    assert asyncio.run(_rows(migration_db_url, _CLIENT_CHILDREN)) == _bot_children("knotum-bot")
+
+
+def test_renaming_the_bot_client_is_a_no_op_without_it(migration_db_url: str) -> None:
+    # A fresh or development database: no `skillbot` to rename, and a `knotum-bot` created there is no rename to undo.
+    _alembic(migration_db_url, "upgrade", _REVISION_0020)
+    fresh_bot = (
+        f"INSERT INTO auth.application_client (id, client_id, name) VALUES ('{_BOT_ID}', 'knotum-bot', 'knotum-bot')"
+    )
+    asyncio.run(_run_on_server(migration_db_url, fresh_bot))
+
+    _alembic(migration_db_url, "downgrade", _REVISION_0019)
+    _alembic(migration_db_url, "upgrade", _REVISION_0020)
+
+    assert asyncio.run(_rows(migration_db_url, _CLIENTS)) == [(_BOT_ID, "knotum-bot", "knotum-bot", None)]
+    assert asyncio.run(_rows(migration_db_url, _RENAME_AUDIT)) == []
+
+
+def test_renaming_the_bot_client_next_to_a_knotum_bot_fails_and_changes_nothing(migration_db_url: str) -> None:
+    _alembic(migration_db_url, "upgrade", _REVISION_0019)
+    asyncio.run(_run_on_server(migration_db_url, _SEED_OLD_BOT_CLIENT))
+    other_bot = (
+        "INSERT INTO auth.application_client (id, client_id, name) VALUES (gen_random_uuid(), 'knotum-bot', 'x')"
+    )
+    asyncio.run(_run_on_server(migration_db_url, other_bot))
+    clients_before = asyncio.run(_rows(migration_db_url, _CLIENTS))
+
+    refused = _alembic_result(migration_db_url, "upgrade", _REVISION_0020)
+
+    assert refused.returncode != 0
+    assert "application_client_client_id_key" in refused.stderr
+    version = "SELECT version_num FROM public.alembic_version"
+    assert asyncio.run(_rows(migration_db_url, version)) == [(_REVISION_0019,)]
+    assert asyncio.run(_rows(migration_db_url, _CLIENTS)) == clients_before
+    assert asyncio.run(_rows(migration_db_url, _RENAME_AUDIT)) == [_audit_row(_ISSUED_TOKEN_AUDIT, "token.issued")]

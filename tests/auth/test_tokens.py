@@ -117,8 +117,8 @@ def test_create_application_access_token_rejects_empty_scopes():
 
 def _settings(
     *,
-    issuer: str = "skillforge",
-    audience: str = "skillforge-api",
+    issuer: str = "knotum",
+    audience: str = "knotum-api",
     secret_key: str = "test-signing-secret-with-at-least-32-bytes",
 ) -> AuthSettings:
     return AuthSettings(

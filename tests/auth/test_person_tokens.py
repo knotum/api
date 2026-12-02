@@ -53,8 +53,8 @@ def test_application_access_token_claims_match_the_fixture():
     claims = _decode(created.access_token, settings)
     assert UUID(str(claims.pop("jti")))
     assert claims == {
-        "iss": "skillforge",
-        "aud": "skillforge-api",
+        "iss": "knotum",
+        "aud": "knotum-api",
         "sub": "app:integration",
         "principal_type": "application",
         "principal_id": str(APPLICATION_ID),
@@ -92,8 +92,8 @@ def test_person_access_token_claims_match_the_fixture():
     claims = _decode(created.access_token, settings)
     assert UUID(str(claims.pop("jti")))
     assert claims == {
-        "iss": "skillforge",
-        "aud": "skillforge-api",
+        "iss": "knotum",
+        "aud": "knotum-api",
         "sub": f"user:{USER_ID}",
         "principal_type": "user",
         "principal_id": str(USER_ID),
@@ -121,7 +121,7 @@ def test_a_password_token_is_byte_for_byte_what_it_was_before_the_discord_login(
     payload = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
     jti = json.loads(payload)["jti"]
     expected = (
-        '{"iss":"skillforge","aud":"skillforge-api",'
+        '{"iss":"knotum","aud":"knotum-api",'
         f'"sub":"user:{USER_ID}","principal_id":"{USER_ID}","azp":"portal","scope":"account:self crm:read:own",'
         f'"principal_type":"user","party_id":"{PARTY_ID}","sid":"{SESSION_ID}","roles":["admin","tutor"],'
         f'"amr":["pwd"],"iat":{int(ISSUED_AT.timestamp())},"exp":{int(EXPIRES_AT.timestamp())},"jti":"{jti}"}}'
@@ -137,8 +137,8 @@ def test_a_discord_token_carries_amr_discord_and_no_sid():
     claims = _decode(created.access_token, settings)
     assert UUID(str(claims.pop("jti")))
     assert claims == {
-        "iss": "skillforge",
-        "aud": "skillforge-api",
+        "iss": "knotum",
+        "aud": "knotum-api",
         "sub": f"user:{USER_ID}",
         "principal_type": "user",
         "principal_id": str(USER_ID),

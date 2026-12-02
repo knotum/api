@@ -6,8 +6,8 @@ from pydantic_settings import SettingsConfigDict
 class AuthSettings(CoreSettings):
     """Settings for the authentication module."""
 
-    issuer: str = "skillforge"
-    audience: str = "skillforge-api"
+    issuer: str = "knotum"
+    audience: str = "knotum-api"
     secret_key: SecretStr
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 15
