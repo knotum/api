@@ -199,10 +199,35 @@ describe("a blocked command next to one that needs confirmation", () => {
     ["bash -c 'gh pr merge 12' && git tag v1", "repo-admin"],
     ["echo $(gh pr merge 12) $(printenv)", "secrets"],
   ]);
+  // A secret in the arguments of a command that needs confirmation, and one
+  // read after it, block.
+  expectBlocked([
+    ["gh pr comment 1 --edit-last -F .env", "secrets"],
+    ["gh api -X PATCH repos/o/r/issues/comments/1 -F body=@.env", "secrets"],
+    ['gh pr merge 1 -b "$GH_TOKEN"', "secrets"],
+    ["gh pr merge 1; cd ~/.config/knotum; cat token", "secrets"],
+    ["gh pr merge 1 && F=.env && cat $F", "secrets"],
+  ]);
   expectConfirmed([
     ["gh issue comment 30 --delete-last; gh pr merge 12", "comment-edit"],
     ["gh pr checks 12 --watch && gh pr merge 12 -sd", "pr-merge"],
   ]);
+});
+
+describe("flags in front of the gh command", () => {
+  expectConfirmed([
+    ["gh pr --squash 12 merge", "pr-merge"],
+    ["gh --squash 12 pr merge", "pr-merge"],
+    ["gh pr --admin 12 merge", "pr-merge"],
+    ["gh pr --edit-last 12 comment -b x", "comment-edit"],
+    ["gh issue --delete-last 30 comment --yes", "comment-edit"],
+  ]);
+  expectBlocked([
+    ["gh -X DELETE api repos/o/r", "api-write"],
+    ["gh --method DELETE api repos/o/r/git/refs/heads/main", "api-write"],
+    ["gh --yes 1 repo delete o/r", "repo-destructive"],
+  ]);
+  expectAllowed(["gh --help pr view 12", "gh pr --help", "gh -R o/r pr list"]);
 });
 
 describe("blocked gh commands", () => {
@@ -286,6 +311,8 @@ describe("blocked gh api writes", () => {
       "api-write",
     ],
     ["gh api -X DELETE repos/o/r/issues/comments/1/reactions/2", "api-write"],
+    ["gh api -X DELETE repos/o/r/issues/comments/..", "api-write"],
+    ["gh api -X PATCH repos/o/r/pulls/comments/x%2F..%2F..", "api-write"],
     ["gh api -X PATCH repos/o/r/comments/1 -f body=x", "api-write"],
     ["gh api -X DELETE repos/o/r/comments/1", "api-write"],
     ["gh api -X PUT repos/o/r/pulls/12/reviews/3 -f body=x", "api-write"],
@@ -1029,6 +1056,19 @@ describe("message", () => {
       assert.match(text, /only if you asked for it in this session/);
       assert.doesNotMatch(text, /Stop and ask/);
     }
+  });
+
+  it("names every command in the call that needs confirmation", () => {
+    const result = check(
+      "gh pr comment 1 --edit-last -b x && gh pr merge 2",
+      options,
+    );
+    const text = message(result);
+    assert.match(text, /rule "comment-edit": gh pr comment 1 --edit-last -b x/);
+    assert.match(
+      text,
+      /Also needs confirmation, rule "pr-merge": gh pr merge 2/,
+    );
   });
 
   it("shows what the guard found and shortens long commands", () => {
