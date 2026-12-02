@@ -27,7 +27,7 @@
       - PowerShell 7 and the ExchangeOnlineManagement module 3.x or later.
       - Connect-ExchangeOnline run by the maintainer in the same session before this script, as an
         Exchange Administrator (or Organization Management member). The script never signs in itself.
-      - The Entra app registration "skillforge" and its Enterprise application (service principal).
+      - The Entra app registration "knotum-api" and its Enterprise application (service principal).
         -AppId is the Application (client) ID, -ServicePrincipalObjectId the Object ID shown on the
         ENTERPRISE APPLICATION's overview - not the Object ID on the App registration page.
 
@@ -51,6 +51,16 @@
       removes both and fails if either is still there. The service principal pointer stays: it grants nothing on its own, and other
       knotum API features may hold role assignments through it. Remove it by hand with
       Remove-ServicePrincipal once no role assignment uses it.
+
+    RENAMING
+      Exchange refuses a second management scope with the same filter, so a new -ScopeName for the
+      same mailbox cannot be set up next to the old one. Rename the scope in place
+      (Set-ManagementScope -Identity <old> -Name <new>; its role assignment follows the object),
+      run this script with the new -ScopeName to add "<new>-calendars-read", then remove the old
+      assignment with Remove-ManagementRoleAssignment. Rename the pointer with
+      Set-ServicePrincipal -Identity <sp-object-id> -DisplayName <name>; this script reuses an
+      existing pointer by AppId and never renames it. On 2026-12-02 "skillforge-calendar-lessons"
+      became "knotum-calendar-lessons" and the pointer "skillforge" became "knotum-api" this way.
 
 .PARAMETER AppId
     Application (client) ID of the Entra app.
@@ -89,8 +99,8 @@ param(
     [Parameter(ParameterSetName = 'Remove')]
     [ValidateNotNullOrEmpty()][string] $Mailbox,
     [Parameter(Mandatory, ParameterSetName = 'Setup')][ValidateNotNullOrEmpty()][string] $OutOfScopeMailbox,
-    [ValidateLength(1, 47)][ValidatePattern('^[A-Za-z0-9-]+$')][string] $ScopeName = 'skillforge-calendar-lessons',
-    [ValidateNotNullOrEmpty()][string] $DisplayName = 'skillforge',
+    [ValidateLength(1, 47)][ValidatePattern('^[A-Za-z0-9-]+$')][string] $ScopeName = 'knotum-calendar-lessons',
+    [ValidateNotNullOrEmpty()][string] $DisplayName = 'knotum-api',
     [ValidateSet('ExternalDirectoryObjectId', 'EmailAddresses')][string] $FilterProperty = 'ExternalDirectoryObjectId',
     [Parameter(Mandatory, ParameterSetName = 'Remove')][switch] $Remove
 )

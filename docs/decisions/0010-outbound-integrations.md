@@ -62,7 +62,7 @@ call leaves through one guarded transport.**
    reach it only through the three trial recipes - `just sevdesk-doctor trial` and `just contract-sevdesk`, read
    only, and `just sevdesk-spike`, introduced by SF1-3a and SF1-3b of `billing.md`, never in CI - and only after
    the maintainer's go in the session. `just sevdesk-doctor live` is the maintainer's alone.
-9. **The Entra app `skillforge` is the knotum API's identity in Microsoft 365** - not an app for the calendar alone.
+9. **The Entra app `knotum-api` (named `skillforge` until 2026-12-02) is the knotum API's identity in Microsoft 365** - not an app for the calendar alone.
    Every feature adds its own Exchange "RBAC for Applications" role assignment, restricted by its own management
    scope; the first is `Application Calendars.Read` on the one lesson mailbox. The app never receives an org-wide
    application permission in Entra (`Calendars.Read`, for instance): Entra grants and Exchange grants are a union,
