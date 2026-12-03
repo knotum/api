@@ -487,6 +487,9 @@ Decided by the maintainer on 2026-12-04:
   job that has not been attempted due then, so a `reauthorizationRequired` renews at once instead of after the
   renewal job three days ahead. A job deferred for an unknown kind can be pulled forward too; the worker defers it
   again.
+- **A category a person removes is set again** at the event's next notification or sync: the rules cannot tell
+  "removed" from "never set", and goal 2 promises only that a category an event has is kept. A removal that should
+  last needs another category on the event.
 
 ## Open questions
 

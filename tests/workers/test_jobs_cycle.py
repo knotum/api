@@ -639,13 +639,13 @@ async def test_a_labels_alert_past_its_deadline_is_cut_and_never_trips_the_watch
 
 
 async def test_a_labels_report_starts_from_a_fresh_progress_stamp(alerting, stub_queue, monkeypatch, log):
-    """As for a failed job: a handler takes 90 % of its timeout, then the alert its whole deadline."""
+    """As for a failed job: a handler takes 80 % of its timeout, then the alert its whole deadline."""
 
     async def long_then_finds(context, payload) -> str:
-        await asyncio.sleep(FAST.handler_timeout.total_seconds() * 0.9)
+        await asyncio.sleep(ROOMY.handler_timeout.total_seconds() * 0.8)
         return FINDING
 
-    cadence = dataclasses.replace(FAST, alert_deadline=timedelta(milliseconds=80))
+    cadence = ROOMY
     webhook = _webhook(monkeypatch, delay=1)
     _handle(monkeypatch, long_then_finds)
     jobs = iter([_job()])

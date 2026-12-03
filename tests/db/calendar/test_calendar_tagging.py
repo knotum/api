@@ -54,6 +54,8 @@ pytestmark = pytest.mark.db
 NOT_TEAMS = {"isOnlineMeeting": False, "onlineMeetingProvider": None}
 ROOM = {"displayName": "Synthetic Room 12", "locationType": "default"}
 PHONE = {"displayName": "+49 170 0000000", "locationType": "default"}
+DISCORD = {"displayName": "https://discord.gg/abc123", "locationType": "default"}
+NO_LOCATION = {"displayName": "", "locationType": "default"}
 
 
 async def _run(context: JobContext, fake: FakeGraph, *, active: bool = True, rules: Any = None) -> str | None:
@@ -112,24 +114,24 @@ async def test_a_mailbox_that_is_gone_reaches_no_graph(tagging: JobContext, fake
 @pytest.mark.parametrize(
     ("event", "category"),
     [
-        (single(subject="Kennenlernen mit Synthia Probefall"), "Telefon"),
+        (single(subject="Kennenlernen mit Synthia Probefall"), "Teams"),
         (single(location=PHONE, **NOT_TEAMS), "Telefon"),
-        (single(location=PHONE), "Telefon"),
+        (single(location=PHONE), "Teams"),
         (single(), "Teams"),
         (single(isOnlineMeeting=False), "Teams"),
         (single(onlineMeetingProvider="unknown"), "Teams"),
-        (single(location=ROOM, **NOT_TEAMS), "Discord"),
-        (single(subject="Erstes Kennenlernen mit Synthia Probefall", **NOT_TEAMS), "Discord"),
+        (single(location=DISCORD, **NOT_TEAMS), "Discord"),
+        (single(subject="Kennenlernen mit Synthia Probefall", location=DISCORD, **NOT_TEAMS), "Discord"),
     ],
     ids=[
         "first-meeting-as-teams",
         "phone",
-        "phone-before-teams",
+        "teams-before-phone",
         "teams",
         "teams-by-provider",
         "teams-by-flag",
         "discord",
-        "not-a-first-meeting",
+        "first-meeting-on-discord",
     ],
 )
 async def test_a_single_instance_gets_the_one_category_of_the_first_matching_rule(
@@ -142,6 +144,22 @@ async def test_a_single_instance_gets_the_one_category_of_the_first_matching_rul
 
     assert calls(fake) == [*CONNECT, READ, WRITE]
     assert written(fake) == [{"categories": [category]}]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [single(location=ROOM, **NOT_TEAMS), single(location=NO_LOCATION, **NOT_TEAMS), single(location=None, **NOT_TEAMS)],
+    ids=["other-location", "empty-location", "no-location"],
+)
+async def test_a_lesson_whose_medium_no_default_rule_shows_is_not_written(
+    tagging: JobContext, fake: FakeGraph, event: httpx.Response
+):
+    fake.on("GET", EVENT_PATH, event)
+
+    assert await _run(tagging, fake) is None
+
+    assert calls(fake) == [*CONNECT, READ]
+    assert written(fake) == []
 
 
 async def test_a_mailboxs_own_rules_replace_the_global_ones(tagging: JobContext, fake: FakeGraph):
@@ -255,7 +273,7 @@ async def test_a_master_is_read_read_with_its_exceptions_written_and_read_again(
     "expanded",
     [
         master(categories=["Abgesagt"], exceptions={}),
-        master(exceptions={}, subject="Kennenlernen mit Synthia Probefall"),
+        master(exceptions={}, location=PHONE, isOnlineMeeting=False, onlineMeetingProvider=None),
         single(exceptionOccurrences=[]),
         GONE,
     ],
@@ -398,7 +416,7 @@ async def test_no_log_line_names_the_event_the_address_a_subject_or_a_location(
     fake.on(
         "GET",
         EVENT_PATH,
-        single(location=PHONE),
+        single(location=PHONE, **NOT_TEAMS),
         single(categories=["Telefon"]),
         GONE,
         master(),
