@@ -4,7 +4,7 @@ version = "0.6.0"
 description = "The platform's hub for central data, identity, permissions and domain rules."
 authors = [{ name = "Leon Weimann", email = "coding@leonweimann.de" }]
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
