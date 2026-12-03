@@ -451,6 +451,10 @@ Decided by the maintainer on 2026-12-04:
   The rules stay configuration (decision M), and decision N is unchanged.
 - **`calendar:manage` is granted like the other `:manage` scopes** (decision K): a person holds it through the admin
   role and a `delegated` grant, a machine client through an `application` grant.
+- **An earlier call pulls a pending job forward** (decision C): a call that asks for an earlier time makes a pending
+  job that has not been attempted due then, so a `reauthorizationRequired` renews at once instead of after the
+  renewal job three days ahead. A job deferred for an unknown kind can be pulled forward too; the worker defers it
+  again.
 
 ## Open questions
 
