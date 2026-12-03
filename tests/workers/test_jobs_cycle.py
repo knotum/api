@@ -4,7 +4,6 @@ what a failed attempt is recorded as, what a stop does, and the watchdog. The qu
 """
 
 import asyncio
-import dataclasses
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -39,6 +38,16 @@ FAST = worker.Cadence(
     stall_margin=timedelta(milliseconds=50),
     alert_deadline=timedelta(milliseconds=40),
 )
+ROOMY = worker.Cadence(
+    poll=timedelta(milliseconds=10),
+    beat=timedelta(milliseconds=10),
+    handler_timeout=timedelta(milliseconds=500),
+    queue_call_timeout=timedelta(milliseconds=50),
+    stall_margin=timedelta(milliseconds=150),
+    alert_deadline=timedelta(milliseconds=400),
+)
+"""For the tests that run a handler or an alert for most of its time on the real event loop: every bound they compare
+lies at least 100 ms from the next, so a slow runner does not tip them - ``FAST`` leaves 10 to 60 ms."""
 
 
 class _StubDatabase:
@@ -482,18 +491,19 @@ async def test_an_alert_past_its_deadline_is_cut_and_never_trips_the_watchdog(
 
 
 async def test_the_report_starts_from_a_fresh_progress_stamp(alerting, stub_queue, monkeypatch, log):
-    """A handler takes 90 % of its timeout, then the alert its whole deadline: each fits the watchdog's limit, both
+    """A handler takes 80 % of its timeout, then the alert its whole deadline: each fits the watchdog's limit, both
     together do not - so the outcome must stamp progress before the report starts."""
 
     async def long_then_fails(context, payload) -> None:
-        await asyncio.sleep(FAST.handler_timeout.total_seconds() * 0.9)
+        await asyncio.sleep(ROOMY.handler_timeout.total_seconds() * 0.8)
         raise _Throttled(500)
 
-    cadence = dataclasses.replace(FAST, alert_deadline=timedelta(milliseconds=80))
+    cadence = ROOMY
+    slack = timedelta(milliseconds=100)
     assert (
-        cadence.alert_deadline
+        cadence.alert_deadline + slack
         < cadence.handler_timeout + cadence.stall_margin
-        < (cadence.handler_timeout * 0.9 + cadence.alert_deadline)
+        < cadence.handler_timeout * 0.8 + cadence.alert_deadline - slack
     )
     webhook = _webhook(monkeypatch, delay=1)
     _handle(monkeypatch, long_then_fails)
@@ -564,17 +574,17 @@ async def test_a_loop_that_makes_progress_never_trips_the_watchdog(context, stub
     if busy:
 
         async def long(context, payload) -> None:
-            # Each job takes 90 % of its timeout - far longer than the stall margin alone.
-            await asyncio.sleep(0.09)
+            # Each job takes 60 % of its timeout - 200 ms short of it, and twice the stall margin alone.
+            await asyncio.sleep(ROOMY.handler_timeout.total_seconds() * 0.6)
 
         _handle(monkeypatch, long)
     else:
         stub_queue["claim"].return_value = None
     state, exits = worker.WorkerState(), _Exits()
-    running = asyncio.create_task(worker.run_forever(context, state, FAST, exits))
+    running = asyncio.create_task(worker.run_forever(context, state, ROOMY, exits))
 
     # Several times the watchdog's limit.
-    await asyncio.sleep((FAST.handler_timeout + FAST.stall_margin).total_seconds() * 5)
+    await asyncio.sleep((ROOMY.handler_timeout + ROOMY.stall_margin).total_seconds() * 4)
     state.stop.set()
     await asyncio.wait_for(running, timeout=5)
 
