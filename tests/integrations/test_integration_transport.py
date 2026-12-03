@@ -181,23 +181,95 @@ def test_a_test_run_with_the_contract_flag_but_without_the_contract_marker_fails
     assert "it is for `pytest -m contract` only" in result.stderr
 
 
-def test_live_mode_is_refused_under_pytest_without_the_contract_run():
-    with pytest.raises(IntegrationRefusedError, match="live mode"):
-        _http(Recorded())
+class _RealTransport(httpx.AsyncBaseTransport):
+    """A transport that is no ``httpx.MockTransport``, as the network's is not: it records instead of connecting."""
+
+    def __init__(self, handler: Recorded) -> None:
+        self._handler = handler
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return self._handler(request)
+
+
+@pytest.mark.parametrize("account", list(IntegrationAccount))
+def test_live_mode_on_a_real_transport_is_refused_under_pytest_without_the_contract_run(account):
+    with pytest.raises(IntegrationRefusedError, match="live mode is refused under pytest"):
+        ensure_live_allowed(account, mock_transport=False)
+    for real in (None, _RealTransport(Recorded())):
+        with pytest.raises(IntegrationRefusedError, match="live mode is refused under pytest"):
+            IntegrationHttp(
+                name="example",
+                base_url=BASE_URL,
+                allowed_hosts=frozenset({"api.example.org"}),
+                mode=IntegrationMode.LIVE,
+                account=account,
+                transport=real,
+            )
 
 
 @pytest.mark.usefixtures("contract_run")
-def test_live_mode_is_refused_under_pytest_for_a_live_account():
-    with pytest.raises(IntegrationRefusedError, match="trial account only"):
-        ensure_live_allowed(IntegrationAccount.LIVE)
-    with pytest.raises(IntegrationRefusedError, match="trial account only"):
-        _http(Recorded(), account=IntegrationAccount.LIVE)
+def test_live_mode_on_a_real_transport_is_refused_under_pytest_for_a_live_account():
+    with pytest.raises(IntegrationRefusedError, match="live mode under pytest is allowed for a trial account only"):
+        ensure_live_allowed(IntegrationAccount.LIVE, mock_transport=False)
+    with pytest.raises(IntegrationRefusedError, match="live mode under pytest is allowed for a trial account only"):
+        _http(None, account=IntegrationAccount.LIVE)
 
 
 @pytest.mark.usefixtures("contract_run")
-def test_live_mode_is_allowed_under_pytest_only_in_the_contract_run_for_a_trial_account():
-    ensure_live_allowed(IntegrationAccount.TRIAL)
-    _http(Recorded())
+def test_live_mode_on_a_real_transport_is_allowed_under_pytest_only_in_the_contract_run_for_a_trial_account():
+    ensure_live_allowed(IntegrationAccount.TRIAL, mock_transport=False)
+    _http(None)
+
+
+@pytest.mark.parametrize("contract", [False, True])
+@pytest.mark.parametrize("account", list(IntegrationAccount))
+async def test_live_mode_on_a_mock_transport_is_allowed_under_pytest(monkeypatch, contract: bool, account):
+    """ADR 0011, point 8: a mock transport reaches no network, so a test may see the answer of a write."""
+    if contract:
+        monkeypatch.setenv(CONTRACT_RUN_ENV, "1")
+    handler = Recorded(httpx.Response(201, json={"id": "7"}))
+    ensure_live_allowed(account, mock_transport=True)
+
+    async with _http(handler, account=account) as http:
+        reply = await http.write("POST", "/Things", json={})
+
+    assert isinstance(reply, Reply) and reply.status == 201
+    assert len(handler.requests) == 1
+
+
+class _ForwardingMock(httpx.MockTransport):
+    """A subclass of the mock that could forward a request to a network: no mock in the guards' sense."""
+
+
+@pytest.mark.usefixtures("contract_run")
+async def test_a_subclass_of_the_mock_transport_counts_as_a_real_one():
+    handler = Recorded()
+    with pytest.raises(IntegrationRefusedError, match="live mode under pytest is allowed for a trial account only"):
+        IntegrationHttp(
+            name="example",
+            base_url=BASE_URL,
+            allowed_hosts=frozenset({"api.example.org"}),
+            mode=IntegrationMode.LIVE,
+            account=IntegrationAccount.LIVE,
+            transport=_ForwardingMock(handler),
+        )
+
+    async with _http(None, mode=IntegrationMode.DRY_RUN, account=IntegrationAccount.LIVE) as http:
+        http._guard._inner = _ForwardingMock(handler)
+        with pytest.raises(IntegrationRefusedError, match="real network under pytest is allowed for a trial account"):
+            await http.read("/Things")
+
+    assert handler.requests == []
+
+
+@pytest.mark.usefixtures("contract_run")
+async def test_a_live_client_on_a_mock_transport_swapped_for_a_real_one_still_meets_the_network_guard(network):
+    async with _http(Recorded(), account=IntegrationAccount.LIVE) as http:
+        http._guard._inner = transport.network_transport()
+        with pytest.raises(IntegrationRefusedError, match="real network under pytest"):
+            await http.write("POST", "/Things", json={})
+
+    assert network == []
 
 
 def test_dry_run_needs_no_contract_run():
@@ -475,6 +547,35 @@ async def test_no_id_appears_in_a_log_line_or_an_error_message(restore_logging, 
     for text in (output, caplog.text, *messages):
         assert contact not in text
     assert all(logging.getLogger(library).getEffectiveLevel() >= logging.WARNING for library in ("httpx", "httpcore"))
+
+
+@pytest.mark.usefixtures("contract_run")
+async def test_a_write_names_its_path_by_its_template_in_the_log_line_every_error_and_a_refusal(
+    restore_logging, capsys, caplog
+):
+    configure_logging(LoggingSettings(level=LogLevel.DEBUG, format=LogFormat.JSON))
+    capsys.readouterr()
+    secret = "OnlyLettersPassForARouteWord"
+    template = "/Hooks/{token}"
+    assert secret in path_template(f"/Hooks/{secret}")
+    messages: list[str] = []
+
+    async with _http(Recorded(httpx.Response(500, json={}))) as http:
+        for path in (f"/Hooks/{secret}", f"https://api.example.org/elsewhere/{secret}"):
+            try:
+                await http.write("POST", path, json={}, template=template)
+            except IntegrationError as exc:
+                messages.extend((str(exc), repr(exc), "".join(traceback.format_exception(exc))))
+    async with _http(Recorded(), mode=IntegrationMode.DRY_RUN) as http:
+        planned = await http.write("POST", f"/Hooks/{secret}", json={}, template=template)
+
+    output = capsys.readouterr().out
+    assert len(messages) == 3 * 2
+    assert output.count("integration_request") == 2 and output.count(template) == 2
+    assert template in messages[0] and template in messages[3]
+    for text in (output, caplog.text, *messages):
+        assert secret not in text
+    assert isinstance(planned, PlannedRequest) and planned.url == f"{BASE_URL}/Hooks/{secret}"
 
 
 # --- the credential stays inside ---

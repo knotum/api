@@ -1,8 +1,9 @@
 """The guards that keep a test run off real systems.
 
 Under pytest nothing reaches the network and ``live`` mode is refused - unless the contract run is
-active (``CONTRACT_RUN_ENV=1``) against a ``trial`` account. A process counts as under pytest when pytest is
-imported or set ``PYTEST_VERSION``, which a subprocess of a test inherits.
+active (``CONTRACT_RUN_ENV=1``) against a ``trial`` account. ``live`` on an ``httpx.MockTransport`` is allowed: it
+reaches no network (ADR 0011, point 8). A process counts as under pytest when pytest is imported or set
+``PYTEST_VERSION``, which a subprocess of a test inherits.
 """
 
 import os
@@ -24,8 +25,13 @@ def contract_run_active() -> bool:
     return os.environ.get(CONTRACT_RUN_ENV) == "1"
 
 
-def ensure_live_allowed(account: IntegrationAccount) -> None:
-    """Refuse ``live`` mode under pytest, except in the contract run against a ``trial`` account."""
+def ensure_live_allowed(account: IntegrationAccount, *, mock_transport: bool) -> None:
+    """Refuse ``live`` mode under pytest, except on a mock transport or in the contract run against a ``trial`` account.
+
+    ``mock_transport`` says whether the requests go to an ``httpx.MockTransport``, which reaches no network.
+    """
+    if mock_transport:
+        return
     _ensure_contract_run_on_trial(account, "live mode")
 
 

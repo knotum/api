@@ -12,7 +12,8 @@ rules** ([project sketch](PROJECT.md), principle 1). Frontends - knotum Bot (the
 (knotum Site) - reach it through one channel, the **REST API** (`/api/v1`, OAuth2-protected), and keep their
 own state themselves. The knotum API **pushes nothing**: frontends pull what changed
 ([Change signals](#change-signals), [ADR 0009](decisions/0009-bot-owns-its-discord-workflows.md)). It never
-touches the Discord API.
+touches the Discord API the bot works with; its one post to Discord is the operations alert of a failed job, to a
+webhook ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 7).
 
 ## Layers
 
@@ -80,7 +81,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 
 `app/integrations/` is the only place the knotum API calls another system; its rules for agents are in
 [`app/integrations/AGENTS.md`](../app/integrations/AGENTS.md). Services call it synchronously: write a pending
-row, commit, call, record the outcome; no integration call runs as a job.
+row, commit, call, record the outcome; no integration call runs as a job. The one other caller is the jobs worker's
+failure report (`post_alert`), which keeps no row of its own: the `failed` job is its trace.
 
 - **One guarded transport.** `IntegrationHttp` in `transport.py` is the only module in `app/` that reaches for the
   network. Every request passes `_GuardedTransport`, which refuses a URL outside the base URL and the host allowlist
@@ -88,8 +90,10 @@ row, commit, call, record the outcome; no integration call runs as a job.
   account (`guards.py`). Tests use `httpx.MockTransport`; a socket guard in `tests/conftest.py` backs that up.
   No retry (`NETWORK_RETRIES`), no redirect followed.
 - **Modes** (`IntegrationMode` in `config.py`): `dry_run`, the default, sends reads and returns a write as the
-  `PlannedRequest` it would have sent; `live` sends both. Under pytest `live` is refused except in the contract
-  run (`KNOTUM_API_CONTRACT_RUN=1`) against a `trial` account (`IntegrationAccount`).
+  `PlannedRequest` it would have sent; `live` sends both. Under pytest `live` on a real transport is refused except
+  in the contract run (`KNOTUM_API_CONTRACT_RUN=1`) against a `trial` account (`IntegrationAccount`); on an
+  `httpx.MockTransport`, which reaches no network, it is allowed
+  ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 8).
 - **No retry.** A failed read is `IntegrationUnavailableError` and may be repeated by its caller; a write that may
   have reached the remote system is `OutcomeUnknownError` and is never repeated - the service reconciles it. A
   4xx is `IntegrationRejectedError`; an error carries the response's `Retry-After` for a caller that repeats a
@@ -98,11 +102,12 @@ row, commit, call, record the outcome; no integration call runs as a job.
   the httpx exception, which can carry the request and a header value. One `integration_request` log line per call
   names the integration, method, path template, status and duration - never a header, a query or a body; httpx's
   own request log is silenced. A log line or an error message names a path as its template (`path_template`:
-  `/Contact/{id}`), never an object's id.
+  `/Contact/{id}`), never an object's id; a caller whose object segments could pass for route words passes its own
+  `template` to `read`, `read_form` or `write`, and the guard's refusal names it too.
 - **Layering.** `app/integrations/` imports only `app.core` and itself, and `app/core/` imports no integration
   (`tests/integrations/test_integrations_architecture.py`) - with one exception: `app/core/config.py` imports
-  `app.integrations.sevdesk.config` and `app.integrations.graph.config`, so that `Settings` nests
-  `SevdeskSettings` and `GraphSettings`.
+  `app.integrations.sevdesk.config`, `app.integrations.graph.config` and `app.integrations.alerts.config`, so that
+  `Settings` nests `SevdeskSettings`, `GraphSettings` and `AlertSettings`.
 - **sevDesk** (`sevdesk/`): settings `SEVDESK__*` (`SevdeskSettings`, all optional, an empty id means unset, an
   empty token is refused; account-specific ids are configuration). A `SevdeskClient` comes from `connect`, which
   first confirms the account (`verify_account` in `identity.py`): the `SevClient` the token belongs to must have
@@ -129,6 +134,14 @@ row, commit, call, record the outcome; no integration call runs as a job.
   the identity check, as `IdentityCheckError`). Graph has no trial:
   the client treats its tenant as a `live` account, which no test run reaches. Log lines and errors name paths by
   their templates (`CALENDAR_VIEW_TEMPLATE`), never the mailbox or a calendar id.
+- **Alerts** (`alerts/`): the operations alert of the jobs worker
+  ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 7). Settings `ALERTS__*`
+  (`AlertSettings`, optional): `ALERTS__DISCORD_WEBHOOK_URL`, a secret whose path carries the webhook's token, loads
+  only as `https://discord.com/api/webhooks/<id>/<token>`; its validation message repeats no input
+  (`ValidationError.errors()` would, and nothing in `app/` serialises it). `post_alert` posts one text, cut to
+  Discord's 2000 characters, with `allowed_mentions` empty so it pings no one; it always sends (`live`, no `dry_run`:
+  a planned report reports nothing), to the host `discord.com` only, and never repeats a post. Log lines and errors
+  name the path as `WEBHOOK_PATH_TEMPLATE`, never the URL or a segment of it.
 - **Tooling** for the maintainer, all calling sevDesk and none in CI: `just sevdesk-doctor trial|live`
   ([`app/cli/sevdesk_doctor.py`](../app/cli/sevdesk_doctor.py)) checks the configured ids read-only and, with
   `--discover` - the one read before the account is confirmed - prints the `sevClient` ids that `GET /SevClient`,
@@ -182,15 +195,19 @@ A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` ser
 - **Unknown kind** (decision G): a job whose kind has no handler is deferred by `RETRY_CAP` (1 h), its attempt
   taken back, and logged as `job_kind_unknown`.
 - **Failed for good.** A job that becomes `failed` - its last attempt failed, or a claim finished it after its
-  lease - goes to `report_failed`, which logs `job_failed` and never raises.
+  lease - goes to `report_failed`, which logs `job_failed` and, with `ALERTS__DISCORD_WEBHOOK_URL` set, posts the
+  job's kind, id, attempts and error label once through `post_alert`, within `ALERT_DEADLINE` (decision I). It
+  never raises: a failing post is logged as `job_report_failed` by its class and changes nothing about the job or
+  the beat.
 - **Health.** A task of its own beats under `WorkerName.JOBS` every `BEAT_INTERVAL` (15 s), fresh for
   `HEARTBEAT_FRESH_FOR` (45 s). It is independent of a handler that awaits, however long it runs, and relies on
   handlers never blocking the loop. Only a failing claim, `succeed`, `fail` or `defer` - a hanging one included -
   marks the beat `DEGRADED`; the next clean cycle clears it, and a failing handler never does. `/health` counts both
   workers: without a fresh `jobs` beat - locally, whenever `just worker-jobs` does not run - it is unhealthy. A beat
   task that ends on its own stops the worker (`jobs_beat_stopped`).
-- **Watchdog.** The loop stamps its progress at the start of every cycle, after the claim and after every outcome.
-  When no stamp came for longer than `HANDLER_TIMEOUT` plus `STALL_MARGIN` (1 min) - a handler that ignores
+- **Watchdog.** The loop stamps its progress at the start of every cycle, after the claim, once a failed job's
+  outcome is recorded - before its report, which `ALERT_DEADLINE` (20 s, below `STALL_MARGIN`) bounds in total -
+  and after every job. When no stamp came for longer than `HANDLER_TIMEOUT` plus `STALL_MARGIN` (1 min) - a handler that ignores
   cancellation, say - the beat task logs `jobs_loop_stalled` and ends the process with `os._exit(1)`; compose starts it
   again and the job is claimed again after its lease. A stall never degrades the beat: that would take the API down
   with it.
