@@ -7,9 +7,10 @@ earlier time is set up by moving the stored times back.
 import re
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from typing import Any
 
 import pytest
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, event, func, literal_column, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import Job, JobStatus
@@ -104,14 +105,77 @@ async def test_jobs_without_a_key_never_conflict(session: AsyncSession):
     assert len(await _jobs(session)) == 3
 
 
-async def test_a_conflict_without_max_delay_leaves_the_pending_job_as_it_is(session: AsyncSession):
+async def _version(session: AsyncSession) -> tuple[Any, ...]:
+    """The job's row version (``ctid`` changes with every write, even within one transaction) and what it holds."""
+    row = await session.execute(
+        select(
+            literal_column("ctid"), Job.available_at, Job.updated_at, Job.payload, Job.max_attempts, Job.created_at
+        ).where(Job.kind == KIND)
+    )
+    return tuple(row.one())
+
+
+async def _age_updated_at(session: AsyncSession) -> None:
+    await session.execute(update(Job).where(Job.kind == KIND).values(updated_at=func.now() - timedelta(hours=1)))
+
+
+async def test_a_conflict_without_max_delay_pulls_a_later_twin_not_attempted_forward(session: AsyncSession):
+    await queue.enqueue(session, KIND, {"n": 1}, dedupe_key=KEY, delay=timedelta(days=3), max_attempts=3)
+    await _age_updated_at(session)
+    _, _, _, payload, max_attempts, created_at = await _version(session)
+
+    await queue.enqueue(session, KIND, {"n": 2}, dedupe_key=KEY, delay=timedelta(seconds=10))
+
+    now = await _now(session)
+    _, available_at, updated_at, *kept = await _version(session)
+    assert (available_at, updated_at) == (now + timedelta(seconds=10), now)
+    assert kept == [payload, max_attempts, created_at] == [{"n": 1}, 3, created_at]
+    assert len(await _jobs(session)) == 1
+
+
+async def test_a_conflict_without_max_delay_writes_nothing_to_an_earlier_twin(session: AsyncSession):
     await queue.enqueue(session, KIND, dedupe_key=KEY, delay=timedelta(seconds=10))
     await _shift(session, timedelta(seconds=5))
-    before = (await _one(session)).available_at
+    await _age_updated_at(session)
+    before = await _version(session)
 
     await queue.enqueue(session, KIND, dedupe_key=KEY, delay=timedelta(seconds=10))
+    await queue.enqueue(session, KIND, dedupe_key=KEY, delay=timedelta(seconds=5))
 
-    assert (await _one(session)).available_at == before
+    assert await _version(session) == before
+
+
+async def test_a_conflict_without_max_delay_never_cuts_a_backoff_short(session: AsyncSession):
+    """A twin that failed waits out its backoff: a call that asks for it now must not make it due at once."""
+    await queue.enqueue(session, KIND, dedupe_key=KEY)
+    job = await _claim(session)
+    await queue.fail(session, job, error="Synthetic", retry_after=timedelta(minutes=30))
+    await _age_updated_at(session)
+    before = await _version(session)
+
+    await queue.enqueue(session, KIND, dedupe_key=KEY)
+
+    assert await _version(session) == before
+    assert before[1] == await _now(session) + timedelta(minutes=30)
+    assert (await _one(session)).attempts == 1
+
+
+async def test_a_debounced_twin_at_its_cap_is_not_written_again(session: AsyncSession):
+    delay, max_delay = timedelta(seconds=10), timedelta(seconds=60)
+    await queue.enqueue(session, KIND, dedupe_key=KEY, delay=delay, max_delay=max_delay)
+    # First stored 70 s ago and already due at its cap, 60 s after that.
+    await session.execute(
+        update(Job)
+        .where(Job.kind == KIND)
+        .values(created_at=func.now() - timedelta(seconds=70), available_at=func.now() - timedelta(seconds=10))
+    )
+    await _age_updated_at(session)
+    before = await _version(session)
+
+    for _ in range(3):
+        await queue.enqueue(session, KIND, dedupe_key=KEY, delay=delay, max_delay=max_delay)
+
+    assert await _version(session) == before
 
 
 async def test_debounce_moves_the_due_time_but_never_past_max_delay_after_the_first_call(session: AsyncSession):
@@ -193,6 +257,56 @@ async def test_enqueue_many_without_jobs_sends_no_statement(session: AsyncSessio
     await queue.enqueue_many(session, KIND, [], max_delay=timedelta(seconds=60))
 
     assert statements == []
+
+
+async def test_enqueue_kinds_stores_several_kinds_in_one_statement_one_pending_job_per_kind_and_key(
+    session: AsyncSession, statements: list[str]
+):
+    other = f"{KIND}.other"
+    await queue.enqueue(session, other, {"n": 0}, dedupe_key="a")
+    statements.clear()
+
+    await queue.enqueue_kinds(
+        session,
+        {
+            KIND: [queue.NewJob({"n": 1}, "a"), queue.NewJob({"n": 2}, "a"), queue.NewJob({"n": 3}, "b")],
+            other: [queue.NewJob({"n": 4}, "a"), queue.NewJob({"n": 5}, "b")],
+        },
+    )
+
+    assert len(statements) == 1 and statements[0].startswith("INSERT INTO system.job")
+    stored = await session.execute(select(Job.kind, Job.dedupe_key, Job.payload).where(Job.kind.startswith(KIND)))
+    assert sorted(tuple(row) for row in stored) == [
+        (KIND, "a", {"n": 1}),
+        (KIND, "b", {"n": 3}),
+        (other, "a", {"n": 0}),
+        (other, "b", {"n": 5}),
+    ]
+
+
+async def test_enqueue_kinds_sends_its_rows_in_kind_and_key_order_whatever_the_input_order(session: AsyncSession):
+    """Two calls with overlapping keys lock them in one order, so they wait for each other instead of deadlocking:
+    the INSERT's rows come sorted by kind, then key."""
+    later = f"{KIND}.later"
+    names = {KIND, later, "a", "b", "c"}
+    sent: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        if statement.startswith("INSERT"):
+            sent.extend(value for value in parameters if isinstance(value, str) and value in names)
+
+    connection = (await session.connection()).sync_connection
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        await queue.enqueue_kinds(
+            session,
+            {later: [queue.NewJob({}, key) for key in "cab"], KIND: [queue.NewJob({}, key) for key in "bca"]},
+        )
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+    rows = list(zip(sent[::2], sent[1::2], strict=True))
+    assert rows == [(KIND, "a"), (KIND, "b"), (KIND, "c"), (later, "a"), (later, "b"), (later, "c")]
 
 
 @pytest.mark.parametrize(

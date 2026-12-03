@@ -45,3 +45,22 @@ async def client(session: AsyncSession) -> AsyncIterator[AsyncClient]:
             yield api_client
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.fixture
+async def graph(session: AsyncSession) -> AsyncIterator[AsyncClient]:
+    """A client of the routes Graph calls - without a token - whose requests run on the test's ``session`` in a
+    SAVEPOINT, as ``client``'s do. An unexpected error is answered as the app answers it, not raised."""
+
+    async def request_session() -> AsyncIterator[AsyncSession]:
+        async with session.begin_nested():
+            yield session
+
+    app.dependency_overrides[get_db_session] = request_session
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://testserver/graph"
+        ) as graph_client:
+            yield graph_client
+    finally:
+        app.dependency_overrides.clear()

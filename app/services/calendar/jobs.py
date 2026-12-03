@@ -5,6 +5,7 @@ and, for ``TAG_EVENT``, Graph's event id, and the payload holds the same ids. A 
 """
 
 import uuid
+from datetime import timedelta
 
 from app.services.jobs.queue import NewJob
 
@@ -12,6 +13,11 @@ TAG_EVENT = "calendar.tag_event"
 ENSURE_MAILBOX = "calendar.ensure_mailbox"
 RENEW_SUBSCRIPTION = "calendar.renew_subscription"
 SYNC = "calendar.sync"
+
+# Decision D: a `TAG_EVENT` job is due `TAG_DELAY` after the last notification for its event, at most
+# `TAG_MAX_DELAY` after the first - the `delay` and `max_delay` of `enqueue_many`.
+TAG_DELAY = timedelta(seconds=10)
+TAG_MAX_DELAY = timedelta(seconds=60)
 
 
 def mailbox_job(mailbox_id: uuid.UUID) -> NewJob:

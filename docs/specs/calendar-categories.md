@@ -1,6 +1,6 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-5 | Arc `calendar`
+> Status: In progress - P0-1 to P0-6 | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -48,7 +48,7 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 |---|---|---|
 | **A - Trigger** | Graph change notifications (`created`, `updated`) on `users/{mailbox}/events`, without resource data. A notification only names an event; the job reads it. | The maintainer's requirement; ADR 0011, point 2. |
 | **B - Queue** | `system.job` in Postgres, claimed with `FOR UPDATE SKIP LOCKED`; status `pending`, `running`, `succeeded`, `failed`. A claim commits `running`, the attempt and a lease of `JOB_LEASE` (10 min). A `running` job whose lease passed is claimed again - or, with no attempt left, finished as `failed` by that claim. `succeed` and `fail` match the job's id and the claimed `attempts`. | Survives restarts without a broker. Counting the attempt at the claim bounds a job that kills its worker; the match keeps a stale holder from overwriting a newer claim. The lease lies above `READ_DEADLINE_SECONDS`. |
-| **C - One pending job per thing** | A job may carry a `dedupe_key`; among `pending` jobs a kind and a key are unique, and `enqueue` is one `INSERT ... ON CONFLICT`. A job that fails while a pending job of its kind and key exists is deleted instead of returned to `pending`; that twin takes the greater `attempts`. | Graph sends several notifications for one change, and many when events are moved around. A retry must not collide with the job that already replaces it. |
+| **C - One pending job per thing** | A job may carry a `dedupe_key`; among `pending` jobs a kind and a key are unique, and `enqueue` is one `INSERT ... ON CONFLICT`. A call that asks for an earlier time pulls a pending job that has not been attempted forward to it; one that waits out a backoff keeps its time. A job that fails while a pending job of its kind and key exists is deleted instead of returned to `pending`; that twin takes the greater `attempts`. | Graph sends several notifications for one change, and many when events are moved around. A retry must not collide with the job that already replaces it. |
 | **D - Debounce** | A `calendar.tag_event` job is due `TAG_DELAY` (10 s) after the last notification for its event, at most `TAG_MAX_DELAY` (60 s) after the first: the conflict moves `available_at`. | A burst for one event folds into one job that reads the event once it is quiet - a booking tool may create an event and add its meeting a moment later. |
 | **E - Retry** | A failed attempt makes the job due again after `RETRY_BASE` (1 min) doubled per attempt, at most `RETRY_CAP` (1 h); a `Retry-After` longer than that wins, up to the cap. After `DEFAULT_MAX_ATTEMPTS` (8) the job is `failed`. | About two hours in total: the time Exchange may take to apply a new grant. |
 | **F - Worker** | A second worker process, `python -m app.workers.jobs`, the compose service `jobs`. It looks for a due job every `POLL_INTERVAL` (5 s) and works one job at a time. It beats for `/health` as `WorkerName.JOBS` from its own task, whatever job runs; only a failing claim, `succeed`, `fail` or `defer` degrades the beat - a failing handler never does - and a loop that makes no progress for longer than a handler may run ends the process. | One job at a time stays far below Outlook's four concurrent requests per mailbox. `/health` gates the deploy and the API container: a calendar that cannot be reached must not take the API down. |
@@ -69,7 +69,7 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 | **U - Category list** | `ensure` creates each configured category the mailbox's list lacks (compared casefolded), with its colour, and changes no existing one. | A new mailbox needs no setup by hand. |
 | **V - Dry run** | With `GRAPH__MODE=dry_run` reads go out and writes are planned: no subscription is created, a `calendar.tag_event` job logs the category it would set, and `calendar.sync` stores no delta state. The preview is those log lines, counted by category. | A preview of the first round before it writes; a wrong category is never corrected by a later run (goal 2). The first `live` round must find everything again. |
 | **W - If subscriptions are refused** | If SP-1 shows that Graph refuses a subscription under the Exchange grants, this spec is amended: a due job reads the delta instead. | ADR 0011, point 6. |
-| **X - Routes for Graph** | `POST /graph/notifications` and `POST /graph/lifecycle`, outside `/api/v1`, without a token, not in `openapi.json`. A body above 1 MiB or with more than 1000 notifications is refused before the database is touched. | Graph cannot present a knotum API token, and no generated client calls them. Anyone can call them. |
+| **X - Routes for Graph** | `POST /graph/notifications` and `POST /graph/lifecycle`, outside `/api/v1`, without a token, not in `openapi.json`. A body above 1 MiB or with more than 1000 notifications is refused before the database is touched: a `413` for the body, a `422` for the batch. Graph retries such a refusal for up to 4 hours and then drops its notifications. | Graph cannot present a knotum API token, and no generated client calls them. Anyone can call them. |
 
 ## Verified behavior
 
@@ -79,7 +79,7 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 |---|---|
 | How long does an event subscription live? | Docs ([subscription](https://learn.microsoft.com/en-us/graph/api/resources/subscription?view=graph-rest-1.0)): at most 10,080 minutes without resource data. A renewal after it expired answers `404`: create a new one ([update](https://learn.microsoft.com/en-us/graph/api/subscription-update?view=graph-rest-1.0)). |
 | Do lifecycle notifications replace renewing? | Docs ([lifecycle events](https://learn.microsoft.com/en-us/graph/change-notifications-lifecycle-events)): no - "Authorization challenges don't replace the need to renew a subscription before it expires." All three events are sent for Outlook events. `lifecycleNotificationUrl` can only be set when the subscription is created. |
-| What does Graph expect from the endpoint? | Docs ([webhooks](https://learn.microsoft.com/en-us/graph/change-notifications-delivery-webhooks)): the validation request is a `POST` with `validationToken` in the query, answered within 10 seconds with `200`, `text/plain` and the decoded token. A notification wants a `2xx` within 3 seconds; a `5xx` is retried for up to 4 hours. An endpoint where more than 10 % of the answers take longer than 3 seconds is delayed; above 15 % past 10 seconds its notifications are dropped. |
+| What does Graph expect from the endpoint? | Docs ([webhooks](https://learn.microsoft.com/en-us/graph/change-notifications-delivery-webhooks)): the validation request is a `POST` with `validationToken` in the query, answered within 10 seconds with `200`, `text/plain` and the decoded token. A notification wants a `2xx` within 3 seconds; any other answer, or none within 3 seconds, is retried for up to 4 hours. An endpoint where more than 10 % of the answers take longer than 3 seconds is delayed; above 15 % past 10 seconds its notifications are dropped. |
 | What does a notification carry? | Docs ([changeNotification](https://learn.microsoft.com/en-us/graph/api/resources/changenotification?view=graph-rest-1.0)): `subscriptionId`, `clientState`, `changeType` or `lifecycleEvent`, and `resourceData.id`; several notifications of several subscriptions may share one request. `clientState` is at most 128 characters. |
 | May one resource have two subscriptions? | Docs ([create](https://learn.microsoft.com/en-us/graph/api/subscription-post-subscriptions?view=graph-rest-1.0)): "Duplicate subscriptions aren't allowed", a `409`. **Open (SP-1):** whether another `notificationUrl` makes a subscription a different one, and how a listing spells `resource`. |
 | Which permission does a subscription need? | Docs (create): a read permission on the resource (`Calendars.Read`); "subscriptions don't support write access permissions when only read access permissions are needed". |
@@ -324,16 +324,16 @@ Standing criteria, for every slice:
   request in one statement.
 - _Tests that change:_ none.
 - _Acceptance criteria:_
-  - [ ] A validation request is answered with `200`, `text/plain`, `X-Content-Type-Options: nosniff` and the
+  - [x] A validation request is answered with `200`, `text/plain`, `X-Content-Type-Options: nosniff` and the
         decoded token; a token above 4096 characters or with a control character is refused.
-  - [ ] A notification with an unknown `subscriptionId`, a wrong `clientState` or an inactive mailbox stores
+  - [x] A notification with an unknown `subscriptionId`, a wrong `clientState` or an inactive mailbox stores
         nothing and is answered `202`.
-  - [ ] Fifty notifications for one event, in one request or in fifty, store one job; one that arrives while that
+  - [x] Fifty notifications for one event, in one request or in fifty, store one job; one that arrives while that
         job runs stores exactly one more.
-  - [ ] Decision X: a body or a batch above the bound is refused and reads no row.
-  - [ ] Each lifecycle event stores the jobs of the table in "Design".
-  - [ ] A failing insert answers `5xx`.
-  - [ ] `openapi.json` does not change.
+  - [x] Decision X: a body or a batch above the bound is refused and reads no row.
+  - [x] Each lifecycle event stores the jobs of the table in "Design".
+  - [x] A failing insert answers `5xx`.
+  - [x] `openapi.json` does not change.
 
 **SP-1, SP-2, SP-3 - Probes.** _Scripts by agents, run by the maintainer, after P0-6 is deployed._
 - _Technique:_ `scripts/graph/probe_notifications.py` in the shape of `record_calendar.py` (inline dependencies,
@@ -367,6 +367,8 @@ Standing criteria, for every slice:
   - [ ] A default calendar owned by another address ends as `IdentityCheckError` before any other call.
   - [ ] In `dry_run`, `set_categories` returns the planned request and sends nothing.
   - [ ] A `429` on a write is raised with its `Retry-After` and not repeated by the client.
+  - [ ] An event id is percent-encoded as one path segment in every request path; an id holding `/`, `?`, `#` or
+        `..` reaches no other resource.
 
 **P0-8 - Calendar client: subscriptions, categories, delta.**
 - _Technique:_ `GraphSettings.notification_base_url`; `list_subscriptions`, `create_subscription`,

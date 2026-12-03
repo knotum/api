@@ -13,7 +13,7 @@ the snapshot. Under a stricter isolation level both end in a serialization error
 """
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, cast
@@ -104,26 +104,43 @@ async def enqueue_many(
 ) -> None:
     """Store jobs of ``kind`` due after ``delay``, in one ``INSERT ... ON CONFLICT`` (decision C); nothing for none.
 
-    While a pending job of ``kind`` and a key exists, nothing new is stored for that key. Without ``max_delay`` that
-    job stays as it is; with it - a debounced kind, decision D - it becomes due ``delay`` after this call, but never
-    later than ``max_delay`` after it was first stored, and never earlier than it already was: a job that waits out a
-    backoff keeps it. A running job is no conflict: it may already have read what this call announces.
+    While a pending job of ``kind`` and a key exists, nothing new is stored for that key; only its due time may move,
+    and nothing else of it changes. Without ``max_delay`` a job not attempted yet becomes due ``delay`` after this call
+    if that is earlier - a caller who asks for a job by a time is not served by a twin due later - while one that
+    waits out a backoff keeps its time. With ``max_delay`` - a debounced kind, decision D - it becomes due ``delay``
+    after this call, but never later than ``max_delay`` after it was first stored, and never earlier than it already
+    was: a backoff holds here too. A twin whose due time stays is not written. A running job is no conflict: it may
+    already have read what this call announces.
 
     A key repeated in ``jobs`` is stored once (its first payload): one statement cannot update a row twice. The rows
     go in in key order, so two calls with overlapping keys wait for each other instead of deadlocking.
     """
+    await enqueue_kinds(session, {kind: jobs}, delay=delay, max_delay=max_delay, max_attempts=max_attempts)
+
+
+async def enqueue_kinds(
+    session: AsyncSession,
+    jobs: Mapping[str, Iterable[NewJob]],
+    *,
+    delay: timedelta = timedelta(0),
+    max_delay: timedelta | None = None,
+    max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+) -> None:
+    """Store the jobs of several kinds, ``jobs`` by kind, in one statement: ``enqueue_many`` for each kind at once,
+    with the same due time and bounds for all. The rows go in in kind and key order."""
     if max_delay is not None and max_delay < delay:
         raise ValueError("max_delay must not be shorter than delay")
-    keyed: dict[str, NewJob] = {}
-    keyless: list[NewJob] = []
-    for job in jobs:
-        if job.dedupe_key is None:
-            keyless.append(job)
-        else:
-            keyed.setdefault(job.dedupe_key, job)
+    keyed: dict[tuple[str, str], NewJob] = {}
+    keyless: list[tuple[str, NewJob]] = []
+    for kind, kind_jobs in jobs.items():
+        for job in kind_jobs:
+            if job.dedupe_key is None:
+                keyless.append((kind, job))
+            else:
+                keyed.setdefault((kind, job.dedupe_key), job)
     if max_delay is not None and keyless:
         raise ValueError("max_delay needs a dedupe_key: a job without one is never debounced")
-    rows = [*(keyed[key] for key in sorted(keyed)), *keyless]
+    rows = [*((kind, keyed[kind, key]) for kind, key in sorted(keyed)), *keyless]
     if not rows:
         return
     statement = insert(Job).values([
@@ -135,23 +152,23 @@ async def enqueue_many(
             "available_at": func.now() + delay,
             "dedupe_key": job.dedupe_key,
         }
-        for job in rows
+        for kind, job in rows
     ])
+    asked = statement.excluded.available_at
     if max_delay is None:
-        statement = statement.on_conflict_do_nothing(
-            index_elements=[Job.kind, Job.dedupe_key], index_where=_PENDING_ONLY
-        )
+        # A twin not attempted yet is pulled forward to the asked time; one that waits out a backoff keeps it.
+        due, moves = func.least(Job.available_at, asked), and_(Job.attempts == 0, Job.available_at > asked)
     else:
-        statement = statement.on_conflict_do_update(
-            index_elements=[Job.kind, Job.dedupe_key],
-            index_where=_PENDING_ONLY,
-            set_={
-                "available_at": func.greatest(
-                    Job.available_at, func.least(Job.created_at + max_delay, statement.excluded.available_at)
-                ),
-                "updated_at": func.now(),
-            },
-        )
+        # Decision D: later, but never past `max_delay` after the first call and never earlier than it was.
+        capped = func.least(Job.created_at + max_delay, asked)
+        due, moves = func.greatest(Job.available_at, capped), capped > Job.available_at
+    # `where`: a twin whose due time stays writes no new row version - a storm of calls costs no updates.
+    statement = statement.on_conflict_do_update(
+        index_elements=[Job.kind, Job.dedupe_key],
+        index_where=_PENDING_ONLY,
+        set_={"available_at": due, "updated_at": func.now()},
+        where=moves,
+    )
     await session.execute(statement)
 
 
