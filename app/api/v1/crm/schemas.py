@@ -1,7 +1,7 @@
 """Read and write models of the CRM API.
 
 Read models resolve (titles, display names) and are built by explicit ``from_model`` mappers;
-write models take IDs and raw values. Update models use Pydantic's experimental ``MISSING``
+write models take IDs and raw values. Update models use Pydantic's ``MISSING``
 sentinel: a field is optional but not nullable, and an unset field is absent from ``model_dump()``.
 """
 
@@ -10,8 +10,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import AfterValidator, Field, StringConstraints, ValidationInfo, field_validator
-from pydantic.experimental.missing_sentinel import MISSING
+from pydantic import MISSING, AfterValidator, Field, StringConstraints, ValidationInfo, field_validator
 
 from app.api.v1.common import ApiModel
 from app.core.db.models import (

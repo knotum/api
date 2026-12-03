@@ -1,6 +1,6 @@
 """Read and write models of the billing API.
 
-Read models are built by explicit ``from_model`` mappers. Update models use Pydantic's experimental ``MISSING``
+Read models are built by explicit ``from_model`` mappers. Update models use Pydantic's ``MISSING``
 sentinel, as the CRM's do: an unset field is absent from ``model_dump()``, so the service sees its default.
 """
 
@@ -8,8 +8,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Self
 
-from pydantic import AfterValidator, AwareDatetime, Field, StringConstraints, model_validator
-from pydantic.experimental.missing_sentinel import MISSING
+from pydantic import MISSING, AfterValidator, AwareDatetime, Field, StringConstraints, model_validator
 
 from app.api.v1.common import ApiModel
 from app.core.db.models import CalendarAlias, Lesson, LessonStatus, ManualPayer, Rate, SevdeskContact
