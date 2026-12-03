@@ -58,7 +58,7 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 | **J - Mailboxes are data** | `calendar.mailbox` holds an address, `active`, an optional rule override and the mailbox's subscription and delta state. Routes under `/api/v1/calendar/mailboxes` write it and store the job that brings Graph in line. Only a mailbox that exists for lessons is added. | Adding a mailbox needs no deploy and no restart. A person's own mailbox holds what the knotum API has no business reading. |
 | **K - Scope** | A new scope `calendar:manage`, in the admin role, not in `VOUCHED_SCOPES`. | Who may add a mailbox decides whose calendar the knotum API writes. |
 | **L - `clientState`** | A random value per subscription (`secrets.token_urlsafe(48)`). The mailbox stores its SHA-256 digest before the subscription is created; a notification's value is digested and compared with `hmac.compare_digest`. | Graph returns it in every notification and never in a listing. A copy of the database must not be able to forge a notification. |
-| **M - Rules are configuration** | `CALENDAR__CATEGORIES` and `CALENDAR__RULES` (JSON) hold the categories with their colours and the ordered rules, each a title pattern with the conditions `teams` and `phone`; a mailbox's `rules` replace the global rules for it. The defaults are the maintainer's rules, in the settings class. A `title` is a wildcard pattern matched against the whole stripped title, ignoring case - `*` is any run of characters, every other character is literal - with 1 to 200 characters, at most 8 `*` and not blank. | Patterns and categories change without a code change; the app still works unconfigured. A regular expression can backtrack for seconds on a short title and hold the jobs worker's loop, so its beat goes stale and `/health` fails; a wildcard pattern is matched without backtracking. |
+| **M - Rules are configuration** | `CALENDAR__CATEGORIES` and `CALENDAR__RULES` (JSON) hold the categories with their colours and the ordered rules, each a title pattern with the conditions `teams`, `phone` and `location`; a mailbox's `rules` replace the global rules for it. The defaults are the maintainer's rules, in the settings class. A `title` is a wildcard pattern matched against the whole stripped title, ignoring case - `*` is any run of characters, every other character is literal - with 1 to 200 characters, at most 8 `*` and not blank. A `location` is such a pattern for the whole stripped location within the same bounds, except that it may be empty: `""` matches only an event without a location. | Patterns and categories change without a code change; the app still works unconfigured. A regular expression can backtrack for seconds on a short title and hold the jobs worker's loop, so its beat goes stale and `/health` fails; a wildcard pattern is matched without backtracking. |
 | **N - What stays code** | An event with any category is left alone; only `singleInstance` and `seriesMaster` are written; a rule may not name a category marked `manual`. | These are the promises of goals 2 and 3, not preferences. |
 | **O - Teams** | An event is a Teams meeting when `isOnlineMeeting` is true or `onlineMeetingProvider` is `teamsForBusiness`. | The maintainer's rule; SP-CAL found both set on every Teams lesson. |
 | **P - Series** | The category goes on the series master. Before and after that write the job reads the master with `$expand=exceptionOccurrences`; a category that changed on an exception is reported through the failure report as `ExceptionCategoryChanged`, the job succeeds, and nothing is written back. | Whether a master update keeps an exception's category is not documented (SP-2). |
@@ -95,10 +95,13 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 ## Rules
 
 A rule has a `title` (a wildcard pattern that must match the whole title, stripped and ignoring case: `*` stands for
-any run of characters, also none, and every other character is literal), the optional conditions `teams` and
-`phone`, and a `category`. The first rule that matches decides; no match leaves the event alone. `phone` asks
-whether the event's location is a phone number, by billing's definition (`is_phone_number` in `calendar_rules.py`):
-stripped, an optional leading `+`, then only digits, spaces and `/ ( ) -`, with 5 to 15 digits.
+any run of characters, also none, and every other character is literal), the optional conditions `teams`, `phone`
+and `location`, and a `category`. The first rule that matches decides; no match leaves the event alone. An omitted
+condition does not constrain. `teams` asks whether the event is a Teams meeting (decision O). `phone` asks whether
+the event's location is a phone number, by billing's definition (`is_phone_number` in `calendar_rules.py`):
+stripped, an optional leading `+`, then only digits, spaces and `/ ( ) -`, with 5 to 15 digits. `location` is a
+pattern like `title`, matched against the whole location (`location.displayName`), stripped and ignoring case; `""`
+matches only an empty location. Its bounds are the title's, except that it may be empty.
 
 ```json
 {
@@ -109,10 +112,9 @@ stripped, an optional leading `+`, then only digits, spaces and `/ ( ) -`, with 
     {"name": "Abgesagt", "color": "preset12", "manual": true}
   ],
   "rules": [
-    {"title": "kennenlernen mit *", "category": "Telefon"},
-    {"title": "* mit *", "phone": true, "category": "Telefon"},
     {"title": "* mit *", "teams": true, "category": "Teams"},
-    {"title": "* mit *", "teams": false, "category": "Discord"}
+    {"title": "* mit *", "phone": true, "category": "Telefon"},
+    {"title": "* mit *", "location": "*discord.gg/*", "category": "Discord"}
   ]
 }
 ```
@@ -127,20 +129,29 @@ What a `calendar.tag_event` job does, in this order:
 | Matches no rule | Nothing. |
 | Matches a rule | Its category is set, as the event's only one. |
 
-- **The first meeting comes first.** `Kennenlernen mit <name>` also matches the lesson pattern, so its rule stands
-  before it. The order is the configuration's; a test pins the default.
-- **The rules are the maintainer's, not billing's.** Billing reads a first meeting from any subject that contains
-  `kennenlern` (`calendar_rules.py`); the rule here matches only a title that starts with `Kennenlernen mit`, so
-  `Erstes Kennenlernen mit <name>` gets a lesson rule. A first meeting gets `Telefon` even as a Teams meeting.
-- **A phone number as location** makes a lesson title `Telefon`, before the Teams rule. Billing reads such an
-  event as a phone appointment already, so for a single event the category changes nothing there; for a series it
-  depends on SP-2 (open question 4). The definition is written a second
-  time in the pure `rules.py` - the calendar domain imports no other - and a test ties the two together.
-- **Billing reads the same categories.** The import of [`billing.md`](billing.md) treats `Telefon` as "no lesson"
-  before it looks at the title. The default rules set `Telefon` only on a first meeting, which is no lesson
-  either; its stored reason changes from `first_meeting` to `phone`, and a first meeting that was assigned a
-  lesson by hand is flagged once at the next import. A rule that set `Telefon` on a lesson would take that lesson
-  out of billing: the comment on `CALENDAR__RULES` in `.env.example` says so.
+- **The default rules read the medium, not the subject.** Each needs a title of the convention (`* mit *`); then:
+
+  | An event titled `<subject> mit <name>` | Result |
+  |---|---|
+  | A Teams meeting | `Teams` |
+  | A phone number as location | `Telefon` |
+  | A Teams meeting with a phone number as location | `Teams` |
+  | A location that contains `discord.gg/` | `Discord` |
+  | An empty location | No category |
+  | Any other location | No category |
+
+  A first meeting (`Kennenlernen mit <name>`) gets what a lesson gets. An event that shows none of the three media
+  keeps no category: the maintainer sets one by hand or none. The order is the configuration's; a test pins the
+  default.
+- **A phone number as location** makes such a title `Telefon`, unless it is a Teams meeting. The definition is
+  written a second time in the pure `rules.py` - the calendar domain imports no other - and a test ties the two
+  together.
+- **Billing reads the same categories.** The import of [`billing.md`](billing.md) treats `Telefon` - and a phone
+  number as location - as "no lesson" before it looks at the title (`propose` in `calendar_rules.py`); it reads
+  neither `Teams` nor `Discord`. The default rules set `Telefon` only where the location is a phone number, so for a
+  single event they change nothing billing records; for a series it depends on SP-2 (open question 4). A rule that
+  set `Telefon` on a lesson would take that lesson out of billing: the comment on `CALENDAR__RULES` in
+  `.env.example` says so.
 - **The job's own write comes back** as an `updated` notification. Its job reads an event with a category and
   stops.
 
@@ -275,16 +286,18 @@ Standing criteria, for every slice:
 
 **P0-4 - Rules.**
 - _Technique:_ `app/services/calendar/rules.py`, pure like `calendar_rules.py`: `classify(event, rules)` and
-  `matches(pattern, title)`, the wildcard matcher (no regular expression, no backtracking). `CalendarSettings`
+  `matches(pattern, text)`, the wildcard matcher for a title and a location (no regular expression, no backtracking). `CalendarSettings`
   (`CALENDAR__*`) in `app/core/config.py` validates the JSON of "Rules".
 - _Tests that change:_ none.
 - _Acceptance criteria:_
-  - [x] One test per row of the table in "Rules", on synthetic titles, the order of the first meeting included.
+  - [x] One test per row of both tables in "Rules", on synthetic titles; a first meeting gets what a lesson gets.
   - [x] Decision O: either sign of a Teams meeting is enough.
-  - [x] The `phone` condition agrees with billing's `is_phone_number` on a shared list of locations, and a phone
-        number comes before a Teams meeting.
-  - [x] A configuration whose rule names a `manual` or an unknown category, or whose `title` holds more than 8 `*`,
-        is blank or is too long, does not load.
+  - [x] The `phone` condition agrees with billing's `is_phone_number` on a shared list of locations, and a Teams
+        meeting comes before a phone number.
+  - [x] A `location` pattern matches the whole stripped location ignoring case, and `""` only an empty one.
+  - [x] A configuration whose rule names a `manual` or an unknown category, whose `title` holds more than 8 `*`, is
+        blank or is too long, or whose `location` holds more than 8 `*`, is blank but not empty or is too long, does
+        not load.
   - [x] The module imports no session, no network and no clock (an architecture test).
 
 **P0-5 - Mailboxes.**
@@ -418,11 +431,19 @@ Standing criteria, for every slice:
 Decided by the maintainer on 2026-11-28:
 
 - **A phone number as location** makes a lesson title `Telefon`; the `phone` condition is part of the rules from
-  the start.
+  the start. _Amended on 2026-12-04: a Teams meeting comes first._
 - **The delta stays,** although it returns whole events that the client drops (decision R); `calendarView` with
   `$select` was the alternative.
 - **The first-meeting rule matches only a title that starts with `Kennenlernen mit`.** Such an event is a phone
-  appointment in practice.
+  appointment in practice. _Replaced on 2026-12-04: a first meeting is treated like a lesson, see below._
+
+Decided by the maintainer on 2026-12-04:
+
+- **The rules read the medium only.** A rule gains the condition `location`, and the defaults become `Teams` for a
+  Teams meeting, then `Telefon` for a phone number as location, then `Discord` for a location that contains
+  `discord.gg/` - each on a title of the convention. A first meeting is treated like a lesson; its own rule is
+  gone. An event that shows none of the three media keeps no category; a rule that sets no category is not built.
+  The rules stay configuration (decision M), and decision N is unchanged.
 
 ## Open questions
 

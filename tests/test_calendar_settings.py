@@ -78,11 +78,18 @@ def test_an_empty_variable_means_the_default(clean_env, variable: str):
 def test_both_settings_are_read_as_json_under_their_prefix(clean_env):
     categories = [{"name": "Online", "color": "preset0"}, {"name": "Vor Ort", "color": "none"}]
     clean_env.setenv("CALENDAR__CATEGORIES", json.dumps(categories))
-    clean_env.setenv("CALENDAR__RULES", '[{"title": "vor ort: *", "phone": false, "category": "Vor Ort"}]')
+    clean_env.setenv(
+        "CALENDAR__RULES",
+        '[{"title": "vor ort: *", "phone": false, "category": "Vor Ort"},'
+        ' {"title": "*", "location": "*discord.gg/*", "category": "Online"}]',
+    )
 
     for settings in _loads():
         assert [category.name for category in settings.categories] == ["Online", "Vor Ort"]
-        assert settings.rules == (CalendarRule(title="vor ort: *", phone=False, category="Vor Ort"),)
+        assert settings.rules == (
+            CalendarRule(title="vor ort: *", phone=False, category="Vor Ort"),
+            CalendarRule(title="*", location="*discord.gg/*", category="Online"),
+        )
 
 
 def test_an_empty_rule_list_loads(clean_env):
@@ -99,6 +106,20 @@ def test_an_empty_rule_list_loads(clean_env):
 )
 def test_a_title_within_the_bounds_loads_as_written(title: str):
     assert CalendarRule(title=title, category="Teams").title == title
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["", "a" * MAX_RULE_TITLE_LENGTH, "*" * MAX_RULE_WILDCARDS, "*", "*discord.gg/*", " raum * "],
+    ids=["empty", "longest", "most-wildcards", "wildcard-alone", "invite", "spaces-around"],
+)
+def test_a_location_within_the_bounds_loads_as_written(location: str):
+    assert CalendarRule(title="*", location=location, category="Teams").location == location
+
+
+def test_an_omitted_or_null_location_does_not_constrain():
+    assert CalendarRule(title="*", category="Teams").location is None
+    assert CalendarRule.model_validate({"title": "*", "location": None, "category": "Teams"}).location is None
 
 
 # --- What does not load ---
@@ -129,6 +150,11 @@ SECOND_RULE_MANUAL = json.dumps([{"title": "a*", "category": "Teams"}, *json.loa
         (CATEGORIES, _rule(title=None), "rules.0.title"),
         (CATEGORIES, _rule(teams="yes"), "rules.0.teams"),
         (CATEGORIES, _rule(phone=1), "rules.0.phone"),
+        (CATEGORIES, _rule(location=f"*{MARKER}" * 9), "location holds more than 8 wildcards"),
+        (CATEGORIES, _rule(location=MARKER * 20), "at most 200 characters"),
+        (CATEGORIES, _rule(location=" \t "), "location is blank"),
+        (CATEGORIES, _rule(location=1), "rules.0.location"),
+        (CATEGORIES, _rule(location=[MARKER]), "rules.0.location"),
         (CATEGORIES, _rule(color="preset8"), "rules.0.color"),
         (CATEGORIES, _rule(), None),
         ('[{"name": "Teams", "color": "preset8"}, {"name": " teams ", "color": "preset0"}]', _rule(), "category 1"),
@@ -154,6 +180,11 @@ SECOND_RULE_MANUAL = json.dumps([{"title": "a*", "category": "Teams"}, *json.loa
         "title-null",
         "teams-no-bool",
         "phone-no-bool",
+        "location-with-more-than-8-wildcards",
+        "location-too-long",
+        "location-blank",
+        "location-no-string",
+        "location-a-list",
         "unknown-key-in-a-rule",
         "control-loads",
         "duplicate-names-in-any-case",

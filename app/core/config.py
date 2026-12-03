@@ -1,6 +1,6 @@
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import lru_cache
 from typing import Annotated, Self
 
@@ -68,19 +68,29 @@ class CalendarCategory(BaseModel):
     """Set by a person only: no rule may name it (decision N)."""
 
 
-def _rule_title(title: str) -> str:
-    # The messages repeat nothing of the title.
-    if not title.strip():
-        raise ValueError("title is blank")
-    if title.count(RULE_WILDCARD) > MAX_RULE_WILDCARDS:
-        raise ValueError(f"title holds more than {MAX_RULE_WILDCARDS} wildcards")
-    return title
+def _rule_pattern(field: str) -> Callable[[str], str]:
+    """The checks of a rule's wildcard pattern beyond its length: not blank - whether it may be empty is the field's
+    length - and at most ``MAX_RULE_WILDCARDS`` wildcards. The messages repeat nothing of the pattern."""
+
+    def check(pattern: str) -> str:
+        if pattern and not pattern.strip():
+            raise ValueError(f"{field} is blank")
+        if pattern.count(RULE_WILDCARD) > MAX_RULE_WILDCARDS:
+            raise ValueError(f"{field} holds more than {MAX_RULE_WILDCARDS} wildcards")
+        return pattern
+
+    return check
 
 
-type RuleTitle = Annotated[str, Field(min_length=1, max_length=MAX_RULE_TITLE_LENGTH), AfterValidator(_rule_title)]
+type RuleTitle = Annotated[
+    str, Field(min_length=1, max_length=MAX_RULE_TITLE_LENGTH), AfterValidator(_rule_pattern("title"))
+]
 """A wildcard pattern (``matches`` in ``app/services/calendar/rules.py``): ``*`` is any run of characters, every
 other character literal, compared casefolded with the whole title. No regular expression: one can hold the jobs
 worker's loop for seconds on a short title."""
+type RuleLocation = Annotated[str, Field(max_length=MAX_RULE_TITLE_LENGTH), AfterValidator(_rule_pattern("location"))]
+"""A wildcard pattern like ``RuleTitle``, compared with the whole location; unlike a title it may be empty, which
+matches only an event without a location."""
 
 
 class CalendarRule(BaseModel):
@@ -94,6 +104,8 @@ class CalendarRule(BaseModel):
     """``True``: the event must be a Teams meeting; ``False``: it must not be one (decision O)."""
     phone: StrictBool | None = None
     """``True``: the event's location must be a phone number; ``False``: it must not be one."""
+    location: RuleLocation | None = None
+    """A pattern the event's whole location must match, like ``title``; ``""`` matches only an empty location."""
     category: CategoryName
 
 
@@ -131,12 +143,12 @@ DEFAULT_CALENDAR_CATEGORIES = (
     CalendarCategory(name="Abgesagt", color="preset12", manual=True),
 )
 DEFAULT_CALENDAR_RULES = (
-    CalendarRule(title="kennenlernen mit *", category="Telefon"),
-    CalendarRule(title=_LESSON_TITLE, phone=True, category="Telefon"),
     CalendarRule(title=_LESSON_TITLE, teams=True, category="Teams"),
-    CalendarRule(title=_LESSON_TITLE, teams=False, category="Discord"),
+    CalendarRule(title=_LESSON_TITLE, phone=True, category="Telefon"),
+    CalendarRule(title=_LESSON_TITLE, location="*discord.gg/*", category="Discord"),
 )
-"""The maintainer's rules (calendar-categories spec, "Rules"): the first meeting before the lesson pattern."""
+"""The maintainer's rules (calendar-categories spec, "Rules"): a Teams meeting before a phone number; a title of the
+convention whose medium none of them shows keeps no category."""
 
 
 class CalendarSettings(CoreSettings):

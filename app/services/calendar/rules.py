@@ -13,7 +13,7 @@ from enum import StrEnum
 from typing import Protocol
 
 WILDCARD = "*"
-"""In a rule's title, any run of characters, also none; every other character is literal."""
+"""In a rule's title or location, any run of characters, also none; every other character is literal."""
 TEAMS_PROVIDER = "teamsForBusiness"
 """The ``onlineMeetingProvider`` of a Teams meeting."""
 
@@ -66,6 +66,8 @@ class Rule(Protocol):
     @property
     def phone(self) -> bool | None: ...
     @property
+    def location(self) -> str | None: ...
+    @property
     def category(self) -> str: ...
 
 
@@ -78,25 +80,32 @@ def classify(event: Event, rules: Iterable[Rule]) -> str | None:
     if event.categories:
         return None
 
-    # Stripped: a title that starts with a space still starts with its first word.
+    # Stripped: a title that starts with a space still starts with its first word, and a location of spaces is empty.
     title = (event.title or "").strip()
+    location = (event.location or "").strip()
     teams = is_teams_meeting(event)
-    phone = is_phone_number(event.location or "")
+    phone = is_phone_number(location)
     for rule in rules:
-        if matches(rule.title, title) and _holds(rule.teams, teams) and _holds(rule.phone, phone):
+        if (
+            matches(rule.title, title)
+            and _holds(rule.teams, teams)
+            and _holds(rule.phone, phone)
+            and (rule.location is None or matches(rule.location, location))
+        ):
             return rule.category
     return None
 
 
-def matches(pattern: str, title: str) -> bool:
-    """Whether the pattern matches the whole title, both casefolded: ``*`` is any run of characters (a newline
-    included), also none; every other character is literal. ``*`` alone matches every title, the empty one too.
+def matches(pattern: str, text: str) -> bool:
+    """Whether the pattern matches the whole text - a title or a location -, both casefolded: ``*`` is any run of
+    characters (a newline included), also none; every other character is literal. ``*`` alone matches every text, the
+    empty one too, and the empty pattern only the empty text.
 
     No regular expression and no backtracking: the parts between the wildcards are found left to right, each searched
     once from where the previous one ended - the leftmost place is always right when ``*`` is the only
     metacharacter - so nothing is tried twice, whatever the pattern.
     """
-    text = title.casefold()
+    text = text.casefold()
     parts = pattern.casefold().split(WILDCARD)
     if len(parts) == 1:
         return text == parts[0]
