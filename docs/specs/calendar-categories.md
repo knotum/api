@@ -340,6 +340,34 @@ Standing criteria, for every slice:
   its own env file, output safe to paste). `exchange-rbac-calendar.ps1` gains `-Group`: the scope
   `knotum-lesson-mailboxes` with the filter `MemberOfGroup -eq '<distinguished name>'` and one role assignment
   per role of ADR 0011, point 5. The maintainer creates the mail-enabled security group.
+  `probe_notifications.py` signs in through `record_calendar.py` (same env file) and sends every write once. It
+  deletes what it knows it created, also on a failure or `Ctrl-C`; a create with an unknown outcome is looked up
+  (the series by its `transactionId`) or named, and every leftover gets a hint. Its output holds no address,
+  token, `clientState`, id or mailbox title - only the probe's own category names and, in a cleanup hint, its own
+  title prefix. A deleted test series lands in the mailbox's Deleted Items, which is fine.
+- _Status:_ both scripts exist; the maintainer's run and its results are open.
+- _Maintainer's run,_ in this order; steps 1 and 2 in one Exchange Online PowerShell session (the scripts'
+  headers say more):
+  1. `Connect-ExchangeOnline -UserPrincipalName <admin-upn>`, then
+     `New-DistributionGroup -Name 'knotum lesson mailboxes' -Alias knotum-lesson-mailboxes -Type Security`,
+     optionally `Set-DistributionGroup -Identity knotum-lesson-mailboxes -HiddenFromAddressListsEnabled $true`,
+     and `Add-DistributionGroupMember -Identity knotum-lesson-mailboxes -Member <lesson mailbox>`.
+  2. `./scripts/graph/exchange-rbac-calendar.ps1 -AppId <app-id> -ServicePrincipalObjectId <sp-object-id>
+     -Group knotum-lesson-mailboxes -MemberMailbox <lesson mailbox> -OutOfScopeMailbox <other mailbox>`,
+     first with `-WhatIf`; it ends with a verdict.
+  3. Wait 30 minutes to 2 hours: Graph sees a new grant only after the permission cache resets.
+  4. Check that `GRAPH__MAILBOX` in the env file is the `-MemberMailbox` of step 2, then
+     `uv run scripts/graph/probe_notifications.py --env-file ~/.config/knotum/graph-spike.env sp3`.
+  5. `... sp1 --notification-url https://<host>/graph/notifications --lifecycle-url https://<host>/graph/lifecycle
+     --outside <other mailbox>` - the `--outside` mailbox lies outside both scopes, the group's and the
+     single-mailbox setup's.
+  6. `... sp2` (it waits about 30 seconds between two readings). It also prints which keys the master and its
+     exceptions carry when read with `$expand=exceptionOccurrences($select=id,categories)` (whether Graph honours
+     a nested `$select`), and whether every event id it saw fits `[A-Za-z0-9+/=_-]{1,512}` - characters only,
+     never an id.
+  7. Paste back the verdict of step 2 and the output of steps 4 to 6. They name no address or id; an Exchange
+     error text in step 2 may hold the group's distinguished name - trim it first. A `cleanup: FAILED` or
+     `cleanup: interrupted` line names what to delete by hand.
 - _Acceptance criteria:_
   - [ ] The script reuses or creates each object as it does today, checks all three roles with
         `Test-ServicePrincipalAuthorization` for a member and for an outsider, and `-Remove -Group` takes away

@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
     Grants the knotum API's Entra app read access to the calendar of exactly one Exchange Online mailbox
-    through RBAC for Applications, and checks the result.
+    through RBAC for Applications, and checks the result. With -Group it grants the three roles of the
+    calendar arc on the direct members of one mail-enabled security group instead.
 
 .DESCRIPTION
     Idempotent: every object is looked up first and reused if it exists and matches this setup;
@@ -62,6 +63,32 @@
       existing pointer by AppId and never renames it. On 2026-12-02 "skillforge-calendar-lessons"
       became "knotum-calendar-lessons" and the pointer "skillforge" became "knotum-api" this way.
 
+    GROUP MODE (-Group; docs/specs/calendar-categories.md, ADR 0011 point 5)
+      The lesson mailboxes are the direct members of one mail-enabled security group, which the
+      maintainer creates and fills; the script only reads the group and stops if it is missing or of
+      another type. It reuses or creates, each checked like the objects above:
+        1. the service principal pointer (as above);
+        2. the management scope knotum-lesson-mailboxes with the filter
+           MemberOfGroup -eq '<distinguished name of the group>' (nested members are out of scope);
+        3. one role assignment per role, each restricted to that scope:
+             Application Calendars.Read            knotum-lesson-mailboxes-calendars-read
+             Application Calendars.ReadWrite       knotum-lesson-mailboxes-calendars-readwrite
+             Application MailboxSettings.ReadWrite knotum-lesson-mailboxes-mailboxsettings-readwrite
+      A second run changes nothing and says so. -MemberMailbox must be a direct member of the group and
+      -OutOfScopeMailbox must not be one; Test-ServicePrincipalAuthorization must show each role InScope
+      True for the member through the group scope and InScope False for the outsider. The single-mailbox
+      setup (-ScopeName) is neither changed nor removed by -Group; while both exist, its Calendars.Read row
+      is reported as a note, and each setup accepts the other's scope in its checks. A run stops before any
+      change when another role assignment uses the group scope. -Remove -Group removes exactly the three
+      assignments and the group scope and keeps the group, the pointer and the single-mailbox setup; it also
+      works after the group was deleted, as long as the scope's filter still has the shape this script writes.
+      An Exchange error text may hold the group's distinguished name: trim it before pasting the output.
+
+      Create the group and add a lesson mailbox first, in the same Exchange Online session:
+        New-DistributionGroup -Name 'knotum lesson mailboxes' -Alias knotum-lesson-mailboxes -Type Security
+        Set-DistributionGroup -Identity knotum-lesson-mailboxes -HiddenFromAddressListsEnabled $true  # optional
+        Add-DistributionGroupMember -Identity knotum-lesson-mailboxes -Member <lesson-mailbox>
+
 .PARAMETER AppId
     Application (client) ID of the Entra app.
 .PARAMETER ServicePrincipalObjectId
@@ -77,7 +104,13 @@
 .PARAMETER FilterProperty
     Recipient property the scope filters on: ExternalDirectoryObjectId (default) or EmailAddresses.
 .PARAMETER Remove
-    Tear down the role assignment and the scope this script creates instead of creating them.
+    Tear down the role assignment and the scope this script creates instead of creating them; with -Group,
+    the three group assignments and the group scope.
+.PARAMETER Group
+    The mail-enabled security group whose direct members are the lesson mailboxes (any identity
+    Get-DistributionGroup accepts). Selects the group mode.
+.PARAMETER MemberMailbox
+    A direct member of -Group for the positive check; every role must come back InScope True for it.
 
 .EXAMPLE
     Connect-ExchangeOnline -UserPrincipalName <admin-upn>
@@ -86,6 +119,14 @@
 
 .EXAMPLE
     ./scripts/graph/exchange-rbac-calendar.ps1 -AppId <app-id> -ServicePrincipalObjectId <sp-object-id> -Remove -WhatIf
+
+.EXAMPLE
+    ./scripts/graph/exchange-rbac-calendar.ps1 -AppId <app-id> -ServicePrincipalObjectId <sp-object-id> `
+        -Group knotum-lesson-mailboxes -MemberMailbox <lesson-mailbox> -OutOfScopeMailbox <other-mailbox>
+
+.EXAMPLE
+    ./scripts/graph/exchange-rbac-calendar.ps1 -AppId <app-id> -ServicePrincipalObjectId <sp-object-id> `
+        -Remove -Group knotum-lesson-mailboxes -WhatIf
 
 .LINK
     https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac
@@ -98,11 +139,19 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Setup')]
     [Parameter(ParameterSetName = 'Remove')]
     [ValidateNotNullOrEmpty()][string] $Mailbox,
-    [Parameter(Mandatory, ParameterSetName = 'Setup')][ValidateNotNullOrEmpty()][string] $OutOfScopeMailbox,
+    [Parameter(Mandatory, ParameterSetName = 'Setup')]
+    [Parameter(Mandatory, ParameterSetName = 'Group')]
+    [ValidateNotNullOrEmpty()][string] $OutOfScopeMailbox,
+    [Parameter(Mandatory, ParameterSetName = 'Group')]
+    [Parameter(Mandatory, ParameterSetName = 'RemoveGroup')]
+    [ValidateNotNullOrEmpty()][string] $Group,
+    [Parameter(Mandatory, ParameterSetName = 'Group')][ValidateNotNullOrEmpty()][string] $MemberMailbox,
     [ValidateLength(1, 47)][ValidatePattern('^[A-Za-z0-9-]+$')][string] $ScopeName = 'knotum-calendar-lessons',
     [ValidateNotNullOrEmpty()][string] $DisplayName = 'knotum-api',
     [ValidateSet('ExternalDirectoryObjectId', 'EmailAddresses')][string] $FilterProperty = 'ExternalDirectoryObjectId',
-    [Parameter(Mandatory, ParameterSetName = 'Remove')][switch] $Remove
+    [Parameter(Mandatory, ParameterSetName = 'Remove')]
+    [Parameter(Mandatory, ParameterSetName = 'RemoveGroup')]
+    [switch] $Remove
 )
 
 Set-StrictMode -Version Latest
@@ -116,6 +165,13 @@ $AssignmentName = "$ScopeName-calendars-read"
 $LookupAttempts = 6
 $LookupDelaySeconds = 10
 $appIdText = $AppId.ToString()
+# Group mode (ADR 0011 point 5): one scope over the group's direct members, one assignment per role.
+$GroupScopeName = 'knotum-lesson-mailboxes'
+$GroupAssignments = [ordered]@{
+    'Application Calendars.Read'            = "$GroupScopeName-calendars-read"
+    'Application Calendars.ReadWrite'       = "$GroupScopeName-calendars-readwrite"
+    'Application MailboxSettings.ReadWrite' = "$GroupScopeName-mailboxsettings-readwrite"
+}
 $spObjectIdText = $ServicePrincipalObjectId.ToString()
 
 function Fail([string] $Message) {
@@ -139,10 +195,12 @@ if (-not (Get-Command Get-ConnectionInformation -ErrorAction SilentlyContinue) -
 
 # Exact lookups only: a non-existent -Identity makes some Get-* cmdlets return every object.
 function Find-ServicePrincipal { Get-ServicePrincipal -ErrorAction Stop | Where-Object { $_.AppId -eq $appIdText } }
-function Find-Scope { Get-ManagementScope -ErrorAction Stop | Where-Object { $_.Name -eq $ScopeName } }
-function Find-Assignment {
-    Get-ManagementRoleAssignment -Role $RoleName -ErrorAction Stop | Where-Object { $_.Name -eq $AssignmentName }
+function Find-NamedScope([string] $Name) { Get-ManagementScope -ErrorAction Stop | Where-Object { $_.Name -eq $Name } }
+function Find-Scope { Find-NamedScope $ScopeName }
+function Find-RoleAssignment([string] $Role, [string] $Name) {
+    Get-ManagementRoleAssignment -Role $Role -ErrorAction Stop | Where-Object { $_.Name -eq $Name }
 }
+function Find-Assignment { Find-RoleAssignment $RoleName $AssignmentName }
 
 function Invoke-ReadOnly([scriptblock] $Command) {
     # Test-ServicePrincipalAuthorization only reads; keep -WhatIf and -Confirm from leaking into it.
@@ -163,7 +221,8 @@ function Get-CalendarRows([string] $Resource) {
 }
 
 function Format-Row($Row) {
-    $scope = if ($Row.AllowedResourceScope -eq $ScopeName) { $ScopeName } else { "<other $($Row.ScopeType)>" }
+    $known = $Row.AllowedResourceScope -in @($ScopeName, $GroupScopeName)
+    $scope = if ($known) { $Row.AllowedResourceScope } else { "<other $($Row.ScopeType)>" }
     "$($Row.RoleName) | $scope | InScope $($Row.InScope)"
 }
 
@@ -185,16 +244,18 @@ function Test-OwnScope($Scope) {
     $actual -match "^(ExternalDirectoryObjectId|EmailAddresses) -eq '([^']|'')*'$"
 }
 
-function Test-OwnAssignment($Assignment) {
+function Test-OwnRoleAssignment($Assignment, [string] $Role, [string] $Scope) {
     # The named assignment must be assigned to this service principal and use this scope, and this app must
     # hold the role through this scope.
-    if (-not $servicePrincipal -or "$($Assignment.CustomResourceScope)" -ne $ScopeName) { return $false }
+    if (-not $servicePrincipal -or "$($Assignment.CustomResourceScope)" -ne $Scope) { return $false }
     if ((Get-OptionalProperty $Assignment 'RoleAssigneeType') -ne 'ServicePrincipal') { return $false }
     $assignees = @('RoleAssignee', 'RoleAssigneeName' | ForEach-Object { Get-OptionalProperty $Assignment $_ })
     if ($assignees -notcontains $spObjectIdText) { return $false }
     $rows = @(Invoke-ReadOnly { Test-ServicePrincipalAuthorization -Identity $spObjectIdText -ErrorAction Stop })
-    [bool] ($rows | Where-Object { $_.RoleName -eq $RoleName -and $_.AllowedResourceScope -eq $ScopeName })
+    [bool] ($rows | Where-Object { $_.RoleName -eq $Role -and $_.AllowedResourceScope -eq $Scope })
 }
+
+function Test-OwnAssignment($Assignment) { Test-OwnRoleAssignment $Assignment $RoleName $ScopeName }
 
 function Wait-Until([string] $Waiting, [string] $Failure, [scriptblock] $Condition) {
     # A change can take a moment to replicate; look again a few times before giving up.
@@ -220,6 +281,219 @@ $servicePrincipal = Find-ServicePrincipal
 if ($servicePrincipal -and $servicePrincipal.ObjectId -ne $spObjectIdText) {
     Fail 'An Exchange service principal for this AppId exists with a different ObjectId. Check that -ServicePrincipalObjectId is the Enterprise application Object ID.'
 }
+
+# --- Group mode (-Group) -------------------------------------------------------------------------
+# Neither reads nor changes the single-mailbox scope and assignment, and ends the run with its own exit.
+
+if ($Group) {
+    if ($PSBoundParameters.ContainsKey('FilterProperty')) { Fail '-FilterProperty belongs to the single-mailbox setup, not to -Group.' }
+
+    # Exact lookup: a value that matches nothing must not read as "every group". Only "not found" is no group;
+    # ambiguity and a lost connection stop the run. The error's text may hold the group's DN: only its kind is shown.
+    try {
+        $groups = @(Get-DistributionGroup -Identity $Group -ErrorAction Stop)
+    } catch {
+        $record = $_
+        $kind = "$($record.FullyQualifiedErrorId) $($record.CategoryInfo.Reason) $($record.Exception.GetType().FullName)"
+        if ($kind -match 'ManagementObjectAmbiguous') {
+            Fail '-Group matches more than one recipient; name the group by its primary SMTP address or object ID.'
+        }
+        if ($kind -notmatch 'ManagementObjectNotFound') {
+            Fail "Looking up the group failed ($($record.Exception.GetType().Name)); nothing changed. Check the connection and run again."
+        }
+        $groups = @()
+    }
+    if ($groups.Count -gt 1) { Fail "-Group matches $($groups.Count) groups, expected exactly 1." }
+
+    $groupFilter = $null
+    if ($groups.Count -eq 1) {
+        if ("$($groups[0].RecipientTypeDetails)" -ne 'MailUniversalSecurityGroup') {
+            Fail 'The group is no mail-enabled security group; create one with New-DistributionGroup -Type Security.'
+        }
+        $groupDn = [string] $groups[0].DistinguishedName
+        if (-not $groupDn) { Fail 'The group has no DistinguishedName; it cannot be scoped this way.' }
+        $groupFilter = Format-Filter 'MemberOfGroup' $groupDn
+    } elseif (-not $Remove) {
+        Fail 'The group was not found. Create it first with New-DistributionGroup -Type Security (see the DESCRIPTION).'
+    }
+
+    function Find-GroupScope { Find-NamedScope $GroupScopeName }
+    function Test-GroupScope($Scope) {
+        # With the group: exactly the filter this script writes. Without (-Remove, the group already deleted): one
+        # clause of that shape.
+        $actual = ConvertTo-NormalFilter $Scope.RecipientFilter
+        if ($groupFilter) { return $actual -eq (ConvertTo-NormalFilter $groupFilter) }
+        $actual -match "^MemberOfGroup -eq '([^']|'')*'$"
+    }
+
+    # Check what exists before changing anything: a same-named object that is not this setup's stops the run.
+    $scope = Find-GroupScope
+    if ($scope -and -not (Test-GroupScope $scope)) {
+        if ($Remove) {
+            Fail "Management scope $GroupScopeName has a filter this setup does not write$(if ($groupFilter) { ' for this group' }). Nothing removed; check it by hand."
+        }
+        Fail "Management scope $GroupScopeName exists with a filter that does not name this group. Nothing changed; check it by hand."
+    }
+    # Only this setup's three assignments may use the scope: anything else would lose its scope, or keep a grant.
+    $others = @(Get-ManagementRoleAssignment -ErrorAction Stop | Where-Object {
+            "$($_.CustomResourceScope)" -eq $GroupScopeName -and $_.Name -notin @($GroupAssignments.Values)
+        })
+    if ($others) {
+        Fail "$($others.Count) other role assignment(s) use $GroupScopeName. Nothing changed; list them with Get-ManagementRoleAssignment | Where-Object CustomResourceScope -eq '$GroupScopeName' and check them by hand."
+    }
+    $found = [ordered]@{}
+    foreach ($role in $GroupAssignments.Keys) {
+        $name = $GroupAssignments[$role]
+        $assignment = Find-RoleAssignment $role $name
+        if ($assignment -and -not (Test-OwnRoleAssignment $assignment $role $GroupScopeName)) {
+            Fail "Role assignment $name exists but does not give this app $role on $GroupScopeName. Nothing changed; check it by hand."
+        }
+        $found[$role] = $assignment
+    }
+
+    $declined = 0  # ShouldProcess said no: -WhatIf, or a step declined at -Confirm
+
+    if ($Remove) {
+        foreach ($role in $GroupAssignments.Keys) {
+            $name = $GroupAssignments[$role]
+            if (-not $found[$role]) {
+                Write-Host "Role assignment ${name}: not present."
+            } elseif ($PSCmdlet.ShouldProcess("role assignment $name", 'Remove')) {
+                # Confirmed above; Exchange's own prompt would let a "No" leave the grant behind a "removed".
+                $found[$role] | Remove-ManagementRoleAssignment -Confirm:$false -ErrorAction Stop
+                Wait-Gone "Role assignment $name" { Find-RoleAssignment $role $name }
+                Write-Host "Role assignment $name removed."
+            } else { $declined++ }
+        }
+        if (-not $scope) {
+            Write-Host "Management scope ${GroupScopeName}: not present."
+        } elseif ($declined -and -not $WhatIfPreference) {
+            Write-Host "Management scope $GroupScopeName kept: a role assignment still uses it."
+        } elseif ($PSCmdlet.ShouldProcess("management scope $GroupScopeName", 'Remove')) {
+            $scope | Remove-ManagementScope -Confirm:$false -ErrorAction Stop
+            Wait-Gone "Management scope $GroupScopeName" { Find-GroupScope }
+            Write-Host "Management scope $GroupScopeName removed."
+        } else { $declined++ }
+
+        Write-Host "Kept: the group and its members, the service principal pointer and the single-mailbox setup ($ScopeName)."
+        if ($declined -and -not $WhatIfPreference) { Fail "$declined step(s) declined; not everything was removed." }
+        Write-Host 'Done. Graph calls may keep working until the cache resets (30 minutes to 2 hours).'
+        exit 0
+    }
+
+    $member = Get-Mailbox -Identity $MemberMailbox -ErrorAction Stop
+    $other = Get-Mailbox -Identity $OutOfScopeMailbox -ErrorAction Stop
+    if ($other.ExternalDirectoryObjectId -eq $member.ExternalDirectoryObjectId) { Fail '-OutOfScopeMailbox is the same mailbox as -MemberMailbox.' }
+    # Only direct members are in scope. Compare by object ID, and by distinguished name where a member lacks one.
+    $memberKeys = @(Get-DistributionGroupMember -Identity $groupDn -ResultSize Unlimited -ErrorAction Stop | ForEach-Object {
+            Get-OptionalProperty $_ 'ExternalDirectoryObjectId'
+            Get-OptionalProperty $_ 'DistinguishedName'
+        } | Where-Object { $_ })
+    function Test-DirectMember($Candidate) {
+        ($memberKeys -contains [string] $Candidate.ExternalDirectoryObjectId) -or ($memberKeys -contains [string] $Candidate.DistinguishedName)
+    }
+    if (-not (Test-DirectMember $member)) {
+        Fail '-MemberMailbox is no direct member of the group. Add it: Add-DistributionGroupMember -Identity <group> -Member <mailbox>.'
+    }
+    if (Test-DirectMember $other) { Fail '-OutOfScopeMailbox is a member of the group; name a mailbox outside it.' }
+
+    $created = 0
+
+    # 1. Service principal pointer
+    if ($servicePrincipal) {
+        Write-Host 'Service principal pointer: exists, reused.'
+    } elseif ($PSCmdlet.ShouldProcess("service principal pointer $DisplayName", 'Create')) {
+        $servicePrincipal = New-ServicePrincipal -AppId $appIdText -ObjectId $spObjectIdText -DisplayName $DisplayName -ErrorAction Stop
+        Write-Host 'Service principal pointer: created.'
+        $created++
+    } else { $declined++ }
+
+    # 2. Management scope over the group's direct members
+    $scopeReady = [bool] $scope
+    if ($scope) {
+        Write-Host "Management scope ${GroupScopeName}: exists, reused."
+    } elseif ($PSCmdlet.ShouldProcess("management scope $GroupScopeName", 'Create')) {
+        $null = New-ManagementScope -Name $GroupScopeName -RecipientRestrictionFilter $groupFilter -ErrorAction Stop
+        Write-Host "Management scope ${GroupScopeName}: created."
+        $scopeReady = $true
+        $created++
+    } else { $declined++ }
+
+    # 3. One role assignment per role, restricted to the scope. Without the pointer or the scope an assignment
+    # cannot be made: a declined step skips them instead of letting Exchange fail half-way.
+    $missing = if (-not $servicePrincipal) { 'the service principal pointer' } elseif (-not $scopeReady) { "management scope $GroupScopeName" }
+    foreach ($role in $GroupAssignments.Keys) {
+        $name = $GroupAssignments[$role]
+        if ($found[$role]) {
+            Write-Host "Role assignment ${name}: exists, reused."
+        } elseif ($missing -and -not $WhatIfPreference) {
+            Write-Host "Role assignment ${name}: skipped, $missing was not created."
+            $declined++
+        } elseif ($PSCmdlet.ShouldProcess("role assignment $name ($role on $GroupScopeName)", 'Create')) {
+            $null = New-ManagementRoleAssignment -Name $name -Role $role -App $spObjectIdText -CustomResourceScope $GroupScopeName -ErrorAction Stop
+            Write-Host "Role assignment ${name}: created."
+            $created++
+        } else { $declined++ }
+    }
+
+    if ($declined) {
+        if ($WhatIfPreference) {
+            Write-Host "Checks skipped (-WhatIf): $declined step(s) would run first."
+            exit 0
+        }
+        Fail "$declined step(s) declined; nothing was checked. Run again and confirm every step."
+    }
+    if (-not $created) { Write-Host 'Nothing changed: every object existed and was reused.' }
+
+    # 4. Checks (bypass the permission cache)
+    Wait-Visible 'The service principal pointer' { Find-ServicePrincipal }
+    Wait-Visible "Management scope $GroupScopeName" { Find-GroupScope }
+    foreach ($role in $GroupAssignments.Keys) {
+        $name = $GroupAssignments[$role]
+        Wait-Visible "Role assignment $name" { Find-RoleAssignment $role $name }
+    }
+
+    $ok = $true
+    Write-Host '--- Test-ServicePrincipalAuthorization ---'
+    $memberRows = @(Invoke-ReadOnly { Test-ServicePrincipalAuthorization -Identity $spObjectIdText -Resource $member.DistinguishedName -ErrorAction Stop })
+    $otherRows = @(Invoke-ReadOnly { Test-ServicePrincipalAuthorization -Identity $spObjectIdText -Resource $other.DistinguishedName -ErrorAction Stop })
+    foreach ($role in $GroupAssignments.Keys) {
+        $inRows = @($memberRows | Where-Object { $_.RoleName -eq $role })
+        $inRows | ForEach-Object { Write-Host ("member mailbox:       " + (Format-Row $_)) }
+        if (-not ($inRows | Where-Object { $_.AllowedResourceScope -eq $GroupScopeName -and "$($_.InScope)" -eq 'True' })) {
+            $ok = $false; Write-Host "FAIL: $role is not InScope True for the member mailbox via $GroupScopeName." -ForegroundColor Red
+        }
+        # The single-mailbox setup may still grant Calendars.Read through its own scope; any other scope is too wide.
+        $foreign = @($inRows | Where-Object {
+                $_.AllowedResourceScope -ne $GroupScopeName -and -not (
+                    $role -eq $RoleName -and $_.AllowedResourceScope -eq $ScopeName -and "$($_.ScopeType)" -eq 'CustomRecipientScope')
+            })
+        if ($foreign) { $ok = $false; Write-Host "FAIL: the app holds $role through another scope as well; remove it." -ForegroundColor Red }
+
+        $outRows = @($otherRows | Where-Object { $_.RoleName -eq $role })
+        $outRows | ForEach-Object { Write-Host ("out-of-scope mailbox: " + (Format-Row $_)) }
+        if (-not $outRows) {
+            $ok = $false; Write-Host "FAIL: no $role row for the out-of-scope mailbox; the negative check proves nothing." -ForegroundColor Red
+        } elseif ($outRows | Where-Object { "$($_.InScope)" -ne 'False' }) {
+            $ok = $false; Write-Host "FAIL: $role reaches the out-of-scope mailbox." -ForegroundColor Red
+        }
+    }
+    if ($memberRows | Where-Object { $_.RoleName -eq $RoleName -and $_.AllowedResourceScope -eq $ScopeName }) {
+        Write-Host "Note: the single-mailbox setup ($ScopeName) still grants $RoleName; remove it with -Remove once the probes passed."
+    }
+
+    if (-not $ok) {
+        Write-Host 'Verdict: NOT as intended.' -ForegroundColor Red
+        Write-Host 'If the assignments were created minutes ago, Exchange may still be replicating them: run the script again later; it reuses what exists. The test itself bypasses the permission cache; Graph calls see a change only after it resets (30 minutes to 2 hours).'
+        exit 1
+    }
+    Write-Host 'Verdict: all three roles are in scope for the member mailbox and not for the out-of-scope mailbox.' -ForegroundColor Green
+    Write-Host 'Graph calls work once the cache resets: 30 minutes (idle app) to 2 hours (active app). Run the probes after that.'
+    Write-Host 'Reminder: Entra "API permissions" of the app must hold no Calendars.* or Mail.* application permission.'
+    exit 0
+}
+
+# --- Single mailbox ------------------------------------------------------------------------------
 
 $expectedFilter = $null
 if ($Mailbox) {
@@ -332,7 +606,11 @@ $inRows = @(Get-CalendarRows $target.DistinguishedName)
 $inRows | ForEach-Object { Write-Host ("in-scope mailbox:     " + (Format-Row $_)) }
 $hit = $inRows | Where-Object { $_.AllowedResourceScope -eq $ScopeName -and "$($_.InScope)" -eq 'True' }
 if (-not $hit) { $ok = $false; Write-Host "FAIL: $RoleName is not InScope True for the mailbox via $ScopeName." -ForegroundColor Red }
-if ($inRows | Where-Object { $_.AllowedResourceScope -ne $ScopeName }) {
+# The group setup (-Group) may grant the same role through its own scope; any other scope is too wide.
+if ($inRows | Where-Object {
+        $_.AllowedResourceScope -ne $ScopeName -and -not (
+            $_.AllowedResourceScope -eq $GroupScopeName -and "$($_.ScopeType)" -eq 'CustomRecipientScope')
+    }) {
     $ok = $false; Write-Host "FAIL: the app holds $RoleName through another scope as well; remove it." -ForegroundColor Red
 }
 
