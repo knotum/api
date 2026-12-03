@@ -22,6 +22,14 @@ dependencies = [
 Repository = "https://github.com/knotum/api"
 Issues     = "https://github.com/knotum/api/issues"
 
+[tool.uv]
+# Supply-chain protection: resolve no distribution uploaded in the last three days. Malicious releases are
+# usually found and yanked within days. It covers every resolution: Renovate's lock-file maintenance, `uv add`,
+# `uv lock --upgrade`. Git sources (knotum-core) are not covered.
+# An urgent fix may be taken early with `exclude-newer-package = { <package> = "<timestamp>" }` for that one
+# package, plus a comment with the reason; remove it once the release is three days old.
+exclude-newer = "3 days"
+
 [tool.uv.sources]
 knotum-core = { git = "https://github.com/knotum/core.git", tag = "v0.3.0" }
 
