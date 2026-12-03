@@ -12,7 +12,7 @@ import path from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { check, message, RULES } from "./guard.mjs";
+import { CONFIRM, check, message, RULES } from "./guard.mjs";
 
 const HOOK = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -75,6 +75,22 @@ function expectBlocked(cases) {
       const result = check(command, options);
       assert.notEqual(result, null, "expected the command to be blocked");
       assert.equal(result.rule, rule);
+      assert.ok(!CONFIRM.has(rule), `${rule} asks instead of blocking`);
+    });
+  }
+}
+
+function expectConfirmed(cases) {
+  for (const [command, rule] of cases) {
+    it(`asks to confirm ${JSON.stringify(command)}`, () => {
+      const result = check(command, options);
+      assert.notEqual(
+        result,
+        null,
+        "expected the command to need confirmation",
+      );
+      assert.equal(result.rule, rule);
+      assert.ok(CONFIRM.has(rule), `${rule} blocks instead of asking`);
     });
   }
 }
@@ -87,8 +103,8 @@ function expectAllowed(commands) {
   }
 }
 
-describe("blocked gh commands", () => {
-  expectBlocked([
+describe("merges, which need confirmation", () => {
+  expectConfirmed([
     ["gh pr merge", "pr-merge"],
     ["gh pr merge 12 --squash --delete-branch", "pr-merge"],
     ["gh pr merge --auto --squash 12", "pr-merge"],
@@ -98,6 +114,124 @@ describe("blocked gh commands", () => {
     ["gh stack merge", "stack-merge"],
     ["gh stack merge --squash", "stack-merge"],
     ["gh -R o/r stack merge", "stack-merge"],
+    ["gh pr merge 12 --merge", "pr-merge"],
+    ["gh extension exec stack merge 12 --squash", "stack-merge"],
+    ["gh extensions exec stack merge", "stack-merge"],
+    ["gh api -X PUT repos/o/r/pulls/12/merge", "pr-merge"],
+    [
+      "gh api --method=PUT /repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash",
+      "pr-merge",
+    ],
+    ["gh api -XPUT repos/o/r/pulls/12/merge", "pr-merge"],
+    [
+      `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
+      "pr-merge",
+    ],
+    [
+      `gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
+      "pr-merge",
+    ],
+    // An allowed mutation next to a merge, and an alias that hides it.
+    [
+      `gh api graphql -f query='mutation { setIssueFieldValue(input: {}) { clientMutationId } mergePullRequest(input: {}) { clientMutationId } }'`,
+      "pr-merge",
+    ],
+    [
+      `gh api graphql -f query='mutation { setIssueFieldValue: mergePullRequest(input: {}) { clientMutationId } }'`,
+      "pr-merge",
+    ],
+  ]);
+});
+
+describe("edits and deletions of existing comments, which need confirmation", () => {
+  expectConfirmed([
+    ["gh pr comment 12 --edit-last --body 'Updated'", "comment-edit"],
+    ["gh pr comment --edit-last --create-if-none -b x", "comment-edit"],
+    ["gh pr comment 12 --delete-last --yes", "comment-edit"],
+    ["gh issue comment 30 --edit-last --body-file -", "comment-edit"],
+    ["gh issue comment 30 --delete-last", "comment-edit"],
+    ["gh -R o/r issue comment 30 --edit-last=true -b x", "comment-edit"],
+    ["gh api -X PATCH repos/o/r/issues/comments/1 -f body=x", "comment-edit"],
+    ["gh api -i -X DELETE repos/o/r/issues/comments/1", "comment-edit"],
+    [
+      "gh api --method PATCH /repos/{owner}/{repo}/pulls/comments/7 -f body=x",
+      "comment-edit",
+    ],
+    ["gh api -X DELETE repos/o/r/pulls/comments/7", "comment-edit"],
+    [
+      "gh api -X PATCH https://api.github.com/repos/o/r/issues/comments/1 -f body=x",
+      "comment-edit",
+    ],
+    [
+      `gh api graphql -f query='mutation { updateIssueComment(input: {id: "IC_1", body: "x"}) { clientMutationId } }'`,
+      "comment-edit",
+    ],
+    [
+      `gh api graphql -f query='mutation { deleteIssueComment(input: {id: "IC_1"}) { clientMutationId } }'`,
+      "comment-edit",
+    ],
+    [
+      `gh api graphql -f query='mutation { updatePullRequestReviewComment(input: {pullRequestReviewCommentId: "PRRC_1", body: "x"}) { clientMutationId } }'`,
+      "comment-edit",
+    ],
+    [
+      `gh api graphql -f query='mutation { deletePullRequestReviewComment(input: {id: "PRRC_1"}) { clientMutationId } }'`,
+      "comment-edit",
+    ],
+    // A merge next to a comment edit asks once, as a merge.
+    [
+      `gh api graphql -f query='mutation { deleteIssueComment(input: {}) { clientMutationId } mergePullRequest(input: {}) { clientMutationId } }'`,
+      "pr-merge",
+    ],
+  ]);
+});
+
+describe("a blocked command next to one that needs confirmation", () => {
+  expectBlocked([
+    ["gh pr merge 12 && cat .env", "secrets"],
+    ["cat .env; gh pr merge 12", "secrets"],
+    ["gh pr merge 12 && gh repo delete o/r --yes", "repo-destructive"],
+    ["gh stack merge && git push --tags", "repo-admin"],
+    [
+      "gh pr comment 12 --edit-last -b x; gh api -X DELETE repos/o/r",
+      "api-write",
+    ],
+    ["bash -c 'gh pr merge 12' && git tag v1", "repo-admin"],
+    ["echo $(gh pr merge 12) $(printenv)", "secrets"],
+  ]);
+  // A secret in the arguments of a command that needs confirmation, and one
+  // read after it, block.
+  expectBlocked([
+    ["gh pr comment 1 --edit-last -F .env", "secrets"],
+    ["gh api -X PATCH repos/o/r/issues/comments/1 -F body=@.env", "secrets"],
+    ['gh pr merge 1 -b "$GH_TOKEN"', "secrets"],
+    ["gh pr merge 1; cd ~/.config/knotum; cat token", "secrets"],
+    ["gh pr merge 1 && F=.env && cat $F", "secrets"],
+  ]);
+  expectConfirmed([
+    ["gh issue comment 30 --delete-last; gh pr merge 12", "comment-edit"],
+    ["gh pr checks 12 --watch && gh pr merge 12 -sd", "pr-merge"],
+  ]);
+});
+
+describe("flags in front of the gh command", () => {
+  expectConfirmed([
+    ["gh pr --squash 12 merge", "pr-merge"],
+    ["gh --squash 12 pr merge", "pr-merge"],
+    ["gh pr --admin 12 merge", "pr-merge"],
+    ["gh pr --edit-last 12 comment -b x", "comment-edit"],
+    ["gh issue --delete-last 30 comment --yes", "comment-edit"],
+  ]);
+  expectBlocked([
+    ["gh -X DELETE api repos/o/r", "api-write"],
+    ["gh --method DELETE api repos/o/r/git/refs/heads/main", "api-write"],
+    ["gh --yes 1 repo delete o/r", "repo-destructive"],
+  ]);
+  expectAllowed(["gh --help pr view 12", "gh pr --help", "gh -R o/r pr list"]);
+});
+
+describe("blocked gh commands", () => {
+  expectBlocked([
     ["gh repo delete o/r --yes", "repo-destructive"],
     ["gh repo archive --yes", "repo-destructive"],
     ["gh repo rename r-old", "repo-destructive"],
@@ -151,12 +285,6 @@ describe("blocked repository administration", () => {
 
 describe("blocked gh api writes", () => {
   expectBlocked([
-    ["gh api -X PUT repos/o/r/pulls/12/merge", "pr-merge"],
-    [
-      "gh api --method=PUT /repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash",
-      "pr-merge",
-    ],
-    ["gh api -XPUT repos/o/r/pulls/12/merge", "pr-merge"],
     ["gh api -X DELETE repos/o/r", "api-write"],
     ["gh api -X delete repos/o/r/git/refs/heads/main", "api-write"],
     ["gh api --method PATCH repos/o/r -f visibility=public", "api-write"],
@@ -173,10 +301,27 @@ describe("blocked gh api writes", () => {
     ["gh api repos/o/r/labels -fname=bug", "api-write"],
     ["gh api repos/o/r/issues --input query.json", "api-write"],
     ["gh api --input=query.json repos/o/r/issues", "api-write"],
-    ["gh api -i -X DELETE repos/o/r/issues/comments/1", "api-write"],
-    // Allowlisted paths with another method, and comments other than new ones.
+    // Allowlisted paths with another method, and comment writes that neither
+    // add a comment nor edit or delete one.
     ["gh api -X PUT repos/o/r/issues/30/comments", "api-write"],
-    ["gh api -X PATCH repos/o/r/issues/comments/1 -f body=x", "api-write"],
+    ["gh api repos/o/r/issues/comments/1 -f body=x", "api-write"],
+    ["gh api -X PUT repos/o/r/issues/comments/1 -f body=x", "api-write"],
+    [
+      "gh api -X POST repos/o/r/issues/comments/1/reactions -f content=+1",
+      "api-write",
+    ],
+    ["gh api -X DELETE repos/o/r/issues/comments/1/reactions/2", "api-write"],
+    ["gh api -X DELETE repos/o/r/issues/comments/..", "api-write"],
+    ["gh api -X PATCH repos/o/r/pulls/comments/x%2F..%2F..", "api-write"],
+    ["gh api -X PATCH repos/o/r/comments/1 -f body=x", "api-write"],
+    ["gh api -X DELETE repos/o/r/comments/1", "api-write"],
+    ["gh api -X PUT repos/o/r/pulls/12/reviews/3 -f body=x", "api-write"],
+    [
+      "gh api -X POST repos/o/r/pulls/12/comments/7/replies -f body=x",
+      "api-write",
+    ],
+    ["gh api -X PATCH repos/o/r/issues/30 -f body=x", "api-write"],
+    ["gh api -X PATCH repos/o/r/pulls/12 -f title=x", "api-write"],
     [
       "gh api -X POST repos/o/r/issues/27/sub_issue -F sub_issue_id=1",
       "api-write",
@@ -191,13 +336,39 @@ describe("blocked gh api writes", () => {
 describe("blocked GraphQL mutations", () => {
   expectBlocked([
     [`gh api graphql -f query='${DELETE_ISSUE}'`, "api-write"],
+    // A merge or a comment edit next to a blocked mutation blocks.
     [
-      `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
-      "pr-merge",
+      `gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } deleteIssue(input: {}) { clientMutationId } }'`,
+      "api-write",
     ],
     [
-      `gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
-      "pr-merge",
+      `gh api graphql -f query='mutation { updateIssueComment(input: {}) { clientMutationId } updateRepository(input: {}) { clientMutationId } }'`,
+      "api-write",
+    ],
+    [
+      `gh api graphql -f query='mutation { ...F } fragment F on Mutation { mergePullRequest(input: {}) { clientMutationId } }'`,
+      "api-write",
+    ],
+    [
+      `gh api graphql -f query='subscription { updateIssueComment { id } }'`,
+      "api-write",
+    ],
+    // Comment writes other than edits and deletions of a comment.
+    [
+      `gh api graphql -f query='mutation { addComment(input: {subjectId: "I_1", body: "x"}) { clientMutationId } }'`,
+      "api-write",
+    ],
+    [
+      `gh api graphql -f query='mutation { minimizeComment(input: {subjectId: "IC_1", classifier: OUTDATED}) { clientMutationId } }'`,
+      "api-write",
+    ],
+    [
+      `gh api graphql -f query='mutation { updatePullRequestReview(input: {pullRequestReviewId: "PRR_1", body: "x"}) { clientMutationId } }'`,
+      "api-write",
+    ],
+    [
+      `gh api graphql -f query='mutation { updatePullRequest(input: {pullRequestId: "PR_1", title: "x"}) { clientMutationId } }'`,
+      "api-write",
     ],
     [
       `gh api graphql -f query='mutation($id: ID!) { updateRepository(input: {repositoryId: $id, visibility: PUBLIC}) { repository { id } } }' -f id=R_1`,
@@ -255,6 +426,13 @@ describe("GraphQL documents the guard cannot read", () => {
 
 describe("compound and wrapped commands", () => {
   expectBlocked([
+    ["while true; do gh repo delete o/r --yes; done", "repo-destructive"],
+    ['sh -c "gh repo delete o/r --yes"', "repo-destructive"],
+    ["nice -n 10 gh label delete bug", "label-delete"],
+    ["git log -1 && gh api -X DELETE repos/o/r", "api-write"],
+    ["bash -c 'git tag v1'", "repo-admin"],
+  ]);
+  expectConfirmed([
     ["git status && gh pr merge 12", "pr-merge"],
     ["echo done; gh pr merge 12", "pr-merge"],
     ["false || gh pr merge 12", "pr-merge"],
@@ -276,9 +454,7 @@ describe("compound and wrapped commands", () => {
     ["cat <<-EOF\n\tMerged: `gh pr merge 12`\n\tEOF", "pr-merge"],
     ["if true; then gh pr merge 12; fi", "pr-merge"],
     ['for n in 1 2; do gh pr merge "$n"; done', "pr-merge"],
-    ["while true; do gh repo delete o/r --yes; done", "repo-destructive"],
     ["bash -c 'gh pr merge 12'", "pr-merge"],
-    ['sh -c "gh repo delete o/r --yes"', "repo-destructive"],
     ["zsh -lc 'gh pr merge 12'", "pr-merge"],
     ["bash -o pipefail -c 'git fetch && gh pr merge 12'", "pr-merge"],
     ['eval "gh pr merge 12"', "pr-merge"],
@@ -292,7 +468,6 @@ describe("compound and wrapped commands", () => {
     ["time gh pr merge 12", "pr-merge"],
     ["timeout 30 gh pr merge 12", "pr-merge"],
     ["watch -n 5 gh pr merge 12", "pr-merge"],
-    ["nice -n 10 gh label delete bug", "label-delete"],
     ["find . -name x -exec gh pr merge 12 \\;", "pr-merge"],
     ["/opt/homebrew/bin/gh pr merge 12", "pr-merge"],
     [`"gh" 'pr' "merge" 12`, "pr-merge"],
@@ -300,8 +475,6 @@ describe("compound and wrapped commands", () => {
     [`gh p"r" mer'ge' 12`, "pr-merge"],
     ["gh $'pr' merge 12", "pr-merge"],
     ["gh $'\\x73tack' merge", "stack-merge"],
-    ["git log -1 && gh api -X DELETE repos/o/r", "api-write"],
-    ["bash -c 'git tag v1'", "repo-admin"],
   ]);
 });
 
@@ -596,6 +769,13 @@ describe("allowed gh commands", () => {
     "gh pr create --draft --title 'ci: x' --body-file /tmp/body.md",
     "gh pr edit 12 --add-label area:docs",
     "gh pr edit 12 --body 'Review: deep'",
+    "gh pr edit 12 --title 'feat: x'",
+    "gh pr edit 12 --title 'feat: x' --body-file body.md",
+    "gh pr edit --body-file -",
+    "gh pr comment 12 --body-file body.md",
+    "gh pr comment 12 --body 'Use --edit-last next time'",
+    "gh issue comment 30 --body-file -",
+    "gh pr view 12 --comments",
     "gh pr comment 12 --body 'Looks good'",
     "gh pr review 12 --comment --body 'One question'",
     "gh pr review 12 --request-changes --body 'See inline'",
@@ -781,7 +961,6 @@ describe("bypasses found in review", () => {
     // Substitutions inside arithmetic and defaults.
     ["echo $(( $(wc -l < .env) + 1 ))", "secrets"],
     ["echo ${x:-$(cat .env)}", "secrets"],
-    ["echo $(( $(gh pr merge 12) ))", "pr-merge"],
     // Runners, containers and other ways to read the environment.
     ["uv run printenv", "secrets"],
     ["pnpm exec printenv", "secrets"],
@@ -801,17 +980,20 @@ describe("bypasses found in review", () => {
     ["tsx -e 'console.log(process.env)'", "secrets"],
     ["gh auth status --show-token=true", "secrets"],
     // Wrappers and other spellings of blocked commands.
+    ["doas ssh host", "remote-shell"],
+    ["sshfs host:/ /tmp/m", "remote-shell"],
+    ["git update-ref refs/tags/v1 HEAD", "repo-admin"],
+    ["git --attr-source HEAD tag v1", "repo-admin"],
+  ]);
+  expectConfirmed([
+    ["echo $(( $(gh pr merge 12) ))", "pr-merge"],
     ["uv run gh pr merge 12", "pr-merge"],
     ["caffeinate -i gh pr merge 12", "pr-merge"],
     ["gtimeout 60 gh pr merge 12", "pr-merge"],
     ["xargs -J % gh pr merge %", "pr-merge"],
     ["env -vS 'gh pr merge 12'", "pr-merge"],
-    ["doas ssh host", "remote-shell"],
-    ["sshfs host:/ /tmp/m", "remote-shell"],
     ["gh-stack merge", "stack-merge"],
     ["gh ext exec stack merge", "stack-merge"],
-    ["git update-ref refs/tags/v1 HEAD", "repo-admin"],
-    ["git --attr-source HEAD tag v1", "repo-admin"],
   ]);
 });
 
@@ -864,6 +1046,31 @@ describe("message", () => {
     }
   });
 
+  it("asks the maintainer to confirm only what they asked for", () => {
+    for (const rule of CONFIRM) {
+      const text = message({ rule, command: "gh pr merge 12" });
+      assert.match(
+        text,
+        /^Needs confirmation from \.claude\/hooks\/guard\.mjs/,
+      );
+      assert.match(text, /only if you asked for it in this session/);
+      assert.doesNotMatch(text, /Stop and ask/);
+    }
+  });
+
+  it("names every command in the call that needs confirmation", () => {
+    const result = check(
+      "gh pr comment 1 --edit-last -b x && gh pr merge 2",
+      options,
+    );
+    const text = message(result);
+    assert.match(text, /rule "comment-edit": gh pr comment 1 --edit-last -b x/);
+    assert.match(
+      text,
+      /Also needs confirmation, rule "pr-merge": gh pr merge 2/,
+    );
+  });
+
   it("shows what the guard found and shortens long commands", () => {
     const text = message({
       rule: "api-write",
@@ -899,10 +1106,37 @@ describe("hook", () => {
   });
 
   it("exits 2 with the rule on stderr for a blocked command", () => {
-    const result = run(bash("git fetch && gh pr merge 12 --squash"));
+    const result = run(bash("git fetch && gh repo delete o/r --yes"));
     assert.equal(result.status, 2);
-    assert.match(result.stderr, /rule "pr-merge"/);
+    assert.match(result.stderr, /rule "repo-destructive"/);
     assert.match(result.stderr, /Stop and ask the maintainer/);
+    assert.equal(result.stdout, "");
+  });
+
+  it("asks for confirmation of merges and comment edits", () => {
+    for (const [command, rule] of [
+      ["git fetch && gh pr merge 12 --squash", "pr-merge"],
+      ["gh stack merge 12 --squash", "stack-merge"],
+      ["gh pr comment 12 --edit-last --body x", "comment-edit"],
+      ["gh api -X DELETE repos/o/r/pulls/comments/7", "comment-edit"],
+    ]) {
+      const result = run(bash(command));
+      assert.equal(result.status, 0);
+      assert.equal(result.stderr, "");
+      const output = JSON.parse(result.stdout).hookSpecificOutput;
+      assert.equal(output.hookEventName, "PreToolUse");
+      assert.equal(output.permissionDecision, "ask");
+      assert.match(
+        output.permissionDecisionReason,
+        new RegExp(`rule "${rule}"`),
+      );
+    }
+  });
+
+  it("blocks a merge that shares the call with a blocked command", () => {
+    const result = run(bash("gh pr merge 12 && gh repo delete o/r --yes"));
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /rule "repo-destructive"/);
     assert.equal(result.stdout, "");
   });
 
@@ -926,7 +1160,7 @@ describe("hook", () => {
 
   it("ignores other tools and input it cannot parse", () => {
     const edit = {
-      ...bash("gh pr merge 12"),
+      ...bash("gh repo delete o/r --yes"),
       tool_name: "Edit",
       tool_input: { file_path: "x", old_string: "a", new_string: "b" },
     };

@@ -10,7 +10,8 @@
 > [knotum/workflows#6][workflows-6]). **Amended 2026-11-03:** only the maintainer merges, every PR lands
 > by squash, and `git ship` is no longer a way onto `main` (decisions C and F, *Merging*). **Amended 2026-11-04:**
 > branch commits are signed as configured (decision F); squash commits take the PR title and an empty body (decision
-> D); goal 5 and the signature trade-off keep `git ship` as history.
+> D); goal 5 and the signature trade-off keep `git ship` as history. **Amended 2026-12-02:** an agent merges only
+> when the maintainer asks for it in the session and confirms the agent guard's dialog (decision C, *Merging*).
 > This spec is also the decision record (no separate ADR: *Decided defaults*, *Verified behavior* and
 > *Trade-offs accepted* carry the why). Written here because the knotum API is the first adopter; the **platform
 > contract** below is what the other repos copy. Every GitHub behavior this spec relies on was verified in a
@@ -77,7 +78,7 @@ Three mental models for one person is friction on every release. On top of that:
 |---|---|---|
 | **A - Release mechanism** | [release-please](https://github.com/googleapis/release-please) (`release-please-action`, pinned by SHA). It keeps one *release PR* up to date (version bump + `CHANGELOG.md`); shipping that PR is the release. | Same tool for Python and Node; version derived from conventional commits; replaces the hand-written bump workflow. Verified with `git ship` and the rulesets; squash merging is release-please's own default. |
 | **B - Environments** | Prod only. One GitHub Environment `production` per repo. | Decided 2026-09-19. |
-| **C - Branching** | Short-lived feature branches -> PR -> squash-merged onto `main` with `gh pr merge <n> -sd --auto` (waits for `check`, deletes the branch); a GitHub stack with `gh stack merge <n> --squash`. Only the maintainer merges, and every PR lands by squash, so `main` stays "Verified"; `git ship` (local fast-forward) is no longer a way onto `main`. No release branch. Tags `vX.Y.Z` on `main`. _(Amended 2026-11-03: who merges, and squash only.)_ | Linear history and signatures already enforced; a second branch would be a second history to keep in sync. The maintainer is the one review before a merge feeds the release PR and the changelog; a squash gives one GitHub-signed commit per slice (D, F). |
+| **C - Branching** | Short-lived feature branches -> PR -> squash-merged onto `main` with `gh pr merge <n> -sd --auto` (waits for `check`, deletes the branch); a GitHub stack with `gh stack merge <n> --squash`. The maintainer merges, and every PR lands by squash, so `main` stays "Verified"; `git ship` (local fast-forward) is no longer a way onto `main`. No release branch. Tags `vX.Y.Z` on `main`. _(Amended 2026-11-03: who merges, and squash only; 2026-12-02: an agent merges at the maintainer's request in the session, after confirming the agent guard's dialog.)_ | Linear history and signatures already enforced; a second branch would be a second history to keep in sync. The maintainer is the one review before a merge feeds the release PR and the changelog; a squash gives one GitHub-signed commit per slice (D, F). |
 | **D - History on `main`** | One PR per slice (not per spec); before shipping, fold fixups and "tick the spec" commits into the slice they belong to. Every commit on `main` is green on its own and conventional. A squash merge does the folding by itself: one PR, one commit, so the PR title must be the conventional message (the squash commit takes the PR title and no body). | ~6-8 commits for an arc like `crm-api.md` instead of ~40 - but not 1-2, which would destroy `git bisect` and the story. |
 | **E - Release PR author** | An org-wide **GitHub App**; release-please runs with its installation token. The App is **`knotum-automation`**, created for the `knotum` org on 2026-12-02 (no `bot` in the name: GitHub appends `[bot]`, and it keeps clear of the bot's name). Its predecessor in the old org started as the installed release bot of the site, renamed and extended to the other repos. It started as releases only; since 2026-09-20 it is the platform's one automation App and also puts issues and PRs on the project board ([`project-intake.md`](project-intake.md)) - each workflow narrows its token to the permissions it needs. | PRs opened with `GITHUB_TOKEN` get no CI run, so the required check (G) would reject the release PR. Verified; see below. |
 | **F - Signatures** | Feature commits on `main` carry GitHub's signature, because every PR is squash-merged; branch commits, an agent's included, are signed as configured. _(Amended 2026-11-03: no `git ship` path; 2026-11-04: branch signing.)_ The one release commit per version is created through the GitHub API and carries GitHub's signature ("Verified"). Tags are lightweight and unsigned. | Satisfies the `required_signatures` rule; same trust level as today's bump PR. |
@@ -181,9 +182,11 @@ What is identical in every repo; everything else is repo-specific detail behind 
 - **Environment `production` (per repo):** secret `DOKPLOY_API_KEY`, variables `DOKPLOY_COMPOSE_ID` and
   `HEALTH_URL` (empty for services without HTTP). Deployment branches restricted to `main`. No required
   reviewer - shipping the release PR already is the approval.
-- **Merging:** only the maintainer merges - `gh pr merge <n> --squash --delete-branch --auto`, a GitHub stack with
-  `gh stack merge <n> --squash`; agents push branches and open PRs, and every PR lands only by squash. The repo
-  settings *Allow auto-merge* and *Automatically delete head branches* are on.
+- **Merging:** the maintainer merges - `gh pr merge <n> --squash --delete-branch --auto`, a GitHub stack with
+  `gh stack merge <n> --squash`; agents push branches and open PRs, and every PR lands only by squash. An agent
+  merges only when the maintainer asks for it in the session and confirms the dialog the agent guard
+  (`.claude/hooks/guard.mjs`) opens, never on its own. The repo settings *Allow auto-merge* and *Automatically delete
+  head branches* are on.
 - **Rulesets:** `main` - no deletion, no force-push, linear history, signatures, required check `check`.
   Tags `v*` - no deletion, no update.
 - **Conventions:** conventional commits; all actions pinned by SHA and kept current by Dependabot (grouped).
@@ -362,7 +365,8 @@ platform contract): a new adopter copies the two callers from its README and `ci
 - **Squash via `gh pr merge <n> -sd --auto` is the default merge path** (decisions C and G). `git ship`
   stayed allowed but needed a green tip; once the required check was live it failed in daily use, which settled it.
   _Amended 2026-11-03:_ only the maintainer merges, and every PR lands only by squash (a stack with
-  `gh stack merge <n> --squash`); `git ship` is no longer a way onto `main`.
+  `gh stack merge <n> --squash`); `git ship` is no longer a way onto `main`. _Amended 2026-12-02:_ an agent merges
+  only at the maintainer's request in the session, after confirming the agent guard's dialog.
 - **No local hooks and no deploy notifications** - P1-2 and P1-3 were dropped on 2026-09-20; P1 is P1-1 and P1-4.
 - **knotum Bot's Dokploy target** (decided at adoption, 2026-09-21): a repo `compose.yml` with the pinned image and
   a Dokploy *compose* service on it - the uniform option. The deploy script did not have to learn
