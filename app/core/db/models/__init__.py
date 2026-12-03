@@ -22,6 +22,7 @@ from .billing import (
     ManualPayer,
     Rate,
 )
+from .calendar import Mailbox
 from .core import (
     Company,
     ContactInfo,
@@ -74,6 +75,7 @@ __all__ = [
     "LessonStatus",
     "ManualPayer",
     "Rate",
+    "Mailbox",
     "ClockodoCustomer",
     "ClockodoProject",
     "Company",

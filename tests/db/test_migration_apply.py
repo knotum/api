@@ -32,7 +32,7 @@ _REVISION_0010 = "0010_subject_title_unique"
 _REVISION_0011 = "0011_grant_mode_user_accounts"
 # The schemas of today's models. `bot` and `geo` are history: 0001_baseline creates both, 0013_retire_bot drops
 # `bot` and 0019_retire_geo drops `geo`.
-_APPLICATION_SCHEMAS = {"auth", "billing", "core", "ext", "system"}
+_APPLICATION_SCHEMAS = {"auth", "billing", "calendar", "core", "ext", "system"}
 _RETIRED_SCHEMAS = {"bot", "geo"}
 
 
@@ -1166,3 +1166,65 @@ def test_the_job_revision_is_reversible_and_keeps_one_pending_job_per_key(migrat
 
     _alembic(migration_db_url, "upgrade", _REVISION_0021)
     assert _job_catalog(migration_db_url) == _JOB_CATALOG
+
+
+# --- 0022_calendar_mailbox (calendar-categories spec, P0-5) ---
+
+_REVISION_0022 = "0022_calendar_mailbox"
+# `alembic check` compares neither an index's expression nor a server default: pin both. The expression index is the
+# arbiter of `create_mailbox`'s `ON CONFLICT`, which names the same expression.
+_MAILBOX_CATALOG = [
+    ("column", "mailbox", "3 active", "boolean NOT NULL DEFAULT true"),
+    ("constraint", "mailbox", "mailbox_pkey", "PRIMARY KEY (id)"),
+    ("constraint", "mailbox", "mailbox_subscription_id_key", "UNIQUE (subscription_id)"),
+    ("index", "mailbox", "mailbox_pkey", "CREATE UNIQUE INDEX mailbox_pkey ON calendar.mailbox USING btree (id)"),
+    (
+        "index",
+        "mailbox",
+        "mailbox_subscription_id_key",
+        "CREATE UNIQUE INDEX mailbox_subscription_id_key ON calendar.mailbox USING btree (subscription_id)",
+    ),
+    (
+        "index",
+        "mailbox",
+        "uq_mailbox_address_lower",
+        "CREATE UNIQUE INDEX uq_mailbox_address_lower ON calendar.mailbox USING btree (lower(address))",
+    ),
+]
+_MAILBOX_INSERT = "INSERT INTO calendar.mailbox (id, address, subscription_id)"
+_MAILBOX_REFUSALS = [
+    # One mailbox per address, whatever its case.
+    (f"{_MAILBOX_INSERT} VALUES (gen_random_uuid(), 'LESSONS.A@example.ORG', NULL)", "uq_mailbox_address_lower"),
+    (f"{_MAILBOX_INSERT} VALUES (gen_random_uuid(), 'lessons.b@example.org', 'sub-1')", "mailbox_subscription_id_key"),
+]
+
+
+def _mailbox_catalog(url: str) -> list[tuple[object, ...]]:
+    return [row for row in asyncio.run(_catalog(url, "calendar")) if row[0] != "column" or row[2] == "3 active"]
+
+
+def test_the_mailbox_revision_is_reversible_and_keeps_one_mailbox_per_address(migration_db_url: str) -> None:
+    # env.py creates the schema of every model package, so `calendar` exists before the revision fills it.
+    _alembic(migration_db_url, "upgrade", _REVISION_0021)
+    assert "calendar" in asyncio.run(_schemas(migration_db_url))
+    assert asyncio.run(_catalog(migration_db_url, "calendar")) == []
+
+    _alembic(migration_db_url, "upgrade", _REVISION_0022)
+    assert _mailbox_catalog(migration_db_url) == sorted(_MAILBOX_CATALOG)
+
+    # A mailbox is active by default; another spelling of its address and a second subscription are refused.
+    seed = f"{_MAILBOX_INSERT} VALUES (gen_random_uuid(), 'Lessons.A@example.org', 'sub-1')"
+    asyncio.run(_run_on_server(migration_db_url, seed))
+    assert asyncio.run(_rows(migration_db_url, "SELECT address, active FROM calendar.mailbox")) == [
+        ("Lessons.A@example.org", True)
+    ]
+    for statement, constraint in _MAILBOX_REFUSALS:
+        assert asyncio.run(_refusing_constraint(migration_db_url, statement)) == constraint
+
+    # The downgrade drops the table and its index; the schema stays behind, empty, as env.py creates it on every run.
+    _alembic(migration_db_url, "downgrade", _REVISION_0021)
+    assert asyncio.run(_catalog(migration_db_url, "calendar")) == []
+    assert "calendar" in asyncio.run(_schemas(migration_db_url))
+
+    _alembic(migration_db_url, "upgrade", _REVISION_0022)
+    assert _mailbox_catalog(migration_db_url) == sorted(_MAILBOX_CATALOG)

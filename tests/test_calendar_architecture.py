@@ -6,18 +6,25 @@ themselves. The core, which holds the calendar settings, imports nothing of ``ap
 Both checks judge each imported name: ``from app.services import jobs`` imports ``app.services.jobs`` and passes,
 ``from app.services import billing`` does not, and ``import app.services`` names the whole package and does not."""
 
+import ast
 from pathlib import Path
 
 import pytest
 
+from tests.api.test_crm_architecture import _boilerplate, _endpoints
 from tests.test_billing_calendar_rules import _imports as _imported_names
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CALENDAR = REPO_ROOT / "app/services/calendar"
 CORE = REPO_ROOT / "app/core"
+API_PACKAGE = REPO_ROOT / "app/api/v1/calendar"
 PACKAGE = "app.services.calendar"
 CALENDAR_ALLOWED = ("app.core", "app.integrations", "app.services.jobs", PACKAGE)
 CORE_ALLOWED = ("app.core", "app.integrations")
+# The CRM's shape (`ALLOWED` in tests/api/test_crm_architecture.py): the core, the shared API vocabulary, the domain's
+# services and the package itself - no other domain, and no integration.
+API_PACKAGE_NAME = "app.api.v1.calendar"
+API_ALLOWED = ("app.core", "app.api.v1.common", PACKAGE, API_PACKAGE_NAME)
 
 
 def _violations(source: str, *, package: str, allowed: tuple[str, ...]) -> set[str]:
@@ -37,7 +44,7 @@ def _package(path: Path) -> str:
 def test_the_calendar_services_import_no_other_domain():
     files = sorted(CALENDAR.rglob("*.py"))
 
-    assert {path.name for path in files} >= {"__init__.py", "rules.py"}
+    assert {path.name for path in files} >= {"__init__.py", "errors.py", "jobs.py", "mailboxes.py", "rules.py"}
     offenders = {
         path.relative_to(REPO_ROOT).as_posix(): found
         for path in files
@@ -112,3 +119,46 @@ def test_the_core_imports_nothing_but_itself_and_the_integrations():
 )
 def test_the_core_check_catches_every_import_form(source: str, found: bool):
     assert bool(_violations(source, package="app.core", allowed=CORE_ALLOWED)) is found
+
+
+def test_the_calendar_endpoints_carry_no_boilerplate():
+    """The CRM's check: no ``try/except``, no ``HTTPException``, every parameter typed by an alias."""
+    modules = sorted(API_PACKAGE.glob("*.py"))
+    endpoints = [endpoint.name for module in modules for endpoint in _endpoints(ast.parse(module.read_text()))]
+
+    assert endpoints == ["list_mailboxes", "create_mailbox", "update_mailbox", "sync_mailbox"]
+    for module in modules:
+        assert _boilerplate(module.read_text()) == [], module.name
+
+
+def test_the_calendar_api_imports_nothing_but_the_core_the_common_vocabulary_the_calendar_and_itself():
+    files = sorted(API_PACKAGE.rglob("*.py"))
+
+    assert {path.name for path in files} >= {"__init__.py", "mailboxes.py", "schemas.py"}
+    offenders = {
+        path.relative_to(REPO_ROOT).as_posix(): found
+        for path in files
+        if (found := _violations(path.read_text(), package=_package(path), allowed=API_ALLOWED))
+    }
+    assert offenders == {}
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("from app.services.crm.inputs import require_storable_text", True),
+        ("from app.services.billing import calendar", True),
+        ("from app.integrations.graph.config import MAILBOX_ADDRESS", True),
+        ("from app.api.v1.billing.params import LessonId", True),
+        ("from ..crm import schemas", True),
+        ("from app.services import calendar, crm", True),
+        ("import app", True),
+        (
+            "from app.api.v1.common import Page\nfrom app.core.config import CalendarRule\n"
+            "from app.services.calendar import mailboxes\nfrom .params import MailboxId\nfrom . import mailboxes",
+            False,
+        ),
+    ],
+)
+def test_the_calendar_api_check_catches_every_outside_import(source: str, found: bool):
+    assert bool(_violations(source, package=API_PACKAGE_NAME, allowed=API_ALLOWED)) is found

@@ -10,12 +10,13 @@ from pydantic_settings import SettingsConfigDict
 
 from app.integrations.config import EmptyIsDefault, IntegrationMode
 
-_MAILBOX = re.compile(r"[^\s/?#@%]+@[^\s/?#@%]+")
-"""An address that goes into a URL path unchanged: no whitespace, no path, query or fragment delimiter."""
+MAILBOX_ADDRESS = re.compile(r"[^\s/?#@%]+@[^\s/?#@%]+")
+"""An address that goes into a URL path unchanged: no whitespace, no path, query or fragment delimiter. The calendar
+mailboxes' addresses take a narrower form (``require_mailbox_address`` in ``app/services/calendar/mailboxes.py``)."""
 
 
 def _mailbox(value: str) -> str:
-    if not _MAILBOX.fullmatch(value):
+    if not MAILBOX_ADDRESS.fullmatch(value):
         raise ValueError("GRAPH__MAILBOX must be one e-mail address")
     return value
 

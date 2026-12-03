@@ -50,6 +50,7 @@ async def test_seed_default_scopes_is_idempotent(session):
         "account:self",
         "billing:read",
         "billing:write",
+        "calendar:manage",
         "crm:read",
         "crm:read:own",
         "crm:write",

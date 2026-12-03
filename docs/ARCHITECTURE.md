@@ -25,10 +25,10 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
         app/services/billing  lessons and their life cycle, students' rates, payers, the calendar import
         app/services/system  health aggregation + worker heartbeats
         app/services/jobs  the knotum API's own job queue (system.job)
-        app/services/calendar  the categories of the lesson calendars: the rules
+        app/services/calendar  the categories of the lesson calendars: the rules, the lesson mailboxes
         app/integrations  the only way out to other systems (guarded HTTP transport)
         app/core          cross-cutting: auth, db, logging, config
-                          `-> Postgres (schemas: core/ext/auth/system/billing)
+                          `-> Postgres (schemas: core/ext/auth/system/billing/calendar)
 ```
 
 - **`app/main.py`** - FastAPI entry point. Mounts the top-level `app.api` router (which aggregates
@@ -37,7 +37,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 - **`app/api/system/`** - `health.py`: `GET /health` (aggregate over all dependencies **and**
   workers; `200` healthy / `503` unhealthy / `500` on error), plus `/health/live`,
   `/health/dependencies[/{name}]`, and `/health/workers[/{name}]`.
-- **`app/api/v1/`** - `router.py` with prefix `/api/v1` aggregates three areas, which share the
+- **`app/api/v1/`** - `router.py` with prefix `/api/v1` aggregates four areas, which share the
   vocabulary in `common/` (see [API conventions](#api-conventions)):
   - `auth/` - `token.py` (OAuth2 token endpoint, four grants), `revoke.py` (logout), `password.py`
     (redeem a one-time token), `users.py` (accounts), `discord_links.py` (Discord links, their feed, redeeming
@@ -50,6 +50,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
     contact links, manual billing), `calendar.py` (the calendar import, its occurrences and the aliases),
     `params.py`, `schemas.py` (see
     [Billing](#billing)).
+  - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
 - **`app/services/auth/`** - the auth services, same shape as the CRM's: `clients.py`, `scopes.py` (grants
   per mode, `resolve_token_scopes`), `secrets.py` (client secrets), `tokens.py` (the four grants),
   `sessions.py`, `accounts.py`, `users.py`, `action_tokens.py` (invitations, resets and Discord link codes),
@@ -81,8 +82,9 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   characters, the rest literal, the whole text compared casefolded), matched without a regular expression, so no
   pattern can backtrack and hold the jobs worker's loop. The categories and the rules are `CalendarSettings` (`CALENDAR__CATEGORIES`,
   `CALENDAR__RULES`, JSON, the spec's rules by default) in `app/core/config.py`, which holds the rule's one
-  definition (`CalendarRule`) and its checks (`check_rules`); a configuration that breaks one does not load. Imports
-  only `app.core`, `app.integrations`, `app/services/jobs/` and itself.
+  definition (`CalendarRule`) and its checks (`check_rules`); a configuration that breaks one does not load.
+  `mailboxes.py` (the lesson mailboxes, in the CRM's shape), `jobs.py` (the arc's job kinds and their keys) and
+  `errors.py` (the closed catalog). Imports only `app.core`, `app.integrations`, `app/services/jobs/` and itself.
 - **`app/core/`** - `auth/` (what validates a request: OAuth2 scheme, JWT, principals, scopes, roles, reach,
   guards; plus the secret, password and e-mail primitives),
   `db/` (async engine, sessions, models), `logging/` (structured logging via `knotum-core`), `errors.py`
@@ -390,9 +392,38 @@ writes `billing:write`.
 - **Errors.** The catalog is closed (the spec's "Error catalog"); its classes live in `app/services/billing/errors.py`
   and are pinned per route by `tests/api/test_billing_error_contract.py`.
 
+## Calendar
+
+The lesson mailboxes are data: one is added and switched off without a deploy. The design is in the
+[calendar-categories spec](specs/calendar-categories.md); the routes live under `/api/v1/calendar/mailboxes` (tag
+`calendar`), and every one - reads too - needs `calendar:manage`, which the admin role holds and the Discord exchange
+never hands out (decision K). A person's token carries it only when the login client holds it as a `delegated` grant
+and after a new password login - a refresh stays capped by the session's scope; its `auth.permission_scope` row is
+created by `seed_default_scopes`, which the client grant route and `just bootstrap-client` call.
+
+- **Mailboxes.** `GET` lists them by address, ignoring case; `POST` adds one, active; `PATCH .../{mailbox_id}` sets
+  `active` and `rules` under a row lock; there is no delete route (`mailboxes.py`). An address is one e-mail address in
+  ASCII dot-atom form (`require_mailbox_address`; narrower than `MAILBOX_ADDRESS` of the Graph settings, whose client
+  quotes it into the request path), stored as given, stripped, and unique ignoring case (`uq_mailbox_address_lower`; in
+  ASCII, `lower()` is casefolding whatever the database's ctype): one `INSERT ... ON CONFLICT DO NOTHING` decides, so
+  another spelling is `mailbox_already_exists`, racing requests included. A mailbox's `rules` replace `CALENDAR__RULES`
+  for it; they are `CalendarRule`s checked against the configured categories (`require_known_categories`,
+  `check_rules`), so rules the settings would refuse are a `422`, and they are stored as JSONB without their omitted
+  conditions. `null` clears them, an absent `rules` leaves them, and `[]` sets nothing for the mailbox. A `Mailbox`
+  never shows `client_state_digest`, `subscription_id` or `delta_link`.
+- **Jobs.** The arc's kinds and their `dedupe_key`s are in `jobs.py`. Every write of a mailbox stores
+  `calendar.ensure_mailbox` for it in its transaction - one pending job per mailbox, so quick writes fold into one - and
+  a request that changes nothing is no write and stores none. `POST .../{mailbox_id}/sync` (`202`, no body) stores
+  `calendar.sync` for a mailbox active at the time of the request and nothing for an inactive one. No kind has a handler
+  yet: the jobs worker defers them (decision G), so they wait.
+- **Errors and logs.** The catalog is closed at `mailbox_not_found` and `mailbox_already_exists`
+  (`app/services/calendar/errors.py`, pinned per route by `tests/api/test_calendar_error_contract.py`). An address
+  is a tutor's personal data: no answer to a refused request, error message, `repr` or log line holds it, and an
+  error names a mailbox by its id.
+
 ## Database
 
-One Postgres DB, five schemas by domain - details in
+One Postgres DB, six schemas by domain - details in
 [`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md). In prod it is KnotumDB: Postgres 17 as a Dokploy database service on the
 VPS, reachable over the internal Docker network `dokploy-network`, which every service in
 [`compose.yml`](../compose.yml) joins; admin access only over the tailnet.
@@ -404,6 +435,7 @@ VPS, reachable over the internal Docker network `dokploy-network`, which every s
 | `auth` | OAuth2 clients, secrets, scope grants, user accounts, roles, sessions, one-time tokens, audit |
 | `system` | Runtime/operational state: background-worker liveness heartbeats, the job queue |
 | `billing` | Lessons, students' rates, payers billed by hand, calendar aliases and occurrences ([billing spec](specs/billing.md)) |
+| `calendar` | The lesson mailboxes whose events get their category ([calendar-categories spec](specs/calendar-categories.md)) |
 
 - **Async SQLAlchemy 2** over `asyncpg`; models under `app/core/db/models/<schema>/`, one
   `*Base` class per schema with `{"schema": ...}`.
@@ -445,7 +477,7 @@ read nor written.
   `∩` the session's scope, on the exchange also `∩ VOUCHED_SCOPES`). Purposes live on `Scope`;
   `CLIENT_ONLY_SCOPES` are application-only. A token obtained without a password carries only `VOUCHED_SCOPES`
   (`crm:read`, `crm:read:own`, `crm:write`), checked at issuance and at validation: `account:self`, every
-  `auth:*` and every `billing:*` scope need a password login.
+  `auth:*` and every `billing:*` scope and `calendar:manage` need a password login.
 - **Roles** (`roles.py`) only produce scopes: `BASE_USER_SCOPES` for everyone, `ROLE_SCOPES` per role;
   `admin` is stored, the others are derived from the CRM.
 - **Reach:** `x:own` limits `x` to the caller's reach (`reach.py`); `require_access(...)` hands a route

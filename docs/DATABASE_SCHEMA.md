@@ -12,6 +12,8 @@ under `app/core/db/models/` - keep it in sync when models change.
 - `system` - internal runtime state (background-worker liveness heartbeats, the knotum API's own job queue)
 - `billing` - lessons, students' rates, payers billed by hand, calendar aliases and the lesson calendar's
   occurrences ([billing spec](specs/billing.md))
+- `calendar` - the lesson mailboxes whose events get their category
+  ([calendar-categories spec](specs/calendar-categories.md))
 
 ## Shared Columns
 
@@ -379,3 +381,27 @@ INDEX (starts_at)                         -- ix_calendar_event_starts_at
 
 `lesson.payer_party_id` is the CRM's payer at the moment the lesson became billable, so a later change of `pays_for`
 leaves it as it was; it is empty while the lesson is not billable and when the student had several payers then.
+
+## Calendar Schema
+
+The lesson mailboxes whose default calendar's events get their category by medium
+([calendar-categories spec](specs/calendar-categories.md), decision J). An address is a tutor's personal data: no log
+line, error or `repr` holds it. The routes under `/api/v1/calendar/mailboxes` write `address`, `active` and `rules`;
+the subscription and delta columns are for the jobs that bring Graph in line, and no route shows
+`client_state_digest`, `subscription_id` or `delta_link`.
+
+```sql
+-- calendar.mailbox  (one lesson mailbox; switched off, never deleted)
+id UUID PRIMARY KEY DEFAULT uuid4
+address TEXT NOT NULL                     -- ASCII, as given, stripped
+active BOOLEAN NOT NULL DEFAULT true
+rules JSONB NULL                          -- CalendarRule dumps replacing CALENDAR__RULES; NULL: the global rules
+client_state_digest BYTEA NULL            -- SHA-256 of the subscription's clientState (decision L), never the value
+subscription_id TEXT NULL UNIQUE
+subscription_expires_at TIMESTAMPTZ NULL
+delta_link TEXT NULL
+delta_window_start TIMESTAMPTZ NULL       -- the start of the window the delta link encodes (decision Q)
+synced_at TIMESTAMPTZ NULL                -- when the last sync round ended
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+UNIQUE INDEX (lower(address))             -- uq_mailbox_address_lower: one mailbox per address, whatever its case
+```

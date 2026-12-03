@@ -54,6 +54,12 @@ def test_no_billing_scope_is_vouched():
     assert not any(scope.startswith("billing:") for scope in VOUCHED_SCOPES)
 
 
+def test_calendar_manage_is_not_vouched():
+    """Who may add a mailbox decides whose calendar the knotum API writes (calendar-categories spec, decision K)."""
+    assert Scope.CALENDAR_MANAGE not in VOUCHED_SCOPES
+    assert not any(scope.startswith("calendar:") for scope in VOUCHED_SCOPES)
+
+
 def test_own_variant_maps_crm_read_to_crm_read_own_only():
     assert OWN_VARIANT == {Scope.CRM_READ: Scope.CRM_READ_OWN}
 
