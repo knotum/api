@@ -26,6 +26,11 @@ SYNC_WINDOW_BEFORE = timedelta(days=7)
 SYNC_WINDOW_AFTER = timedelta(days=365)
 SYNC_WINDOW_MAX_AGE = timedelta(days=30)
 
+# Decision S: a subscription is created or renewed to end `SUBSCRIPTION_LIFETIME` from then - below Graph's maximum
+# of 10,080 minutes - and its `RENEW_SUBSCRIPTION` job is due `RENEW_AHEAD` before it ends.
+SUBSCRIPTION_LIFETIME = timedelta(days=6)
+RENEW_AHEAD = timedelta(days=3)
+
 
 def mailbox_job(mailbox_id: uuid.UUID) -> NewJob:
     """A job of ``ENSURE_MAILBOX``, ``RENEW_SUBSCRIPTION`` or ``SYNC``: one pending job per kind and mailbox."""

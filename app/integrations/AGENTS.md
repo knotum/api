@@ -14,7 +14,7 @@ too. The layer is described in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.
 - **Never retry a write.** A write that may have reached the remote system is an `OutcomeUnknownError`; the calling
   service records it for a later reconcile - for a job's write that reads first and finds its own effect, the job is
   that record and its retry the reconcile (ADR 0011, point 4). Calls run synchronously from services, from a job's
-  handler (`calendar.tag_event` in `app/services/calendar/tagging.py`, `calendar.sync` in `sync.py` beside it) and
+  handler (the calendar's kinds: `tagging.py`, `sync.py` and `subscriptions.py` in `app/services/calendar/`) and
   from the jobs worker's reports (`post_alert`), so a client that repeats a read bounds it in attempts and in total
   time (Graph: `MAX_ATTEMPTS`, `READ_DEADLINE_SECONDS`).
 - **Errors stay internal.** Integration errors (`errors.py`) are no `DomainError`; the calling service decides what

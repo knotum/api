@@ -128,6 +128,14 @@ def stub_queue(monkeypatch) -> dict[str, AsyncMock]:
 
 
 @pytest.fixture(autouse=True)
+def start_jobs(monkeypatch) -> AsyncMock:
+    """Stub the start's query - the stub database has no session to read the mailboxes from."""
+    mock = AsyncMock(return_value=0)
+    monkeypatch.setattr(worker, "ensure_every_mailbox", mock)
+    return mock
+
+
+@pytest.fixture(autouse=True)
 def heartbeat(monkeypatch) -> AsyncMock:
     """Stub the heartbeat write - the stub database has no real session to upsert into."""
     mock = AsyncMock()
@@ -829,3 +837,69 @@ async def test_a_beat_task_that_dies_stops_the_worker(context, stub_queue, monke
     assert state.stop.is_set()
     assert log.named("jobs_beat_stopped") == [{"error": "RuntimeError"}]
     assert log.named("jobs_stopped") == [{}]
+
+
+# --- the start: calendar.ensure_mailbox for every mailbox ---
+
+
+async def test_a_failing_start_call_is_logged_by_its_class_and_never_raises(context, monkeypatch, log):
+    failing = AsyncMock(side_effect=ConnectionRefusedError("synthetic-db-host.example.org refused"))
+    monkeypatch.setattr(worker, "ensure_every_mailbox", failing)
+
+    await worker.store_start_jobs(context, FAST)
+
+    failing.assert_awaited_once()
+    assert log.events == [("jobs_start_jobs_failed", {"error": "ConnectionRefusedError"})]
+
+
+async def test_a_start_call_that_hangs_is_cut_at_the_queue_call_timeout(context, monkeypatch, log):
+    async def hangs(session: object) -> int:
+        await asyncio.sleep(10)
+        return 0
+
+    monkeypatch.setattr(worker, "ensure_every_mailbox", hangs)
+
+    await asyncio.wait_for(worker.store_start_jobs(context, FAST), timeout=5)
+
+    assert log.events == [("jobs_start_jobs_failed", {"error": "TimeoutError"})]
+
+
+async def test_the_start_jobs_are_stored_once_the_beat_runs_and_before_the_first_claim(
+    context, stub_queue, monkeypatch, heartbeat
+):
+    """A slow database at the start never makes the first beat late, and the start's jobs precede every claim."""
+    state = worker.WorkerState()
+    order: list[str] = []
+
+    async def slow_start(session: object) -> int:
+        await asyncio.sleep(0.03)
+        order.append(f"start after {heartbeat.await_count} beat(s)")
+        return 0
+
+    async def claim(session: object) -> None:
+        order.append("claim")
+        state.stop.set()
+
+    monkeypatch.setattr(worker, "ensure_every_mailbox", slow_start)
+    stub_queue["claim"].side_effect = claim
+
+    await asyncio.wait_for(worker.run_forever(context, state, FAST, _Exits()), timeout=5)
+
+    assert len(order) == 2 and order[1] == "claim"
+    assert order[0] != "start after 0 beat(s)"
+
+
+async def test_the_loop_runs_after_a_failing_start_call(context, stub_queue, monkeypatch, log):
+    state = worker.WorkerState()
+    monkeypatch.setattr(worker, "ensure_every_mailbox", AsyncMock(side_effect=OSError("synthetic")))
+
+    async def claim(session: object) -> None:
+        state.stop.set()
+
+    stub_queue["claim"].side_effect = claim
+
+    await asyncio.wait_for(worker.run_forever(context, state, FAST, _Exits()), timeout=5)
+
+    stub_queue["claim"].assert_awaited_once()
+    assert log.named("jobs_start_jobs_failed") == [{"error": "OSError"}]
+    assert not state.degraded

@@ -1,6 +1,6 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-9, P0-11 | Arc `calendar`
+> Status: In progress - P0-1 to P0-11 | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -64,7 +64,7 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 | **P - Series** | The category goes on the series master. Before and after that write the job reads the master with `$expand=exceptionOccurrences`; a category that changed on an exception is reported through the failure report as `ExceptionCategoryChanged`, the job succeeds, and nothing is written back. | Whether a master update keeps an exception's category is not documented (SP-2). |
 | **Q - Delta** | `GET /users/{mailbox}/calendarView/delta` from 7 days back to 365 days ahead. The `@odata.deltaLink` is stored; a window older than `SYNC_WINDOW_MAX_AGE` (30 days), a `410` or `syncStateNotFound` starts a new round. An item marked `@removed` is skipped. | The window is fixed in the token. A new round also is the backfill: no extra code for it, none against it. |
 | **R - Delta content** | The delta returns whole events; `$select` is not supported. The client reads the fields of `get_event` from each item and drops the rest in memory: nothing else is logged, recorded or stored. | Data protection: the knotum API needs no body, attendee or organizer. |
-| **S - Subscription** | One per active mailbox, for `SUBSCRIPTION_LIFETIME` (6 days), renewed by a job due `RENEW_AHEAD` (3 days) before it ends. `ensure` lists the app's subscriptions and deletes every one on the mailbox's resource whose `notificationUrl` starts with `GRAPH__NOTIFICATION_BASE_URL` and that the mailbox does not name; one with another URL is reported and left. Whenever `ensure` creates a subscription, it stores `calendar.sync`. | Graph's maximum is 10,080 minutes, and lifecycle notifications do not replace renewing. Another deployment of the same app keeps its subscription. What changed while no subscription existed is found by the sync. |
+| **S - Subscription** | One per active mailbox, for `SUBSCRIPTION_LIFETIME` (6 days), renewed by a job due `RENEW_AHEAD` (3 days) before it ends. `ensure` lists the app's subscriptions and deletes every one on the mailbox's resource whose `notificationUrl` is exactly this deployment's and that the mailbox does not name; one with another URL is logged as a warning and left. A subscription the mailbox names under another URL - the base URL changed - is replaced. Whenever `ensure` creates a subscription, it stores `calendar.sync`. | Graph's maximum is 10,080 minutes, and lifecycle notifications do not replace renewing. Another deployment of the same app keeps its subscription. What changed while no subscription existed is found by the sync. |
 | **T - Default calendar** | The lesson calendar is the mailbox's default calendar (the maintainer, 2026-11-28; SP-3 confirms it). Every client for a mailbox row first confirms that the default calendar's owner is the mailbox's address. | v1.0 documents the subscription and the delta only for the mailbox. The check is ADR 0010's identity check for a mailbox that is data. |
 | **U - Category list** | `ensure` creates each configured category the mailbox's list lacks (compared casefolded), with its colour, and changes no existing one. | A new mailbox needs no setup by hand. |
 | **V - Dry run** | With `GRAPH__MODE=dry_run` reads go out and writes are planned: no subscription is created, a `calendar.tag_event` job logs the category it would set, and `calendar.sync` stores no delta state. The preview is those log lines, counted by category. | A preview of the first round before it writes; a wrong category is never corrected by a later run (goal 2). The first `live` round must find everything again. |
@@ -170,7 +170,7 @@ calendar.sync             --> read the delta, store one calendar.tag_event per c
 |---|---|---|---|
 | `calendar.tag_event` | mailbox id and event id | the notification route, `calendar.sync` | The table in "Rules". |
 | `calendar.ensure_mailbox` | mailbox id | the worker at its start for every mailbox, the mailbox routes, `subscriptionRemoved`, a renewal answered `404` | Active: category list, subscription created or renewed, the renewal job, and `calendar.sync` if it created the subscription, none ran yet or the window is old. Inactive: subscription deleted, its state and the delta state cleared. |
-| `calendar.renew_subscription` | mailbox id | `calendar.ensure_mailbox` (due later), `reauthorizationRequired` | Renews the subscription and stores the next renewal job; a `404` stores `calendar.ensure_mailbox` instead. Does nothing while `subscription_expires_at` lies more than `SUBSCRIPTION_LIFETIME` minus one hour ahead. |
+| `calendar.renew_subscription` | mailbox id | `calendar.ensure_mailbox` (due later), `reauthorizationRequired` | Renews the subscription and stores the next renewal job; a `404` stores `calendar.ensure_mailbox` instead. Sends nothing while `subscription_expires_at` lies more than `SUBSCRIPTION_LIFETIME` minus one hour ahead, and only stores the next renewal. |
 | `calendar.sync` | mailbox id | `calendar.ensure_mailbox`, `missed`, `subscriptionRemoved`, `POST .../sync` | Reads the delta. A single instance or series master the item does not rule out (categories known and not empty, or every rule input known and no rule matching), and the master of every occurrence and exception that names one, become `calendar.tag_event` jobs, debounced as a notification's. |
 
 **Layers.** `app/services/jobs/` knows no domain: it imports only `app.core`, and a kind is a string to it.
@@ -203,7 +203,7 @@ The error catalog of the arc is closed at `mailbox_not_found` and `mailbox_alrea
 
 | Setting | Meaning |
 |---|---|
-| `GRAPH__NOTIFICATION_BASE_URL` | The public https origin of this knotum API, without a path; the two notification URLs are built from it. Unset: no subscription is created. |
+| `GRAPH__NOTIFICATION_BASE_URL` | The public https origin of this knotum API, without a path; the two notification URLs are built from it. Unset: no subscription is created; one that exists is still renewed. |
 | `CALENDAR__CATEGORIES`, `CALENDAR__RULES` | The JSON above; both have defaults. |
 | `ALERTS__DISCORD_WEBHOOK_URL` | A secret; only a `discord.com` webhook URL is accepted. Unset: a failed job is only logged. |
 
@@ -432,12 +432,12 @@ Standing criteria, for every slice:
   mailbox at its start.
 - _Tests that change:_ none.
 - _Acceptance criteria:_
-  - [ ] Two runs for one mailbox leave one subscription; decision S decides what is deleted and what is left.
-  - [ ] Creating a subscription stores `calendar.sync`; renewing one does not.
-  - [ ] A missing category is created, an existing one is neither changed nor created again.
-  - [ ] A renewal answered `404` stores `calendar.ensure_mailbox`.
-  - [ ] An inactive mailbox ends without a subscription and without delta state.
-  - [ ] In `dry_run` no subscription is created and the job succeeds.
+  - [x] Two runs for one mailbox leave one subscription; decision S decides what is deleted and what is left.
+  - [x] Creating a subscription stores `calendar.sync`; renewing one does not.
+  - [x] A missing category is created, an existing one is neither changed nor created again.
+  - [x] A renewal answered `404` stores `calendar.ensure_mailbox`.
+  - [x] An inactive mailbox ends without a subscription and without delta state.
+  - [x] In `dry_run` no subscription is created and the job succeeds.
 
 **P0-11 - `calendar.sync`.**
 - _Technique:_ `sync` in `app/services/calendar/sync.py`; a round that named ids the tagging cannot send ends with
@@ -493,6 +493,15 @@ Decided by the maintainer on 2026-12-04:
   last needs another category on the event.
 - **The sync's 30-day window counts from the round's beginning** (decision Q): `delta_window_start` lies 7 days
   before it, so a round whose stored window start is more than 37 days back starts a new one.
+
+Decided by the maintainer on 2026-11-30:
+
+- **Decision S compares the exact URL and logs.** A leftover subscription is this deployment's only if its
+  `notificationUrl` is exactly the one built from `GRAPH__NOTIFICATION_BASE_URL` - a prefix would also match a
+  look-alike host; a subscription with another URL is logged as a warning, not reported as an alert, which would
+  repeat at every worker start.
+- **An unset `GRAPH__NOTIFICATION_BASE_URL` creates no subscription and keeps renewing one that exists:** a variable
+  missing after a deploy must not end the tagging.
 
 ## Open questions
 
