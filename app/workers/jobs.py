@@ -14,12 +14,23 @@ transaction.
 A line names a job by its id and kind. A handler's error is logged and stored by its class and status only - its
 message, its traceback and the payload may carry what the logs exclude.
 
-**Watchdog.** The loop stamps its progress at the start of every cycle, after the claim, once a failed job's outcome
-is recorded - before its report, which ``ALERT_DEADLINE`` bounds - and after every job. When no stamp came for longer
-than a handler may run plus ``STALL_MARGIN`` - a handler that ignores cancellation, a call that hangs past every
-timeout - the beat task logs ``jobs_loop_stalled`` and ends the process at once with
-``os._exit(1)``; compose starts it again, and the job is claimed again after its lease. A stalled loop is no reason to
-degrade the beat: ``/health`` would take the API down with it (decision F). And no graceful exit: a handler that ignores
+**Reports.** A handler that succeeds with a finding returns its label (decision P: ``ExceptionCategoryChanged``,
+``ExceptionCategoryUnchecked``). The worker records the success first and then posts the label once, through the same
+guarded path as a failed job's report (``report_finding``, ``report_failed``): the worker stays the one place that
+posts an alert, and an alert carries a job's kind, id and a label, nothing of the job's data (ADR 0011, point 7). A
+label must be a word of ``REPORT_LABEL``; any other text is refused (``job_label_refused``), never posted or logged.
+The report is at most once: a stop, a crash, a ``HandlerTimeout`` or a ``succeed`` that fails before it leaves the
+finding unreported.
+
+While a handler runs, its log lines carry the job's id (``job_id``, bound with structlog's context variables in the
+handler's own task) - nothing of the payload.
+
+**Watchdog.** The loop stamps its progress at the start of every cycle, after the claim, once the outcome of a job
+that is reported is recorded - before its report, which ``ALERT_DEADLINE`` bounds - and after every job. When no
+stamp came for longer than a handler may run plus ``STALL_MARGIN`` - a handler that ignores cancellation, a call that
+hangs past every timeout - the beat task logs ``jobs_loop_stalled`` and ends the process at once with ``os._exit(1)``;
+compose starts it again, and the job is claimed again after its lease. A stalled loop is no reason to degrade the
+beat: ``/health`` would take the API down with it (decision F). And no graceful exit: a handler that ignores
 cancellation would hang the shutdown as well.
 
 On SIGTERM or SIGINT the worker takes no new job and cancels the running handler; the job is deferred to be due at
@@ -38,12 +49,15 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from structlog import contextvars
 
 from app.core.config import get_settings
 from app.core.db import Database
 from app.core.db.models import JobStatus, WorkerCycleStatus
 from app.core.logging import configure_logging, get_logger
 from app.integrations.alerts.client import post_alert
+from app.services.calendar.jobs import TAG_EVENT
+from app.services.calendar.tagging import tag_event
 from app.services.jobs import queue
 from app.services.jobs.handler import Handler, JobContext
 from app.services.system import WorkerName, record_worker_heartbeat
@@ -58,16 +72,18 @@ HANDLER_TIMEOUT = queue.JOB_LEASE - timedelta(minutes=2)
 QUEUE_CALL_TIMEOUT = timedelta(seconds=30)
 # How much longer than a handler may run the loop may go without progress before the watchdog ends the process.
 STALL_MARGIN = timedelta(minutes=1)
-# The longest a failed job's alert may take in total - httpx bounds each phase only. Below the stall margin, so a
+# The longest a job's alert may take in total - httpx bounds each phase only. Below the stall margin, so a
 # report never trips the watchdog.
 ALERT_DEADLINE = timedelta(seconds=20)
 
 # Kind -> the handler that works it. A kind registers its handler here; a job of a kind without one waits (decision G).
-HANDLERS: dict[str, Handler] = {}
+HANDLERS: dict[str, Handler] = {TAG_EVENT: tag_event}
 
 logger = get_logger(__name__)
 
 _WHOLE_SECONDS = re.compile(r"[0-9]+", re.ASCII)
+REPORT_LABEL = re.compile(r"[A-Z][A-Za-z]{0,63}", re.ASCII)
+"""What a handler's label must fully match to be reported: one word - never an id, an address or a sentence."""
 
 
 class HandlerTimeout(Exception):
@@ -172,10 +188,16 @@ async def _work(context: JobContext, state: WorkerState, job: queue.ClaimedJob, 
         async with _queue_session(context, cadence) as session:
             held = await queue.defer(session, job, delay=timedelta(0))
         logger.info("job_interrupted", **fields)
-    elif outcome is None:
+    elif outcome is None or isinstance(outcome, str):
         async with _queue_session(context, cadence) as session:
             held = await queue.succeed(session, job)
         logger.info("job_succeeded", **fields)
+        if outcome is not None and REPORT_LABEL.fullmatch(outcome) is None:
+            logger.warning("job_label_refused", job_id=str(job.id), kind=job.kind)
+        elif outcome is not None:
+            # Reported even when another claim holds the job: its run finds the effect and reports nothing.
+            state.progress()  # the outcome is recorded; the report is no part of it
+            await report_finding(context, job, outcome, deadline=cadence.alert_deadline)
     else:
         error = error_label(outcome)
         async with _queue_session(context, cadence) as session:
@@ -194,24 +216,29 @@ async def _work(context: JobContext, state: WorkerState, job: queue.ClaimedJob, 
 
 async def _run_handler(
     handler: Handler, context: JobContext, job: queue.ClaimedJob, timeout: timedelta, stop: asyncio.Event
-) -> BaseException | _Stopped | None:
-    """Run the handler under ``timeout`` until it ends or the worker stops: ``None`` when it returned, the exception it
-    raised (``HandlerTimeout`` past the timeout, even if it swallowed the cut-off), or ``_STOPPED`` when the worker
-    cancelled it for the stop. A ``CancelledError`` the handler raises itself is an exception like any other.
+) -> BaseException | _Stopped | str | None:
+    """Run the handler under ``timeout`` until it ends or the worker stops: the label it returned - ``None`` without
+    one, as for any return value that is no ``str`` - the exception it raised (``HandlerTimeout`` past the timeout,
+    even if it swallowed the cut-off), or ``_STOPPED`` when the worker cancelled it for the stop. A
+    ``CancelledError`` the handler raises itself is an exception like any other.
 
     The exception is returned, not handled here: what the caller raises next carries no context of it.
     """
 
-    async def call() -> None:
+    async def call() -> str | None:
         deadline = asyncio.timeout(timeout.total_seconds())
+        label = None
         try:
             async with deadline:
-                await handler(context, job.payload)
+                # In the handler's own task: the binding ends with it and never reaches the worker's lines.
+                with contextvars.bound_contextvars(job_id=str(job.id)):
+                    label = await handler(context, job.payload)
         except TimeoutError:
             if not deadline.expired():
                 raise
         if deadline.expired():
             raise HandlerTimeout
+        return label if isinstance(label, str) else None
 
     task = asyncio.create_task(call())
     stopping = asyncio.create_task(stop.wait())
@@ -227,7 +254,11 @@ async def _run_handler(
         if not task.cancelled():
             task.exception()  # retrieved, not recorded: the stop decides the outcome
         return _STOPPED
-    return asyncio.CancelledError() if task.cancelled() else task.exception()
+    if task.cancelled():
+        return asyncio.CancelledError()
+    if (error := task.exception()) is not None:
+        return error
+    return task.result()
 
 
 def error_label(error: BaseException) -> str:
@@ -254,16 +285,47 @@ def alert_text(job: queue.ClaimedJob, error: str) -> str:
     return f"knotum API job failed: {job.kind} {job.id} after {job.attempts} attempt(s) ({error})"
 
 
+def report_text(job: queue.ClaimedJob, label: str) -> str:
+    """The alert of a job that succeeded with a finding: its kind, id and the handler's label - nothing else."""
+    return f"knotum API job reported: {job.kind} {job.id} ({label})"
+
+
 async def report_failed(
     context: JobContext, job: queue.ClaimedJob, error: str, *, deadline: timedelta = ALERT_DEADLINE
 ) -> None:
     """A job became ``failed``: it will not run again (decision I). Logged, and posted once with ``post_alert`` -
     which sends nothing without ``ALERTS__DISCORD_WEBHOOK_URL`` - within ``deadline``. Never raises: a failing report
     is logged by its class, is never repeated, changes nothing about the job and never degrades the beat."""
+    await _report(
+        context,
+        job,
+        alert_text(job, error),
+        deadline,
+        lambda: logger.error("job_failed", job_id=str(job.id), kind=job.kind, attempts=job.attempts, error=error),
+    )
+
+
+async def report_finding(
+    context: JobContext, job: queue.ClaimedJob, label: str, *, deadline: timedelta = ALERT_DEADLINE
+) -> None:
+    """A job succeeded, and its handler returned the label of a finding (decision P). Logged, and posted once as
+    ``report_failed`` posts - never raising, never repeated, within ``deadline`` - after the success is recorded."""
+    await _report(
+        context,
+        job,
+        report_text(job, label),
+        deadline,
+        lambda: logger.warning("job_reported", job_id=str(job.id), kind=job.kind, label=label),
+    )
+
+
+async def _report(
+    context: JobContext, job: queue.ClaimedJob, text: str, deadline: timedelta, log: Callable[[], object]
+) -> None:
     try:
-        logger.error("job_failed", job_id=str(job.id), kind=job.kind, attempts=job.attempts, error=error)
+        log()
         async with asyncio.timeout(deadline.total_seconds()):
-            await post_alert(context.settings.alerts, alert_text(job, error))
+            await post_alert(context.settings.alerts, text)
     except Exception as exc:
         # Never `logger.exception` here: with console logging and locals shown, the traceback would print the webhook
         # URL that `write` holds in its `path` local.

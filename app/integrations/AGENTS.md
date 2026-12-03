@@ -12,9 +12,11 @@ too. The layer is described in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.
   `trial` account. Tests use `httpx.MockTransport` and synthetic data. The operations alert (`alerts/`) alone has
   no `dry_run`: a planned report reports nothing (ADR 0011, point 7).
 - **Never retry a write.** A write that may have reached the remote system is an `OutcomeUnknownError`; the calling
-  service records it for a later reconcile. Calls run synchronously from services, or from the jobs worker's
-  failure report (`post_alert`) - no integration call runs as a job - so a client that repeats a read bounds it in
-  attempts and in total time (Graph: `MAX_ATTEMPTS`, `READ_DEADLINE_SECONDS`).
+  service records it for a later reconcile - for a job's write that reads first and finds its own effect, the job is
+  that record and its retry the reconcile (ADR 0011, point 4). Calls run synchronously from services, from a job's
+  handler (`calendar.tag_event`, `app/services/calendar/tagging.py`) and from the jobs worker's reports
+  (`post_alert`), so a client that repeats a read bounds it in attempts and in total time (Graph: `MAX_ATTEMPTS`,
+  `READ_DEADLINE_SECONDS`).
 - **Errors stay internal.** Integration errors (`errors.py`) are no `DomainError`; the calling service decides what
   an API client sees. No message, log line or `repr` carries a credential, a header, a query, a body or an id:
   a path is named by its template (`path_template`), or by the caller's `template` where an object segment could

@@ -1,6 +1,6 @@
 """Fixtures for calendar tests that run the real app against the test database."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from uuid import UUID
 
 import pytest
@@ -10,8 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthSettings, Scope, create_application_access_token
 from app.core.auth.dependencies import get_auth_settings
+from app.core.db import Database
 from app.core.db.dependencies import get_db_session
+from app.core.logging import LoggingSettings, configure_logging
 from app.main import app
+from app.services.jobs.handler import JobContext
+from tests.db.calendar.tagging_support import clear, job_context
+from tests.integrations.graph.fake_graph import Credential, FakeGraph
 
 _AUTH_SETTINGS = AuthSettings(secret_key=SecretStr("test-signing-secret-with-at-least-32-bytes"))
 
@@ -64,3 +69,31 @@ async def graph(session: AsyncSession) -> AsyncIterator[AsyncClient]:
             yield graph_client
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="session")
+def graph_credential() -> Credential:
+    """A throwaway certificate and key for the synthetic tenant, made once per run."""
+    return Credential.generate()
+
+
+@pytest.fixture
+def fake() -> FakeGraph:
+    return FakeGraph()
+
+
+@pytest.fixture
+async def tagging(db: Database, graph_credential: Credential) -> AsyncIterator[JobContext]:
+    """The jobs worker's context with Graph ``live`` on the synthetic tenant. The handler reads committed rows, so the
+    test commits and the fixture clears the jobs and the mailboxes before and after."""
+    await clear(db)
+    try:
+        yield job_context(db, graph_credential)
+    finally:
+        await clear(db)
+
+
+@pytest.fixture
+def restore_logging() -> Iterator[None]:
+    yield
+    configure_logging(LoggingSettings())

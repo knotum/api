@@ -86,6 +86,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   pattern can backtrack and hold the jobs worker's loop. The categories and the rules are `CalendarSettings` (`CALENDAR__CATEGORIES`,
   `CALENDAR__RULES`, JSON, the spec's rules by default) in `app/core/config.py`, which holds the rule's one
   definition (`CalendarRule`) and its checks (`check_rules`); a configuration that breaks one does not load.
+  `tagging.py` (`tag_event`, the handler of `calendar.tag_event`: see [Calendar](#calendar)),
   `mailboxes.py` (the lesson mailboxes, in the CRM's shape), `notifications.py` (what Graph's notifications store),
   `jobs.py` (the arc's job kinds, their keys and the debounce) and `errors.py` (the closed catalog). Imports only `app.core`, `app.integrations`, `app/services/jobs/` and itself.
 - **`app/core/`** - `auth/` (what validates a request: OAuth2 scheme, JWT, principals, scopes, roles, reach,
@@ -96,9 +97,11 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 ## Integrations
 
 `app/integrations/` is the only place the knotum API calls another system; its rules for agents are in
-[`app/integrations/AGENTS.md`](../app/integrations/AGENTS.md). Services call it synchronously: write a pending
-row, commit, call, record the outcome; no integration call runs as a job. The one other caller is the jobs worker's
-failure report (`post_alert`), which keeps no row of its own: the `failed` job is its trace.
+[`app/integrations/AGENTS.md`](../app/integrations/AGENTS.md). Services call it synchronously - in a request:
+write a pending row, commit, call, record the outcome; or in a job's handler (`calendar.tag_event`), which holds no
+transaction across a call and repeats a write only after a read that would have found its effect
+([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 4). The one other caller is the jobs
+worker's reports (`post_alert`), which keep no row of their own: the job is their trace.
 
 - **One guarded transport.** `IntegrationHttp` in `transport.py` is the only module in `app/` that reaches for the
   network. Every request passes `_GuardedTransport`, which refuses a URL outside the base URL and the host allowlist
@@ -238,8 +241,9 @@ A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` ser
   exception's class and integer `status` as `last_error` and its `retry_after` in whole seconds - the worker's own
   cut-off as `HandlerTimeout`, also when the handler swallows it. After a job it looks again at once; idle, every
   `POLL_INTERVAL` (5 s). Each queue call commits in its own transaction under `QUEUE_CALL_TIMEOUT` (30 s), apart from
-  what the handler writes. `HANDLERS` is empty until a kind brings its handler; a handler never blocks the event loop,
-  lets `CancelledError` propagate and is safe to repeat (the `Handler` protocol in `app/services/jobs/handler.py`).
+  what the handler writes. `HANDLERS` holds `calendar.tag_event` (`tag_event`); a kind without a handler waits. A
+  handler never blocks the event loop, lets `CancelledError` propagate and is safe to repeat (the `Handler` protocol
+  in `app/services/jobs/handler.py`).
 - **Unknown kind** (decision G): a job whose kind has no handler is deferred by `RETRY_CAP` (1 h), its attempt
   taken back, and logged as `job_kind_unknown`.
 - **Failed for good.** A job that becomes `failed` - its last attempt failed, or a claim finished it after its
@@ -247,20 +251,31 @@ A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` ser
   job's kind, id, attempts and error label once through `post_alert`, within `ALERT_DEADLINE` (decision I). It
   never raises: a failing post is logged as `job_report_failed` by its class and changes nothing about the job or
   the beat.
+- **Reported findings.** A handler that succeeds with a finding returns its label instead of `None` (decision P:
+  `ExceptionCategoryChanged`, `ExceptionCategoryUnchecked`). The worker records the success first, then
+  `report_finding` logs `job_reported` and posts `knotum API job reported: <kind> <id> (<label>)` once, through the
+  same guarded path and deadline as `report_failed` - also when another claim holds the job by then, since that run
+  finds the effect and reports nothing. A label must fully match `REPORT_LABEL` (one ASCII word, a capital first,
+  at most 64 letters); any other text is logged as `job_label_refused` - job id and kind, never the text - and not
+  posted, and the job still succeeds. The worker stays the one place that posts an alert, and an alert carries a
+  job's kind, id and a label, nothing of the calendar (ADR 0011, point 7). A report is at most once: a stop, a crash,
+  a `HandlerTimeout` or a `succeed` that fails between the handler's write and the report leaves it unreported, and
+  the job's next run finds the effect and reports nothing.
 - **Health.** A task of its own beats under `WorkerName.JOBS` every `BEAT_INTERVAL` (15 s), fresh for
   `HEARTBEAT_FRESH_FOR` (45 s). It is independent of a handler that awaits, however long it runs, and relies on
   handlers never blocking the loop. Only a failing claim, `succeed`, `fail` or `defer` - a hanging one included -
   marks the beat `DEGRADED`; the next clean cycle clears it, and a failing handler never does. `/health` counts both
   workers: without a fresh `jobs` beat - locally, whenever `just worker-jobs` does not run - it is unhealthy. A beat
   task that ends on its own stops the worker (`jobs_beat_stopped`).
-- **Watchdog.** The loop stamps its progress at the start of every cycle, after the claim, once a failed job's
-  outcome is recorded - before its report, which `ALERT_DEADLINE` (20 s, below `STALL_MARGIN`) bounds in total -
-  and after every job. When no stamp came for longer than `HANDLER_TIMEOUT` plus `STALL_MARGIN` (1 min) - a handler that ignores
-  cancellation, say - the beat task logs `jobs_loop_stalled` and ends the process with `os._exit(1)`; compose starts it
+- **Watchdog.** The loop stamps its progress at the start of every cycle, after the claim, once the outcome of a job
+  that is reported - failed, or succeeded with a label - is recorded, before its report, which `ALERT_DEADLINE`
+  (20 s, below `STALL_MARGIN`) bounds in total, and after every job. When no stamp came for longer than
+  `HANDLER_TIMEOUT` plus `STALL_MARGIN` (1 min) - a handler that ignores cancellation, say - the beat task logs `jobs_loop_stalled` and ends the process with `os._exit(1)`; compose starts it
   again and the job is claimed again after its lease. A stall never degrades the beat: that would take the API down
   with it.
 - **Logs.** A line names a job by its id and kind; a handler's message, its traceback and the payload are never
-  logged.
+  logged. While a handler runs, structlog's context variables carry the job's id (`job_id`) into its lines - bound in
+  the handler's own task, so it never reaches the worker's lines.
 - **Stop.** On SIGTERM or SIGINT the worker takes no new job, cancels the running handler and defers its job to be
   due at once, the attempt taken back; then the beat ends and the database is disposed.
 
@@ -449,8 +464,29 @@ created by `seed_default_scopes`, which the client grant route and `just bootstr
 - **Jobs.** The arc's kinds and their `dedupe_key`s are in `jobs.py`. Every write of a mailbox stores
   `calendar.ensure_mailbox` for it in its transaction - one pending job per mailbox, so quick writes fold into one - and
   a request that changes nothing is no write and stores none. `POST .../{mailbox_id}/sync` (`202`, no body) stores
-  `calendar.sync` for a mailbox active at the time of the request and nothing for an inactive one. No kind has a handler
-  yet: the jobs worker defers them (decision G), so they wait.
+  `calendar.sync` for a mailbox active at the time of the request and nothing for an inactive one. Only
+  `calendar.tag_event` has a handler yet; the jobs worker defers the other kinds (decision G), so they wait.
+- **Tagging.** `tag_event` (`tagging.py`) works a `calendar.tag_event` job; every doubt ends without a write and the
+  job succeeds, since a wrong category is never corrected by a later run (goal 2). It reads the mailbox row in a
+  session of its own, closed before the first Graph call; a row that is gone or inactive stops it. A mailbox's stored
+  `rules` replace the global ones and are validated again on every run (`CalendarRule`, `check_rules` against the
+  categories configured now): rules that no longer pass fail every attempt before any Graph request, and after
+  `DEFAULT_MAX_ATTEMPTS` the job is `failed` and reported. A payload of another shape than `event_job` builds fails
+  its attempt before any database or Graph call. Then it connects to
+  the mailbox (decision T) and reads the event (`get_event`): one that is gone, an occurrence or an exception, one
+  with any category and one no rule matches are left alone (`classify`, decision N). A single instance gets the
+  rule's category as its only one (`set_categories`). A series master is read again with its exceptions and decided
+  on that read - still a master, still without a category, the same rule result - written, and read once more: an
+  exception whose categories differ from before, or that vanished, is the finding `ExceptionCategoryChanged`, which
+  the worker reports while the job succeeds; nothing is written back (decision P). A read after the write that fails
+  with an `IntegrationError` - an unreadable or paged exception list included - is the finding
+  `ExceptionCategoryUnchecked` (logged as `calendar_exception_check_failed` with the error's class): raised, it would
+  be lost, since the retry reads a tagged master and compares nothing. In `dry_run` the reads go out,
+  the write is planned and logged as `calendar_tag_planned` with the mailbox's id, the category and the event's
+  type - the preview, counted by category (decision V); a write is logged as `calendar_event_tagged` with the same
+  fields. Integration errors propagate for the worker's retry: a `429` waits out its `Retry-After`, and the retry of
+  an `OutcomeUnknownError` reads first and finds its own category (ADR 0011, point 4). No line names an event id, a
+  title, a location, an address or an exception's categories.
 - **Notifications.** `POST /graph/notifications` and `POST /graph/lifecycle` (`app/api/graph/`) are the one inbound
   webhook (ADR 0011, point 2): outside `/api/v1` and `openapi.json`, without a token, so anyone can call them. The path
   of a request:
