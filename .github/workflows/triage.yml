@@ -4,13 +4,15 @@ name: Triage
 # assignee and the iteration they closed in. The work is the platform's shared workflow
 # (knotum/workflows); this repo contributes the triggers and the repository variable PROJECT_MODULE.
 #
-# `issues` and `pull_request_target` run this file from `main`, with the App key, for anyone who opens an issue
-# or a PR. Keep it a caller: no steps, no checkout, no `run:`.
+# `issues` runs this file from `main`, with the App key, for anyone who opens an issue. `pull_request` runs it
+# from the PR's own merge commit and has the App key only for a PR from a branch of this repo - a PR from a fork
+# gets no triage. Not `pull_request_target`: GitHub blocks it on public repos by default since 2026-12-02.
+# Keep it a caller: no steps, no checkout, no `run:`.
 
 on:
   issues:
     types: [opened, reopened, closed]
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, closed]
 
 permissions: {}

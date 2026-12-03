@@ -75,7 +75,7 @@ An item that is forgotten is simply missing from the board, and nothing notices.
 | **B - Adding** | [`actions/add-to-project`](https://github.com/actions/add-to-project) (GitHub's own action, pinned by SHA), pointed at the project URL. | Maintained by GitHub, one input besides the token. Adding an item that is already on the board is a no-op, so it can run next to the built-in workflow. |
 | **C - Token for the board** | An installation token of the org App **`knotum-automation`**, minted with `actions/create-github-app-token` and narrowed to `permission-organization-projects: write` plus read on issues and pull requests (the action resolves the item it adds). Credentials are the existing org variable `RELEASE_APP_CLIENT_ID` and org secret `RELEASE_APP_PRIVATE_KEY`. | `GITHUB_TOKEN` cannot reach an org project at all. The App, its key and both names already exist in every platform repo. This widens the App's role - see *Trade-offs accepted*; decision E in `release-flow.md` is amended accordingly. |
 | **D - Token for the assignment** | The workflow's own `GITHUB_TOKEN` with `issues: write` and `pull-requests: write` on that job only; top-level `permissions: {}`. | Assigning is a repo-level write; it needs neither the App nor a secret. |
-| **E - Triggers** | `issues` and `pull_request_target`, each with `opened`, `reopened` and `closed`. | `pull_request_target` runs the workflow from `main` and has the secret even for a PR from a fork (the repos are public). An issue transferred into a repo arrives as `opened`. `reopened` is the cheap second chance for an item whose first run failed. `closed` drives decisions K and L; `assign-author` skips it. |
+| **E - Triggers** | `issues` and `pull_request`, each with `opened`, `reopened` and `closed`. | `pull_request` runs the workflow from the PR's merge commit and has the secret for a PR from a branch of the repo; a PR from a fork gets no secret and no triage - nobody is expected to fork, and such a PR does not need the board. Until 2026-12-02 this was `pull_request_target`, which has the secret for forks too; since then GitHub blocks it on public repos by default, and every run ended in a startup failure. An issue transferred into a repo arrives as `opened`. `reopened` is the cheap second chance for an item whose first run failed. `closed` drives decisions K and L; `assign-author` skips it. |
 | **F - What is added** | Everything, including bot-authored PRs (release PR, Dependabot). | That is what the board holds today: release PR #117 and five Dependabot PRs are on it. Merged items move to *Done* and are auto-archived by the project's built-in workflows, so they do not pile up. |
 | **G - Who is assigned** | The author, if and only if the item has **no assignee at the moment the job runs** and the author is a user (not a bot) who can be assigned in that repo. Anything else: do nothing, stay green. | "Nobody assigned" is read from the API at run time, not from the event payload, so an assignee picked while creating the item or seconds after it always wins. Assignability is checked first (`GET /repos/{owner}/{repo}/assignees/{login}`), so an outside contributor does not produce a failed run. |
 | **H - Built-in auto-add** | Switched **off** once `triage.yml` is proven in the repo it covers. *Auto-add sub-issues to project* stays on. | One mechanism per concern; a second, plan-limited one that covers a single repo is a trap for the next person who wonders why one repo behaves differently. *Auto-add sub-issues* is a different concern and not plan-limited: it follows the parent issue, not the repo. It covers what `triage.yml` cannot see - an existing issue that is attached to an epic later (no `opened` event), and sub-issues in repos without the workflow - and adding twice is a no-op. Its one gap: an item that reaches the board only this way gets no Module. |
@@ -102,7 +102,7 @@ Identical in every adopting repo:
 - **Org-level (existing):** variable `RELEASE_APP_CLIENT_ID`, secret `RELEASE_APP_PRIVATE_KEY`.
 - **App `knotum-automation`:** installed on the repo, with the organization permission *Projects: read and
   write* accepted on the org installation.
-- **`pull_request_target` hygiene:** the workflow never checks out code and never interpolates event data into
+- **Hygiene for a trigger with secrets:** the workflow never checks out code and never interpolates event data into
   a script. Values from the event (number, author login) reach `run:` steps through `env:` only. The shared
   repo guards this with its tests ([`test_workflows.py`][workflows-tests]); each repo
   guards that its `triage.yml` stays a caller - no steps of its own - with a test next to its other config tests
@@ -121,7 +121,7 @@ Checked on 2026-09-20 against the live org (read-only API calls).
 | Does the Module logic work against the real project? | **Yes.** The lookup query and the mutation of `triage.yml` were run verbatim (with a user token) against the item of #127: the field was empty, `forge` resolved to its option id, an unknown name resolved to nothing (the red branch), the mutation set the field, and the read-back returned `forge` (the "already set" branch). Project, field and option ids all come out of the one lookup by item id. |
 | Does the iteration logic work against the real project? | **Yes.** The lookup and the mutation were run verbatim against the item of PR #128. The field has 14-day iterations; the filter picks *Iteration 13* for 2026-09-13 to 09-26 and *Iteration 14* from 09-27, is right across the end of daylight saving time (10-24 -> 15, 10-25 -> 16), and returns nothing before the first and after the last planned iteration (the notice branch). `configuration.iterations` lists the running and the upcoming iterations; completed ones are a separate list and are not needed. |
 | Do the assignment calls behave as decision G assumes? | **Yes.** `GET .../issues/{number}` answers for a PR number too; `GET .../assignees/{login}` exits 0 for the maintainer and fails with `HTTP 404` for an outside account - the text the script matches on. |
-| Can the workflow be tried before it is on `main`? | **No.** `issues` and `pull_request_target` run the workflow file of the default branch, so opening the PR that adds `triage.yml` does not trigger it. Its merge might: `closed` fires after the merge, when `main` already has the file. Otherwise the first issue or PR opened after the merge is the live test. |
+| Can the workflow be tried before it is on `main`? | **No** for `issues`: it runs the workflow file of the default branch. Until 2026-12-02 the same held for `pull_request_target`, so the merge (`closed` fires after it) or the first issue or PR after it was the live test. **Yes** for `pull_request` (decision E since 2026-12-03): the PR that changes the caller runs its own version when it is opened. |
 | Does it work live? | **Yes, since #128 landed on 2026-09-20.** Merging #128 was the first run (`closed` fires after the merge, when `main` has the file): *Module is already set to "forge"*, *Moved into "Iteration 13"*. The test issue #129 was on the board seconds after it was opened: *Module set to "forge"* and assigned to its author. Both runs used the **repo-scoped App token narrowed to `organization-projects: write`** - it can add to the org project and write its fields. Closing #129 started no run and left its iteration empty: `issues` did not listen to `closed` yet (now decision K). |
 | How does the API show a missing issue type? | `GET /repos/{owner}/{repo}/issues/{number}` carries `"type": null`; with a type it is an object with `name`. The reminder's calls were run against #129: comment posted, found again through its marker, deleted. |
 | In the shared platform repo: is `vars.PROJECT_MODULE` inside the *called* workflow the **calling** repo's variable? | **Yes** (live, the merge of #133). The run belongs to the caller: `vars`, `github.event` and the App token's repository are the caller's. No `module` input is needed. |
@@ -129,9 +129,10 @@ Checked on 2026-09-20 against the live org (read-only API calls).
 
 **Not verified yet:**
 
-- Whether a `pull_request_target` run **triggered by Dependabot** receives the org Actions secret. GitHub treats
-  Dependabot runs like fork runs for `pull_request` (no Actions secrets, only Dependabot secrets); its docs are
-  not explicit for `pull_request_target`. See *Open questions*.
+- Whether a `pull_request` run **triggered by Dependabot** fails the `board` job. GitHub gives such a run no
+  Actions secrets, only Dependabot secrets (under `pull_request_target` the Dependabot PRs of 2026-12-02 were
+  green). Version updates moved to Renovate, whose PRs come from branches of the repo; what is left is a
+  Dependabot security update, if those are switched on. See *Open questions*.
 
 ## Requirements
 
@@ -251,9 +252,10 @@ missing from the board.
   repo automation* instead, and every workflow narrows its token to the permissions it needs
   (`permission-*` inputs), so the intake token cannot write contents and the release token cannot write projects.
 - **The App's private key is now used by a workflow that outsiders can trigger** (anyone can open an issue on a
-  public repo). `issues` and `pull_request_target` runs execute the workflow file from `main`, the workflow
-  checks out nothing and passes no event data into a shell. The key is read by one pinned first-party action.
-  This is the reason for the hygiene rule in the platform contract - it is not optional.
+  public repo). `issues` runs execute the workflow file from `main`, `pull_request` runs the PR's - with the key
+  only for a branch of the repo, whose author can push anyway. The workflow checks out nothing and passes no
+  event data into a shell. The key is read by one pinned first-party action. This is the reason for the hygiene
+  rule in the platform contract - it is not optional.
 - **Three copies of one caller.** The work is one file in the shared platform repo; what each repo copies is
   the caller, a dozen lines without logic. P0-2's empty `diff` keeps the copies honest.
 - **Configuration outside the repo.** `PROJECT_MODULE` lives in the repo settings: not versioned, not reviewed,
@@ -270,11 +272,11 @@ missing from the board.
 
 ## Open questions
 
-- **Dependabot PRs and the secret.** If a Dependabot-triggered `pull_request_target` run does not get
-  `RELEASE_APP_PRIVATE_KEY`, the `board` job fails on every Dependabot PR. Two ways out: mirror the key as an
-  org **Dependabot** secret, or skip the `board` job for `dependabot[bot]` and drop Dependabot PRs from
-  decision F. Decide on the first Dependabot PR after P0-1; prefer skipping - a second copy of the key is worse
-  than a bump PR that is not on the board.
+- **Dependabot PRs and the secret.** A Dependabot-triggered `pull_request` run does not get
+  `RELEASE_APP_PRIVATE_KEY`, so the `board` job is expected to fail on a Dependabot PR (a security update; version
+  updates moved to Renovate). Two ways out: mirror the key as an org **Dependabot** secret, or skip the `board`
+  job for `dependabot[bot]` and drop Dependabot PRs from decision F. Decide on the first such PR; prefer
+  skipping - a second copy of the key is worse than a bump PR that is not on the board.
 
 ## Timeline / phasing
 
