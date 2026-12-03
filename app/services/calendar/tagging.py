@@ -29,9 +29,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from pydantic import ConfigDict, TypeAdapter
-
-from app.core.config import CalendarCategory, CalendarRule, check_rules
 from app.core.db.models import Mailbox
 from app.core.logging import get_logger
 from app.integrations.errors import IntegrationError
@@ -43,6 +40,7 @@ from app.integrations.transport import InnerTransport
 from app.services.jobs.handler import JobContext
 
 from .jobs import TAG_EVENT
+from .mailboxes import validated_rules
 from .rules import Event, EventType, Rule, classify
 
 EXCEPTION_CATEGORY_CHANGED = "ExceptionCategoryChanged"
@@ -53,9 +51,6 @@ EXCEPTION_CATEGORY_UNCHECKED = "ExceptionCategoryUnchecked"
 The job succeeds - the master is tagged - and the worker reports this label."""
 
 logger = get_logger(__name__)
-
-# No validation error repeats a stored rule, at any depth.
-_STORED_RULES = TypeAdapter(list[CalendarRule], config=ConfigDict(hide_input_in_errors=True))
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,7 +113,8 @@ def _job_ids(payload: object) -> tuple[uuid.UUID, str]:
 
 async def _load_target(context: JobContext, mailbox_id: uuid.UUID) -> _Target | None:
     """The mailbox's address and rules, read in a session that is closed before the caller reaches Graph; ``None``
-    for a mailbox that is gone or inactive. Stored rules that no longer pass the settings' checks raise."""
+    for a mailbox that is gone or inactive. Stored rules that no longer pass the settings' checks raise
+    (``validated_rules``)."""
     async with context.database.session(write=False) as session:
         mailbox = await session.get(Mailbox, mailbox_id)
         if mailbox is None or not mailbox.active:
@@ -131,15 +127,8 @@ async def _load_target(context: JobContext, mailbox_id: uuid.UUID) -> _Target | 
             return None
         address, stored = mailbox.address, mailbox.rules
     calendar = context.settings.calendar
-    rules = calendar.rules if stored is None else stored_rules(stored, calendar.categories)
+    rules = calendar.rules if stored is None else validated_rules(stored, calendar.categories)
     return _Target(mailbox_id=mailbox_id, address=address, rules=rules)
-
-
-def stored_rules(stored: list[dict[str, Any]], categories: Sequence[CalendarCategory]) -> list[CalendarRule]:
-    """A mailbox's own rules, validated as the mailbox routes validate them, against the categories configured now."""
-    rules = _STORED_RULES.validate_python(stored)
-    check_rules(rules, categories)
-    return rules
 
 
 def _category(event: TaggingEvent | None, rules: Sequence[Rule]) -> str | None:

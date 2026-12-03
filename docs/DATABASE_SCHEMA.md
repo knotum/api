@@ -387,21 +387,26 @@ leaves it as it was; it is empty while the lesson is not billable and when the s
 The lesson mailboxes whose default calendar's events get their category by medium
 ([calendar-categories spec](specs/calendar-categories.md), decision J). An address is a tutor's personal data: no log
 line, error or `repr` holds it. The routes under `/api/v1/calendar/mailboxes` write `address`, `active` and `rules`;
-the subscription and delta columns are for the jobs that bring Graph in line, and no route shows
-`client_state_digest`, `subscription_id` or `delta_link`.
+the subscription and delta columns are written only by the jobs that bring Graph in line - `calendar.ensure_mailbox`
+and `calendar.renew_subscription` the subscription's, `calendar.sync` the delta's - and no route shows
+`client_state_digest`, `subscription_id` or `delta_link`. For an inactive mailbox `calendar.ensure_mailbox` clears
+them all; with `GRAPH__MODE=dry_run` no job writes them.
 
 ```sql
 -- calendar.mailbox  (one lesson mailbox; switched off, never deleted)
 id UUID PRIMARY KEY DEFAULT uuid4
 address TEXT NOT NULL                     -- ASCII, as given, stripped
 active BOOLEAN NOT NULL DEFAULT true
-rules JSONB NULL                          -- CalendarRule dumps replacing CALENDAR__RULES; NULL: the global rules
-client_state_digest BYTEA NULL            -- SHA-256 of the subscription's clientState (decision L), never the value
-subscription_id TEXT NULL UNIQUE
-subscription_expires_at TIMESTAMPTZ NULL
-delta_link TEXT NULL
+rules JSONB NULL                          -- CalendarRule dumps replacing CALENDAR__RULES; NULL: the global rules;
+                                          -- validated again on every job run (validated_rules)
+client_state_digest BYTEA NULL            -- SHA-256 of the subscription's clientState (decision L), never the value;
+                                          -- committed before a create is sent, so without subscription_id it is the
+                                          -- trace of a create whose outcome is unknown
+subscription_id TEXT NULL UNIQUE          -- Graph's id of the mailbox's subscription; mailbox_subscription_id_key
+subscription_expires_at TIMESTAMPTZ NULL  -- the expiry Graph answered; the renewal is due RENEW_AHEAD before it
+delta_link TEXT NULL                      -- the @odata.deltaLink the next sync round continues from (decision Q)
 delta_window_start TIMESTAMPTZ NULL       -- the start of the window the delta link encodes (decision Q)
-synced_at TIMESTAMPTZ NULL                -- when the last sync round ended
+synced_at TIMESTAMPTZ NULL                -- when a sync round last stored the delta state; NULL: none did yet
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE INDEX (lower(address))             -- uq_mailbox_address_lower: one mailbox per address, whatever its case
 ```

@@ -65,8 +65,8 @@ from .jobs import (
     TAG_MAX_DELAY,
     event_job,
 )
+from .mailboxes import validated_rules
 from .rules import Event, EventType, Rule, classify
-from .tagging import stored_rules
 
 UNUSABLE_EVENT_IDS = "UnusableEventIds"
 """The finding of a round that named ids the tagging cannot send (``GRAPH_ID``): the job succeeds, the rest of the
@@ -174,7 +174,7 @@ async def sync(
 async def _load_source(context: JobContext, mailbox_id: uuid.UUID) -> _Source | None:
     """The mailbox's address, rules and delta state, read in a session that is closed before the caller reaches
     Graph; ``None`` for a mailbox that is gone or inactive. Stored rules that no longer pass the settings' checks
-    raise (``stored_rules``)."""
+    raise (``validated_rules``)."""
     async with context.database.session(write=False) as session:
         mailbox = await session.get(Mailbox, mailbox_id)
         if mailbox is None or not mailbox.active:
@@ -183,7 +183,7 @@ async def _load_source(context: JobContext, mailbox_id: uuid.UUID) -> _Source | 
         address, stored = mailbox.address, mailbox.rules
         delta_link, window_start = mailbox.delta_link, mailbox.delta_window_start
     calendar = context.settings.calendar
-    rules = calendar.rules if stored is None else stored_rules(stored, calendar.categories)
+    rules = calendar.rules if stored is None else validated_rules(stored, calendar.categories)
     return _Source(mailbox_id, address, rules, delta_link, window_start)
 
 

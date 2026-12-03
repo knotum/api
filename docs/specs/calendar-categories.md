@@ -1,6 +1,7 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-11 | Arc `calendar`
+> Status: In progress - P0-1 to P0-12 implemented; the probes SP-1 to SP-3 have not run, and decisions P, S, T and W
+> wait for them | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -162,15 +163,15 @@ What a `calendar.tag_event` job does, in this order:
 ```
 POST /graph/notifications --> calendar.tag_event(mailbox, event) --> read event, apply rules, set category
 POST /graph/lifecycle     --> calendar.renew_subscription | calendar.ensure_mailbox | calendar.sync
-worker start, mailbox routes --> calendar.ensure_mailbox --> categories, subscription, renewal job, sync
+worker start, mailbox routes --> calendar.ensure_mailbox --> subscription, renewal job, sync, categories
 calendar.sync             --> read the delta, store one calendar.tag_event per candidate, keep the deltaLink
 ```
 
 | Kind | `dedupe_key` | Stored by | Does |
 |---|---|---|---|
 | `calendar.tag_event` | mailbox id and event id | the notification route, `calendar.sync` | The table in "Rules". |
-| `calendar.ensure_mailbox` | mailbox id | the worker at its start for every mailbox, the mailbox routes, `subscriptionRemoved`, a renewal answered `404` | Active: category list, subscription created or renewed, the renewal job, and `calendar.sync` if it created the subscription, none ran yet or the window is old. Inactive: subscription deleted, its state and the delta state cleared. |
-| `calendar.renew_subscription` | mailbox id | `calendar.ensure_mailbox` (due later), `reauthorizationRequired` | Renews the subscription and stores the next renewal job; a `404` stores `calendar.ensure_mailbox` instead. Sends nothing while `subscription_expires_at` lies more than `SUBSCRIPTION_LIFETIME` minus one hour ahead, and only stores the next renewal. |
+| `calendar.ensure_mailbox` | mailbox id | the worker at its start for every mailbox, the mailbox routes, `subscriptionRemoved`, a renewal answered `404` or finding no subscription, a run of these two kinds that finds its row changed | Active: subscription created or renewed (only with `GRAPH__NOTIFICATION_BASE_URL`), the renewal job, and `calendar.sync` if it created the subscription, none ran yet or the window is old; then the category list. Inactive: subscription deleted, its state and the delta state cleared. |
+| `calendar.renew_subscription` | mailbox id | `calendar.ensure_mailbox` and `calendar.renew_subscription` (due later), `reauthorizationRequired` | Renews the subscription and stores the next renewal job; a `404`, or a row that names no subscription, stores `calendar.ensure_mailbox` instead. Sends nothing while `subscription_expires_at` lies more than `SUBSCRIPTION_LIFETIME` minus one hour ahead, and only stores the next renewal. |
 | `calendar.sync` | mailbox id | `calendar.ensure_mailbox`, `missed`, `subscriptionRemoved`, `POST .../sync` | Reads the delta. A single instance or series master the item does not rule out (categories known and not empty, or every rule input known and no rule matching), and the master of every occurrence and exception that names one, become `calendar.tag_event` jobs, debounced as a notification's. |
 
 **Layers.** `app/services/jobs/` knows no domain: it imports only `app.core`, and a kind is a string to it.
@@ -203,13 +204,16 @@ The error catalog of the arc is closed at `mailbox_not_found` and `mailbox_alrea
 
 | Setting | Meaning |
 |---|---|
+| `GRAPH__MODE` | Billing's setting: `dry_run`, the default, plans every write of decision V and logs it; `live` sends. |
 | `GRAPH__NOTIFICATION_BASE_URL` | The public https origin of this knotum API, without a path; the two notification URLs are built from it. Unset: no subscription is created; one that exists is still renewed. |
 | `CALENDAR__CATEGORIES`, `CALENDAR__RULES` | The JSON above; both have defaults. |
 | `ALERTS__DISCORD_WEBHOOK_URL` | A secret; only a `discord.com` webhook URL is accepted. Unset: a failed job is only logged. |
 
 **Logs.** A line names a job by its id and kind and a mailbox by its id. No line, error, `repr` or `last_error`
 holds a title, a location, an attendee, an address, an event id, a `clientState`, a delta link or the alert URL;
-`last_error` is an error class and a status.
+`last_error` is an error class and a status. The preview of decision V is two events: `calendar_tag_planned` (the
+mailbox's id, the category, the event's type) and `calendar_write_planned` (which write, the mailbox's id, a
+category's name).
 
 ## Success metrics
 
@@ -452,8 +456,8 @@ Standing criteria, for every slice:
 
 **P0-12 - Closing pass.**
 - _Acceptance criteria:_
-  - [ ] `README.md` describes the two workers, and every doc named in the standing criteria matches the code.
-  - [ ] This spec's status is `Implemented`, with the date.
+  - [x] `README.md` describes the two workers, and every doc named in the standing criteria matches the code.
+  - [ ] This spec's status is `Implemented`, with the date - once the probes SP-1 to SP-3 have run.
 
 ### Nice-to-have (P1)
 

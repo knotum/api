@@ -93,7 +93,7 @@ class GraphSettings(CoreSettings):
     """The name of the lesson calendar in that mailbox."""
     notification_base_url: Annotated[NotificationBase | None, EmptyIsDefault] = None
     """The public https origin of this knotum API, without a path: a subscription's two notification URLs are built
-    from it (``notification_urls``). Unset, no subscription is created."""
+    from it (``notification_urls``). Unset, no subscription is created; one that exists is still renewed."""
 
     # A malformed secret is still a secret: no validation error repeats an input.
     model_config = SettingsConfigDict(env_prefix="GRAPH__", hide_input_in_errors=True)

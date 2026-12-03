@@ -26,7 +26,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
         app/services/billing  lessons and their life cycle, students' rates, payers, the calendar import
         app/services/system  health aggregation + worker heartbeats
         app/services/jobs  the knotum API's own job queue (system.job)
-        app/services/calendar  the categories of the lesson calendars: the rules, the lesson mailboxes
+        app/services/calendar  the categories of the lesson calendars: the rules, the lesson mailboxes, their jobs
         app/integrations  the only way out to other systems (guarded HTTP transport)
         app/core          cross-cutting: auth, db, logging, config
                           `-> Postgres (schemas: core/ext/auth/system/billing/calendar)
@@ -154,10 +154,10 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   included, is an `IdentityCheckError`. `calendar_view` reads `calendarView` in UTC with only the fields of
   fixture G1 (`EVENT_FIELDS`), following `@odata.nextLink` on the Graph host, and refuses a listing longer than
   `MAX_PAGES` instead of cutting it short; the client repeats a `429` as its `Retry-After` says, bounded
-  (`MAX_ATTEMPTS`, `MAX_RETRY_AFTER_SECONDS`), and nothing else. One read - a `connect` block with its token
-  request, identity check and pages - ends within `READ_DEADLINE_SECONDS` (120 s): no send starts and no wait is
-  taken without time left, a send still running is cut, and the read ends as `IntegrationUnavailableError` (inside
-  the identity check, as `IdentityCheckError`). Graph has no trial:
+  (`MAX_ATTEMPTS`, `MAX_RETRY_AFTER_SECONDS`), and nothing else. One `connect` block - its token request, identity
+  check, reads and writes - ends within `READ_DEADLINE_SECONDS` (120 s): no send starts and no wait is taken without
+  time left, a read still running is cut and ends as `IntegrationUnavailableError` (inside the identity check, as
+  `IdentityCheckError`), and a write cut at the deadline is an `OutcomeUnknownError`. Graph has no trial:
   the client treats its tenant as a `live` account, which no test run reaches. Log lines and errors name paths by
   their templates (`CALENDAR_VIEW_TEMPLATE`), never the mailbox or a calendar id.
   `connect(settings, mailbox=...)` is the client for a `calendar.mailbox` row: it reads neither `GRAPH__MAILBOX` nor
@@ -475,7 +475,8 @@ created by `seed_default_scopes`, which the client grant route and `just bootstr
   `calendar.ensure_mailbox` for it in its transaction - one pending job per mailbox, so quick writes fold into one - and
   a request that changes nothing is no write and stores none. `POST .../{mailbox_id}/sync` (`202`, no body) stores
   `calendar.sync` for a mailbox active at the time of the request and nothing for an inactive one. Every kind has its
-  handler in the jobs worker's `HANDLERS`, which also stores `calendar.ensure_mailbox` for every mailbox at its start.
+  handler in the jobs worker's `HANDLERS`, and the worker stores `calendar.ensure_mailbox` for every mailbox at its
+  start.
 - **Tagging.** `tag_event` (`tagging.py`) works a `calendar.tag_event` job; every doubt ends without a write and the
   job succeeds, since a wrong category is never corrected by a later run (goal 2). It reads the mailbox row in a
   session of its own, closed before the first Graph call; a row that is gone or inactive stops it. A mailbox's stored
@@ -500,7 +501,8 @@ created by `seed_default_scopes`, which the client grant route and `just bootstr
 - **Sync.** `sync` (`sync.py`) works a `calendar.sync` job: it reads the mailbox's `calendarView/delta` and stores one
   `calendar.tag_event` job per candidate; it writes nothing to Graph and decides nothing - every candidate is read
   again and decided by `tag_event`. It reads the mailbox row as `tag_event` does - in a session of its own, closed
-  before the first Graph call; gone or inactive ends the job, stored `rules` are validated again (`stored_rules`).
+  before the first Graph call; gone or inactive ends the job, stored `rules` are validated again (`validated_rules`
+  in `mailboxes.py`, which both handlers call).
   A round continues from the stored `delta_link`; one without a link, or that began more than `SYNC_WINDOW_MAX_AGE`
   (30 days) ago (`window_expired`: the stored `delta_window_start` lies `SYNC_WINDOW_BEFORE` before the round's
   beginning), is a new round from `SYNC_WINDOW_BEFORE` (7 days) back to `SYNC_WINDOW_AFTER` (365 days) ahead
@@ -559,7 +561,8 @@ created by `seed_default_scopes`, which the client grant route and `just bootstr
     stores the next renewal; otherwise it renews to `SUBSCRIPTION_LIFETIME` from now and stores the expiry and the
     next renewal. A row without a subscription, or a renewal answered `404`, stores `calendar.ensure_mailbox` and
     clears nothing; a mailbox that is gone or inactive ends the job. A renewal that fails for good ends the chain: the
-    subscription is renewed again only by the next worker start or the next `calendar.ensure_mailbox`.
+    subscription is renewed again only by the next worker start, the next `calendar.ensure_mailbox` or a
+    `reauthorizationRequired` notification.
   - _`dry_run`._ The reads go out and every write is planned and logged as `calendar_write_planned` (which write, the
     mailbox's id, a category's name): no row changes and no renewal is stored, but `calendar.sync` is, by its rule
     (decision V) - and since `dry_run` stores no delta state, every `ensure` (every worker start, every mailbox write)
