@@ -1,6 +1,6 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-9 | Arc `calendar`
+> Status: In progress - P0-1 to P0-9, P0-11 | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -171,7 +171,7 @@ calendar.sync             --> read the delta, store one calendar.tag_event per c
 | `calendar.tag_event` | mailbox id and event id | the notification route, `calendar.sync` | The table in "Rules". |
 | `calendar.ensure_mailbox` | mailbox id | the worker at its start for every mailbox, the mailbox routes, `subscriptionRemoved`, a renewal answered `404` | Active: category list, subscription created or renewed, the renewal job, and `calendar.sync` if it created the subscription, none ran yet or the window is old. Inactive: subscription deleted, its state and the delta state cleared. |
 | `calendar.renew_subscription` | mailbox id | `calendar.ensure_mailbox` (due later), `reauthorizationRequired` | Renews the subscription and stores the next renewal job; a `404` stores `calendar.ensure_mailbox` instead. Does nothing while `subscription_expires_at` lies more than `SUBSCRIPTION_LIFETIME` minus one hour ahead. |
-| `calendar.sync` | mailbox id | `calendar.ensure_mailbox`, `missed`, `subscriptionRemoved`, `POST .../sync` | Reads the delta. A single instance without a category whose title matches a rule, and the master of every occurrence and exception, become `calendar.tag_event` jobs. |
+| `calendar.sync` | mailbox id | `calendar.ensure_mailbox`, `missed`, `subscriptionRemoved`, `POST .../sync` | Reads the delta. A single instance or series master the item does not rule out (categories known and not empty, or every rule input known and no rule matching), and the master of every occurrence and exception that names one, become `calendar.tag_event` jobs, debounced as a notification's. |
 
 **Layers.** `app/services/jobs/` knows no domain: it imports only `app.core`, and a kind is a string to it.
 `app/services/calendar/` imports `app.core`, `app.integrations` and `app/services/jobs/`, no other domain; its kinds
@@ -440,14 +440,15 @@ Standing criteria, for every slice:
   - [ ] In `dry_run` no subscription is created and the job succeeds.
 
 **P0-11 - `calendar.sync`.**
-- _Technique:_ `sync` in `app/services/calendar/sync.py`.
+- _Technique:_ `sync` in `app/services/calendar/sync.py`; a round that named ids the tagging cannot send ends with
+  the label `UnusableEventIds`.
 - _Tests that change:_ none.
 - _Acceptance criteria:_
-  - [ ] A first round stores one job per matching single instance without a category and one per series.
-  - [ ] A second round starts from the stored `delta_link`; decision Q's three reasons start a new one.
-  - [ ] A failing round keeps the previous `delta_link`.
-  - [ ] Decision V: after a round in `dry_run`, the next round in `live` is a new round.
-  - [ ] A `calendar.sync` job for a mailbox that is inactive when it runs reads nothing and writes no delta state.
+  - [x] A first round stores one job per matching single instance without a category and one per series.
+  - [x] A second round starts from the stored `delta_link`; decision Q's three reasons start a new one.
+  - [x] A failing round keeps the previous `delta_link`.
+  - [x] Decision V: after a round in `dry_run`, the next round in `live` is a new round.
+  - [x] A `calendar.sync` job for a mailbox that is inactive when it runs reads nothing and writes no delta state.
 
 **P0-12 - Closing pass.**
 - _Acceptance criteria:_

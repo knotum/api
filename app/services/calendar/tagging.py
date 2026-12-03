@@ -131,11 +131,11 @@ async def _load_target(context: JobContext, mailbox_id: uuid.UUID) -> _Target | 
             return None
         address, stored = mailbox.address, mailbox.rules
     calendar = context.settings.calendar
-    rules = calendar.rules if stored is None else _stored_rules(stored, calendar.categories)
+    rules = calendar.rules if stored is None else stored_rules(stored, calendar.categories)
     return _Target(mailbox_id=mailbox_id, address=address, rules=rules)
 
 
-def _stored_rules(stored: list[dict[str, Any]], categories: Sequence[CalendarCategory]) -> list[CalendarRule]:
+def stored_rules(stored: list[dict[str, Any]], categories: Sequence[CalendarCategory]) -> list[CalendarRule]:
     """A mailbox's own rules, validated as the mailbox routes validate them, against the categories configured now."""
     rules = _STORED_RULES.validate_python(stored)
     check_rules(rules, categories)
