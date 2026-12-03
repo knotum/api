@@ -1,10 +1,23 @@
+import json
 import re
+from collections.abc import Sequence
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Self
 
 from knotum_core.config import CoreSettings
-from pydantic import BeforeValidator, Field, StrictInt
-from pydantic_settings import SettingsConfigDict
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StringConstraints,
+    model_validator,
+)
+from pydantic_core import PydanticUseDefault
+from pydantic_settings import NoDecode, SettingsConfigDict
 
 from app.integrations.alerts.config import AlertSettings
 from app.integrations.graph.config import GraphSettings
@@ -36,6 +49,117 @@ class BillingSettings(CoreSettings):
     model_config = SettingsConfigDict(env_prefix="BILLING__")
 
 
+type CategoryName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+type CategoryColor = Annotated[str, StringConstraints(pattern=r"^(?:none|preset(?:1?[0-9]|2[0-4]))$")]
+"""One of Graph's ``categoryColor`` values: ``none`` or ``preset0`` to ``preset24``."""
+MAX_RULE_TITLE_LENGTH = 200
+MAX_RULE_WILDCARDS = 8
+RULE_WILDCARD = "*"
+
+
+class CalendarCategory(BaseModel):
+    """A category of the lesson calendars, with its colour (calendar-categories spec, "Rules")."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: CategoryName
+    color: CategoryColor
+    manual: StrictBool = False
+    """Set by a person only: no rule may name it (decision N)."""
+
+
+def _rule_title(title: str) -> str:
+    # The messages repeat nothing of the title.
+    if not title.strip():
+        raise ValueError("title is blank")
+    if title.count(RULE_WILDCARD) > MAX_RULE_WILDCARDS:
+        raise ValueError(f"title holds more than {MAX_RULE_WILDCARDS} wildcards")
+    return title
+
+
+type RuleTitle = Annotated[str, Field(min_length=1, max_length=MAX_RULE_TITLE_LENGTH), AfterValidator(_rule_title)]
+"""A wildcard pattern (``matches`` in ``app/services/calendar/rules.py``): ``*`` is any run of characters, every
+other character literal, compared casefolded with the whole title. No regular expression: one can hold the jobs
+worker's loop for seconds on a short title."""
+
+
+class CalendarRule(BaseModel):
+    """A rule: the first whose conditions all hold decides an event's category (``classify`` in
+    ``app/services/calendar/rules.py``). An omitted condition does not constrain."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: RuleTitle
+    teams: StrictBool | None = None
+    """``True``: the event must be a Teams meeting; ``False``: it must not be one (decision O)."""
+    phone: StrictBool | None = None
+    """``True``: the event's location must be a phone number; ``False``: it must not be one."""
+    category: CategoryName
+
+
+def check_rules(rules: Sequence[CalendarRule], categories: Sequence[CalendarCategory]) -> None:
+    """Refuse a rule that names a category ``categories`` lacks - spelled as configured, since the rule's spelling is
+    what is written - or a ``manual`` one (decision N). The error names the rule by its index only."""
+    by_name = {category.name: category for category in categories}
+    for index, rule in enumerate(rules):
+        category = by_name.get(rule.category)
+        if category is None:
+            raise ValueError(f"rule {index} names a category that is not configured")
+        if category.manual:
+            raise ValueError(f"rule {index} names a manual category")
+
+
+def _json_or_default(value: object) -> object:
+    """A variable's JSON decoded, an empty one the default. The error repeats nothing of the input."""
+    if value == "":
+        raise PydanticUseDefault
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            raise ValueError("must be JSON") from None
+    return value
+
+
+type JsonSetting[T] = Annotated[T, NoDecode, BeforeValidator(_json_or_default)]
+
+_LESSON_TITLE = "* mit *"
+DEFAULT_CALENDAR_CATEGORIES = (
+    CalendarCategory(name="Discord", color="preset4"),
+    CalendarCategory(name="Teams", color="preset8"),
+    CalendarCategory(name="Telefon", color="preset7"),
+    CalendarCategory(name="Abgesagt", color="preset12", manual=True),
+)
+DEFAULT_CALENDAR_RULES = (
+    CalendarRule(title="kennenlernen mit *", category="Telefon"),
+    CalendarRule(title=_LESSON_TITLE, phone=True, category="Telefon"),
+    CalendarRule(title=_LESSON_TITLE, teams=True, category="Teams"),
+    CalendarRule(title=_LESSON_TITLE, teams=False, category="Discord"),
+)
+"""The maintainer's rules (calendar-categories spec, "Rules"): the first meeting before the lesson pattern."""
+
+
+class CalendarSettings(CoreSettings):
+    """Calendar settings (``CALENDAR__*``, JSON): the categories and the ordered rules (decision M). Both have
+    defaults; a configuration that breaks a rule of ``CalendarCategory``, ``CalendarRule`` or ``check_rules`` does
+    not load."""
+
+    categories: JsonSetting[tuple[CalendarCategory, ...]] = DEFAULT_CALENDAR_CATEGORIES
+    rules: JsonSetting[tuple[CalendarRule, ...]] = DEFAULT_CALENDAR_RULES
+
+    model_config = SettingsConfigDict(env_prefix="CALENDAR__", hide_input_in_errors=True)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        names: set[str] = set()
+        for index, category in enumerate(self.categories):
+            if (name := category.name.casefold()) in names:
+                raise ValueError(f"category {index} repeats a name")
+            names.add(name)
+        check_rules(self.rules, self.categories)
+        return self
+
+
 class Settings(CoreSettings):
     # The settings hold secrets (the database URL, the sevDesk token, the alert URL): no validation error repeats an
     # input.
@@ -49,6 +173,7 @@ class Settings(CoreSettings):
     graph: GraphSettings = Field(default_factory=lambda: GraphSettings(_env_file=None))
     billing: BillingSettings = Field(default_factory=lambda: BillingSettings(_env_file=None))
     alerts: AlertSettings = Field(default_factory=lambda: AlertSettings(_env_file=None))
+    calendar: CalendarSettings = Field(default_factory=lambda: CalendarSettings(_env_file=None))
 
 
 @lru_cache(maxsize=1)

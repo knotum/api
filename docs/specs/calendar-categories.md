@@ -1,6 +1,6 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-3 | Arc `calendar`
+> Status: In progress - P0-1 to P0-4 | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -58,7 +58,7 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 | **J - Mailboxes are data** | `calendar.mailbox` holds an address, `active`, an optional rule override and the mailbox's subscription and delta state. Routes under `/api/v1/calendar/mailboxes` write it and store the job that brings Graph in line. Only a mailbox that exists for lessons is added. | Adding a mailbox needs no deploy and no restart. A person's own mailbox holds what the knotum API has no business reading. |
 | **K - Scope** | A new scope `calendar:manage`, in the admin role, not in `VOUCHED_SCOPES`. | Who may add a mailbox decides whose calendar the knotum API writes. |
 | **L - `clientState`** | A random value per subscription (`secrets.token_urlsafe(48)`). The mailbox stores its SHA-256 digest before the subscription is created; a notification's value is digested and compared with `hmac.compare_digest`. | Graph returns it in every notification and never in a listing. A copy of the database must not be able to forge a notification. |
-| **M - Rules are configuration** | `CALENDAR__CATEGORIES` and `CALENDAR__RULES` (JSON) hold the categories with their colours and the ordered rules, each a title pattern with the conditions `teams` and `phone`; a mailbox's `rules` replace the global rules for it. The defaults are the maintainer's rules, in the settings class. A `title` is at most 200 characters and must compile. | Patterns and categories change without a code change; the app still works unconfigured. |
+| **M - Rules are configuration** | `CALENDAR__CATEGORIES` and `CALENDAR__RULES` (JSON) hold the categories with their colours and the ordered rules, each a title pattern with the conditions `teams` and `phone`; a mailbox's `rules` replace the global rules for it. The defaults are the maintainer's rules, in the settings class. A `title` is a wildcard pattern matched against the whole stripped title, ignoring case - `*` is any run of characters, every other character is literal - with 1 to 200 characters, at most 8 `*` and not blank. | Patterns and categories change without a code change; the app still works unconfigured. A regular expression can backtrack for seconds on a short title and hold the jobs worker's loop, so its beat goes stale and `/health` fails; a wildcard pattern is matched without backtracking. |
 | **N - What stays code** | An event with any category is left alone; only `singleInstance` and `seriesMaster` are written; a rule may not name a category marked `manual`. | These are the promises of goals 2 and 3, not preferences. |
 | **O - Teams** | An event is a Teams meeting when `isOnlineMeeting` is true or `onlineMeetingProvider` is `teamsForBusiness`. | The maintainer's rule; SP-CAL found both set on every Teams lesson. |
 | **P - Series** | The category goes on the series master. Before and after that write the job reads the master with `$expand=exceptionOccurrences`; a category that changed on an exception is reported through the failure report as `ExceptionCategoryChanged`, the job succeeds, and nothing is written back. | Whether a master update keeps an exception's category is not documented (SP-2). |
@@ -94,7 +94,8 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 
 ## Rules
 
-A rule has a `title` (a regular expression, searched case-insensitively), the optional conditions `teams` and
+A rule has a `title` (a wildcard pattern that must match the whole title, stripped and ignoring case: `*` stands for
+any run of characters, also none, and every other character is literal), the optional conditions `teams` and
 `phone`, and a `category`. The first rule that matches decides; no match leaves the event alone. `phone` asks
 whether the event's location is a phone number, by billing's definition (`is_phone_number` in `calendar_rules.py`):
 stripped, an optional leading `+`, then only digits, spaces and `/ ( ) -`, with 5 to 15 digits.
@@ -108,10 +109,10 @@ stripped, an optional leading `+`, then only digits, spaces and `/ ( ) -`, with 
     {"name": "Abgesagt", "color": "preset12", "manual": true}
   ],
   "rules": [
-    {"title": "^kennenlernen mit ", "category": "Telefon"},
-    {"title": "^.+ mit .+$", "phone": true, "category": "Telefon"},
-    {"title": "^.+ mit .+$", "teams": true, "category": "Teams"},
-    {"title": "^.+ mit .+$", "teams": false, "category": "Discord"}
+    {"title": "kennenlernen mit *", "category": "Telefon"},
+    {"title": "* mit *", "phone": true, "category": "Telefon"},
+    {"title": "* mit *", "teams": true, "category": "Teams"},
+    {"title": "* mit *", "teams": false, "category": "Discord"}
   ]
 }
 ```
@@ -132,7 +133,8 @@ What a `calendar.tag_event` job does, in this order:
   `kennenlern` (`calendar_rules.py`); the rule here matches only a title that starts with `Kennenlernen mit`, so
   `Erstes Kennenlernen mit <name>` gets a lesson rule. A first meeting gets `Telefon` even as a Teams meeting.
 - **A phone number as location** makes a lesson title `Telefon`, before the Teams rule. Billing reads such an
-  event as a phone appointment already, so the category changes nothing there. The definition is written a second
+  event as a phone appointment already, so for a single event the category changes nothing there; for a series it
+  depends on SP-2 (open question 4). The definition is written a second
   time in the pure `rules.py` - the calendar domain imports no other - and a test ties the two together.
 - **Billing reads the same categories.** The import of [`billing.md`](billing.md) treats `Telefon` as "no lesson"
   before it looks at the title. The default rules set `Telefon` only on a first meeting, which is no lesson
@@ -272,17 +274,18 @@ Standing criteria, for every slice:
   - [x] Under pytest, `live` on a real transport is refused as before.
 
 **P0-4 - Rules.**
-- _Technique:_ `app/services/calendar/rules.py`, pure like `calendar_rules.py`: `classify(event, rules)`.
-  `CalendarSettings` (`CALENDAR__*`) in `app/core/config.py` validates the JSON of "Rules".
+- _Technique:_ `app/services/calendar/rules.py`, pure like `calendar_rules.py`: `classify(event, rules)` and
+  `matches(pattern, title)`, the wildcard matcher (no regular expression, no backtracking). `CalendarSettings`
+  (`CALENDAR__*`) in `app/core/config.py` validates the JSON of "Rules".
 - _Tests that change:_ none.
 - _Acceptance criteria:_
-  - [ ] One test per row of the table in "Rules", on synthetic titles, the order of the first meeting included.
-  - [ ] Decision O: either sign of a Teams meeting is enough.
-  - [ ] The `phone` condition agrees with billing's `is_phone_number` on a shared list of locations, and a phone
+  - [x] One test per row of the table in "Rules", on synthetic titles, the order of the first meeting included.
+  - [x] Decision O: either sign of a Teams meeting is enough.
+  - [x] The `phone` condition agrees with billing's `is_phone_number` on a shared list of locations, and a phone
         number comes before a Teams meeting.
-  - [ ] A configuration whose rule names a `manual` or an unknown category, or whose `title` does not compile or
-        is too long, does not load.
-  - [ ] The module imports no session, no network and no clock (an architecture test).
+  - [x] A configuration whose rule names a `manual` or an unknown category, or whose `title` holds more than 8 `*`,
+        is blank or is too long, does not load.
+  - [x] The module imports no session, no network and no clock (an architecture test).
 
 **P0-5 - Mailboxes.**
 - _Technique:_ the model package `app/core/db/models/calendar/` with `Mailbox`; revision `0021_calendar_mailbox`;
@@ -371,6 +374,8 @@ Standing criteria, for every slice:
   - [ ] Decision P: a master is written, and an exception whose category differs afterwards is reported.
   - [ ] A write whose outcome is unknown is retried, and the retry reads first.
   - [ ] In `dry_run` the job logs the category and succeeds.
+  - [ ] A mailbox's stored `rules` are validated again on every run (`CalendarRule`, `check_rules` against the
+        current categories); rules that no longer pass fail the job.
   - [ ] Mutation probe: without the check of N, the test of the first criterion fails.
 
 **P0-10 - `calendar.ensure_mailbox` and `calendar.renew_subscription`.**
@@ -424,6 +429,9 @@ Decided by the maintainer on 2026-11-28:
 1. SP-1: does Graph create a subscription under the Exchange grants alone? Otherwise decision W.
 2. SP-2: does an exception keep its category? Otherwise decision P is reopened before `GRAPH__MODE=live`.
 3. SP-3: the colour presets of the existing categories, and the default calendar.
+4. The phone rule on a series master: the category goes on the master (decision P), while billing reads each
+   occurrence's own location. If SP-2 shows that an exception takes the master's category, an exception moved off
+   the phone would read as `Telefon` in billing. Decided with SP-2's answer.
 
 ## Timeline / phasing
 
