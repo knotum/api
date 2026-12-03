@@ -1,11 +1,13 @@
-"""Graph's calendars and events as the knotum API reads them.
+"""Graph's calendars, events, subscriptions and categories as the knotum API reads them.
 
-The models declare only what the import and the tagging use and ignore the rest. Times arrive in UTC (the client
-asks for it) with seven fractional digits; ``originalStart`` may be missing or ``null``, and an empty subject or
-location may be ``null`` too - each reads as its default. A name, a subject and a location stay out of ``repr``, and
-so does an id of the tagging's models.
+The models declare only what the import, the tagging, the sync and the subscriptions use and ignore the rest. Times
+arrive in UTC (the client asks for it) with seven fractional digits; ``originalStart`` may be missing or ``null``,
+and an empty subject or location may be ``null`` too - each reads as its default. A name, a subject and a location
+stay out of ``repr``, and so does an id of the tagging's, the sync's and the subscriptions' models, a subscription's
+resource and a delta link.
 """
 
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Annotated
 
@@ -119,3 +121,56 @@ class TaggingEvent(GraphModel):
     location: Annotated[str, BeforeValidator(_display_name)] = Field(repr=False)
     """The location's display name."""
     exception_occurrences: tuple[EventException, ...] | None = None
+
+
+def _display_name_or_unsaid(value: object) -> object:
+    """A location's display name; ``None`` - "not said" - stays ``None``."""
+    return None if value is None else _display_name(value)
+
+
+class DeltaEvent(GraphModel):
+    """One item of ``calendarView/delta`` as the sync keeps it: a candidate, not a decision (decision R).
+
+    The fields of ``TaggingEvent`` and nothing else. Only ``id`` and ``type`` are required: the delta may return an
+    occurrence with few properties, and one such item must not fail the round. Every other field is ``None`` when
+    Graph left it out - "not said", never "none" or ``false``: the tagging reads each candidate again, strictly.
+    """
+
+    id: str = Field(repr=False)
+    type: EventType
+    series_master_id: str | None = Field(default=None, repr=False)
+    subject: str | None = Field(default=None, repr=False)
+    categories: tuple[str, ...] | None = None
+    is_online_meeting: bool | None = None
+    online_meeting_provider: str | None = None
+    location: Annotated[str | None, BeforeValidator(_display_name_or_unsaid)] = Field(default=None, repr=False)
+    """The location's display name."""
+
+
+@dataclass(frozen=True, slots=True)
+class DeltaRound:
+    """A round of ``calendarView/delta`` read to its end: the candidates and the link that starts the next round.
+
+    The link holds a state token and the mailbox: it stays out of ``repr`` and is stored, never logged.
+    """
+
+    events: tuple[DeltaEvent, ...]
+    delta_link: str = field(repr=False)
+
+
+class Subscription(GraphModel):
+    """A change-notification subscription as the knotum API keeps it: never its ``clientState``, which a listing does
+    not return and the answer to a create repeats."""
+
+    id: str = Field(repr=False)
+    resource: str = Field(repr=False)
+    """The subscribed resource; it names the mailbox."""
+    notification_url: str
+    expires_at: AwareDatetime = Field(alias="expirationDateTime")
+
+
+class MasterCategory(GraphModel):
+    """An entry of a mailbox's category list: its name and its colour (``none`` or ``preset0`` to ``preset24``)."""
+
+    name: str = Field(alias="displayName", repr=False)
+    color: str

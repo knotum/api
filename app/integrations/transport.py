@@ -44,6 +44,10 @@ DEFAULT_TIMEOUT_SECONDS = 30.0
 NETWORK_RETRIES = 0
 """httpx retries a failed connect this many times; never, so a write cannot go out twice."""
 _COOKIE_HEADERS = frozenset({"cookie", "set-cookie"})
+_RESERVED_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "host"})
+"""Headers a read's own ``headers`` never replace, besides the client's ``credentials``."""
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+"""An HTTP header name: a token (RFC 9110, section 5.6.2)."""
 _ROUTE_WORD = re.compile(r"[A-Za-z_-]*|v[0-9]+")
 """A path segment that names a route, not an object: letters only, or an API version such as ``v1``."""
 
@@ -57,8 +61,8 @@ for _library in ("httpx", "httpcore"):
 
 @dataclass(frozen=True, slots=True)
 class PlannedRequest:
-    """A write that ``dry_run`` did not send: what would have gone out, headers left out. Its URL and body may name
-    an object or hold personal data: neither is in its ``repr``."""
+    """A write that ``dry_run`` did not send: what would have gone out, headers left out. Its URL and body stay out of
+    ``repr``: they may name an id or an address, or carry a secret such as a subscription's ``clientState``."""
 
     method: str
     url: str = field(repr=False)
@@ -188,6 +192,7 @@ class IntegrationHttp:
         self._base_url = httpx.URL(base_url)
         self._headers = {**(headers or {}), **(credentials or {})}
         self._redacted = _COOKIE_HEADERS | {header.lower() for header in credentials or {}}
+        self._reserved = _RESERVED_HEADERS | {header.lower() for header in credentials or {}}
         self._error_message = error_message
         self._observer = observer
         self._guard = _GuardedTransport(
@@ -225,14 +230,34 @@ class IntegrationHttp:
             raise RuntimeError(f"{self!r} is used outside its `async with` block")
         return self._opened
 
-    async def read(self, path: str, *, params: Params | None = None, template: str | None = None) -> Reply:
+    async def read(
+        self,
+        path: str,
+        *,
+        params: Params | None = None,
+        template: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> Reply:
         """Send a GET; it goes out in every mode.
 
         ``template`` names the path in the log line and in errors instead of ``path_template``, for a path whose
-        object segments a route word could pass for (a mailbox, a calendar id).
+        object segments a route word could pass for (a mailbox, a calendar id). ``headers`` replace the client's
+        headers of the same name for this read only - a preference such as Graph's page size; a name that is no HTTP
+        token, a credential, a cookie or the host is refused before anything is sent (``IntegrationRefusedError``).
         """
-        request = self._client.build_request("GET", path, params=params)
+        if headers:
+            self._check_own_headers(headers)
+        request = self._client.build_request("GET", path, params=params, headers=headers)
         return await self._send(request, body=None, write=False, template=template)
+
+    def _check_own_headers(self, headers: Mapping[str, str]) -> None:
+        """Refuse, before anything is sent, a read's own header whose name is no HTTP token, or that would replace a
+        credential, a cookie or the host - compared ignoring case, nothing stripped. The refusal names no header."""
+        for name in headers:
+            if not _HEADER_NAME.fullmatch(name) or name.lower() in self._reserved:
+                raise IntegrationRefusedError(
+                    f"{self._name}: a read's own headers are preferences - never a credential, a cookie or the host"
+                )
 
     async def read_form(self, path: str, *, form: Mapping[str, str], template: str | None = None) -> Reply:
         """Send a form POST that changes nothing - a token request: a read, so it goes out in every mode.

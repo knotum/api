@@ -1,1 +1,2 @@
-"""Microsoft Graph: billing's lesson calendar, the events of a lesson mailbox, the app token, the identity checks."""
+"""Microsoft Graph: billing's lesson calendar; a lesson mailbox's events, subscription, category list and delta;
+the app token; the identity checks."""
