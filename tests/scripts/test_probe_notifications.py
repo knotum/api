@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 import pytest
 
+from app.integrations.graph import client as graph_client
 from scripts.graph import probe_notifications as pn
 
 MAILBOX = "lessons@example.org"
@@ -1097,3 +1098,15 @@ def test_arguments_that_do_not_parse_are_not_echoed(tmp_path: Path, capsys: pyte
 
 
 # endregion
+
+
+def test_sp2_asks_what_the_calendar_client_asks() -> None:
+    """A probe run confirms the client's master read and its id alphabet only while both spell them alike."""
+    assert pn.MASTER_WITH_EXCEPTIONS_QUERY == {
+        "$select": ",".join(graph_client.TAGGING_FIELDS),
+        "$expand": f"{graph_client.EXCEPTION_OCCURRENCES}($select={','.join(graph_client.EXCEPTION_FIELDS)})",
+    }
+    assert (pn.EVENT_ID_ALPHABET.pattern, pn.EVENT_ID_ALPHABET.flags) == (
+        graph_client.GRAPH_ID.pattern,
+        graph_client.GRAPH_ID.flags,
+    )

@@ -1,6 +1,6 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-6 | Arc `calendar`
+> Status: In progress - P0-1 to P0-7 | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -384,18 +384,18 @@ Standing criteria, for every slice:
 
 **P0-7 - Calendar client: events.**
 - _Technique:_ `GraphClient.connect(settings, *, mailbox=None)`: without `mailbox` it confirms the named calendar
-  as today, so billing is untouched; with it, it confirms decision T (`default_calendar_owner`).
+  as today, so billing is untouched; with it, it confirms decision T (`verify_default_calendar`).
   `IntegrationHttp.write` takes `PATCH`; `get_event` (with `$select` and, for a master, `$expand`) and
   `set_categories` in `app/integrations/graph/`.
 - _Tests that change:_ none; a constructor that must change in `tests/integrations/graph/` or
   `tests/db/billing/calendar_support.py` is named in the PR.
 - _Acceptance criteria:_
-  - [ ] `get_event` asks only for `id`, `type`, `subject`, `categories`, `isOnlineMeeting`, `onlineMeetingProvider`,
+  - [x] `get_event` asks only for `id`, `type`, `subject`, `categories`, `isOnlineMeeting`, `onlineMeetingProvider`,
         `location` and `seriesMasterId`; a `404` is "gone", not an error.
-  - [ ] A default calendar owned by another address ends as `IdentityCheckError` before any other call.
-  - [ ] In `dry_run`, `set_categories` returns the planned request and sends nothing.
-  - [ ] A `429` on a write is raised with its `Retry-After` and not repeated by the client.
-  - [ ] An event id is percent-encoded as one path segment in every request path; an id holding `/`, `?`, `#` or
+  - [x] A default calendar owned by another address ends as `IdentityCheckError` before any other call.
+  - [x] In `dry_run`, `set_categories` returns the planned request and sends nothing.
+  - [x] A `429` on a write is raised with its `Retry-After` and not repeated by the client.
+  - [x] An event id is percent-encoded as one path segment in every request path; an id holding `/`, `?`, `#` or
         `..` reaches no other resource.
 
 **P0-8 - Calendar client: subscriptions, categories, delta.**

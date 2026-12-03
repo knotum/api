@@ -38,7 +38,7 @@ from .guards import ensure_live_allowed, ensure_network_allowed
 
 type InnerTransport = httpx.AsyncBaseTransport
 type Params = Mapping[str, str | int | bool]
-type WriteMethod = Literal["POST", "PUT", "DELETE"]
+type WriteMethod = Literal["POST", "PUT", "PATCH", "DELETE"]
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 NETWORK_RETRIES = 0
@@ -57,11 +57,12 @@ for _library in ("httpx", "httpcore"):
 
 @dataclass(frozen=True, slots=True)
 class PlannedRequest:
-    """A write that ``dry_run`` did not send: what would have gone out, headers left out."""
+    """A write that ``dry_run`` did not send: what would have gone out, headers left out. Its URL and body may name
+    an object or hold personal data: neither is in its ``repr``."""
 
     method: str
-    url: str
-    body: object = None
+    url: str = field(repr=False)
+    body: object = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

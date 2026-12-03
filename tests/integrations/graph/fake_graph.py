@@ -1,7 +1,9 @@
 """A synthetic Microsoft Graph and login endpoint behind ``httpx.MockTransport``, answering from fixtures G1 to G7.
 
 Every request is remembered; an answer can be a response, an exception, a callable or a queue of them, of which
-the last one stays. The fixtures are synthetic (``tests/fixtures/graph/README.md``).
+the last one stays. The fixtures are synthetic (``tests/fixtures/graph/README.md``). The default calendar and the
+events of a lesson mailbox row (``ROW_MAILBOX``) have no fixture: they are built here, from synthetic values that are
+easy to find in a log line or an error (``EVENT_ID``, ``SUBJECT``, ``LOCATION``).
 """
 
 import base64
@@ -55,6 +57,41 @@ VIEW = fixture("g1-calendar-view-page-1")["request"]
 VIEW_PATH = VIEW["path"]
 WINDOW = tuple(dt.datetime.fromisoformat(VIEW["params"][key]) for key in ("startDateTime", "endDateTime"))
 
+ROW_MAILBOX = "synthetic-lessons-row@example.org"
+"""The address of a synthetic ``calendar.mailbox`` row - never ``GRAPH__MAILBOX``."""
+DEFAULT_CALENDAR_PATH = f"/v1.0/users/{ROW_MAILBOX}/calendar"
+EVENTS_PATH = f"/v1.0/users/{ROW_MAILBOX}/events"
+EVENT_ID = "AAMkSyntheticEventId7f3a=="
+SUBJECT = "Physik mit Synthia Probefall"
+LOCATION = "Synthetic Room 4711"
+
+
+def default_calendar(owner: object = ROW_MAILBOX) -> httpx.Response:
+    """The row mailbox's default calendar; ``owner`` is its address, or a whole ``owner`` value if not a string."""
+    owned = {"name": "Synthetic Owner", "address": owner} if isinstance(owner, str) else owner
+    body = {"id": "AAMkSyntheticDefaultCalendar==", "name": "Kalender", "owner": owned}
+    return httpx.Response(200, json={key: value for key, value in body.items() if value is not ...})
+
+
+def graph_event(**changes: object) -> dict[str, Any]:
+    """A single instance as Graph returns it, with more than the tagging asks for; a change of ``...`` drops a key."""
+    event: dict[str, Any] = {
+        "@odata.etag": 'W/"SyntheticEtag=="',
+        "id": EVENT_ID,
+        "type": "singleInstance",
+        "subject": SUBJECT,
+        "categories": [],
+        "isOnlineMeeting": True,
+        "onlineMeetingProvider": "teamsForBusiness",
+        "location": {"displayName": LOCATION, "locationType": "default"},
+        "seriesMasterId": None,
+        "bodyPreview": f"Synthetic body of {SUBJECT}",
+        "attendees": [{"emailAddress": {"name": "Synthia Probefall", "address": "synthia@example.org"}}],
+        "organizer": {"emailAddress": {"name": "Synthetic Owner", "address": ROW_MAILBOX}},
+    }
+    event.update(changes)
+    return {key: value for key, value in event.items() if value is not ...}
+
 
 def calendar_view(request: httpx.Request) -> httpx.Response:
     """G1's two pages: the second is the one ``@odata.nextLink`` of the first names."""
@@ -76,6 +113,8 @@ class FakeGraph:
         self.on("POST", TOKEN_REQUEST["path"], answer("g7-token-response"))
         self.on("GET", CALENDARS["request"]["path"], answer("g1-calendars"))
         self.on("GET", VIEW_PATH, calendar_view)
+        self.on("GET", DEFAULT_CALENDAR_PATH, default_calendar())
+        self.on("GET", f"{EVENTS_PATH}/{EVENT_ID}", httpx.Response(200, json=graph_event()))
 
     def on(self, method: str, path: str, *answers: Answer) -> None:
         self.routes[(method, path)] = list(answers)

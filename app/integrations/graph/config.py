@@ -41,16 +41,17 @@ def _pem(variable: str, label: str) -> AfterValidator:
 
 
 class GraphSettings(CoreSettings):
-    """Microsoft Graph settings (``GRAPH__*``). All optional, so the app starts without them; a calendar read
-    without the app's credential, the mailbox or the calendar name is refused before anything is sent.
+    """Microsoft Graph settings (``GRAPH__*``). All optional, so the app starts without them; a call without the
+    app's credential is refused before anything is sent, and so is billing's calendar read without the mailbox or
+    the calendar name. A lesson mailbox row needs neither: its address is data.
 
     There is no ``GRAPH__ACCOUNT``: Graph has no trial, so the client treats its tenant as a live account, which
     no test run - the contract run included - may reach.
     """
 
     mode: Annotated[IntegrationMode, EmptyIsDefault] = IntegrationMode.DRY_RUN
-    """As for sevDesk. The client has no write - its token request is declared a read - so both values behave
-    alike today."""
+    """As for sevDesk: in ``dry_run`` the client's one write, an event's categories (``set_categories``), is
+    planned and not sent; reads - the token request among them - go out in both."""
     tenant_id: Annotated[UUID | None, EmptyIsDefault] = Field(default=None, repr=False)
     """The Entra tenant of the app ``knotum-api``."""
     client_id: Annotated[UUID | None, EmptyIsDefault] = None
@@ -60,7 +61,7 @@ class GraphSettings(CoreSettings):
     private_key_pem: Annotated[SecretStr, _pem("GRAPH__PRIVATE_KEY_PEM", "PRIVATE KEY")] | None = None
     """The certificate's unencrypted RSA key: its PEM text, base64-encoded into one line."""
     mailbox: Annotated[Mailbox | None, EmptyIsDefault] = Field(default=None, repr=False)
-    """The address of the mailbox that holds the lesson calendar."""
+    """The address of the mailbox that holds billing's lesson calendar; a lesson mailbox row brings its own."""
     calendar_name: Annotated[str | None, EmptyIsDefault] = Field(default=None, repr=False)
     """The name of the lesson calendar in that mailbox."""
 
