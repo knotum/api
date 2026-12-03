@@ -92,13 +92,15 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 - **Secrets**: never read or print `.env` files, only the tracked `*.example` files. No environment dumps, no remote
   shells. A prompt for credentials or a login means stop and ask.
 - **The agent guard** (`.claude/hooks/guard.mjs`) blocks secret reads, remote shells, repo administration, the data
-  recipes (`just seed-demo`, `just billing-backfill`), `just sevdesk-doctor live` and unsigned commits. It holds for
-  the maintainer's confirmation in the permission dialog: merges, approvals (`gh pr review --approve`), workflow runs
-  (`gh workflow run`, `enable`, `disable`, `gh run rerun`: `deploy.yml` deploys to production), edits or deletions
-  of existing issue, pull request and review comments, the commands below that use the configured database (also
-  run directly: Alembic, `fastapi dev`, `uvicorn`, their modules; `with-test-db` sets `TEST_DB__URL`, not
-  `DB__URL`), and the sevDesk trial recipes. It catches accidents, it is no security boundary. A block means stop and
-  ask, never work around it; a dialog an agent opens only for what the maintainer asked for in the session.
+  recipes (`just seed-demo`, `just billing-backfill`), `just sevdesk-doctor live`, the sevDesk modules run without
+  their recipe and unsigned commits. It holds for the maintainer's confirmation in the permission dialog: merges,
+  approvals (`gh pr review --approve`), workflow runs (`gh workflow run`, `enable`, `disable`, `gh run rerun`:
+  `deploy.yml` deploys to production), edits or deletions of existing issue, pull request and review comments, the
+  commands below that use the configured database (also run directly: Alembic except its offline commands,
+  `fastapi dev`, `uvicorn`, their modules; `with-test-db` sets `TEST_DB__URL`, not `DB__URL`), and the sevDesk trial
+  recipes. It reads the justfile to tell a recipe from its arguments, and checks what `just --command` runs. It
+  catches accidents, it is no security boundary. A block means stop and ask, never work around it; a dialog an agent
+  opens only for what the maintainer asked for in the session.
 - **No new external service** without asking. **Legal texts** change only on an explicit request; flag a change that
   may affect one.
 - **The configured database may be production.** The settings read `.env`; production is KnotumDB, reachable from
