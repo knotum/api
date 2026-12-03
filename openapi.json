@@ -1544,8 +1544,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/LessonStatus",
-            "description": "The new status; `held` is the tick.",
-            "title": "Status"
+            "description": "The new status; `held` is the tick."
           },
           "student_id": {
             "description": "ID of another party holding the student role.",
@@ -3079,8 +3078,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/UserAccountStatus",
-            "description": "New status. `disabled` revokes every session of the account; `active` is always allowed.",
-            "title": "Status"
+            "description": "New status. `disabled` revokes every session of the account; `active` is always allowed."
           }
         },
         "title": "UserAccountUpdateRequest",
