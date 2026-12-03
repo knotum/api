@@ -1,7 +1,8 @@
 // PreToolUse hook for the Bash and Monitor tools: stops secret reads, remote
-// shells, repository administration and the data recipes before they run, and
-// holds merges and edits or deletions of existing GitHub comments for the
-// maintainer's confirmation. Agents act with the maintainer's logins, so
+// shells, repository administration, the data recipes and unsigned commits
+// before they run, and holds merges, approvals, workflow runs, edits or
+// deletions of existing GitHub comments and the repository's commands that
+// reach a live system for the maintainer's confirmation. Agents act with the maintainer's logins, so
 // neither GitHub nor this machine can tell them apart. The hook catches
 // accidents and is not a security boundary: a command that computes its target
 // at run time, or a program that reads a secret on its own, gets through.
@@ -20,7 +21,8 @@
 //
 // Only node: built-ins and no network, so it stays fast: a hook that times out
 // does not block. knotum/api and knotum/site carry the same file and tests;
-// change both together.
+// change both together. Each repository's settings pass --repo api or --repo
+// site, which turns on the rules for that repository's own commands.
 
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -59,10 +61,23 @@ const ASK =
 
 // Rules that ask the maintainer to confirm in Claude Code's permission dialog
 // instead of blocking.
-export const CONFIRM = new Set(["pr-merge", "stack-merge", "comment-edit"]);
+export const CONFIRM = new Set([
+  "pr-merge",
+  "stack-merge",
+  "comment-edit",
+  "pr-approve",
+  "workflow-run",
+  "configured-db",
+  "sevdesk-trial",
+  "cal-key",
+]);
 
 const CONFIRM_NOTE =
   "Allow it only if you asked for it in this session; otherwise deny it.";
+// What the maintainer checks before allowing, where it is not their request.
+const CONFIRM_NOTES = {
+  "configured-db": "Allow it only if DB__URL is local; otherwise deny it.",
+};
 
 export const RULES = {
   "pr-merge":
@@ -71,6 +86,22 @@ export const RULES = {
     "Agents merge pull requests, stacks included, only when the maintainer asks for it in the session, and only after this confirmation.",
   "comment-edit":
     "Agents edit or delete existing GitHub comments only when the maintainer asks for it in the session, and only after this confirmation.",
+  "pr-approve":
+    "An approval from the maintainer's login counts as the maintainer's review; agents approve only when the maintainer asks for it in the session.",
+  "workflow-run":
+    "Running, re-running, enabling or disabling a workflow can deploy to production (deploy.yml takes workflow_dispatch); agents do it only when the maintainer asks for it in the session.",
+  "configured-db":
+    "This uses the database in DB__URL, which may be production; it runs only after the maintainer confirms in the session that DB__URL is local.",
+  "sevdesk-trial":
+    "This calls the sevDesk trial, a live system (sevdesk-spike writes there); it runs only after the maintainer's go in the session.",
+  "cal-key":
+    "Without an empty CAL_API_KEY= in front, this runs the site with the real Cal.com key, and a booking flow could book for real; agents prefix CAL_API_KEY= unless the maintainer asked for the real key.",
+  "sevdesk-live":
+    "Only just sevdesk-doctor trial may run, after the maintainer's go; the live account, or an account the guard cannot read, is left to the maintainer.",
+  "sevdesk-module":
+    "The sevDesk modules run only through their recipes (just sevdesk-doctor trial, just sevdesk-spike), which load the trial's settings and need the maintainer's go; run directly, they reach whatever account the environment names, which is left to the maintainer.",
+  "unsigned-commit":
+    "Commits are signed as configured; agents never turn signing off or change how commits are signed (--no-gpg-sign, -c commit.gpgsign=false, -c gpg.*, git config, GIT_CONFIG_*). A signing prompt or error means stop and ask.",
   secrets:
     "Agents never read, print, copy or source secrets: .env files other than *.example, ~/.config/knotum/, the environment, secret variables and tokens. Find env files with ls or git check-ignore, never by reading them.",
   "remote-shell":
@@ -109,7 +140,14 @@ export function message({ rule, command, detail, also = [] }) {
     lines.push(
       `Also needs confirmation, rule "${other.rule}": ${other.command}`,
     );
-  if (confirm) lines.push(CONFIRM_NOTE);
+  // What to check for every rule in the call, each note once.
+  if (confirm)
+    for (const note of new Set(
+      [rule, ...also.map((other) => other.rule)].map(
+        (each) => CONFIRM_NOTES[each] ?? CONFIRM_NOTE,
+      ),
+    ))
+      lines.push(note);
   else if (!SELF_EXPLAINING.has(rule)) lines.push(ASK);
   return lines.join("\n");
 }
@@ -442,6 +480,8 @@ const WRAPPERS = {
   sudo: ["-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t", "-T", "-D", "-R"],
   time: ["-f", "-o"],
   xargs: ["-I", "-J", "-L", "-R", "-n", "-P", "-s", "-E", "-d", "-a"],
+  // The sandbox's test-database runner sets TEST_DB__URL, not DB__URL.
+  "with-test-db": [],
 };
 
 // Package runners that run their arguments as a command: the subcommand that
@@ -500,6 +540,138 @@ function unwrapRunner(words, { subs, values }) {
   return null;
 }
 const FIND_ACTIONS = ["-exec", "-execdir", "-ok", "-okdir"];
+// just's long options that take a value (just 1.59; --set takes two), and the
+// letters of its short ones.
+const JUST_VALUES = new Set([
+  "--alias-style",
+  "--ceiling",
+  "--chooser",
+  "--color",
+  "--command-color",
+  "--completions",
+  "--cygpath",
+  "--dotenv-command",
+  "--dotenv-filename",
+  "--dotenv-path",
+  "--dump-format",
+  "--evaluate-format",
+  "--group",
+  "--indentation",
+  "--jobs",
+  "--justfile",
+  "--justfile-name",
+  "--list-heading",
+  "--list-prefix",
+  "--shell",
+  "--shell-arg",
+  "--show",
+  "--tempdir",
+  "--timestamp-format",
+  "--working-directory",
+]);
+const JUST_SHORT = {
+  f: "--justfile",
+  d: "--working-directory",
+  E: "--dotenv-path",
+  F: "--dotenv-filename",
+  s: "--show",
+  c: "--command",
+};
+
+// Reads just's own options, which come before the first recipe. Returns
+// { at, values, command, shellCommand, shows }: at is the index of the first
+// recipe, values maps each long option to its value, command is the index
+// where the words -c or --command runs start (null without), shellCommand
+// whether --shell-command hands them to the shell as one script, and shows
+// whether -n, --dry-run, -s or --show prints recipes instead of running them.
+function justOptions(texts) {
+  const found = {
+    at: texts.length,
+    values: new Map(),
+    command: null,
+    inline: null,
+    shellCommand: false,
+    shows: false,
+  };
+  for (let i = 0; i < texts.length; i++) {
+    const text = texts[i];
+    if (text === "--") {
+      found.at = i + 1;
+      return found;
+    }
+    if (!text.startsWith("-") || text === "-") {
+      // NAME=value before the recipes overrides a variable.
+      if (/^[A-Za-z_][\w-]*=/.test(text)) continue;
+      found.at = i;
+      return found;
+    }
+    let option = text;
+    let value;
+    if (text.startsWith("--")) {
+      const equals = text.indexOf("=");
+      if (equals !== -1)
+        [option, value] = [text.slice(0, equals), text.slice(equals + 1)];
+    } else {
+      // -nvc: flags, then at most one option that takes a value, whose value
+      // is the rest of the word or the next word.
+      const letters = text.slice(1);
+      const at = [...letters].findIndex((letter) =>
+        Object.hasOwn(JUST_SHORT, letter),
+      );
+      const flags = at === -1 ? letters : letters.slice(0, at);
+      if (flags.includes("n")) found.shows = true;
+      if (at === -1) continue;
+      option = JUST_SHORT[letters[at]];
+      // -cX and -c=X both give X.
+      if (at < letters.length - 1)
+        value = letters.slice(at + 1).replace(/^=/, "");
+    }
+    if (option === "--dry-run") found.shows = true;
+    else if (option === "--shell-command") found.shellCommand = true;
+    else if (option === "--set") i += 2;
+    else if (option === "--command") {
+      found.command = i + 1;
+      found.inline = value ?? null;
+      return found;
+    } else if (JUST_VALUES.has(option)) {
+      if (value === undefined) value = texts[++i];
+      found.values.set(option, value);
+      if (option === "--show") found.shows = true;
+    }
+  }
+  return found;
+}
+
+// What just runs other than recipes: { command, scripts }. command is the
+// words -c or --command runs instead of a recipe ([] when --shell-command
+// hands them to the shell), or null when just runs recipes; scripts are what
+// the shell runs: that command with --shell-command, and --dotenv-command.
+function justExtras(words) {
+  const options = justOptions(words.map((word) => word.text));
+  const scripts = [];
+  const dotenv = options.values.get("--dotenv-command");
+  if (dotenv !== undefined) scripts.push(dotenv);
+  if (options.command === null) return { command: null, scripts };
+  const after = words.slice(options.command);
+  // After an attached value (--command=git, -cgit, -c=git) each later -c adds
+  // its value to the command (just --command=git -c commit runs git commit),
+  // so the -c words drop out and their values stay; the other words are
+  // checked too.
+  const command =
+    options.inline === null
+      ? after
+      : [
+          { ...words[options.command - 1], text: options.inline },
+          ...after.flatMap((word) => {
+            const attached = /^(?:--command=|-c=?)(.*)$/s.exec(word.text);
+            if (attached === null) return [word];
+            return attached[1] === "" ? [] : [{ ...word, text: attached[1] }];
+          }),
+        ];
+  if (!options.shellCommand) return { command, scripts };
+  scripts.push(command.map((word) => word.text).join(" "));
+  return { command: [], scripts };
+}
 
 const basename = (text) => text.split(/[\\/]/).pop();
 
@@ -581,14 +753,18 @@ function shellScript(words) {
 function expand(command, level, nested) {
   if (level > 10) throw new Error("wrappers nested too deeply");
   let words = command.words;
+  // The assignments in front of the command and its wrappers (X= cmd, env X=).
+  const assigned = [...(command.assigned ?? [])];
   while (words.length > 0) {
     const first = words[0].text;
     if (NOT_A_COMMAND.has(first)) return [];
+    if (ASSIGNMENT.test(first)) assigned.push(first);
     if (first === "function") words = words.slice(2);
     else if (RESERVED.has(first) || ASSIGNMENT.test(first))
       words = words.slice(1);
     else break;
   }
+  command = { ...command, assigned };
   if (words.length === 0) return [];
   const name = basename(words[0].text);
   const rest = words.slice(1);
@@ -609,6 +785,8 @@ function expand(command, level, nested) {
     const { head, inner } = unwrapEnv(rest);
     // env without a command prints the environment.
     if (inner.length === 0) return [{ ...command, words }];
+    for (const word of head)
+      if (ASSIGNMENT.test(word.text)) assigned.push(word.text);
     return wrapped(inner, [words[0], ...head]);
   }
   if (Object.hasOwn(RUNNERS, name)) {
@@ -621,6 +799,14 @@ function expand(command, level, nested) {
       .slice(0, rest.length - inner.length)
       .some((word) => /^-[a-zA-Z]*[vV]/.test(word.text));
     return lookup ? [] : again(inner);
+  }
+  if (name === "just") {
+    const extras = justExtras(rest);
+    for (const text of extras.scripts) script(text);
+    if (extras.command !== null)
+      return extras.command.length > 0
+        ? wrapped(extras.command)
+        : [{ ...command, words, wrapper: true }];
   }
   if (name === "timeout" || name === "gtimeout")
     return again(skipOptions(rest, ["-s", "-k"]).slice(1));
@@ -911,6 +1097,22 @@ function checkCommand(command, context) {
     const hit = secretPath(word.text, context);
     if (hit !== null) return { rule: "secrets", detail: hit };
   }
+  // GIT_CONFIG_* changes signing for every git after it, in this command,
+  // in its children (bash -c) and, exported, in the commands that follow.
+  // builtin export, command -p export and command builtin export declare too.
+  let declares = start;
+  while (
+    ["builtin", "command"].includes(words[declares]?.text) ||
+    (declares > start && /^-/.test(words[declares]?.text ?? ""))
+  )
+    declares++;
+  const assignments = [
+    ...words.slice(0, start),
+    ...(DECLARES.has(words[declares]?.text) ? words.slice(declares + 1) : []),
+  ].map((word) => word.text);
+  const assignment = gitConfigAssignment(assignments);
+  if (assignment !== null)
+    return { rule: "unsigned-commit", detail: assignment };
   return null;
 }
 
@@ -925,6 +1127,10 @@ function checkInvocation(invocation, context) {
   const program = basename(words[0].text);
   const args = words.slice(1).map((word) => word.text);
   const piped = invocation.piped === true;
+  // env GIT_CONFIG_GLOBAL=… bash -c '…' passes it on like an assignment.
+  const assignment = gitConfigAssignment(invocation.assigned ?? []);
+  if (assignment !== null)
+    return { rule: "unsigned-commit", detail: assignment };
   // A wrapper's own options (xargs -a file, env NAME=value) can name a path.
   if (invocation.wrapper) return checkPaths(program, words, context, piped);
   return (
@@ -1056,11 +1262,13 @@ function checkProgram(program, args, invocation, context) {
         ? { rule: "stack-merge" }
         : null;
     case "just":
-      return checkJust(args);
+      return checkJust(args, invocation, context);
     default:
       return REMOTE_SHELLS.has(program)
         ? { rule: "remote-shell", detail: program }
-        : checkDataModule(program, args);
+        : (checkDataModule(program, args) ??
+            checkDatabaseCommand(invocation.words[0].text, args, context) ??
+            checkSiteCommand(program, args, invocation, context));
   }
 }
 
@@ -1220,17 +1428,232 @@ const DATA_RECIPES = new Map([
   ["seed-demo", "app.cli.seed_demo"],
   ["billing-backfill", "app.cli.billing_backfill"],
 ]);
-// just options that print a recipe instead of running it.
-const JUST_SHOWS = new Set(["-s", "--show", "-n", "--dry-run"]);
 const PYTHON = /^python(?:\d+(?:\.\d+)?)?$/;
 
-// just runs every recipe its words name, also as dir/recipe. Its own options
+// knotum API recipes that use the database in DB__URL, the modules behind
+// some of them, and the sevDesk recipes, which call sevDesk.
+const DATABASE_RECIPES = new Set([
+  "dev",
+  "dev-local-core",
+  "docker-run",
+  "bootstrap-client",
+  "bootstrap-admin",
+  "worker-housekeeping",
+]);
+const DATABASE_MODULES = ["app.cli.bootstrap", "app.workers.housekeeping"];
+// The modules behind the sevDesk recipes.
+const SEVDESK_MODULES = ["app.cli.sevdesk_doctor", "scripts.sevdesk_spike"];
+const SEVDESK_RECIPES = new Set([
+  "contract-sevdesk",
+  "sevdesk-spike",
+  "sevdesk-doctor",
+]);
+// knotum Site recipes that load the real Cal.com key unless CAL_API_KEY is
+// set empty in front of them.
+const CAL_RECIPES = new Set(["dev", "build", "smoke", "check", "check-repeat"]);
+// The package scripts and tools behind them: next dev, build and start, and
+// the root and workspace scripts that run them (smoke and e2e start a
+// production server).
+const CAL_SCRIPTS = new Set(["dev", "build", "start", "smoke", "e2e"]);
+const CAL_SCRIPT_VALUES = [
+  "--filter",
+  "-F",
+  "-C",
+  "--dir",
+  "-w",
+  "--workspace",
+];
+const NEXT_SERVERS = new Set(["dev", "build", "start"]);
+
+// The indexes in args of the recipes just runs: the first word after its own
+// options and variable overrides, then each word that is no argument of the
+// recipe before it. The parameters come from the justfile just would use; a
+// recipe it does not name (dir/recipe, a module) or a justfile the guard
+// cannot read leaves every later word a possible recipe. Its own options
 // come before the recipe; a -n after it is the recipe's argument.
-function checkJust(args) {
-  const at = args.findIndex((arg) => DATA_RECIPES.has(basename(arg)));
-  if (at === -1 || args.slice(0, at).some((arg) => JUST_SHOWS.has(arg)))
+function justRuns(args, context) {
+  const options = justOptions(args);
+  if (options.shows || options.command !== null) return [];
+  const recipes = justfileRecipes(options, context);
+  const runs = [];
+  let i = options.at;
+  while (i < args.length) {
+    runs.push(i);
+    // null: a recipe whose parameters the guard cannot count.
+    const params = recipes?.get(args[i]) ?? null;
+    if (params === null) i++;
+    else if (params.variadic) break;
+    else
+      i += 1 + Math.min(params.required + params.optional, args.length - i - 1);
+  }
+  return runs;
+}
+
+// The first recipe of names among runs, as { at, name }, or null.
+function justRecipe(args, runs, names) {
+  const at = runs.find((index) => names.has(basename(args[index])));
+  return at === undefined ? null : { at, name: basename(args[at]) };
+}
+
+// The justfile just would use: the one -f names, else the first justfile
+// from the working directory up; null when another option changes the search
+// (--justfile-name, --ceiling).
+function justfilePath(options, context) {
+  const named = options.values.get("--justfile");
+  if (named !== undefined) return path.resolve(context.cwd, named);
+  if (["--justfile-name", "--ceiling"].some((name) => options.values.has(name)))
     return null;
-  return { rule: "data-recipe", detail: `just ${basename(args[at])}` };
+  for (let dir = context.cwd; ; dir = path.dirname(dir)) {
+    for (const name of ["justfile", "Justfile", ".justfile"]) {
+      const file = path.join(dir, name);
+      try {
+        if (statSync(file).isFile()) return file;
+      } catch {
+        // Not here; look further up.
+      }
+    }
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+
+// The parameters of each recipe in the justfile, as a Map from its name to
+// { required, optional, variadic }, or to null when the guard cannot count
+// them; null when there is no justfile to read.
+export function justfileRecipes(options, context) {
+  const file = justfilePath(options, context);
+  if (file === null) return null;
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  const recipes = new Map();
+  // An [arg(…)] attribute turns parameters into options, wherever it stands
+  // (its list may span lines); then no recipe's parameters are counted.
+  const argAttribute = /\barg\s*\(/.test(text);
+  // The delimiter of the multi-line string a line is in, or null. A comment
+  // opens none.
+  let string = null;
+  for (const line of text.split("\n")) {
+    if (string !== null) {
+      if (line.split(string).length % 2 === 0) string = null;
+      continue;
+    }
+    if (/^\s*#/.test(line)) continue;
+    const triple = /"""|'''|```/.exec(line)?.[0];
+    const header = recipeHeader(line);
+    if (header !== null) {
+      const known = !recipes.has(header.name) && !argAttribute && !triple;
+      recipes.set(header.name, known ? header.params : null);
+    }
+    if (triple !== undefined && line.split(triple).length % 2 === 0)
+      string = triple;
+  }
+  return recipes;
+}
+
+// A parameter the guard can count: [+*]$name, with a default that is a
+// plain word or a quoted string; a default in parentheses, a function call
+// or a backtick fails it.
+const PARAMETER =
+  /^(?<variadic>[+*])?\$?[A-Za-z_][\w-]*(?<fallback>=(?:'[^']*'|"[^"]*"|[\w./:@+-]+))?$/;
+
+// A recipe's header line (name param='default' *rest: dependencies) as
+// { name, params }, with params null when a parameter fails PARAMETER; null
+// for any other line: settings and assignments (name := value) have := where
+// a header has its colon.
+function recipeHeader(line) {
+  const name = /^@?([A-Za-z_][\w-]*)/.exec(line);
+  if (name === null) return null;
+  let quote = null;
+  let end = -1;
+  for (let i = name[0].length; i < line.length && end === -1; i++) {
+    const char = line[i];
+    if (quote !== null) {
+      if (char === quote) quote = null;
+    } else if (char === "'" || char === '"') quote = char;
+    else if (char === ":") end = i;
+  }
+  if (end === -1 || line[end + 1] === "=") return null;
+  const params = { required: 0, optional: 0, variadic: false };
+  const tokens =
+    line.slice(name[0].length, end).match(/(?:[^\s'"]+|'[^']*'|"[^"]*")+/g) ??
+    [];
+  for (const token of tokens) {
+    const parameter = PARAMETER.exec(token);
+    if (parameter === null) return { name: name[1], params: null };
+    if (parameter.groups.variadic) params.variadic = true;
+    else if (parameter.groups.fallback) params.optional++;
+    else params.required++;
+  }
+  return { name: name[1], params };
+}
+
+// Whether the last assignment of CAL_API_KEY in front of the command sets it
+// empty (CAL_API_KEY= just check, env CAL_API_KEY= just check).
+function calKeyCleared(invocation) {
+  const last = (invocation.assigned ?? []).findLast((text) =>
+    /^CAL_API_KEY\+?=/.test(text),
+  );
+  return last === "CAL_API_KEY=";
+}
+
+function checkJust(args, invocation, context) {
+  const runs = justRuns(args, context);
+  const data = justRecipe(args, runs, new Set(DATA_RECIPES.keys()));
+  if (data !== null)
+    return { rule: "data-recipe", detail: `just ${data.name}` };
+  if (context.repo === "api") {
+    const sevdesk = justRecipe(args, runs, SEVDESK_RECIPES);
+    // Every sevdesk-doctor that runs (just contract-sevdesk sevdesk-doctor
+    // live) needs trial; only the trial asks.
+    if (sevdesk !== null)
+      for (const at of runs) {
+        if (basename(args[at]) !== "sevdesk-doctor") continue;
+        const account = args[at + 1];
+        if (account !== "trial")
+          return {
+            rule: "sevdesk-live",
+            detail: `just sevdesk-doctor ${account ?? "without an account"}`,
+          };
+      }
+    if (sevdesk !== null)
+      return {
+        rule: "sevdesk-trial",
+        detail: `just ${sevdesk.name}${sevdesk.name === "sevdesk-doctor" ? " trial" : ""}`,
+      };
+    const database = justRecipe(args, runs, DATABASE_RECIPES);
+    if (database !== null)
+      return { rule: "configured-db", detail: `just ${database.name}` };
+  }
+  if (context.repo === "site" && !calKeyCleared(invocation)) {
+    const recipe = justRecipe(args, runs, CAL_RECIPES);
+    if (recipe !== null)
+      return {
+        rule: "cal-key",
+        detail: `just ${recipe.name} without CAL_API_KEY= in front`,
+      };
+  }
+  return null;
+}
+
+// knotum Site: the package scripts and next commands that load the real
+// Cal.com key unless CAL_API_KEY is set empty in front (pnpm build, pnpm
+// --filter @knotum/marketing dev, turbo run build, pnpm exec next build).
+function checkSiteCommand(program, args, invocation, context) {
+  if (context.repo !== "site" || calKeyCleared(invocation)) return null;
+  if (!["pnpm", "npm", "turbo", "next"].includes(program)) return null;
+  let at = firstPositional(args, CAL_SCRIPT_VALUES);
+  if (["run", "run-script"].includes(args[at]))
+    at = firstPositional(args.slice(at + 1), CAL_SCRIPT_VALUES) + at + 1;
+  const script = args[at];
+  return (program === "next" ? NEXT_SERVERS : CAL_SCRIPTS).has(script)
+    ? {
+        rule: "cal-key",
+        detail: `${program} ${script} without CAL_API_KEY= in front`,
+      }
+    : null;
 }
 
 // Returns what python runs: the module of -m, or the script file.
@@ -1244,6 +1667,91 @@ function pythonTarget(args) {
     else if (!arg.startsWith("-")) return arg;
   }
   return null;
+}
+
+// Alembic, the app server, the modules behind the knotum API's database
+// recipes and the sevDesk modules, run directly; python -m alembic leaves
+// alembic as the target. command is the first word as written, so a path to
+// a module counts.
+function checkDatabaseCommand(command, args, context) {
+  if (context.repo !== "api") return null;
+  const program = basename(command);
+  const target = PYTHON.test(program) ? pythonTarget(args) : command;
+  if (target === null) return null;
+  const name = basename(target);
+  // python -m alembic and python -m fastapi have their own arguments after
+  // the module.
+  const rest = target === command ? args : args.slice(args.indexOf(name) + 1);
+  if (name === "uvicorn") return { rule: "configured-db", detail: name };
+  if (name === "alembic")
+    return alembicUsesDatabase(rest)
+      ? { rule: "configured-db", detail: name }
+      : null;
+  if (name === "fastapi") {
+    // fastapi dev and run start the app.
+    const sub = rest.find((arg) => !arg.startsWith("-"));
+    return ["dev", "run"].includes(sub)
+      ? { rule: "configured-db", detail: `fastapi ${sub}` }
+      : null;
+  }
+  const sevdesk = SEVDESK_MODULES.find((module) => runsModule(target, module));
+  if (sevdesk !== undefined) return { rule: "sevdesk-module", detail: sevdesk };
+  const module = DATABASE_MODULES.find((candidate) =>
+    runsModule(target, candidate),
+  );
+  return module === undefined
+    ? null
+    : { rule: "configured-db", detail: module };
+}
+
+// Whether python's target (or the program uv run -m leaves) is the module,
+// as a module name or as its file (./app/cli/bootstrap.py).
+function runsModule(target, module) {
+  const dotted = target.replace(/\.py$/, "").replaceAll("/", ".");
+  return dotted === module || dotted.endsWith(`.${module}`);
+}
+
+// Alembic's options that take a value, and the commands that only read the
+// migration scripts, without env.py or the database.
+const ALEMBIC_VALUES = ["-c", "--config", "-n", "--name", "-x"];
+const ALEMBIC_OFFLINE = new Set([
+  "history",
+  "heads",
+  "branches",
+  "show",
+  "list_templates",
+]);
+
+// Whether alembic with these arguments connects to the database: every
+// command but the offline ones, and help or version output. A revision named
+// current (show current, history -r current:) and history -i, which marks
+// it, read the current revision from the database; argparse takes -vi and
+// abbreviations such as --ind too.
+function alembicUsesDatabase(args) {
+  // After --, -h is a revision, not help (alembic downgrade -- -h).
+  const end = args.indexOf("--");
+  const options = end === -1 ? args : args.slice(0, end);
+  if (options.some((arg) => ["-h", "--help", "--version"].includes(arg)))
+    return false;
+  if (args.some((arg) => /current/i.test(arg))) return true;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (ALEMBIC_VALUES.includes(arg)) i++;
+    else if (!arg.startsWith("-")) {
+      if (!ALEMBIC_OFFLINE.has(arg)) return true;
+      return (
+        arg === "history" &&
+        args
+          .slice(i + 1)
+          .some(
+            (rest) =>
+              /^-[A-Za-z]*i/.test(rest) ||
+              (rest.length >= 3 && "--indicate-current".startsWith(rest)),
+          )
+      );
+    }
+  }
+  return false;
 }
 
 // python -m with a recipe's module or python with its file; uv run -m and
@@ -1285,7 +1793,196 @@ function gitCommand(args) {
   return { sub: null, rest: [] };
 }
 
+// Keys under gpg. that only verify signatures (git merge --verify-signatures).
+const VERIFY_KEYS = new Set([
+  "gpg.ssh.allowedsignersfile",
+  "gpg.ssh.revocationfile",
+]);
+// Config keys that turn signing off or change how commits are signed, and
+// the include keys that pull in another config file, which can.
+const signingKey = (key) => {
+  const lower = key.toLowerCase();
+  return (
+    lower === "commit.gpgsign" ||
+    (lower.startsWith("gpg.") && !VERIFY_KEYS.has(lower)) ||
+    lower === "include.path" ||
+    /^includeif\..+\.path$/s.test(lower)
+  );
+};
+// Config sections that hold those keys (git config --remove-section gpg).
+const signingSection = (name) => {
+  const lower = name.toLowerCase();
+  return (
+    ["commit", "gpg", "include"].includes(lower) ||
+    lower.startsWith("gpg.") ||
+    lower.startsWith("includeif.")
+  );
+};
+// Whether arg is one of git's long options in list, whole or abbreviated
+// the way git's parse-options accepts (--remove-sec, --t); a short one only
+// whole.
+const gitOption = (arg, list) => {
+  const name = arg.replace(/=.*$/s, "");
+  return list.some(
+    (option) =>
+      option === name ||
+      (name.startsWith("--") && name.length >= 3 && option.startsWith(name)),
+  );
+};
+// The variables that point git at other config files or add keys to it.
+const GIT_CONFIG_FILES = /^GIT_CONFIG_(?:GLOBAL|SYSTEM|NOSYSTEM|PARAMETERS)$/;
+const GIT_CONFIG_KEY = /^GIT_CONFIG_KEY_\d+$/;
+
+// Returns the first assignment among texts that changes how commits are
+// signed for every git it reaches: GIT_CONFIG_GLOBAL, _SYSTEM, _NOSYSTEM,
+// _PARAMETERS, or GIT_CONFIG_KEY_<n> with a signing key; or null.
+function gitConfigAssignment(texts) {
+  return (
+    texts.find((text) => {
+      const match = /^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$/s.exec(text);
+      if (match === null) return false;
+      const [, name, value] = match;
+      return (
+        GIT_CONFIG_FILES.test(name) ||
+        (GIT_CONFIG_KEY.test(name) && signingKey(value))
+      );
+    }) ?? null
+  );
+}
+
+// Subcommands that only read: signing options on them create no commit
+// (git -c gpg.ssh.allowedSignersFile=f log --show-signature).
+const GIT_READS = new Set([
+  "log",
+  "show",
+  "verify-commit",
+  "verify-tag",
+  "cat-file",
+  "diff",
+  "status",
+  "grep",
+  "blame",
+  "rev-parse",
+  "describe",
+  "shortlog",
+  "reflog",
+  "ls-files",
+  "ls-tree",
+]);
+// --no-gpg-sign and the abbreviations git accepts for it (--no-gpg).
+const NO_GPG_SIGN = (arg) =>
+  arg.length >= "--no-g".length && "--no-gpg-sign".startsWith(arg);
+
+// Returns what makes a git command skip or change commit signing, or null:
+// -c commit.gpgsign=<false>, -c gpg.*, --config-env for either, and
+// --no-gpg-sign; git config that writes one of the keys. GIT_CONFIG_* is
+// checked wherever it is assigned (gitConfigAssignment).
+function unsignedCommit(args) {
+  const { sub, rest } = gitCommand(args);
+  if (sub === "config") return signingConfig(rest);
+  if (GIT_READS.has(sub)) return null;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (
+      arg === "-c" ||
+      arg === "--config-env" ||
+      arg.startsWith("--config-env=")
+    ) {
+      const value = arg.startsWith("--config-env=")
+        ? arg.slice("--config-env=".length)
+        : (args[++i] ?? "");
+      const equals = value.indexOf("=");
+      const key = equals === -1 ? value : value.slice(0, equals);
+      const setting = equals === -1 ? "true" : value.slice(equals + 1);
+      if (!signingKey(key)) continue;
+      // -c commit.gpgsign=true keeps signing on; a value from the
+      // environment (--config-env) cannot be read.
+      if (
+        arg === "-c" &&
+        key.toLowerCase() === "commit.gpgsign" &&
+        /^(?:true|yes|on|1)$/i.test(setting)
+      )
+        continue;
+      return `${arg.replace(/=.*$/, "")} ${value}`;
+    }
+    if (GIT_VALUES.includes(arg)) i++;
+    else if (!arg.startsWith("-")) break;
+  }
+  return rest.find(NO_GPG_SIGN) ?? null;
+}
+
+// Options of git config that take the next word as their value.
+const CONFIG_VALUES = [
+  "-f",
+  "-t",
+  "--file",
+  "--blob",
+  "--type",
+  "--default",
+  "--comment",
+  "--value",
+];
+const CONFIG_READS = [
+  "--get",
+  "--get-all",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--get-color",
+  "--get-colorbool",
+  "-l",
+  "--list",
+];
+const CONFIG_WRITES = ["--unset", "--unset-all", "--replace-all", "--add"];
+const CONFIG_SECTIONS = ["--remove-section", "--rename-section"];
+const CONFIG_SUBCOMMANDS = [
+  "get",
+  "list",
+  "set",
+  "unset",
+  "remove-section",
+  "rename-section",
+  "edit",
+];
+
+// git config that sets, unsets or edits commit.gpgsign or gpg.*: a key with a
+// value (git config commit.gpgsign false, git config set …), --unset,
+// --replace-all, --add, git config unset, and removing or renaming the commit
+// or gpg section. Reading a key stays allowed, with a value pattern too.
+function signingConfig(rest) {
+  const words = [];
+  const flags = [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === "--") {
+      words.push(...rest.slice(i + 1));
+      break;
+    }
+    if (!arg.includes("=") && gitOption(arg, CONFIG_VALUES)) i++;
+    else if (arg.startsWith("-")) flags.push(arg);
+    else words.push(arg);
+  }
+  const sub = CONFIG_SUBCOMMANDS.includes(words[0]) ? words[0] : null;
+  const names = sub === null ? words : words.slice(1);
+  const has = (list) => flags.some((flag) => gitOption(flag, list));
+  if (sub?.endsWith("-section") || has(CONFIG_SECTIONS)) {
+    // rename-section old new: the new name gets the old section's keys.
+    const section = names.slice(0, 2).find(signingSection);
+    return section === undefined ? null : `git config section ${section}`;
+  }
+  const reads = ["get", "list"].includes(sub) || has(CONFIG_READS);
+  const writes =
+    has(CONFIG_WRITES) ||
+    ["set", "unset"].includes(sub) ||
+    (sub === null && !reads && names.length >= 2);
+  const key = names[0];
+  return writes && key !== undefined && signingKey(key)
+    ? `git config ${key}`
+    : null;
+}
+
 function checkGit(args) {
+  const unsigned = unsignedCommit(args);
+  if (unsigned !== null) return { rule: "unsigned-commit", detail: unsigned };
   const { sub, rest } = gitCommand(args);
   if (sub === "tag") return { rule: "repo-admin", detail: "git tag" };
   if (sub === "update-ref" && rest.some((arg) => arg.includes("refs/tags/")))
@@ -1748,9 +2445,16 @@ function checkGh(args, stdin, context) {
   if (group === "project" && ["delete", "field-delete"].includes(sub))
     return { rule: "project-destructive" };
   if (group === "label" && sub === "delete") return { rule: "label-delete" };
-  // --edit-last and --delete-last change the last comment, not a new one.
+
+  if (group === "workflow" && ["run", "enable", "disable"].includes(sub))
+    return { rule: "workflow-run", detail: `gh workflow ${sub}` };
+  if (group === "run" && sub === "rerun")
+    return { rule: "workflow-run", detail: "gh run rerun" };
   // The command's flags may also stand before it (gh pr --edit-last 1 comment).
   const flags = args.filter((_, i) => i !== groupAt && i !== commandAt);
+  if (group === "pr" && sub === "review" && approves(flags))
+    return { rule: "pr-approve", detail: "gh pr review --approve" };
+  // --edit-last and --delete-last change the last comment, not a new one.
   const last = flags.find((arg) => /^--(?:edit|delete)-last(?:=|$)/.test(arg));
   if (["pr", "issue"].includes(group) && sub === "comment" && last)
     return {
@@ -1762,6 +2466,32 @@ function checkGh(args, stdin, context) {
     return checkApi(rest, stdin, context);
   }
   return null;
+}
+
+// Options of gh pr review that take a value: the body, its file, the repo.
+const REVIEW_VALUES = ["-b", "--body", "-F", "--body-file", "-R", "--repo"];
+
+// Whether gh pr review's arguments approve: --approve, or a in a bundle of
+// short flags before one that takes a value (-ab text). A value is skipped,
+// so a body that starts with -a does not approve.
+function approves(args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") return false;
+    if (/^--approve(?:=|$)/.test(arg)) {
+      if (!/^--approve=false$/i.test(arg)) return true;
+    } else if (REVIEW_VALUES.includes(arg)) i++;
+    else if (/^-[A-Za-z]/.test(arg)) {
+      // -cb text: the letters up to the first that takes a value are flags;
+      // the rest of the word, or the next word, is its value.
+      const letters = arg.slice(1);
+      const value = letters.search(/[bFR]/);
+      const flags = value === -1 ? letters : letters.slice(0, value);
+      if (flags.includes("a")) return true;
+      if (value === letters.length - 1) i++;
+    }
+  }
+  return false;
 }
 
 // Flags of gh api that take a value, short and long; the others are booleans.
@@ -2041,7 +2771,7 @@ function parseGraphql(document) {
 
 // --- Entry ------------------------------------------------------------------
 
-function createContext({ cwd, home, xdgConfigHome }) {
+function createContext({ cwd, home, xdgConfigHome, repo }) {
   const config = xdgConfigHome || path.join(home, ".config");
   // Each secrets directory as written and resolved, so links compare too.
   const secretDirs = [
@@ -2056,6 +2786,8 @@ function createContext({ cwd, home, xdgConfigHome }) {
   return {
     cwd,
     home,
+    // The repository whose own commands the guard knows: api, site or null.
+    repo: repo ?? null,
     secretDirs,
     vars: new Map([
       ["HOME", home],
@@ -2182,9 +2914,9 @@ function inspectAll(items, context) {
 // when it cannot check the command.
 export function check(
   source,
-  { cwd = process.cwd(), home = homedir(), xdgConfigHome } = {},
+  { cwd = process.cwd(), home = homedir(), xdgConfigHome, repo } = {},
 ) {
-  const context = createContext({ cwd, home, xdgConfigHome });
+  const context = createContext({ cwd, home, xdgConfigHome, repo });
   const commands = parseShell(source).commands;
   const blocked = inspectAll(
     commands.map((command) => ({ command, level: 0 })),
@@ -2193,6 +2925,21 @@ export function check(
   if (blocked !== null) return blocked;
   const [first, ...also] = context.confirms;
   return first === undefined ? null : { ...first, also };
+}
+
+// The repository named by --repo api or --repo=site, or null without --repo.
+// Throws on another value, so a typo in the settings blocks every command
+// instead of turning the repository's rules off.
+function repoArgument(args) {
+  const at = args.indexOf("--repo");
+  const value =
+    at === -1
+      ? args.find((arg) => arg.startsWith("--repo="))?.slice("--repo=".length)
+      : (args[at + 1] ?? "");
+  if (value === undefined) return null;
+  if (!["api", "site"].includes(value))
+    throw new Error(`unknown --repo ${JSON.stringify(value)}`);
+  return value;
 }
 
 // The Monitor tool runs a shell command too.
@@ -2212,6 +2959,7 @@ function main() {
     result = check(source, {
       cwd: input.cwd ?? process.cwd(),
       xdgConfigHome: process.env.XDG_CONFIG_HOME,
+      repo: repoArgument(process.argv.slice(2)),
     });
   } catch (error) {
     // A bug in the guard must not let a command through unchecked.

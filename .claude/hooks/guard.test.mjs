@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -12,7 +13,7 @@ import path from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { CONFIRM, check, message, RULES } from "./guard.mjs";
+import { CONFIRM, check, justfileRecipes, message, RULES } from "./guard.mjs";
 
 const HOOK = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -36,6 +37,69 @@ const files = {
   "repo/docs/guide.md": "# Guide\n",
   "repo/clean/notes.txt": "nothing here\n",
   "repo/node_modules/pkg/.env": "EXAMPLE=placeholder\n",
+  // An empty justfile names no recipe, so every word may be one; it also
+  // keeps a justfile above the temporary directory out of the tests.
+  "repo/justfile": "",
+  // A justfile whose recipes take arguments, beside the repository.
+  "recipes/justfile": [
+    'set shell := ["bash", "-cu"]',
+    "alias t := test-one",
+    "dev:",
+    "    echo dev",
+    "seed-demo:",
+    "    echo seed",
+    "contract-sevdesk:",
+    "    echo contract",
+    "test-one test:",
+    "    echo {{test}}",
+    "test-file file:",
+    "    echo {{file}}",
+    'docker-run image="knotum-api:local":',
+    "    echo {{image}}",
+    "[positional-arguments]",
+    "sevdesk-doctor account *args:",
+    '    echo "$@"',
+    "sevdesk-spike *args:",
+    '    echo "$@"',
+    // Headers whose parameters the guard cannot count.
+    'fn a=env("HOME", "x"):',
+    "    echo {{a}}",
+    'par triple=(arch() + "-unknown") input=(arch() / "in.dat"):',
+    "    echo {{triple}}",
+    "bt a=`echo x y z`:",
+    "    echo {{a}}",
+    // A comment opens no string, so the header in the string below stays text.
+    "# a ''' in a comment",
+    "words := '''",
+    "fake a b:",
+    "'''",
+    // A recipe named twice could take either list.
+    "twice:",
+    "    echo one",
+    "twice x y:",
+    "    echo {{x}}",
+    // A header inside a multi-line string is text.
+    'notes := """',
+    "dev target port:",
+    "quoted target port:",
+    '"""',
+    "",
+  ].join("\n"),
+  "recipes/sub/notes.txt": "nothing here\n",
+  // An [arg(…)] attribute, here over several lines, turns a parameter into an
+  // option.
+  "options/justfile": [
+    "[",
+    '  arg("a", long="a")',
+    "]",
+    'fn a="d":',
+    "    echo {{a}}",
+    "test-one test:",
+    "    echo {{test}}",
+    "seed-demo:",
+    "    echo seed",
+    "",
+  ].join("\n"),
   "home/.config/knotum/token": "placeholder\n",
 };
 for (const [file, content] of Object.entries(files)) {
@@ -69,10 +133,10 @@ writeFileSync(
 );
 writeFileSync(path.join(cwd, "not-json.json"), "query {");
 
-function expectBlocked(cases) {
+function expectBlocked(cases, given = options) {
   for (const [command, rule] of cases) {
     it(`blocks ${JSON.stringify(command)}`, () => {
-      const result = check(command, options);
+      const result = check(command, given);
       assert.notEqual(result, null, "expected the command to be blocked");
       assert.equal(result.rule, rule);
       assert.ok(!CONFIRM.has(rule), `${rule} asks instead of blocking`);
@@ -80,10 +144,10 @@ function expectBlocked(cases) {
   }
 }
 
-function expectConfirmed(cases) {
+function expectConfirmed(cases, given = options) {
   for (const [command, rule] of cases) {
     it(`asks to confirm ${JSON.stringify(command)}`, () => {
-      const result = check(command, options);
+      const result = check(command, given);
       assert.notEqual(
         result,
         null,
@@ -95,10 +159,10 @@ function expectConfirmed(cases) {
   }
 }
 
-function expectAllowed(commands) {
+function expectAllowed(commands, given = options) {
   for (const command of commands) {
     it(`allows ${JSON.stringify(command)}`, () => {
-      assert.equal(check(command, options), null);
+      assert.equal(check(command, given), null);
     });
   }
 }
@@ -183,6 +247,366 @@ describe("edits and deletions of existing comments, which need confirmation", ()
       `gh api graphql -f query='mutation { deleteIssueComment(input: {}) { clientMutationId } mergePullRequest(input: {}) { clientMutationId } }'`,
       "pr-merge",
     ],
+  ]);
+});
+
+const api = { ...options, repo: "api" };
+const site = { ...options, repo: "site" };
+
+describe("approvals and workflow runs, which need confirmation", () => {
+  expectConfirmed([
+    ["gh pr review 12 --approve", "pr-approve"],
+    ["gh pr review --approve --body 'LGTM'", "pr-approve"],
+    ["gh pr review 12 -a", "pr-approve"],
+    ["gh pr review 12 -ab 'LGTM'", "pr-approve"],
+    ["gh pr review 12 --approve=true", "pr-approve"],
+    ["gh -R o/r pr review 12 -a", "pr-approve"],
+    ["gh pr --approve 12 review", "pr-approve"],
+    ["gh workflow run ci.yml --ref feat/42-x", "workflow-run"],
+    ["gh workflow run deploy.yml -f version=v1.2.3", "workflow-run"],
+    ["gh workflow enable deploy.yml", "workflow-run"],
+    ["gh workflow disable ci.yml", "workflow-run"],
+    ["gh run rerun 123", "workflow-run"],
+    ["gh run rerun 123 --failed", "workflow-run"],
+    ["gh -R o/r run rerun 123 --job 456", "workflow-run"],
+    ["bash -c 'gh workflow run deploy.yml'", "workflow-run"],
+    ["gh pr review 12 -cab 'LGTM'", "pr-approve"],
+    ["gh pr review 12 -b x -a", "pr-approve"],
+    ["just --command gh pr merge 12", "pr-merge"],
+    ["just -f justfile -c gh workflow run deploy.yml", "workflow-run"],
+    ["just -vc gh pr merge 12", "pr-merge"],
+    ["just --jobs 2 -c gh pr merge 12", "pr-merge"],
+    ["just --shell-command -c 'gh pr merge 12'", "pr-merge"],
+    ["just --dotenv-command 'gh pr merge 12' check", "pr-merge"],
+  ]);
+  expectAllowed([
+    "gh pr review 12 --comment --body 'Approve once CI is green'",
+    "gh pr review 12 -b approve -c",
+    "gh pr review 12 --request-changes -b 'See -a'",
+    "gh pr review 12 --approve=false --comment -b x",
+    // A body that starts with -a is a value, not a flag.
+    "gh pr review 12 -c -b '-a'",
+    "gh pr review 12 -b '-approve later' -c",
+    "gh pr review 12 --body -a -c",
+    "gh pr review 12 -cb -a",
+    "gh pr review 12 -Ra -c",
+    "just --command git status",
+    "gh workflow list",
+    "gh workflow view deploy.yml",
+    "gh run list --workflow deploy.yml",
+    "gh run view 123 --log-failed",
+    "gh run watch 123",
+  ]);
+});
+
+describe("knotum API commands that use the configured database", () => {
+  expectConfirmed(
+    [
+      ["just dev", "configured-db"],
+      ["just dev-local-core", "configured-db"],
+      ["just docker-run", "configured-db"],
+      ["just docker-run knotum-api:test", "configured-db"],
+      [
+        "just bootstrap-client c1 --application 'a' --delegated 'b'",
+        "configured-db",
+      ],
+      [
+        "just bootstrap-admin --party-id 1 --email a@example.com",
+        "configured-db",
+      ],
+      ["just worker-housekeeping", "configured-db"],
+      ["just --justfile justfile dev", "configured-db"],
+      ["alembic upgrade head", "configured-db"],
+      ["uv run alembic downgrade -1", "configured-db"],
+      ["uv run python -m alembic current", "configured-db"],
+      [
+        "uv run python -m app.cli.bootstrap admin --email a@example.com",
+        "configured-db",
+      ],
+      ["uv run python -m app.workers.housekeeping", "configured-db"],
+      ["uv run fastapi dev --reload-dir app", "configured-db"],
+      ["uv run python -m fastapi run", "configured-db"],
+      ["uv run uvicorn app.main:app --port 8000", "configured-db"],
+      ["uv run app/workers/housekeeping.py", "configured-db"],
+      ["./app/cli/bootstrap.py admin --email a@example.com", "configured-db"],
+      ["with-test-db uv run alembic upgrade head", "configured-db"],
+      ["with-test-db just dev", "configured-db"],
+      ["DB__URL=$TEST_DB__URL uv run alembic upgrade head", "configured-db"],
+      ["alembic -c alembic.ini upgrade head", "configured-db"],
+      ["alembic -x tag=x downgrade base", "configured-db"],
+      ["alembic history -i", "configured-db"],
+      ["uv run alembic history --indicate-current", "configured-db"],
+      // The current revision comes from the database.
+      ["alembic show current", "configured-db"],
+      ["alembic history -r current:", "configured-db"],
+      ["alembic history --rev-range=-3:current", "configured-db"],
+      ["alembic history --ind", "configured-db"],
+      ["alembic history -vi", "configured-db"],
+      // After --, -h is a revision, not help.
+      ["alembic downgrade -- -h", "configured-db"],
+      ["alembic stamp head -- --help", "configured-db"],
+      ["just --command uv run alembic upgrade head", "configured-db"],
+      ["just -nc uv run alembic upgrade head", "configured-db"],
+      [
+        "just --shell-command -c 'uv run alembic upgrade head'",
+        "configured-db",
+      ],
+    ],
+    api,
+  );
+  expectAllowed(
+    [
+      "just check",
+      "just check-all",
+      "just test-db",
+      "just openapi",
+      "just --show dev",
+      "just -n bootstrap-admin",
+      "uv run pytest tests/db/test_migrations.py",
+      "uv run fastapi --help",
+      // Alembic's offline commands read only the migration scripts.
+      "alembic history",
+      "uv run alembic heads",
+      "alembic branches",
+      "alembic -c alembic.ini show head",
+      "uv run python -m alembic heads",
+      "alembic --help",
+      "alembic upgrade --help",
+      "uvx --from alembic alembic --version",
+      "with-test-db just check-all",
+      "with-test-db uv run pytest -m db",
+    ],
+    api,
+  );
+  // knotum Site has none of these commands, and its just dev is the Cal rule's.
+  expectAllowed(["alembic upgrade head", "just worker-housekeeping"], site);
+  expectAllowed(["just dev", "alembic upgrade head"]);
+});
+
+describe("the sevDesk recipes", () => {
+  expectConfirmed(
+    [
+      ["just contract-sevdesk", "sevdesk-trial"],
+      ["just sevdesk-spike", "sevdesk-trial"],
+      ["just sevdesk-spike --step contact", "sevdesk-trial"],
+      ["just sevdesk-doctor trial", "sevdesk-trial"],
+      ["just sevdesk-doctor trial --discover", "sevdesk-trial"],
+    ],
+    api,
+  );
+  expectBlocked(
+    [
+      ["just sevdesk-doctor live", "sevdesk-live"],
+      ["just sevdesk-doctor live --discover", "sevdesk-live"],
+      ["just sevdesk-doctor", "sevdesk-live"],
+      ['just sevdesk-doctor "$ACCOUNT"', "sevdesk-live"],
+      ["just sevdesk-doctor trial && just sevdesk-doctor live", "sevdesk-live"],
+      ["just contract-sevdesk sevdesk-doctor live", "sevdesk-live"],
+      ["just sevdesk-spike sevdesk-doctor", "sevdesk-live"],
+      // Run directly, the modules reach whatever account the environment
+      // names.
+      ["uv run -m app.cli.sevdesk_doctor --account live", "sevdesk-module"],
+      [
+        ".venv/bin/python -m app.cli.sevdesk_doctor --account trial",
+        "sevdesk-module",
+      ],
+      [
+        "uv run --no-sync python -m app.cli.sevdesk_doctor --account live",
+        "sevdesk-module",
+      ],
+      ["uv run python -m scripts.sevdesk_spike", "sevdesk-module"],
+      ["uv run scripts/sevdesk_spike.py --step contact", "sevdesk-module"],
+      ["python3 -mapp.cli.sevdesk_doctor --account live", "sevdesk-module"],
+    ],
+    api,
+  );
+  expectAllowed(
+    [
+      "just --show sevdesk-spike",
+      "uv run pytest tests/integrations/test_sevdesk_doctor.py",
+      "uv run python -m app.cli.sevdesk_doctor_notes",
+    ],
+    api,
+  );
+});
+
+describe("knotum Site recipes that load the real Cal.com key", () => {
+  expectConfirmed(
+    [
+      ["just dev", "cal-key"],
+      ["just build", "cal-key"],
+      ["just smoke", "cal-key"],
+      ["just check", "cal-key"],
+      ["CAL_API_KEY=x just check", "cal-key"],
+      ["CAL_API_KEY=$KEY just dev", "cal-key"],
+      ["CAL_API_KEY= CAL_API_KEY=x just build", "cal-key"],
+      ["env -u CAL_API_KEY just smoke", "cal-key"],
+      ["export CAL_API_KEY=; just check", "cal-key"],
+      ["CAL_API_KEY= true && just check", "cal-key"],
+      ["git status && just dev", "cal-key"],
+      ["just check-repeat", "cal-key"],
+      ["pnpm dev", "cal-key"],
+      ["pnpm build", "cal-key"],
+      ["pnpm run smoke", "cal-key"],
+      ["pnpm --filter @knotum/marketing build", "cal-key"],
+      ["pnpm -F @knotum/marketing start", "cal-key"],
+      ["pnpm exec next build", "cal-key"],
+      ["npx next dev", "cal-key"],
+      ["turbo run build", "cal-key"],
+      ["turbo e2e --filter=@knotum/marketing", "cal-key"],
+    ],
+    site,
+  );
+  expectAllowed(
+    [
+      "CAL_API_KEY= just dev",
+      "CAL_API_KEY= just build",
+      "CAL_API_KEY= just smoke",
+      "CAL_API_KEY= just check",
+      "CAL_API_KEY='' just check",
+      'CAL_API_KEY="" just check',
+      "env CAL_API_KEY= just check",
+      "CAL_API_KEY= timeout 900 just check",
+      "CAL_API_KEY=x CAL_API_KEY= just dev",
+      "just test",
+      "just static-checks",
+      "just --show check",
+      "CAL_API_KEY= just check-repeat",
+      "CAL_API_KEY= pnpm build",
+      "CAL_API_KEY= pnpm --filter @knotum/marketing dev",
+      "CAL_API_KEY= npx next build",
+      "pnpm test",
+      "pnpm lint",
+      "pnpm --filter @knotum/ui storybook",
+      "pnpm exec playwright --version",
+      "next lint",
+    ],
+    site,
+  );
+  // The knotum API's just check needs no Cal.com prefix.
+  expectAllowed(["just check", "just build-clients"], api);
+});
+
+describe("commits without a signature", () => {
+  expectBlocked([
+    ["git commit --no-gpg-sign -m 'chore: x'", "unsigned-commit"],
+    ["git commit -m 'chore: x' --no-gpg-sign", "unsigned-commit"],
+    ["git -c commit.gpgsign=false commit -m x", "unsigned-commit"],
+    ["git -c commit.gpgSign=no commit -m x", "unsigned-commit"],
+    ["git -c commit.gpgsign= commit -m x", "unsigned-commit"],
+    ["git -c gpg.format=openpgp commit -m x", "unsigned-commit"],
+    ["git -c gpg.ssh.program=true commit -m x", "unsigned-commit"],
+    ["git -c gpg.program=cat commit -m x", "unsigned-commit"],
+    ["git -C ../other -c commit.gpgsign=false commit", "unsigned-commit"],
+    ["git --config-env=commit.gpgsign=SIGN commit -m x", "unsigned-commit"],
+    ["git --config-env gpg.format=FORMAT commit -m x", "unsigned-commit"],
+    ["git rebase --no-gpg-sign main", "unsigned-commit"],
+    ["git merge --no-gpg-sign origin/main", "unsigned-commit"],
+    ["git cherry-pick --no-gpg-sign abc123", "unsigned-commit"],
+    ["git commit --amend --no-edit --no-gpg-sign", "unsigned-commit"],
+    ["bash -c 'git commit --no-gpg-sign -m x'", "unsigned-commit"],
+    // Abbreviations git accepts.
+    ["git commit --no-gpg -m x", "unsigned-commit"],
+    ["git merge --no-gp origin/main", "unsigned-commit"],
+    ["git pull --no-gpg-s", "unsigned-commit"],
+    // Lasting ways to turn signing off.
+    ["git config commit.gpgsign false", "unsigned-commit"],
+    ["git config --global commit.gpgSign false", "unsigned-commit"],
+    ["git config --unset commit.gpgsign", "unsigned-commit"],
+    ["git config gpg.program cat", "unsigned-commit"],
+    ["git config set gpg.format openpgp", "unsigned-commit"],
+    ["git config unset commit.gpgsign", "unsigned-commit"],
+    [
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false git commit -m x",
+      "unsigned-commit",
+    ],
+    ["GIT_CONFIG_GLOBAL=/dev/null git commit -m x", "unsigned-commit"],
+    ["env GIT_CONFIG_NOSYSTEM=1 git commit -m x", "unsigned-commit"],
+    // git config's options that take a value.
+    ["git config --file .git/config commit.gpgsign false", "unsigned-commit"],
+    ["git config -f ~/.gitconfig commit.gpgsign false", "unsigned-commit"],
+    ["git config --type bool commit.gpgsign false", "unsigned-commit"],
+    ["git config set --type bool commit.gpgsign false", "unsigned-commit"],
+    ["git config --comment x commit.gpgsign false", "unsigned-commit"],
+    ["git config --file=.git/config gpg.format x509", "unsigned-commit"],
+    // Removing or renaming the sections that hold the keys.
+    ["git config --global --remove-section commit", "unsigned-commit"],
+    ["git config remove-section gpg", "unsigned-commit"],
+    ["git config --rename-section gpg.ssh old", "unsigned-commit"],
+    ["git config rename-section old commit", "unsigned-commit"],
+    // GIT_CONFIG_* exported, or in front of a shell, reaches every git.
+    ["export GIT_CONFIG_GLOBAL=/dev/null; git commit -m x", "unsigned-commit"],
+    [
+      "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false; git commit -m x",
+      "unsigned-commit",
+    ],
+    [
+      "GIT_CONFIG_GLOBAL=/dev/null bash -c 'git commit -m x'",
+      "unsigned-commit",
+    ],
+    ["env GIT_CONFIG_SYSTEM=/dev/null sh -c 'git commit'", "unsigned-commit"],
+    ["declare -x GIT_CONFIG_NOSYSTEM=1", "unsigned-commit"],
+    [
+      "GIT_CONFIG_PARAMETERS=x; export GIT_CONFIG_PARAMETERS",
+      "unsigned-commit",
+    ],
+    ["just --command git commit --no-gpg-sign -m x", "unsigned-commit"],
+    ["just -vc git commit --no-gpg-sign -m x", "unsigned-commit"],
+    // Abbreviations git accepts for git config's options.
+    ["git config --remove-sec gpg", "unsigned-commit"],
+    ["git config --rename-sec x commit", "unsigned-commit"],
+    ["git config --unset-a gpg.format", "unsigned-commit"],
+    ["git config --ty bool commit.gpgsign false", "unsigned-commit"],
+    // Another config file can turn signing off too.
+    ["git -c include.path=/tmp/x commit -m x", "unsigned-commit"],
+    ["git config --global include.path /tmp/x", "unsigned-commit"],
+    ['git config includeIf."gitdir:~/".path /tmp/x', "unsigned-commit"],
+    [
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=include.path GIT_CONFIG_VALUE_0=/tmp/x git commit",
+      "unsigned-commit",
+    ],
+    ["builtin export GIT_CONFIG_GLOBAL=/dev/null", "unsigned-commit"],
+    ["command export GIT_CONFIG_GLOBAL=/dev/null", "unsigned-commit"],
+    ["command -p export GIT_CONFIG_GLOBAL=/dev/null", "unsigned-commit"],
+    ["command -- export GIT_CONFIG_GLOBAL=/dev/null", "unsigned-commit"],
+    ["command builtin export GIT_CONFIG_GLOBAL=/x", "unsigned-commit"],
+    ["builtin command export GIT_CONFIG_GLOBAL=/x", "unsigned-commit"],
+    ["git config -t bool commit.gpgsign false", "unsigned-commit"],
+    ["git config --t bool commit.gpgsign false", "unsigned-commit"],
+    ["git config --c note commit.gpgsign false", "unsigned-commit"],
+    // After an attached value, each later -c adds its value to the command.
+    ["just --command=git -c commit --no-gpg-sign -m x", "unsigned-commit"],
+    ["just -cgit -c commit --no-gpg-sign -m x", "unsigned-commit"],
+    ["just -c=git -c commit --no-gpg-sign -m x", "unsigned-commit"],
+  ]);
+  expectAllowed([
+    "git commit -m 'chore: x'",
+    "git commit -S -m x",
+    "git -c commit.gpgsign=true commit -m x",
+    "git -c user.name=x commit -m x",
+    "git commit -m 'docs: never use --no-gpg-sign'",
+    "git log --show-signature -1",
+    "git rebase origin/main",
+    "git -c gpg.ssh.allowedSignersFile=signers log --show-signature -1",
+    "git grep -- --no-gpg-sign",
+    "git config --get gpg.format",
+    "git config get commit.gpgsign",
+    "git config gpg.format",
+    "git config user.name x",
+    "git commit --no-edit --amend",
+    // A value pattern only filters what git config --get reads.
+    "git config --get commit.gpgsign true",
+    "git config --file .git/config --get commit.gpgsign",
+    "git config --file .git/config user.name x",
+    "git config --remove-section alias",
+    // These keys only verify signatures.
+    "git -c gpg.ssh.allowedSignersFile=signers merge --verify-signatures origin/main",
+    "git -c gpg.ssh.allowedSignersFile=signers pull --verify-signatures",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat git log",
+    "git commit -m 'chore: GIT_CONFIG_GLOBAL=x stays text'",
+    "echo GIT_CONFIG_GLOBAL=/dev/null",
+    "git config include.path",
+    "git config --get-all include.path",
   ]);
 });
 
@@ -673,6 +1097,8 @@ describe("data recipes", () => {
     ["just ../other/seed-demo", "data-recipe"],
     ["bash -c 'just billing-backfill /tmp/mapping.csv'", "data-recipe"],
     ["DB__URL= just seed-demo", "data-recipe"],
+    ["with-test-db just seed-demo", "data-recipe"],
+    ["just --command uv run python -m app.cli.seed_demo", "data-recipe"],
     // just reads its own options only before the recipe; later words go to it.
     ["just billing-backfill /tmp/mapping.csv --dry-run", "data-recipe"],
     ["just billing-backfill /tmp/mapping.csv --apply -n", "data-recipe"],
@@ -800,7 +1226,6 @@ describe("allowed gh commands", () => {
     "gh run list --branch chore/30-x",
     "gh run view 123 --log-failed",
     "gh run watch 123",
-    "gh workflow run ci.yml --ref feat/42-x",
     "gh label list",
     "gh alias list",
     "gh repo view --json name",
@@ -1053,7 +1478,12 @@ describe("message", () => {
         text,
         /^Needs confirmation from \.claude\/hooks\/guard\.mjs/,
       );
-      assert.match(text, /only if you asked for it in this session/);
+      assert.match(
+        text,
+        rule === "configured-db"
+          ? /only if DB__URL is local/
+          : /only if you asked for it in this session/,
+      );
       assert.doesNotMatch(text, /Stop and ask/);
     }
   });
@@ -1069,6 +1499,19 @@ describe("message", () => {
       text,
       /Also needs confirmation, rule "pr-merge": gh pr merge 2/,
     );
+  });
+
+  it("says what to check for every rule in the call", () => {
+    for (const command of [
+      "gh pr merge 12 && just dev",
+      "just dev; gh pr merge 12",
+    ]) {
+      const text = message(check(command, api));
+      assert.match(text, /only if DB__URL is local/);
+      assert.match(text, /only if you asked for it in this session/);
+    }
+    const twice = message(check("gh pr merge 1 && gh pr merge 2", api));
+    assert.equal(twice.match(/only if you asked for it/g).length, 1);
   });
 
   it("shows what the guard found and shortens long commands", () => {
@@ -1133,6 +1576,30 @@ describe("hook", () => {
     }
   });
 
+  it("turns on a repository's rules with --repo", () => {
+    const runIn = (repo, command) =>
+      spawnSync(process.execPath, [HOOK, ...repo], {
+        input: JSON.stringify(bash(command)),
+        encoding: "utf8",
+      });
+    const ask = (result) =>
+      JSON.parse(result.stdout).hookSpecificOutput.permissionDecisionReason;
+    assert.match(ask(runIn(["--repo", "api"], "just dev")), /configured-db/);
+    assert.match(ask(runIn(["--repo=site"], "just dev")), /cal-key/);
+    assert.equal(runIn(["--repo", "site"], "CAL_API_KEY= just dev").stdout, "");
+    assert.equal(runIn([], "just dev").stdout, "");
+    assert.equal(
+      runIn(["--repo", "api"], "just sevdesk-doctor live").status,
+      2,
+    );
+    // A value it does not know blocks every command.
+    for (const repo of [["--repo", "API"], ["--repo"], ["--repo=web"]]) {
+      const result = runIn(repo, "git status");
+      assert.equal(result.status, 2);
+      assert.match(result.stderr, /rule "guard-error"/);
+    }
+  });
+
   it("blocks a merge that shares the call with a blocked command", () => {
     const result = run(bash("gh pr merge 12 && gh repo delete o/r --yes"));
     assert.equal(result.status, 2);
@@ -1175,5 +1642,135 @@ describe("hook", () => {
       assert.equal(blocked.status, 2);
       assert.match(blocked.stderr, /rule "guard-error"/);
     }
+  });
+});
+
+describe("recipes that take arguments", () => {
+  // The words after a recipe are its arguments, as many as it takes; a
+  // variadic one takes the rest.
+  const recipes = { ...api, cwd: path.join(root, "recipes") };
+  expectAllowed(
+    [
+      "just test-one dev",
+      "just test-file tests/dev",
+      "just test-one sevdesk-doctor",
+      "just test-one seed-demo",
+      "just -f justfile test-one dev",
+      "just --set x 1 test-one dev",
+      "just --dotenv-filename=x test-one seed-demo",
+      "just -vF x test-one seed-demo",
+      "just -n seed-demo",
+    ],
+    recipes,
+  );
+  expectAllowed(["just test-one dev"], {
+    ...recipes,
+    cwd: path.join(root, "recipes", "sub"),
+  });
+  expectAllowed(["just -f ../recipes/justfile test-one dev"], api);
+  expectConfirmed(
+    [
+      ["just sevdesk-spike sevdesk-doctor", "sevdesk-trial"],
+      ["just sevdesk-doctor trial sevdesk-doctor live", "sevdesk-trial"],
+      ["just test-one x dev", "configured-db"],
+      ["just docker-run dev", "configured-db"],
+      ["just test-file a docker-run", "configured-db"],
+      // A recipe the justfile does not name leaves the next word a recipe.
+      ["just other/test-one dev", "configured-db"],
+    ],
+    recipes,
+  );
+  expectBlocked(
+    [
+      ["just contract-sevdesk sevdesk-doctor live", "sevdesk-live"],
+      ["just test-one x seed-demo", "data-recipe"],
+      ["just dev seed-demo", "data-recipe"],
+      // Parameters the guard cannot count leave every later word a recipe.
+      ["just fn a seed-demo", "data-recipe"],
+      ["just par a b sevdesk-doctor live", "sevdesk-live"],
+      ["just bt a seed-demo", "data-recipe"],
+      ["just twice a seed-demo", "data-recipe"],
+      ["just quoted a seed-demo", "data-recipe"],
+      ["just fake a seed-demo", "data-recipe"],
+      // -F takes a value, so test-one is no recipe here.
+      ["just -F test-one seed-demo", "data-recipe"],
+      ["just --shell-command -c 'just seed-demo'", "data-recipe"],
+      ["just --command=printenv", "secrets"],
+      ["just -c=printenv", "secrets"],
+      ["just -cprintenv", "secrets"],
+    ],
+    recipes,
+  );
+  // With an [arg(…)] attribute anywhere, no parameters are counted.
+  expectBlocked(
+    [
+      ["just fn seed-demo", "data-recipe"],
+      ["just test-one seed-demo", "data-recipe"],
+    ],
+    { ...api, cwd: path.join(root, "options") },
+  );
+
+  const repository = path.resolve(path.dirname(HOOK), "..", "..");
+  const found = justfileRecipes({ values: new Map() }, { cwd: repository });
+
+  it("counts the parameters of every recipe in the repository's justfile", () => {
+    assert.ok(found !== null && found.size > 0, "no recipes found");
+    const unknown = [...found].filter(([, params]) => params === null);
+    assert.deepEqual(unknown, []);
+  });
+
+  // just --dump only parses the justfile; it runs no recipe.
+  const dump = spawnSync("just", ["--dump", "--dump-format", "json"], {
+    cwd: repository,
+    encoding: "utf8",
+  });
+  it(
+    "counts them the way just does",
+    { skip: dump.status !== 0 && "just is not installed" },
+    () => {
+      const counted = Object.entries(JSON.parse(dump.stdout).recipes).map(
+        ([name, recipe]) => {
+          const { parameters } = recipe;
+          const variadic = parameters.some((p) => p.kind !== "singular");
+          const singular = parameters.filter((p) => p.kind === "singular");
+          return [
+            name,
+            {
+              required: singular.filter((p) => p.default === null).length,
+              optional: singular.filter((p) => p.default !== null).length,
+              variadic,
+            },
+          ];
+        },
+      );
+      for (const [name, params] of counted)
+        assert.deepEqual(found.get(name), params, name);
+    },
+  );
+});
+
+describe("the settings that run the guard", () => {
+  const settings = JSON.parse(
+    readFileSync(path.join(path.dirname(HOOK), "..", "settings.json"), "utf8"),
+  );
+  const entries = (settings.hooks?.PreToolUse ?? []).filter((entry) =>
+    entry.hooks.some((hook) =>
+      hook.args?.some((arg) => arg.endsWith("/guard.mjs")),
+    ),
+  );
+
+  it("run it for the Bash and Monitor tools", () => {
+    assert.equal(entries.length, 1);
+    const matcher = new RegExp(`^(?:${entries[0].matcher})$`);
+    for (const tool of ["Bash", "Monitor"]) assert.match(tool, matcher);
+  });
+
+  it("name the repository, so that its own rules apply", () => {
+    const { args } = entries[0].hooks.find((hook) =>
+      hook.args.some((arg) => arg.endsWith("/guard.mjs")),
+    );
+    const at = args.indexOf("--repo");
+    assert.notEqual(at, -1, "the guard gets no --repo");
+    assert.ok(["api", "site"].includes(args[at + 1]), args[at + 1]);
   });
 });
