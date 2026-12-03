@@ -26,7 +26,9 @@ ADDRESS = "Lessons.A@example.org"
 # The eight fields a mailbox shows - never `client_state_digest`, `subscription_id` or `delta_link`.
 SHOWN = {"id", "address", "active", "rules", "subscription_expires_at", "synced_at", "created_at", "updated_at"}
 TEAMS_RULE = {"title": "* mit *", "teams": True, "category": "Teams"}
-DISCORD_RULE = {"title": "* mit *", "category": "Discord"}
+DISCORD_RULE = {"title": "* mit *", "location": "*discord.gg/*", "category": "Discord"}
+EMPTY_LOCATION_RULE = {"title": "* mit *", "location": "", "category": "Telefon"}
+"""An empty location is a condition, not an omitted one: it is stored."""
 
 
 async def _create(client: AsyncClient, address: str = ADDRESS, **body: Any) -> dict[str, Any]:
@@ -154,6 +156,10 @@ REFUSED_RULES = [
     [{"title": "   ", "category": "Teams"}],
     [{"title": "", "category": "Teams"}],
     [{"title": "quokka mit *", "teams": "yes", "category": "Teams"}],
+    [{"title": "* mit *", "location": "quokka" + "*" * 9, "category": "Teams"}],
+    [{"title": "* mit *", "location": "quokka" + "x" * 200, "category": "Teams"}],
+    [{"title": "* mit *", "location": "  ", "category": "Teams"}],
+    [{"title": "* mit *", "location": ["quokka"], "category": "Teams"}],
     [{"title": "quokka mit *", "colour": "preset1", "category": "Teams"}],
     [{"title": "quokka mit *"}],
     [TEAMS_RULE, {"title": "quokka mit *", "category": "Abgesagt"}],
@@ -171,6 +177,8 @@ def test_the_refused_rules_are_refused_by_the_settings_too(rules: Any):
 STORABLE_ONLY = [
     [{"title": "quokka\x00 mit *", "category": "Teams"}],
     [TEAMS_RULE, {"title": "quokka\ud800 mit *", "category": "Teams"}],
+    [{"title": "* mit *", "location": "*quokka\x00*", "category": "Teams"}],
+    [TEAMS_RULE, {"title": "* mit *", "location": "*quokka\udfff*", "category": "Teams"}],
 ]
 
 
@@ -203,14 +211,15 @@ async def test_rules_the_settings_would_refuse_are_a_422_on_create_and_update(
 async def test_rules_are_stored_without_omitted_conditions_and_shown_with_them(
     client: AsyncClient, session: AsyncSession
 ):
-    created = await _create(client, rules=[TEAMS_RULE, {**DISCORD_RULE, "teams": None}])
+    created = await _create(client, rules=[TEAMS_RULE, {**DISCORD_RULE, "teams": None}, EMPTY_LOCATION_RULE])
 
     assert created["rules"] == [
-        {"title": "* mit *", "teams": True, "phone": None, "category": "Teams"},
-        {"title": "* mit *", "teams": None, "phone": None, "category": "Discord"},
+        {"title": "* mit *", "teams": True, "phone": None, "location": None, "category": "Teams"},
+        {"title": "* mit *", "teams": None, "phone": None, "location": "*discord.gg/*", "category": "Discord"},
+        {"title": "* mit *", "teams": None, "phone": None, "location": "", "category": "Telefon"},
     ]
     stored = await session.scalar(select(Mailbox.rules).where(Mailbox.id == uuid.UUID(created["id"])))
-    assert stored == [TEAMS_RULE, DISCORD_RULE]
+    assert stored == [TEAMS_RULE, DISCORD_RULE, EMPTY_LOCATION_RULE]
 
 
 async def test_rules_null_clears_the_override_and_absent_rules_leave_it(client: AsyncClient, session: AsyncSession):
@@ -257,6 +266,7 @@ async def test_every_write_stores_one_pending_ensure_job_for_its_mailbox(client:
         {"active": True},
         {"rules": [TEAMS_RULE]},
         {"rules": [{**TEAMS_RULE, "phone": None}]},
+        {"rules": [{**TEAMS_RULE, "location": None}]},
         {"active": True, "rules": [TEAMS_RULE]},
     ],
 )

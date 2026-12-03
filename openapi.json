@@ -783,6 +783,19 @@
             "title": "Category",
             "type": "string"
           },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A pattern like `title`, matched against the whole location, stripped and ignoring case; `\"\"` matches only an\nevent without a location. At most 200 characters and 8 `*`; empty, but not blank.",
+            "title": "Location"
+          },
           "phone": {
             "anyOf": [
               {

@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth.scopes import Scope
 from app.core.db import Database
 from app.core.db.models import (
     ApplicationClient,
@@ -119,6 +120,26 @@ async def test_client_credentials_draws_on_application_grants_only(session, auth
             await issue_client_token(
                 session, auth_settings, client_id="portal", client_secret=secret, requested_scopes=requested
             )
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("scope", [scope for scope in Scope if scope.endswith(":manage")])
+async def test_a_machine_client_holds_every_manage_scope_in_application_mode(session, auth_settings, scope: Scope):
+    """``calendar:manage`` is granted like the other ``:manage`` scopes (the maintainer, 2026-12-04)."""
+    secret = await _client_with_secret(session)
+    await grant_application_client_scopes(session, client_id="portal", scopes=[scope], mode=APPLICATION)
+
+    token = await issue_client_token(session, auth_settings, client_id="portal", client_secret=secret)
+
+    assert token.scope == scope
+
+
+def test_the_manage_scopes_are_these_three():
+    assert {scope for scope in Scope if scope.endswith(":manage")} == {
+        Scope.AUTH_CLIENTS_MANAGE,
+        Scope.AUTH_USERS_MANAGE,
+        Scope.CALENDAR_MANAGE,
+    }
 
 
 @pytest.mark.db

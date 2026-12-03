@@ -18,11 +18,11 @@ from app.core.db import models
 from app.services.calendar.mailboxes import require_known_categories, require_mailbox_address
 
 
-def _storable_titles(rules: list[CalendarRule]) -> list[CalendarRule]:
+def _storable_patterns(rules: list[CalendarRule]) -> list[CalendarRule]:
     """JSONB stores no NUL character, and the driver encodes no lone surrogate (which JSON can carry as an escape);
-    a category is one of the configured names already. The message repeats no title."""
+    a category is one of the configured names already. The message repeats no pattern."""
     for index, rule in enumerate(rules):
-        if any(char == "\x00" or "\ud800" <= char <= "\udfff" for char in rule.title):
+        if any(char == "\x00" or "\ud800" <= char <= "\udfff" for char in rule.title + (rule.location or "")):
             raise ValueError(f"rule {index} holds a character that cannot be stored")
     return rules
 
@@ -34,7 +34,9 @@ MailboxAddress = Annotated[
     AfterValidator(require_mailbox_address),
     Field(examples=["lessons@example.org"]),
 ]
-MailboxRules = Annotated[list[CalendarRule], AfterValidator(_storable_titles), AfterValidator(require_known_categories)]
+MailboxRules = Annotated[
+    list[CalendarRule], AfterValidator(_storable_patterns), AfterValidator(require_known_categories)
+]
 
 
 class Mailbox(ApiModel):
