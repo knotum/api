@@ -65,14 +65,16 @@ The jobs worker gives the events of the lesson mailboxes their category by mediu
 `GRAPH__NOTIFICATION_BASE_URL`, `ALERTS__DISCORD_WEBHOOK_URL`, and `CALENDAR__CATEGORIES` and `CALENDAR__RULES`
 only to change the defaults. Going live, in this order (the spec's _Timeline / phasing_):
 
-1. The maintainer's probes SP-1 to SP-3, as the spec's _Maintainer's run_ lists them; their results confirm or
-   amend decisions P, S, T and W first.
-2. Set `GRAPH__NOTIFICATION_BASE_URL` and `ALERTS__DISCORD_WEBHOOK_URL`, keep `GRAPH__MODE=dry_run`, deploy.
-3. Add the first mailbox (`POST /api/v1/calendar/mailboxes`, scope `calendar:manage`).
-4. Read the preview in the jobs worker's log: `calendar_write_planned` names each write to the subscription and
+1. Deploy the release with `GRAPH__MODE=dry_run` (the default) and `/graph/` reachable for Microsoft Graph. Without
+   a mailbox no job reads or writes a calendar yet.
+2. The maintainer's run of the spec's probe block (_Maintainer's run_): the group, the RBAC script, then the probes
+   SP-3, SP-1 and SP-2. Their results confirm or amend decisions P, S, T and W first.
+3. Set `GRAPH__NOTIFICATION_BASE_URL` and `ALERTS__DISCORD_WEBHOOK_URL`, keep `GRAPH__MODE=dry_run`, deploy.
+4. Add the first mailbox (`POST /api/v1/calendar/mailboxes`, scope `calendar:manage`).
+5. Read the preview in the jobs worker's log: `calendar_write_planned` names each write to the subscription and
    the category list, `calendar_tag_planned` each event's category, to be counted by category. A category once
    set is never corrected by a later run.
-5. Set `GRAPH__MODE=live` and restart the jobs worker: it reads its settings at its start, and its start jobs
+6. Set `GRAPH__MODE=live` and restart the jobs worker: it reads its settings at its start, and its start jobs
    create the subscription and read the calendar anew.
 
 ## API
