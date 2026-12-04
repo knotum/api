@@ -329,6 +329,74 @@ async def test_a_dry_run_write_returns_the_planned_request_and_sends_nothing():
     assert isinstance(read, Reply) and read.json() == {"ok": True}
 
 
+# --- a read's own headers ---
+
+
+async def test_a_read_s_own_header_replaces_the_client_s_for_that_read_only():
+    handler = Recorded()
+
+    async with _http(handler, mode=IntegrationMode.DRY_RUN) as http:
+        await http.read("/Things", headers={"Accept": "text/plain", "Prefer": "odata.maxpagesize=100"})
+        await http.read("/Things")
+
+    first, second = handler.requests
+    assert (first.headers["accept"], first.headers["prefer"]) == ("text/plain", "odata.maxpagesize=100")
+    assert first.headers["authorization"] == TOKEN
+    assert second.headers["accept"] == "application/json" and "prefer" not in second.headers
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Authorization",
+        "authorization",
+        "AUTHORIZATION",
+        "aUtHoRiZaTiOn",
+        "Proxy-Authorization",
+        "proxy-AUTHORIZATION",
+        "Cookie",
+        "COOKIE",
+        "Host",
+        "hOST",
+        "X-Synthetic-Key",
+        "x-synthetic-key",
+    ],
+)
+async def test_a_read_s_own_header_never_replaces_a_credential_a_cookie_or_the_host(name: str):
+    handler = Recorded()
+    http = IntegrationHttp(
+        name="example",
+        base_url=BASE_URL,
+        allowed_hosts=frozenset({"api.example.org"}),
+        credentials={"Authorization": TOKEN, "X-Synthetic-Key": TOKEN},
+        mode=IntegrationMode.DRY_RUN,
+        account=IntegrationAccount.TRIAL,
+        transport=httpx.MockTransport(handler),
+    )
+
+    async with http:
+        with pytest.raises(IntegrationRefusedError) as raised:
+            await http.read("/Things", headers={name: "synthetic-value"})
+
+    assert handler.requests == []
+    assert "synthetic-value" not in str(raised.value) and name not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", " Prefer", "Prefer ", "Pre fer", "Prefer:", "Prefer\r\nAuthorization", "Prefer\n", "Pre\x00fer", "Préfer"],
+    ids=["empty", "leading-space", "trailing-space", "inner-space", "colon", "crlf", "lf", "nul", "non-ascii"],
+)
+async def test_a_read_s_own_header_name_that_is_no_http_token_is_refused_before_sending(name: str):
+    handler = Recorded()
+
+    async with _http(handler, mode=IntegrationMode.DRY_RUN) as http:
+        with pytest.raises(IntegrationRefusedError):
+            await http.read("/Things", headers={name: "odata.maxpagesize=100"})
+
+    assert handler.requests == []
+
+
 @pytest.mark.usefixtures("contract_run")
 async def test_a_live_write_is_sent():
     handler = Recorded(httpx.Response(201, json={"id": "7"}))

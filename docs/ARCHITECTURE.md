@@ -119,7 +119,9 @@ failure report (`post_alert`), which keeps no row of its own: the `failed` job i
   names the integration, method, path template, status and duration - never a header, a query or a body; httpx's
   own request log is silenced. A log line or an error message names a path as its template (`path_template`:
   `/Contact/{id}`), never an object's id; a caller whose object segments could pass for route words passes its own
-  `template` to `read`, `read_form` or `write`, and the guard's refusal names it too.
+  `template` to `read`, `read_form` or `write`, and the guard's refusal names it too. A `PlannedRequest` keeps its
+  URL and body out of `repr`. A `read` may carry headers of its own - a preference; a name that is no HTTP token,
+  a credential's, `Authorization`, `Proxy-Authorization`, `Cookie` or `Host`, in any case, is refused unsent.
 - **Layering.** `app/integrations/` imports only `app.core` and itself, and `app/core/` imports no integration
   (`tests/integrations/test_integrations_architecture.py`) - with one exception: `app/core/config.py` imports
   `app.integrations.sevdesk.config`, `app.integrations.graph.config` and `app.integrations.alerts.config`, so that
@@ -134,9 +136,11 @@ failure report (`post_alert`), which keeps no row of its own: the `failed` job i
   the knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11)
   with its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float;
   a position keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4).
-- **Microsoft Graph** (`graph/`): the read of billing's lesson calendar, and the events of a lesson mailbox row.
-  Settings `GRAPH__*` (`GraphSettings`, all optional; the certificate and its key are PEM texts base64-encoded into
-  one line, as secrets). The app token
+- **Microsoft Graph** (`graph/`): the read of billing's lesson calendar, and the events, subscription, category
+  list and delta of a lesson mailbox row. Settings `GRAPH__*` (`GraphSettings`, all optional; the certificate and its
+  key are PEM texts base64-encoded into one line, as secrets; `GRAPH__NOTIFICATION_BASE_URL` loads only as an https
+  origin without userinfo, path, query, fragment, empty label or trailing dot, port 1 to 65535, and is kept
+  canonical: the host lower-cased, `:443` and a trailing `/` dropped). The app token
   (`credential.py`) is a client-credentials grant with a client assertion signed PS256 by `pyjwt[crypto]`, sent
   through the guarded transport as a read (`read_form`) and cached in memory until shortly before it expires. A
   `GraphClient` comes from `connect`, which confirms the calendar first (`verify_calendar` in `identity.py`): the
@@ -159,7 +163,25 @@ failure report (`post_alert`), which keeps no row of its own: the `failed` job i
   the category list with a `PATCH` of only the categories, planned in `dry_run`, never repeated: a `429` reaches the
   caller with its `Retry-After`, a write that may have arrived is an `OutcomeUnknownError`. An object id is sent
   only inside the alphabet `GRAPH_ID`, as one percent-encoded path segment (`id_segment`; `EVENT_TEMPLATE` in logs
-  and errors); any other id is refused before anything is sent.
+  and errors); any other id is refused before anything is sent. Such a
+  client also keeps the mailbox's subscription and category list and reads its delta (calendar-categories, P0-8):
+  `list_subscriptions` reads the app's subscriptions to the last page and keeps id, resource, `notificationUrl` and
+  expiry; `create_subscription` posts `created,updated` on `users/{mailbox}/events` with both URLs built from
+  `GRAPH__NOTIFICATION_BASE_URL` (`notification_urls`; unset, nothing is sent) and a `clientState` taken as a
+  `SecretStr` and never returned - a planned create shows it redacted; `renew_subscription` patches only the expiry
+  and answers a `404` with `None`; `delete_subscription` counts a `404` as done. A subscription id goes
+  through `id_segment` as an event id does (`SUBSCRIPTION_TEMPLATE`). `master_categories` reads the list's names
+  and colours, `create_category` adds one. All four writes are planned in `dry_run` and never repeated.
+  `calendar_delta` reads `calendarView/delta` - a new round for a window, or the next from a stored delta link - with
+  `Prefer: odata.maxpagesize` (`DELTA_HEADERS`, a read's own headers), follows `@odata.nextLink` up to `MAX_PAGES`,
+  skips `@removed` items, keeps each item as a `DeltaEvent` with the tagging's fields only and returns a
+  `DeltaRound` with the `@odata.deltaLink`; a link - stored, followed or returned - must be printable ASCII of at
+  most `MAX_DELTA_LINK_LENGTH` characters, https on exactly the Graph host and name a user's `calendarView/delta`,
+  the user this mailbox wherever it is spelled as an address (`_delta_link`). A stored link that is not is
+  `IntegrationRefusedError`, one Graph named is `UnexpectedResponseError`. A `410` or `syncStateNotFound` of a round
+  continued from a stored link is `DeltaExpiredError`, the one error of the package outside `errors.py`; a new
+  round lets Graph's error through. No log line, error or `repr` holds a `clientState`, a subscription id or a delta
+  link; a `PlannedRequest` keeps its URL and body out of `repr`.
 - **Alerts** (`alerts/`): the operations alert of the jobs worker
   ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 7). Settings `ALERTS__*`
   (`AlertSettings`, optional): `ALERTS__DISCORD_WEBHOOK_URL`, a secret whose path carries the webhook's token, loads

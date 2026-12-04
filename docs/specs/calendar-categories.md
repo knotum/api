@@ -1,6 +1,6 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-7 | Arc `calendar`
+> Status: In progress - P0-1 to P0-8 | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -401,14 +401,15 @@ Standing criteria, for every slice:
 **P0-8 - Calendar client: subscriptions, categories, delta.**
 - _Technique:_ `GraphSettings.notification_base_url`; `list_subscriptions`, `create_subscription`,
   `renew_subscription`, `delete_subscription`, `master_categories`, `create_category` and `calendar_delta` (follows
-  `@odata.nextLink`, returns the `@odata.deltaLink`, bounded by `MAX_PAGES`).
+  `@odata.nextLink`, returns the `@odata.deltaLink`, bounded by `MAX_PAGES`). `IntegrationHttp.read` takes a read's
+  own `headers` (the delta's page size); `DeltaExpiredError` in `client.py`.
 - _Tests that change:_ the `GRAPH__` inventory in `tests/integrations/graph/test_graph_settings.py`.
 - _Acceptance criteria:_
-  - [ ] Decision R: `calendar_delta` returns only the fields `get_event` asks for, whatever the response holds, and
+  - [x] Decision R: `calendar_delta` returns only the fields `get_event` asks for, whatever the response holds, and
         skips an item marked `@removed`.
-  - [ ] A `410` and a `syncStateNotFound` are one error the caller can tell from every other.
-  - [ ] A delta that never ends is refused after `MAX_PAGES`.
-  - [ ] A base URL with a path, or without https, does not load.
+  - [x] A `410` and a `syncStateNotFound` are one error the caller can tell from every other.
+  - [x] A delta that never ends is refused after `MAX_PAGES`.
+  - [x] A base URL with a path, or without https, does not load.
 
 **P0-9 - `calendar.tag_event`.**
 - _Technique:_ `tag_event` in `app/services/calendar/tagging.py`, registered in `HANDLERS`.
