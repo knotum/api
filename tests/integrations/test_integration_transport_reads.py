@@ -23,7 +23,7 @@ OBJECT = "objectwithoutdigits"
 """An object id a route word could pass for: ``path_template`` would keep it."""
 THING_ID = "Q7X4K9"
 """An object id ``path_template`` replaces (it holds digits) that no timestamp or duration of a log line can hold (it
-holds capital letters)."""
+holds letters no timestamp has)."""
 
 
 def _http(handler, exchanges: list[Exchange]) -> IntegrationHttp:
