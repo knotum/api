@@ -34,6 +34,7 @@ ROLE_SCOPES: dict[Role, frozenset[Scope]] = {
         Scope.AUTH_DISCORD_LINKS_READ,
         Scope.BILLING_READ,
         Scope.BILLING_WRITE,
+        Scope.CALENDAR_MANAGE,
     }),
 }
 """Scopes a role adds on top of ``BASE_USER_SCOPES``; the derived roles add none yet.

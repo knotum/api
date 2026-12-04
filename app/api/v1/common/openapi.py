@@ -27,6 +27,10 @@ OPENAPI_TAGS: list[dict[str, Any]] = [
         "description": "Billing: lessons and their life cycle, from planned to ticked.",
     },
     {
+        "name": "calendar",
+        "description": "Calendar categories: the lesson mailboxes whose events get their category by the rules.",
+    },
+    {
         "name": "crm",
         "description": "Customer relationship management: parties and the data attached to them.",
     },

@@ -41,6 +41,11 @@ class Scope(StrEnum):
     ACCOUNT_SELF = "account:self", "Manage the caller's own account."
     BILLING_READ = "billing:read", "Read lessons, rates, invoices and credit accounts."
     BILLING_WRITE = "billing:write", "Record lessons and rates, and create invoice drafts and credit entries."
+    CALENDAR_MANAGE = (
+        "calendar:manage",
+        "Read, add and switch off the lesson mailboxes whose calendar events get their category, set their rules and "
+        "start a sync.",
+    )
 
 
 CLIENT_ONLY_SCOPES: frozenset[Scope] = frozenset({Scope.AUTH_USERS_LOGIN, Scope.AUTH_USERS_EXCHANGE})
@@ -50,9 +55,10 @@ VOUCHED_SCOPES: frozenset[Scope] = frozenset({Scope.CRM_READ, Scope.CRM_READ_OWN
 """The only scopes a token obtained without a password carries: a client vouched for the person (bot-decoupling spec,
 decision R).
 
-Every other scope - ``account:self``, every ``auth:*``, every ``billing:*`` (billing spec, PD8) and every scope added
-later - needs a password login until it is added here on purpose. The exchange takes this set as a ceiling, and a
-token with ``amr: ["discord"]`` that carries another scope is invalid.
+Every other scope - ``account:self``, every ``auth:*``, every ``billing:*`` (billing spec, PD8), ``calendar:manage``
+(calendar-categories spec, decision K) and every scope added later - needs a password login until it is added here
+on purpose. The exchange takes this set as a ceiling, and a token with ``amr: ["discord"]`` that carries another
+scope is invalid.
 """
 
 OWN_VARIANT: dict[Scope, Scope] = {

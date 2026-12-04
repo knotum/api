@@ -49,7 +49,9 @@ class BillingSettings(CoreSettings):
     model_config = SettingsConfigDict(env_prefix="BILLING__")
 
 
-type CategoryName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+# Plain assignments, not `type` aliases: `CalendarRule` is part of the API contract, and an alias would become a named
+# component of `openapi.json`.
+CategoryName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 type CategoryColor = Annotated[str, StringConstraints(pattern=r"^(?:none|preset(?:1?[0-9]|2[0-4]))$")]
 """One of Graph's ``categoryColor`` values: ``none`` or ``preset0`` to ``preset24``."""
 MAX_RULE_TITLE_LENGTH = 200
@@ -60,7 +62,8 @@ RULE_WILDCARD = "*"
 class CalendarCategory(BaseModel):
     """A category of the lesson calendars, with its colour (calendar-categories spec, "Rules")."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    # A stored value is validated again on every read: no error repeats it.
+    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True, hide_input_in_errors=True)
 
     name: CategoryName
     color: CategoryColor
@@ -82,31 +85,40 @@ def _rule_pattern(field: str) -> Callable[[str], str]:
     return check
 
 
-type RuleTitle = Annotated[
+RuleTitle = Annotated[
     str, Field(min_length=1, max_length=MAX_RULE_TITLE_LENGTH), AfterValidator(_rule_pattern("title"))
 ]
 """A wildcard pattern (``matches`` in ``app/services/calendar/rules.py``): ``*`` is any run of characters, every
 other character literal, compared casefolded with the whole title. No regular expression: one can hold the jobs
 worker's loop for seconds on a short title."""
-type RuleLocation = Annotated[str, Field(max_length=MAX_RULE_TITLE_LENGTH), AfterValidator(_rule_pattern("location"))]
+RuleLocation = Annotated[str, Field(max_length=MAX_RULE_TITLE_LENGTH), AfterValidator(_rule_pattern("location"))]
 """A wildcard pattern like ``RuleTitle``, compared with the whole location; unlike a title it may be empty, which
 matches only an event without a location."""
 
 
 class CalendarRule(BaseModel):
-    """A rule: the first whose conditions all hold decides an event's category (``classify`` in
-    ``app/services/calendar/rules.py``). An omitted condition does not constrain."""
+    """A rule that gives a calendar event its category. Rules are tried in order; the first whose title pattern and
+    conditions all hold decides, and an event no rule matches keeps no category. An omitted condition does not
+    constrain."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    # Applied by `classify` in app/services/calendar/rules.py. A mailbox's stored rules are validated again on every
+    # read: no error repeats them.
+    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True, hide_input_in_errors=True)
 
     title: RuleTitle
+    """A pattern matched against the whole title, stripped and ignoring case: `*` stands for any run of characters,
+    also none, every other character for itself. 1 to 200 characters, at most 8 `*`, not blank."""
     teams: StrictBool | None = None
-    """``True``: the event must be a Teams meeting; ``False``: it must not be one (decision O)."""
+    """`true`: the event must be a Teams meeting - an online meeting, or one with Teams as its provider; `false`: it
+    must not be one."""
     phone: StrictBool | None = None
-    """``True``: the event's location must be a phone number; ``False``: it must not be one."""
+    """`true`: the event's location must be a phone number - an optional leading `+`, then only digits, spaces and
+    `/ ( ) -`, with 5 to 15 digits; `false`: it must not be one."""
     location: RuleLocation | None = None
-    """A pattern the event's whole location must match, like ``title``; ``""`` matches only an empty location."""
+    """A pattern like `title`, matched against the whole location, stripped and ignoring case; `""` matches only an
+    event without a location. At most 200 characters and 8 `*`; empty, but not blank."""
     category: CategoryName
+    """The category the rule sets: a configured one that is not set by hand."""
 
 
 def check_rules(rules: Sequence[CalendarRule], categories: Sequence[CalendarCategory]) -> None:

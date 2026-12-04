@@ -1,6 +1,6 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-4 | Arc `calendar`
+> Status: In progress - P0-1 to P0-5 | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -55,8 +55,8 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 | **G - Unknown kind** | A job whose kind has no handler is not an attempt: it is made due again after `RETRY_CAP` and logged. | During a deploy the old worker can meet a kind the new API stored; wave 1 stores kinds whose handlers come with wave 2. |
 | **H - Housekeeping** | The housekeeping worker deletes `succeeded` jobs 30 days and `failed` jobs 90 days after `finished_at`, as one more pass of `PASSES`. | The existing place for expiring rows; a failed job stays longer as evidence. |
 | **I - Failure report** | When a job becomes `failed`, the worker posts its kind, id, attempts and error class to `ALERTS__DISCORD_WEBHOOK_URL`. Without the setting it only logs. The post has no dry run and is never repeated. | ADR 0011, point 7. A failing alert must not fail or loop the job. The `failed` job is the report's trace, and the URL's token its identity: the post keeps no pending row and has no identity read. |
-| **J - Mailboxes are data** | `calendar.mailbox` holds an address, `active`, an optional rule override and the mailbox's subscription and delta state. Routes under `/api/v1/calendar/mailboxes` write it and store the job that brings Graph in line. Only a mailbox that exists for lessons is added. | Adding a mailbox needs no deploy and no restart. A person's own mailbox holds what the knotum API has no business reading. |
-| **K - Scope** | A new scope `calendar:manage`, in the admin role, not in `VOUCHED_SCOPES`. | Who may add a mailbox decides whose calendar the knotum API writes. |
+| **J - Mailboxes are data** | `calendar.mailbox` holds an address, `active`, an optional rule override and the mailbox's subscription and delta state. Routes under `/api/v1/calendar/mailboxes` write it and store the job that brings Graph in line. Only a mailbox that exists for lessons is added; an address is ASCII, so comparing it lower-cased is comparing it casefolded. | Adding a mailbox needs no deploy and no restart. A person's own mailbox holds what the knotum API has no business reading. |
+| **K - Scope** | A new scope `calendar:manage`, in the admin role, not in `VOUCHED_SCOPES`. Like the other `:manage` scopes it can be granted to a machine client in `application` mode. | Who may add a mailbox decides whose calendar the knotum API writes. |
 | **L - `clientState`** | A random value per subscription (`secrets.token_urlsafe(48)`). The mailbox stores its SHA-256 digest before the subscription is created; a notification's value is digested and compared with `hmac.compare_digest`. | Graph returns it in every notification and never in a listing. A copy of the database must not be able to forge a notification. |
 | **M - Rules are configuration** | `CALENDAR__CATEGORIES` and `CALENDAR__RULES` (JSON) hold the categories with their colours and the ordered rules, each a title pattern with the conditions `teams`, `phone` and `location`; a mailbox's `rules` replace the global rules for it. The defaults are the maintainer's rules, in the settings class. A `title` is a wildcard pattern matched against the whole stripped title, ignoring case - `*` is any run of characters, every other character is literal - with 1 to 200 characters, at most 8 `*` and not blank. A `location` is such a pattern for the whole stripped location within the same bounds, except that it may be empty: `""` matches only an event without a location. | Patterns and categories change without a code change; the app still works unconfigured. A regular expression can backtrack for seconds on a short title and hold the jobs worker's loop, so its beat goes stale and `/health` fails; a wildcard pattern is matched without backtracking. |
 | **N - What stays code** | An event with any category is left alone; only `singleInstance` and `seriesMaster` are written; a rule may not name a category marked `manual`. | These are the promises of goals 2 and 3, not preferences. |
@@ -303,7 +303,7 @@ Standing criteria, for every slice:
   - [x] The module imports no session, no network and no clock (an architecture test).
 
 **P0-5 - Mailboxes.**
-- _Technique:_ the model package `app/core/db/models/calendar/` with `Mailbox`; revision `0021_calendar_mailbox`;
+- _Technique:_ the model package `app/core/db/models/calendar/` with `Mailbox`; revision `0022_calendar_mailbox`;
   `app/services/calendar/mailboxes.py`, `errors.py` and `jobs.py` (the kinds); `app/api/v1/calendar/` with its
   entry in `OPENAPI_TAGS`; `Scope.CALENDAR_MANAGE` in `ROLE_SCOPES[Role.ADMIN]`; `just openapi`. Every write stores
   `calendar.ensure_mailbox` in its transaction.
@@ -311,11 +311,11 @@ Standing criteria, for every slice:
   `tests/db/models/test_schemata.py`, `_APPLICATION_SCHEMAS` in `tests/db/test_migration_apply.py`, and the area,
   tag and `PAGED_ENDPOINTS` pins of `tests/api/test_openapi_contract.py`.
 - _Acceptance criteria:_
-  - [ ] Two spellings of one address are `mailbox_already_exists`, racing requests included.
-  - [ ] A `rules` value that `CalendarSettings` would refuse is a `422`.
-  - [ ] A token from the Discord exchange never carries `calendar:manage`.
-  - [ ] Each route is pinned to its errors (`tests/api/test_calendar_error_contract.py`).
-  - [ ] `just test-clients` is green.
+  - [x] Two spellings of one address are `mailbox_already_exists`, racing requests included.
+  - [x] A `rules` value that `CalendarSettings` would refuse is a `422`.
+  - [x] A token from the Discord exchange never carries `calendar:manage`.
+  - [x] Each route is pinned to its errors (`tests/api/test_calendar_error_contract.py`).
+  - [x] `just test-clients` is green.
 
 **P0-6 - Notification routes.**
 - _Technique:_ `app/api/graph/notifications.py`, mounted by `app/api/__init__.py` with `include_in_schema=False`
@@ -413,6 +413,7 @@ Standing criteria, for every slice:
   - [ ] A second round starts from the stored `delta_link`; decision Q's three reasons start a new one.
   - [ ] A failing round keeps the previous `delta_link`.
   - [ ] Decision V: after a round in `dry_run`, the next round in `live` is a new round.
+  - [ ] A `calendar.sync` job for a mailbox that is inactive when it runs reads nothing and writes no delta state.
 
 **P0-12 - Closing pass.**
 - _Acceptance criteria:_
@@ -446,6 +447,8 @@ Decided by the maintainer on 2026-12-04:
   `discord.gg/` - each on a title of the convention. A first meeting is treated like a lesson; its own rule is
   gone. An event that shows none of the three media keeps no category; a rule that sets no category is not built.
   The rules stay configuration (decision M), and decision N is unchanged.
+- **`calendar:manage` is granted like the other `:manage` scopes** (decision K): a person holds it through the admin
+  role and a `delegated` grant, a machine client through an `application` grant.
 
 ## Open questions
 

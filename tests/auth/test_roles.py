@@ -25,7 +25,7 @@ def test_derived_roles_carry_no_scopes_of_their_own(role: Role):
     assert ROLE_SCOPES[role] == frozenset()
 
 
-def test_admin_role_holds_exactly_seven_scopes():
+def test_admin_role_holds_exactly_eight_scopes():
     assert ROLE_SCOPES[Role.ADMIN] == {
         Scope.CRM_READ,
         Scope.CRM_WRITE,
@@ -34,6 +34,7 @@ def test_admin_role_holds_exactly_seven_scopes():
         Scope.AUTH_DISCORD_LINKS_READ,
         Scope.BILLING_READ,
         Scope.BILLING_WRITE,
+        Scope.CALENDAR_MANAGE,
     }
 
 
