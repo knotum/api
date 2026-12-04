@@ -87,7 +87,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `CALENDAR__RULES`, JSON, the spec's rules by default) in `app/core/config.py`, which holds the rule's one
   definition (`CalendarRule`) and its checks (`check_rules`); a configuration that breaks one does not load.
   `tagging.py` (`tag_event`, the handler of `calendar.tag_event`: see [Calendar](#calendar)), `sync.py` (`sync`, the
-  handler of `calendar.sync`),
+  handler of `calendar.sync`), `subscriptions.py` (`ensure_mailbox` and `renew_subscription`, the handlers of
+  `calendar.ensure_mailbox` and `calendar.renew_subscription`, and `ensure_every_mailbox` for the jobs worker's start),
   `mailboxes.py` (the lesson mailboxes, in the CRM's shape), `notifications.py` (what Graph's notifications store),
   `jobs.py` (the arc's job kinds, their keys and the debounce) and `errors.py` (the closed catalog). Imports only `app.core`, `app.integrations`, `app/services/jobs/` and itself.
 - **`app/core/`** - `auth/` (what validates a request: OAuth2 scheme, JWT, principals, scopes, roles, reach,
@@ -99,7 +100,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 
 `app/integrations/` is the only place the knotum API calls another system; its rules for agents are in
 [`app/integrations/AGENTS.md`](../app/integrations/AGENTS.md). Services call it synchronously - in a request:
-write a pending row, commit, call, record the outcome; or in a job's handler (`calendar.tag_event`), which holds no
+write a pending row, commit, call, record the outcome; or in a job's handler (the calendar's kinds), which holds no
 transaction across a call and repeats a write only after a read that would have found its effect
 ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 4). The one other caller is the jobs
 worker's reports (`post_alert`), which keep no row of their own: the job is their trace.
@@ -242,9 +243,17 @@ A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` ser
   exception's class and integer `status` as `last_error` and its `retry_after` in whole seconds - the worker's own
   cut-off as `HandlerTimeout`, also when the handler swallows it. After a job it looks again at once; idle, every
   `POLL_INTERVAL` (5 s). Each queue call commits in its own transaction under `QUEUE_CALL_TIMEOUT` (30 s), apart from
-  what the handler writes. `HANDLERS` holds `calendar.tag_event` (`tag_event`) and `calendar.sync` (`sync`); a kind
+  what the handler writes. `HANDLERS` holds `calendar.tag_event` (`tag_event`), `calendar.sync` (`sync`),
+  `calendar.ensure_mailbox` (`ensure_mailbox`) and `calendar.renew_subscription` (`renew_subscription`); a kind
   without a handler waits. A handler never blocks the event loop, lets `CancelledError` propagate and is safe to
   repeat (the `Handler` protocol in `app/services/jobs/handler.py`).
+- **Start.** Once its beat task runs and before its first claim, the worker stores `calendar.ensure_mailbox` for
+  every mailbox, active or not, in one transaction under `QUEUE_CALL_TIMEOUT` - one statement per `ENQUEUE_CHUNK`
+  (1000) mailboxes (`store_start_jobs`, `ensure_every_mailbox`): a subscription that ran out while the worker was down
+  is created again, and a slow database at the start never makes the first beat late. One pending job per mailbox
+  (decision C), so a restart while those jobs wait stores nothing new. A failing call is logged as
+  `jobs_start_jobs_failed` by its class, degrades no beat, and the loop starts all the same - the mailbox routes and
+  the lifecycle notifications store the job too.
 - **Unknown kind** (decision G): a job whose kind has no handler is deferred by `RETRY_CAP` (1 h), its attempt
   taken back, and logged as `job_kind_unknown`.
 - **Failed for good.** A job that becomes `failed` - its last attempt failed, or a claim finished it after its
@@ -465,9 +474,8 @@ created by `seed_default_scopes`, which the client grant route and `just bootstr
 - **Jobs.** The arc's kinds and their `dedupe_key`s are in `jobs.py`. Every write of a mailbox stores
   `calendar.ensure_mailbox` for it in its transaction - one pending job per mailbox, so quick writes fold into one - and
   a request that changes nothing is no write and stores none. `POST .../{mailbox_id}/sync` (`202`, no body) stores
-  `calendar.sync` for a mailbox active at the time of the request and nothing for an inactive one. Only
-  `calendar.tag_event` and `calendar.sync` have a handler yet; the jobs worker defers the other kinds (decision G), so
-  they wait.
+  `calendar.sync` for a mailbox active at the time of the request and nothing for an inactive one. Every kind has its
+  handler in the jobs worker's `HANDLERS`, which also stores `calendar.ensure_mailbox` for every mailbox at its start.
 - **Tagging.** `tag_event` (`tagging.py`) works a `calendar.tag_event` job; every doubt ends without a write and the
   job succeeds, since a wrong category is never corrected by a later run (goal 2). It reads the mailbox row in a
   session of its own, closed before the first Graph call; a row that is gone or inactive stops it. A mailbox's stored
@@ -514,6 +522,50 @@ created by `seed_default_scopes`, which the client grant route and `just bootstr
   line per run, `calendar_synced`, names the mailbox by its id, whether and why a new round began, the counts of
   items, candidates, unusable ids and occurrences without a master, and what became of the delta state; no line
   names an event id, a title, a location, an address or any part of a delta link.
+- **Subscriptions.** `ensure_mailbox` and `renew_subscription` (`subscriptions.py`) bring Graph in line with a
+  mailbox row. Each reads the row in a session of its own, closed before the first Graph call; no transaction is open
+  during a Graph call, and every write locks the row and checks again what it rests on - still active or inactive, the
+  same subscription and digest. A row that changed meanwhile gets nothing of the run and the job succeeds; if it is
+  active, the same transaction stores `calendar.ensure_mailbox`, since another run of these jobs - a passed lease, a
+  second worker - stores none, and so a run that lost a race is followed by one that reads the final state.
+  - _Active, the subscription first._ Only with `GRAPH__NOTIFICATION_BASE_URL` set (unset: logged, and no subscription
+    request at all - but `renew_subscription` keeps renewing a subscription the row already names, whose
+    notifications the routes still accept), `ensure_mailbox` lists the app's subscriptions (decision S). The one the
+    row names - found by its id - is its own if its `notificationUrl` is exactly this deployment's
+    (`_this_deployment`) and is renewed to `SUBSCRIPTION_LIFETIME` (6 days) from now; under another URL - a base URL
+    that changed - it is deleted and replaced. Every other one on the mailbox's resource (`users/{address}/events`,
+    `_on_resource`, compared casefolded) with this deployment's URL is deleted; one with another URL is left and
+    counted in `calendar_subscriptions_left`. A missing own subscription, or one the renewal finds gone, is created
+    (decision L): a fresh `clientState` (`secrets.token_urlsafe(48)`, held only as a `SecretStr`) has its digest
+    committed, and the row's subscription cleared, before the create is sent; Graph's id and expiry are stored after,
+    so a notification in between is dropped as an unknown subscription and the sync finds what it named. A create
+    whose outcome is unknown fails the attempt, and the retry finds that subscription as this deployment's one the row
+    does not name, deletes it and creates anew.
+  - _Active, then the jobs and the categories._ With Graph's answer the next `calendar.renew_subscription` is stored,
+    due `RENEW_AHEAD` (3 days) before the expiry Graph answered - for an expiry nearer than that, once half of what
+    is left has passed (`_renewal_delay`); an earlier pending one keeps its time (decision C) - and `calendar.sync` when a subscription was created, no sync ran yet or the round is
+    older than `SYNC_WINDOW_MAX_AGE` (`window_expired`). The category list comes last: each configured category - the
+    `manual` one too - whose name the list lacks, compared casefolded, is created with its colour, and none is changed
+    (decision U); a list that cannot be written fails the attempt after the subscription and the sync are stored.
+  - _Inactive._ It deletes the row's subscription and every one of this deployment on its resource (a `404` is done),
+    then clears the digest, the subscription and the delta state. It reaches Graph only while the row names a
+    subscription, or holds a digest with the base URL set - the trace of a create with an unknown outcome - so a
+    cleared mailbox costs no request. A mailbox the app can no longer reach - Graph refuses its identity read with a
+    client error other than `408` and `429`, as when it left the Exchange scope - is logged as
+    `calendar_mailbox_unreachable` and cleared all the same: its subscription ends unrenewed within
+    `SUBSCRIPTION_LIFETIME`, and the routes drop its notifications. A throttled or failing read, a transport failure
+    and the deadline propagate for the retry.
+  - _Renewal._ `renew_subscription` sends nothing within an hour of a create or a renewal (`RENEW_GUARD`) and only
+    stores the next renewal; otherwise it renews to `SUBSCRIPTION_LIFETIME` from now and stores the expiry and the
+    next renewal. A row without a subscription, or a renewal answered `404`, stores `calendar.ensure_mailbox` and
+    clears nothing; a mailbox that is gone or inactive ends the job. A renewal that fails for good ends the chain: the
+    subscription is renewed again only by the next worker start or the next `calendar.ensure_mailbox`.
+  - _`dry_run`._ The reads go out and every write is planned and logged as `calendar_write_planned` (which write, the
+    mailbox's id, a category's name): no row changes and no renewal is stored, but `calendar.sync` is, by its rule
+    (decision V) - and since `dry_run` stores no delta state, every `ensure` (every worker start, every mailbox write)
+    stores a sync, a full delta round.
+  - _Logs._ A line names the mailbox by its id and counts - never an address, a subscription id, a `clientState`, a
+    digest or a URL.
 - **Notifications.** `POST /graph/notifications` and `POST /graph/lifecycle` (`app/api/graph/`) are the one inbound
   webhook (ADR 0011, point 2): outside `/api/v1` and `openapi.json`, without a token, so anyone can call them. The path
   of a request:
