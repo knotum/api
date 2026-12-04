@@ -526,16 +526,21 @@ async def test_an_item_that_shows_it_cannot_be_tagged_is_no_candidate(
 NOT_TEAMS: dict[str, Any] = {"isOnlineMeeting": False, "onlineMeetingProvider": "unknown"}
 
 
+def _location(display_name: str) -> dict[str, str]:
+    """A location as Graph sends it."""
+    return {"displayName": display_name, "locationType": "default"}
+
+
 @pytest.mark.parametrize(
     ("item", "candidate"),
     [
         (graph_event(), True),
-        (graph_event(location="+49 30 23125", **NOT_TEAMS), True),
-        (graph_event(location="https://discord.gg/abc123", **NOT_TEAMS), True),
+        (graph_event(location=_location("+49 30 23125"), **NOT_TEAMS), True),
+        (graph_event(location=_location("https://discord.gg/abc123"), **NOT_TEAMS), True),
         (graph_event(location=..., **NOT_TEAMS), True),
         (graph_event(location=None, **NOT_TEAMS), True),
         (graph_event(**NOT_TEAMS), False),
-        (graph_event(location="", **NOT_TEAMS), False),
+        (graph_event(location=_location(""), **NOT_TEAMS), False),
     ],
     ids=[
         "teams",
