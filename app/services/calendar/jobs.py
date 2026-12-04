@@ -19,6 +19,13 @@ SYNC = "calendar.sync"
 TAG_DELAY = timedelta(seconds=10)
 TAG_MAX_DELAY = timedelta(seconds=60)
 
+# Decision Q: a new `SYNC` round asks for the window from `SYNC_WINDOW_BEFORE` back to `SYNC_WINDOW_AFTER` ahead;
+# a stored round that began more than `SYNC_WINDOW_MAX_AGE` ago - its window start lies more than `SYNC_WINDOW_MAX_AGE`
+# plus `SYNC_WINDOW_BEFORE` back - is not continued: a new round begins.
+SYNC_WINDOW_BEFORE = timedelta(days=7)
+SYNC_WINDOW_AFTER = timedelta(days=365)
+SYNC_WINDOW_MAX_AGE = timedelta(days=30)
+
 
 def mailbox_job(mailbox_id: uuid.UUID) -> NewJob:
     """A job of ``ENSURE_MAILBOX``, ``RENEW_SUBSCRIPTION`` or ``SYNC``: one pending job per kind and mailbox."""

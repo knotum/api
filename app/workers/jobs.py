@@ -15,10 +15,11 @@ A line names a job by its id and kind. A handler's error is logged and stored by
 message, its traceback and the payload may carry what the logs exclude.
 
 **Reports.** A handler that succeeds with a finding returns its label (decision P: ``ExceptionCategoryChanged``,
-``ExceptionCategoryUnchecked``). The worker records the success first and then posts the label once, through the same
-guarded path as a failed job's report (``report_finding``, ``report_failed``): the worker stays the one place that
-posts an alert, and an alert carries a job's kind, id and a label, nothing of the job's data (ADR 0011, point 7). A
-label must be a word of ``REPORT_LABEL``; any other text is refused (``job_label_refused``), never posted or logged.
+``ExceptionCategoryUnchecked``; the sync's ``UnusableEventIds``). The worker records the success first and then posts
+the label once, through the same guarded path as a failed job's report (``report_finding``, ``report_failed``): the
+worker stays the one place that posts an alert, and an alert carries a job's kind, id and a label, nothing of the
+job's data (ADR 0011, point 7). A label must be a word of ``REPORT_LABEL``; any other text is refused
+(``job_label_refused``), never posted or logged.
 The report is at most once: a stop, a crash, a ``HandlerTimeout`` or a ``succeed`` that fails before it leaves the
 finding unreported.
 
@@ -56,7 +57,8 @@ from app.core.db import Database
 from app.core.db.models import JobStatus, WorkerCycleStatus
 from app.core.logging import configure_logging, get_logger
 from app.integrations.alerts.client import post_alert
-from app.services.calendar.jobs import TAG_EVENT
+from app.services.calendar.jobs import SYNC, TAG_EVENT
+from app.services.calendar.sync import sync
 from app.services.calendar.tagging import tag_event
 from app.services.jobs import queue
 from app.services.jobs.handler import Handler, JobContext
@@ -77,7 +79,7 @@ STALL_MARGIN = timedelta(minutes=1)
 ALERT_DEADLINE = timedelta(seconds=20)
 
 # Kind -> the handler that works it. A kind registers its handler here; a job of a kind without one waits (decision G).
-HANDLERS: dict[str, Handler] = {TAG_EVENT: tag_event}
+HANDLERS: dict[str, Handler] = {TAG_EVENT: tag_event, SYNC: sync}
 
 logger = get_logger(__name__)
 
