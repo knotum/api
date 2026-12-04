@@ -150,6 +150,12 @@ def test_a_teams_meeting_with_a_phone_number_as_location_gets_teams(title: str):
 
 
 @pytest.mark.parametrize("title", TITLES)
+def test_a_teams_meeting_with_a_discord_invite_as_location_gets_teams(title: str):
+    """Not a row of the table: the order of the defaults decides it."""
+    assert _default(_event(title, **DISCORD, **TEAMS)) == "Teams"
+
+
+@pytest.mark.parametrize("title", TITLES)
 @pytest.mark.parametrize(
     "location",
     [DISCORD_LINK, "discord.gg/abc123", "HTTPS://DISCORD.GG/ABC123", "Discord: https://discord.gg/abc123 (Kanal 2)"],

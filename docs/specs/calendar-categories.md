@@ -149,7 +149,9 @@ What a `calendar.tag_event` job does, in this order:
 - **Billing reads the same categories.** The import of [`billing.md`](billing.md) treats `Telefon` - and a phone
   number as location - as "no lesson" before it looks at the title (`propose` in `calendar_rules.py`); it reads
   neither `Teams` nor `Discord`. The default rules set `Telefon` only where the location is a phone number, so for a
-  single event they change nothing billing records; for a series it depends on SP-2 (open question 4). A rule that
+  single event they change nothing billing records; for a series it depends on SP-2 (open question 4). A Teams
+  meeting with a phone number as location gets `Teams` here and stays "no lesson" in billing, which reads the
+  location as a phone call whatever the category - as it did before these rules. A rule that
   set `Telefon` on a lesson would take that lesson out of billing: the comment on `CALENDAR__RULES` in
   `.env.example` says so.
 - **The job's own write comes back** as an `updated` notification. Its job reads an event with a category and
@@ -286,8 +288,8 @@ Standing criteria, for every slice:
 
 **P0-4 - Rules.**
 - _Technique:_ `app/services/calendar/rules.py`, pure like `calendar_rules.py`: `classify(event, rules)` and
-  `matches(pattern, text)`, the wildcard matcher for a title and a location (no regular expression, no backtracking). `CalendarSettings`
-  (`CALENDAR__*`) in `app/core/config.py` validates the JSON of "Rules".
+  `matches(pattern, text)`, the wildcard matcher for a title and a location (no regular expression, no
+  backtracking). `CalendarSettings` (`CALENDAR__*`) in `app/core/config.py` validates the JSON of "Rules".
 - _Tests that change:_ none.
 - _Acceptance criteria:_
   - [x] One test per row of both tables in "Rules", on synthetic titles; a first meeting gets what a lesson gets.

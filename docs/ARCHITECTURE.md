@@ -78,8 +78,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   or none; pure, in the manner of billing's `calendar_rules.py`). An occurrence, an exception and an event with any
   category get none whatever the rules say; otherwise the first rule whose title pattern and `teams`, `phone` and
   `location` conditions hold decides. A title or location pattern is a wildcard pattern (`matches`: `*` is any run of
-  characters, the rest literal, the whole text compared casefolded), matched without a regular expression, so no pattern can backtrack
-  and hold the jobs worker's loop. The categories and the rules are `CalendarSettings` (`CALENDAR__CATEGORIES`,
+  characters, the rest literal, the whole text compared casefolded), matched without a regular expression, so no
+  pattern can backtrack and hold the jobs worker's loop. The categories and the rules are `CalendarSettings` (`CALENDAR__CATEGORIES`,
   `CALENDAR__RULES`, JSON, the spec's rules by default) in `app/core/config.py`, which holds the rule's one
   definition (`CalendarRule`) and its checks (`check_rules`); a configuration that breaks one does not load. Imports
   only `app.core`, `app.integrations`, `app/services/jobs/` and itself.
