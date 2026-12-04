@@ -74,7 +74,11 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 
 ## Verified behavior
 
-"Docs" means Microsoft Learn, read on 2026-11-28. "Open" is settled by a probe (SP-1 to SP-3).
+"Docs" means Microsoft Learn, read on 2026-11-28. "Open" is settled by a probe (SP-1 to SP-3). "Dry run" is the
+maintainer's local run of the jobs worker on 2026-12-04: `GRAPH__MODE=dry_run`, no `GRAPH__NOTIFICATION_BASE_URL`,
+one lesson mailbox with the default rules, two delta rounds of 628 items and 25 candidates each, no failed request.
+Per round it planned 10 category writes and sent none. It planned no category for a series master, so it sent no
+`$expand=exceptionOccurrences`, and it exercised no subscription and no notification. It replaces no probe.
 
 | Question | Result |
 |---|---|
@@ -90,7 +94,9 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 | Does an event update honour `If-Match`? | **Open (SP-2).** If it does, `set_categories` sends the event's `@odata.etag`, and a `412` is a retry that reads first. |
 | What does `calendarView/delta` return? | Docs ([event: delta](https://learn.microsoft.com/en-us/graph/api/event-delta?view=graph-rest-1.0)): single instances, occurrences and exceptions with all their properties, and removed items as `@removed`; `$select` is not supported; the tokens encode the window. An expired token is a 40x such as `syncStateNotFound`, or a `410` ([delta query](https://learn.microsoft.com/en-us/graph/delta-query-overview)). |
 | Is the lesson calendar the default calendar? | The maintainer: yes, always. **Open (SP-3)** as a check. |
-| Which colours do the existing categories have? | **Open (SP-3).** The defaults follow the maintainer's description. |
+| Which colours do the existing categories have? | **Open (SP-3).** The defaults follow the maintainer's description. Dry run: the category list answers under the grants the app holds today and has all four names - `calendar.ensure_mailbox` planned no category; it shows no colour. |
+| Where does a meeting link in an event's location arrive? | Dry run: in the location's display name, which `get_event` reads - `Discord` was planned for single instances, and of the default rules only the one on `*discord.gg/*` gives it. |
+| Which characters does an event id hold? | Dry run: every id a round would have sent fits `GRAPH_ID` (`unusable_ids=0`, 25 candidates). SP-2 prints the same for the ids it sees. |
 | What do many notifications cost? | Docs ([throttling](https://learn.microsoft.com/en-us/graph/throttling-limits)): 10,000 requests per 10 minutes and four concurrent requests per app and mailbox. |
 
 ## Rules
