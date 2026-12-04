@@ -25,6 +25,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
         app/services/billing  lessons and their life cycle, students' rates, payers, the calendar import
         app/services/system  health aggregation + worker heartbeats
         app/services/jobs  the knotum API's own job queue (system.job)
+        app/services/calendar  the categories of the lesson calendars: the rules
         app/integrations  the only way out to other systems (guarded HTTP transport)
         app/core          cross-cutting: auth, db, logging, config
                           `-> Postgres (schemas: core/ext/auth/system/billing)
@@ -72,6 +73,16 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   [ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md)), `handler.py` (`JobContext` and the
   `Handler` protocol) and `housekeeping.py` (`delete_finished_jobs`). Knows no domain: imports only `app.core`, and a
   kind is a string to it. The [jobs worker](#jobs-worker) works it.
+- **`app/services/calendar/`** - the categories of the lesson calendars
+  ([calendar-categories spec](specs/calendar-categories.md)): `rules.py` (`classify`: which category an event gets,
+  or none; pure, in the manner of billing's `calendar_rules.py`). An occurrence, an exception and an event with any
+  category get none whatever the rules say; otherwise the first rule whose title pattern and `teams`, `phone` and
+  `location` conditions hold decides. A title or location pattern is a wildcard pattern (`matches`: `*` is any run of
+  characters, the rest literal, the whole text compared casefolded), matched without a regular expression, so no
+  pattern can backtrack and hold the jobs worker's loop. The categories and the rules are `CalendarSettings` (`CALENDAR__CATEGORIES`,
+  `CALENDAR__RULES`, JSON, the spec's rules by default) in `app/core/config.py`, which holds the rule's one
+  definition (`CalendarRule`) and its checks (`check_rules`); a configuration that breaks one does not load. Imports
+  only `app.core`, `app.integrations`, `app/services/jobs/` and itself.
 - **`app/core/`** - `auth/` (what validates a request: OAuth2 scheme, JWT, principals, scopes, roles, reach,
   guards; plus the secret, password and e-mail primitives),
   `db/` (async engine, sessions, models), `logging/` (structured logging via `knotum-core`), `errors.py`
