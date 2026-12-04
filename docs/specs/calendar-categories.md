@@ -1,6 +1,7 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-11 | Arc `calendar`
+> Status: In progress - P0-1 to P0-12 implemented; the probes SP-1 to SP-3 have not run, and decisions P, S, T and W
+> wait for them | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -48,23 +49,23 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 |---|---|---|
 | **A - Trigger** | Graph change notifications (`created`, `updated`) on `users/{mailbox}/events`, without resource data. A notification only names an event; the job reads it. | The maintainer's requirement; ADR 0011, point 2. |
 | **B - Queue** | `system.job` in Postgres, claimed with `FOR UPDATE SKIP LOCKED`; status `pending`, `running`, `succeeded`, `failed`. A claim commits `running`, the attempt and a lease of `JOB_LEASE` (10 min). A `running` job whose lease passed is claimed again - or, with no attempt left, finished as `failed` by that claim. `succeed` and `fail` match the job's id and the claimed `attempts`. | Survives restarts without a broker. Counting the attempt at the claim bounds a job that kills its worker; the match keeps a stale holder from overwriting a newer claim. The lease lies above `READ_DEADLINE_SECONDS`. |
-| **C - One pending job per thing** | A job may carry a `dedupe_key`; among `pending` jobs a kind and a key are unique, and `enqueue` is one `INSERT ... ON CONFLICT`. A call that asks for an earlier time pulls a pending job that has not been attempted forward to it; one that waits out a backoff keeps its time. A job that fails while a pending job of its kind and key exists is deleted instead of returned to `pending`; that twin takes the greater `attempts`. | Graph sends several notifications for one change, and many when events are moved around. A retry must not collide with the job that already replaces it. |
+| **C - One pending job per thing** | A job may carry a `dedupe_key`; among `pending` jobs a kind and a key are unique, and `enqueue` is one `INSERT ... ON CONFLICT`. A call that asks for an earlier time pulls a pending job that has not been attempted forward to it; one that waits out a backoff keeps its time. A job that fails while a pending job of its kind and key exists is deleted instead of returned to `pending`; that twin takes the greater `attempts`, `max_attempts` and `available_at`. | Graph sends several notifications for one change, and many when events are moved around. A retry must not collide with the job that already replaces it. |
 | **D - Debounce** | A `calendar.tag_event` job is due `TAG_DELAY` (10 s) after the last notification for its event, at most `TAG_MAX_DELAY` (60 s) after the first: the conflict moves `available_at`. | A burst for one event folds into one job that reads the event once it is quiet - a booking tool may create an event and add its meeting a moment later. |
 | **E - Retry** | A failed attempt makes the job due again after `RETRY_BASE` (1 min) doubled per attempt, at most `RETRY_CAP` (1 h); a `Retry-After` longer than that wins, up to the cap. After `DEFAULT_MAX_ATTEMPTS` (8) the job is `failed`. | About two hours in total: the time Exchange may take to apply a new grant. |
-| **F - Worker** | A second worker process, `python -m app.workers.jobs`, the compose service `jobs`. It looks for a due job every `POLL_INTERVAL` (5 s) and works one job at a time. It beats for `/health` as `WorkerName.JOBS` from its own task, whatever job runs; only a failing claim, `succeed`, `fail` or `defer` degrades the beat - a failing handler never does - and a loop that makes no progress for longer than a handler may run ends the process. | One job at a time stays far below Outlook's four concurrent requests per mailbox. `/health` gates the deploy and the API container: a calendar that cannot be reached must not take the API down. |
+| **F - Worker** | A second worker process, `python -m app.workers.jobs`, the compose service `jobs`. It works one job at a time: after a job it looks for the next due one at once, while idle every `POLL_INTERVAL` (5 s). It beats for `/health` as `WorkerName.JOBS` from its own task, whatever job runs; only a failing claim, `succeed`, `fail` or `defer` degrades the beat - a failing handler never does - and a loop that makes no progress for longer than a handler may run ends the process. | One job at a time stays far below Outlook's four concurrent requests per mailbox. `/health` gates the deploy and the API container: a calendar that cannot be reached must not take the API down. |
 | **G - Unknown kind** | A job whose kind has no handler is not an attempt: it is made due again after `RETRY_CAP` and logged. | During a deploy the old worker can meet a kind the new API stored; wave 1 stores kinds whose handlers come with wave 2. |
 | **H - Housekeeping** | The housekeeping worker deletes `succeeded` jobs 30 days and `failed` jobs 90 days after `finished_at`, as one more pass of `PASSES`. | The existing place for expiring rows; a failed job stays longer as evidence. |
-| **I - Failure report** | When a job becomes `failed`, the worker posts its kind, id, attempts and error class to `ALERTS__DISCORD_WEBHOOK_URL`. Without the setting it only logs. The post has no dry run and is never repeated. | ADR 0011, point 7. A failing alert must not fail or loop the job. The `failed` job is the report's trace, and the URL's token its identity: the post keeps no pending row and has no identity read. |
+| **I - Failure report** | When a job becomes `failed`, the worker posts its kind, id, attempts and error label - the error class and, where there is one, the HTTP status, as `last_error` holds it - to `ALERTS__DISCORD_WEBHOOK_URL`. Without the setting it only logs. The post has no dry run and is never repeated. | ADR 0011, point 7. A failing alert must not fail or loop the job. The `failed` job is the report's trace, and the URL's token its identity: the post keeps no pending row and has no identity read. |
 | **J - Mailboxes are data** | `calendar.mailbox` holds an address, `active`, an optional rule override and the mailbox's subscription and delta state. Routes under `/api/v1/calendar/mailboxes` write it and store the job that brings Graph in line. Only a mailbox that exists for lessons is added; an address is ASCII, so comparing it lower-cased is comparing it casefolded. | Adding a mailbox needs no deploy and no restart. A person's own mailbox holds what the knotum API has no business reading. |
 | **K - Scope** | A new scope `calendar:manage`, in the admin role, not in `VOUCHED_SCOPES`. Like the other `:manage` scopes it can be granted to a machine client in `application` mode. | Who may add a mailbox decides whose calendar the knotum API writes. |
 | **L - `clientState`** | A random value per subscription (`secrets.token_urlsafe(48)`). The mailbox stores its SHA-256 digest before the subscription is created; a notification's value is digested and compared with `hmac.compare_digest`. | Graph returns it in every notification and never in a listing. A copy of the database must not be able to forge a notification. |
 | **M - Rules are configuration** | `CALENDAR__CATEGORIES` and `CALENDAR__RULES` (JSON) hold the categories with their colours and the ordered rules, each a title pattern with the conditions `teams`, `phone` and `location`; a mailbox's `rules` replace the global rules for it. The defaults are the maintainer's rules, in the settings class. A `title` is a wildcard pattern matched against the whole stripped title, ignoring case - `*` is any run of characters, every other character is literal - with 1 to 200 characters, at most 8 `*` and not blank. A `location` is such a pattern for the whole stripped location within the same bounds, except that it may be empty: `""` matches only an event without a location. | Patterns and categories change without a code change; the app still works unconfigured. A regular expression can backtrack for seconds on a short title and hold the jobs worker's loop, so its beat goes stale and `/health` fails; a wildcard pattern is matched without backtracking. |
 | **N - What stays code** | An event with any category is left alone; only `singleInstance` and `seriesMaster` are written; a rule may not name a category marked `manual`. | These are the promises of goals 2 and 3, not preferences. |
 | **O - Teams** | An event is a Teams meeting when `isOnlineMeeting` is true or `onlineMeetingProvider` is `teamsForBusiness`. | The maintainer's rule; SP-CAL found both set on every Teams lesson. |
-| **P - Series** | The category goes on the series master. Before and after that write the job reads the master with `$expand=exceptionOccurrences`; a category that changed on an exception is reported through the failure report as `ExceptionCategoryChanged`, the job succeeds, and nothing is written back. | Whether a master update keeps an exception's category is not documented (SP-2). |
-| **Q - Delta** | `GET /users/{mailbox}/calendarView/delta` from 7 days back to 365 days ahead. The `@odata.deltaLink` is stored; a window older than `SYNC_WINDOW_MAX_AGE` (30 days), a `410` or `syncStateNotFound` starts a new round. An item marked `@removed` is skipped. | The window is fixed in the token. A new round also is the backfill: no extra code for it, none against it. |
+| **P - Series** | The category goes on the series master. Before and after that write the job reads the master with `$expand=exceptionOccurrences`; a category that changed on an exception, or an exception that vanished, is reported through the failure report as `ExceptionCategoryChanged`, and a read after the write that fails as `ExceptionCategoryUnchecked`; the job succeeds either way, and nothing is written back. | Whether a master update keeps an exception's category is not documented (SP-2). |
+| **Q - Delta** | `GET /users/{mailbox}/calendarView/delta` from 7 days back to 365 days ahead. The `@odata.deltaLink` is stored; a round that began more than `SYNC_WINDOW_MAX_AGE` (30 days) ago - its stored window start lies more than 37 days back -, a `410` or `syncStateNotFound`, a `400` on a continued round, or a stored link the client refuses starts a new round, at most one in a run. An item marked `@removed` is skipped. | The window is fixed in the token. A new round also is the backfill: no extra code for it, none against it. |
 | **R - Delta content** | The delta returns whole events; `$select` is not supported. The client reads the fields of `get_event` from each item and drops the rest in memory: nothing else is logged, recorded or stored. | Data protection: the knotum API needs no body, attendee or organizer. |
-| **S - Subscription** | One per active mailbox, for `SUBSCRIPTION_LIFETIME` (6 days), renewed by a job due `RENEW_AHEAD` (3 days) before it ends. `ensure` lists the app's subscriptions and deletes every one on the mailbox's resource whose `notificationUrl` is exactly this deployment's and that the mailbox does not name; one with another URL is logged as a warning and left. A subscription the mailbox names under another URL - the base URL changed - is replaced. Whenever `ensure` creates a subscription, it stores `calendar.sync`. | Graph's maximum is 10,080 minutes, and lifecycle notifications do not replace renewing. Another deployment of the same app keeps its subscription. What changed while no subscription existed is found by the sync. |
+| **S - Subscription** | One per active mailbox, for `SUBSCRIPTION_LIFETIME` (6 days), renewed by a job due `RENEW_AHEAD` (3 days) before the expiry Graph answered; an expiry nearer than that is renewed once half of what is left has passed. `ensure` lists the app's subscriptions and deletes every one on the mailbox's resource whose `notificationUrl` is exactly this deployment's and that the mailbox does not name; one with another URL is logged as a warning and left. A subscription the mailbox names under another URL - the base URL changed - is replaced. Whenever `ensure` creates a subscription, it stores `calendar.sync`. | Graph's maximum is 10,080 minutes, and lifecycle notifications do not replace renewing. Another deployment of the same app keeps its subscription. What changed while no subscription existed is found by the sync. |
 | **T - Default calendar** | The lesson calendar is the mailbox's default calendar (the maintainer, 2026-11-28; SP-3 confirms it). Every client for a mailbox row first confirms that the default calendar's owner is the mailbox's address. | v1.0 documents the subscription and the delta only for the mailbox. The check is ADR 0010's identity check for a mailbox that is data. |
 | **U - Category list** | `ensure` creates each configured category the mailbox's list lacks (compared casefolded), with its colour, and changes no existing one. | A new mailbox needs no setup by hand. |
 | **V - Dry run** | With `GRAPH__MODE=dry_run` reads go out and writes are planned: no subscription is created, a `calendar.tag_event` job logs the category it would set, and `calendar.sync` stores no delta state. The preview is those log lines, counted by category. | A preview of the first round before it writes; a wrong category is never corrected by a later run (goal 2). The first `live` round must find everything again. |
@@ -162,15 +163,15 @@ What a `calendar.tag_event` job does, in this order:
 ```
 POST /graph/notifications --> calendar.tag_event(mailbox, event) --> read event, apply rules, set category
 POST /graph/lifecycle     --> calendar.renew_subscription | calendar.ensure_mailbox | calendar.sync
-worker start, mailbox routes --> calendar.ensure_mailbox --> categories, subscription, renewal job, sync
+worker start, mailbox routes --> calendar.ensure_mailbox --> subscription, renewal job, sync, categories
 calendar.sync             --> read the delta, store one calendar.tag_event per candidate, keep the deltaLink
 ```
 
 | Kind | `dedupe_key` | Stored by | Does |
 |---|---|---|---|
 | `calendar.tag_event` | mailbox id and event id | the notification route, `calendar.sync` | The table in "Rules". |
-| `calendar.ensure_mailbox` | mailbox id | the worker at its start for every mailbox, the mailbox routes, `subscriptionRemoved`, a renewal answered `404` | Active: category list, subscription created or renewed, the renewal job, and `calendar.sync` if it created the subscription, none ran yet or the window is old. Inactive: subscription deleted, its state and the delta state cleared. |
-| `calendar.renew_subscription` | mailbox id | `calendar.ensure_mailbox` (due later), `reauthorizationRequired` | Renews the subscription and stores the next renewal job; a `404` stores `calendar.ensure_mailbox` instead. Sends nothing while `subscription_expires_at` lies more than `SUBSCRIPTION_LIFETIME` minus one hour ahead, and only stores the next renewal. |
+| `calendar.ensure_mailbox` | mailbox id | the worker at its start for every mailbox, the mailbox routes, `subscriptionRemoved`, a renewal answered `404` or finding no subscription, a run of these two kinds that finds its row changed | Active: subscription created or renewed (only with `GRAPH__NOTIFICATION_BASE_URL`), the renewal job, and `calendar.sync` if it created the subscription, none ran yet or the window is old; then the category list. Inactive: subscription deleted, its state and the delta state cleared. |
+| `calendar.renew_subscription` | mailbox id | `calendar.ensure_mailbox` and `calendar.renew_subscription` (due later), `reauthorizationRequired` | Renews the subscription and stores the next renewal job; a `404`, or a row that names no subscription, stores `calendar.ensure_mailbox` instead. Sends nothing while `subscription_expires_at` lies more than `SUBSCRIPTION_LIFETIME` minus one hour ahead, and only stores the next renewal. |
 | `calendar.sync` | mailbox id | `calendar.ensure_mailbox`, `missed`, `subscriptionRemoved`, `POST .../sync` | Reads the delta. A single instance or series master the item does not rule out (categories known and not empty, or every rule input known and no rule matching), and the master of every occurrence and exception that names one, become `calendar.tag_event` jobs, debounced as a notification's. |
 
 **Layers.** `app/services/jobs/` knows no domain: it imports only `app.core`, and a kind is a string to it.
@@ -203,13 +204,16 @@ The error catalog of the arc is closed at `mailbox_not_found` and `mailbox_alrea
 
 | Setting | Meaning |
 |---|---|
+| `GRAPH__MODE` | Billing's setting: `dry_run`, the default, plans every write of decision V and logs it; `live` sends. |
 | `GRAPH__NOTIFICATION_BASE_URL` | The public https origin of this knotum API, without a path; the two notification URLs are built from it. Unset: no subscription is created; one that exists is still renewed. |
 | `CALENDAR__CATEGORIES`, `CALENDAR__RULES` | The JSON above; both have defaults. |
 | `ALERTS__DISCORD_WEBHOOK_URL` | A secret; only a `discord.com` webhook URL is accepted. Unset: a failed job is only logged. |
 
 **Logs.** A line names a job by its id and kind and a mailbox by its id. No line, error, `repr` or `last_error`
 holds a title, a location, an attendee, an address, an event id, a `clientState`, a delta link or the alert URL;
-`last_error` is an error class and a status.
+`last_error` is an error class and a status. The preview of decision V is two events: `calendar_tag_planned` (the
+mailbox's id, the category, the event's type) and `calendar_write_planned` (which write, the mailbox's id, a
+category's name).
 
 ## Success metrics
 
@@ -452,8 +456,8 @@ Standing criteria, for every slice:
 
 **P0-12 - Closing pass.**
 - _Acceptance criteria:_
-  - [ ] `README.md` describes the two workers, and every doc named in the standing criteria matches the code.
-  - [ ] This spec's status is `Implemented`, with the date.
+  - [x] `README.md` describes the two workers, and every doc named in the standing criteria matches the code.
+  - [ ] This spec's status is `Implemented`, with the date - once the probes SP-1 to SP-3 have run.
 
 ### Nice-to-have (P1)
 
@@ -493,6 +497,8 @@ Decided by the maintainer on 2026-12-04:
   last needs another category on the event.
 - **The sync's 30-day window counts from the round's beginning** (decision Q): `delta_window_start` lies 7 days
   before it, so a round whose stored window start is more than 37 days back starts a new one.
+- **The texts of decisions C, F, I, P, Q and S follow the code,** which had outgrown them in review; no behaviour
+  changed.
 
 Decided by the maintainer on 2026-11-30:
 
@@ -517,8 +523,9 @@ Decided by the maintainer on 2026-11-30:
 - **Wave 1:** P0-1 to P0-6, then the probe scripts - one stack, in this order. `compose.yml`,
   `app/core/config.py`, `.env.example` and `openapi.json` are shared: each slice rebases, `openapi.json` is
   regenerated.
-- **Probes:** the maintainer releases wave 1, makes `/graph/` reachable for Microsoft Graph, creates the group, runs
-  the RBAC script and the three probes.
+- **Probes:** the maintainer releases the arc with `GRAPH__MODE=dry_run` - wave 2 was built before the probes ran,
+  and both waves ship together -, makes `/graph/` reachable for Microsoft Graph, creates the group, runs the RBAC
+  script and the three probes.
 - **Wave 2:** P0-7 to P0-12, one stack.
 - **Going live:** the maintainer sets `GRAPH__NOTIFICATION_BASE_URL` and `ALERTS__DISCORD_WEBHOOK_URL`, adds the
   first mailbox with `GRAPH__MODE=dry_run`, reads the preview, then sets `live`.

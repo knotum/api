@@ -843,7 +843,7 @@ repository.
 | `SEVDESK__HOUR_UNIT_ID` | SF1-2 | The unit `Std`. |
 | `SEVDESK__PAYMENT_METHOD_FIELD_SETTING_ID` | SF1-2 | The custom field "Zahlungsverfahren". |
 | `SEVDESK__PART_IDS` | SF5-4 | Subject label to sevDesk part id (PD4). |
-| `GRAPH__MODE` | SF4-1 | As for sevDesk. The calendar client has no write - its token request is declared a read - so both values behave alike today. |
+| `GRAPH__MODE` | SF4-1 | As for sevDesk. The calendar client has no write - its token request is declared a read - so both values behave alike today. _Amended 2026-12-04 by the calendar-categories arc: the calendar client now writes - an event's categories, a subscription, the category list - and in `dry_run` only plans those writes; billing's reads behave alike in both modes._ |
 | `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID` | SF4-1 | The Entra app `knotum-api`. |
 | `GRAPH__CERTIFICATE_PEM`, `GRAPH__PRIVATE_KEY_PEM` | SF4-1 | This location's credential in secret settings: the PEM text, base64-encoded into one line. No file is mounted. |
 | `GRAPH__MAILBOX`, `GRAPH__CALENDAR_NAME` | SF4-1 | The one lesson calendar. |

@@ -3,7 +3,7 @@
 Every write stores ``calendar.ensure_mailbox`` for its mailbox in its own transaction, so the job that brings Graph in
 line exists once the write commits; a request that changes nothing is no write and stores none. An address is a
 tutor's personal data: no message repeats it. The API validates its input with ``require_mailbox_address`` and
-``require_known_categories`` from here.
+``require_known_categories`` from here; the jobs validate a mailbox's stored rules again with ``validated_rules``.
 """
 
 import re
@@ -11,11 +11,12 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
+from pydantic import ConfigDict, TypeAdapter
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import CalendarRule, check_rules, get_settings
+from app.core.config import CalendarCategory, CalendarRule, check_rules, get_settings
 from app.core.db.models import Mailbox
 from app.core.unset import UNSET, Unset
 from app.services.jobs import queue
@@ -32,6 +33,8 @@ MAX_ADDRESS_LENGTH = 254
 _ATOM = r"[A-Za-z0-9!$&'*+=^_`{|}~-]+"
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
 _ADDRESS = re.compile(rf"{_ATOM}(?:\.{_ATOM})*@{_LABEL}(?:\.{_LABEL})+", re.ASCII)
+# No validation error repeats a stored rule, at any depth.
+_RULES = TypeAdapter(list[CalendarRule], config=ConfigDict(hide_input_in_errors=True))
 
 
 def require_mailbox_address(value: str) -> str:
@@ -47,6 +50,15 @@ def require_known_categories(rules: list[CalendarRule]) -> list[CalendarRule]:
     """Return ``rules`` if ``CalendarSettings`` would load them beside the configured categories (``check_rules``), or
     raise ``ValueError`` naming the rule by its index."""
     check_rules(rules, get_settings().calendar.categories)
+    return rules
+
+
+def validated_rules(stored: list[dict[str, Any]], categories: Sequence[CalendarCategory]) -> list[CalendarRule]:
+    """A mailbox's own rules as its row holds them, validated as the mailbox routes validate them, against the
+    categories configured now; the handlers (``tagging.py``, ``sync.py``) call it on every run. Raises pydantic's
+    ``ValidationError`` or ``check_rules``' ``ValueError``; neither repeats a stored rule."""
+    rules = _RULES.validate_python(stored)
+    check_rules(rules, categories)
     return rules
 
 
