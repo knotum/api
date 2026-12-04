@@ -186,8 +186,9 @@ STORABLE_ONLY = [
 async def test_rules_the_settings_would_refuse_are_a_422_on_create_and_update(
     client: AsyncClient, session: AsyncSession, rules: Any
 ):
-    """A title with a NUL character or a lone surrogate would load as a setting but cannot be stored as JSONB: refused
-    too. Sent as ASCII JSON, which carries a lone surrogate as an escape."""
+    """A title or a location with a NUL character would load as a setting but cannot be stored as JSONB: refused too.
+    A lone surrogate is refused by pydantic already; ``_storable_patterns`` checks it again as a second fence, so only
+    the NUL rows pin that check. Sent as ASCII JSON, which carries a lone surrogate as an escape."""
     created = await _create(client)
     headers = {"Content-Type": "application/json"}
 
