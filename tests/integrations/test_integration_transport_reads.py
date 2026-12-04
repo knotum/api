@@ -21,6 +21,9 @@ from tests.integrations.chains import carried_texts, carries_a_request, chained
 SECRET = "synthetic-form-secret-for-tests"
 OBJECT = "objectwithoutdigits"
 """An object id a route word could pass for: ``path_template`` would keep it."""
+THING_ID = "Q7X4K9"
+"""An object id ``path_template`` replaces (it holds digits) that no timestamp or duration of a log line can hold (it
+holds capital letters)."""
 
 
 def _http(handler, exchanges: list[Exchange]) -> IntegrationHttp:
@@ -124,7 +127,10 @@ async def test_a_failure_in_transit_carries_no_token_and_no_request(send, error:
 
 @pytest.mark.parametrize(
     ("send", "method"),
-    [(lambda http: http.read("/things/4711"), "GET"), (lambda http: http.write("POST", "/things", json={}), "POST")],
+    [
+        (lambda http: http.read(f"/things/{THING_ID}"), "GET"),
+        (lambda http: http.write("POST", "/things", json={}), "POST"),
+    ],
     ids=["a read", "a write"],
 )
 async def test_a_cancelled_request_writes_its_line_and_is_cancelled_still(
@@ -160,4 +166,4 @@ async def test_a_cancelled_request_writes_its_line_and_is_cancelled_still(
     lines = [json.loads(line) for line in output.splitlines() if '"integration_request"' in line]
     assert [(line["method"], line["outcome"], line["status"]) for line in lines] == [(method, "cancelled", None)]
     assert lines[0]["path"].startswith("/v1/things") and isinstance(lines[0]["duration_ms"], int)
-    assert "4711" not in output and RAW_TOKEN not in output
+    assert THING_ID not in output and RAW_TOKEN not in output
