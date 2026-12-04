@@ -1,6 +1,6 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-8 | Arc `calendar`
+> Status: In progress - P0-1 to P0-9 | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -412,17 +412,20 @@ Standing criteria, for every slice:
   - [x] A base URL with a path, or without https, does not load.
 
 **P0-9 - `calendar.tag_event`.**
-- _Technique:_ `tag_event` in `app/services/calendar/tagging.py`, registered in `HANDLERS`.
+- _Technique:_ `tag_event` in `app/services/calendar/tagging.py`, registered in `HANDLERS`. A handler may return
+  a label instead of `None` - `ExceptionCategoryChanged`, or `ExceptionCategoryUnchecked` when the read after a
+  master's write fails; the worker records the success, then posts the label once through the failure report's
+  guarded path (`report_finding` and `REPORT_LABEL` in `app/workers/jobs.py`).
 - _Tests that change:_ none.
 - _Acceptance criteria:_
-  - [ ] An event with a category, an occurrence, an exception and a vanished event cause no write.
-  - [ ] The job for the echo of its own write causes no write.
-  - [ ] Decision P: a master is written, and an exception whose category differs afterwards is reported.
-  - [ ] A write whose outcome is unknown is retried, and the retry reads first.
-  - [ ] In `dry_run` the job logs the category and succeeds.
-  - [ ] A mailbox's stored `rules` are validated again on every run (`CalendarRule`, `check_rules` against the
+  - [x] An event with a category, an occurrence, an exception and a vanished event cause no write.
+  - [x] The job for the echo of its own write causes no write.
+  - [x] Decision P: a master is written, and an exception whose category differs afterwards is reported.
+  - [x] A write whose outcome is unknown is retried, and the retry reads first.
+  - [x] In `dry_run` the job logs the category and succeeds.
+  - [x] A mailbox's stored `rules` are validated again on every run (`CalendarRule`, `check_rules` against the
         current categories); rules that no longer pass fail the job.
-  - [ ] Mutation probe: without the check of N, the test of the first criterion fails.
+  - [x] Mutation probe: without the check of N, the test of the first criterion fails.
 
 **P0-10 - `calendar.ensure_mailbox` and `calendar.renew_subscription`.**
 - _Technique:_ `app/services/calendar/subscriptions.py`; the worker stores `calendar.ensure_mailbox` for every
@@ -484,6 +487,9 @@ Decided by the maintainer on 2026-12-04:
   job that has not been attempted due then, so a `reauthorizationRequired` renews at once instead of after the
   renewal job three days ahead. A job deferred for an unknown kind can be pulled forward too; the worker defers it
   again.
+- **A category a person removes is set again** at the event's next notification or sync: the rules cannot tell
+  "removed" from "never set", and goal 2 promises only that a category an event has is kept. A removal that should
+  last needs another category on the event.
 
 ## Open questions
 

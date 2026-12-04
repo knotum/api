@@ -21,11 +21,14 @@ class JobContext:
 class Handler(Protocol):
     """Works one job of its kind. Returning succeeds the job; raising is a failed attempt (decision E), labelled by
     the exception's class and an integer ``status`` it carries, delayed by a ``retry_after`` in whole seconds - never
-    by its message.
+    by its message. A handler that succeeds with a finding returns its label - a fixed word such as
+    ``ExceptionCategoryChanged``, never data (``REPORT_LABEL`` in ``app/workers/jobs.py``) - and the worker reports it
+    after recording the success, at most once: a stop, a crash, a ``HandlerTimeout`` or a ``succeed`` that fails before
+    the report leaves it unreported, and the job's next run must not count on finding it again.
 
     A handler never blocks the event loop: sync or CPU-bound work goes to ``asyncio.to_thread``. A blocked loop starves
     the worker's beat, and a stale beat takes the API container down with ``/health``. It lets ``CancelledError``
     propagate - the worker cancels it at its timeout and at a stop - and it is safe to repeat: a stop, a lease that
     passed and a retry all run it again."""
 
-    async def __call__(self, context: JobContext, payload: Mapping[str, Any]) -> None: ...
+    async def __call__(self, context: JobContext, payload: Mapping[str, Any]) -> str | None: ...
