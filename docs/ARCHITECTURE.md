@@ -20,6 +20,7 @@ webhook ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md),
 ```
 HTTP -> app/api/system    liveness + health probes (dependencies, workers)
         app/api/v1        endpoints, request/response schemas, scope checks
+        app/api/graph     Microsoft Graph's notifications (no token, not in openapi.json)
         app/services/auth identity: accounts, clients and grants, tokens, sessions, Discord links
         app/services/crm  system of record: parties, roles, contact infos, relations, subjects
         app/services/billing  lessons and their life cycle, students' rates, payers, the calendar import
@@ -32,8 +33,10 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 ```
 
 - **`app/main.py`** - FastAPI entry point. Mounts the top-level `app.api` router (which aggregates
-  the `system` and `v1` routers), registers request logging and the exception handlers, exposes
-  `GET /` (welcome), and finishes with `customize_openapi(app)`.
+  the `system` and `v1` routers and, outside the schema, the `graph` router), registers request logging and the
+  exception handlers, exposes `GET /` (welcome), and finishes with `customize_openapi(app)`.
+- **`app/api/graph/`** - the two routes Microsoft Graph calls, `POST /graph/notifications` and `POST /graph/lifecycle`
+  (`notifications.py`), with their request vocabulary and bounds in `params.py` (see [Calendar](#calendar)).
 - **`app/api/system/`** - `health.py`: `GET /health` (aggregate over all dependencies **and**
   workers; `200` healthy / `503` unhealthy / `500` on error), plus `/health/live`,
   `/health/dependencies[/{name}]`, and `/health/workers[/{name}]`.
@@ -69,8 +72,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services and itself.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
-- **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `claim`, `succeed`,
-  `fail`, `defer`; [calendar-categories spec](specs/calendar-categories.md),
+- **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
+  `enqueue_kinds` - several kinds in one statement - `claim`, `succeed`, `fail`, `defer`; [calendar-categories spec](specs/calendar-categories.md),
   [ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md)), `handler.py` (`JobContext` and the
   `Handler` protocol) and `housekeeping.py` (`delete_finished_jobs`). Knows no domain: imports only `app.core`, and a
   kind is a string to it. The [jobs worker](#jobs-worker) works it.
@@ -83,8 +86,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   pattern can backtrack and hold the jobs worker's loop. The categories and the rules are `CalendarSettings` (`CALENDAR__CATEGORIES`,
   `CALENDAR__RULES`, JSON, the spec's rules by default) in `app/core/config.py`, which holds the rule's one
   definition (`CalendarRule`) and its checks (`check_rules`); a configuration that breaks one does not load.
-  `mailboxes.py` (the lesson mailboxes, in the CRM's shape), `jobs.py` (the arc's job kinds and their keys) and
-  `errors.py` (the closed catalog). Imports only `app.core`, `app.integrations`, `app/services/jobs/` and itself.
+  `mailboxes.py` (the lesson mailboxes, in the CRM's shape), `notifications.py` (what Graph's notifications store),
+  `jobs.py` (the arc's job kinds, their keys and the debounce) and `errors.py` (the closed catalog). Imports only `app.core`, `app.integrations`, `app/services/jobs/` and itself.
 - **`app/core/`** - `auth/` (what validates a request: OAuth2 scheme, JWT, principals, scopes, roles, reach,
   guards; plus the secret, password and e-mail primitives),
   `db/` (async engine, sessions, models), `logging/` (structured logging via `knotum-core`), `errors.py`
@@ -416,10 +419,35 @@ created by `seed_default_scopes`, which the client grant route and `just bootstr
   a request that changes nothing is no write and stores none. `POST .../{mailbox_id}/sync` (`202`, no body) stores
   `calendar.sync` for a mailbox active at the time of the request and nothing for an inactive one. No kind has a handler
   yet: the jobs worker defers them (decision G), so they wait.
+- **Notifications.** `POST /graph/notifications` and `POST /graph/lifecycle` (`app/api/graph/`) are the one inbound
+  webhook (ADR 0011, point 2): outside `/api/v1` and `openapi.json`, without a token, so anyone can call them. The path
+  of a request:
+  1. The body is bounded while it is read (`MAX_BODY_BYTES`, 1 MiB, FastAPI's `max_body_size`): a larger
+     `Content-Length` or a longer stream is a `413` before a row is read; more than `MAX_NOTIFICATIONS` (1000) is a
+     `422`.
+  2. A `validationToken` in the query is Graph's validation of a new subscription: it is answered `200`, `text/plain`,
+     `X-Content-Type-Options: nosniff`, with the decoded token, and reads no row; a token above 4096 characters or with
+     a control character is a `422`.
+  3. `accept_notifications` and `accept_lifecycle` (`app/services/calendar/notifications.py`) read only
+     `subscriptionId`, `clientState` and the event id or the `lifecycleEvent` of each notification. One query reads
+     every subscription a request names; a notification counts only if its subscription names an active mailbox whose
+     `client_state_digest` equals the SHA-256 digest of its `clientState` (`hmac.compare_digest`, decision L). The
+     mailbox comes from that row, never from `resource`. A notification that is malformed, unattributed or of an
+     unknown lifecycle event is dropped alone and counted by reason in one log line (`graph_notifications_dropped`).
+  4. One statement stores all jobs of the request: a change becomes `calendar.tag_event` for its mailbox and event,
+     due `TAG_DELAY` (10 s) after the last notification and at most `TAG_MAX_DELAY` (60 s) after the first (decision
+     D); `reauthorizationRequired` becomes `calendar.renew_subscription`, `subscriptionRemoved`
+     `calendar.ensure_mailbox` and `calendar.sync`, `missed` `calendar.sync`, each due at once: a pending job of its
+     kind that waits for a later time - the renewal `calendar.ensure_mailbox` leaves days ahead - is pulled forward,
+     one that waits out a backoff keeps its time (decision C). The rows go in in kind and key order, so overlapping
+     requests wait for each other instead of deadlocking.
+  5. The answer is `202` whatever was dropped, so no caller learns which subscription exists; a failing write is a
+     `500`, which Graph retries.
 - **Errors and logs.** The catalog is closed at `mailbox_not_found` and `mailbox_already_exists`
   (`app/services/calendar/errors.py`, pinned per route by `tests/api/test_calendar_error_contract.py`). An address
   is a tutor's personal data: no answer to a refused request, error message, `repr` or log line holds it, and an
-  error names a mailbox by its id.
+  error names a mailbox by its id. No answer or log line of the Graph routes holds a `clientState`, an event id or a
+  subscription id either.
 
 ## Database
 

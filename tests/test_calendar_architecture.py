@@ -25,6 +25,10 @@ CORE_ALLOWED = ("app.core", "app.integrations")
 # services and the package itself - no other domain, and no integration.
 API_PACKAGE_NAME = "app.api.v1.calendar"
 API_ALLOWED = ("app.core", "app.api.v1.common", PACKAGE, API_PACKAGE_NAME)
+# The routes Graph calls, outside `/api/v1`, in the same shape.
+GRAPH_PACKAGE = REPO_ROOT / "app/api/graph"
+GRAPH_PACKAGE_NAME = "app.api.graph"
+GRAPH_ALLOWED = ("app.core", "app.api.v1.common", PACKAGE, GRAPH_PACKAGE_NAME)
 
 
 def _violations(source: str, *, package: str, allowed: tuple[str, ...]) -> set[str]:
@@ -44,7 +48,14 @@ def _package(path: Path) -> str:
 def test_the_calendar_services_import_no_other_domain():
     files = sorted(CALENDAR.rglob("*.py"))
 
-    assert {path.name for path in files} >= {"__init__.py", "errors.py", "jobs.py", "mailboxes.py", "rules.py"}
+    assert {path.name for path in files} >= {
+        "__init__.py",
+        "errors.py",
+        "jobs.py",
+        "mailboxes.py",
+        "notifications.py",
+        "rules.py",
+    }
     offenders = {
         path.relative_to(REPO_ROOT).as_posix(): found
         for path in files
@@ -162,3 +173,24 @@ def test_the_calendar_api_imports_nothing_but_the_core_the_common_vocabulary_the
 )
 def test_the_calendar_api_check_catches_every_outside_import(source: str, found: bool):
     assert bool(_violations(source, package=API_PACKAGE_NAME, allowed=API_ALLOWED)) is found
+
+
+def test_the_graph_routes_carry_no_boilerplate():
+    modules = sorted(GRAPH_PACKAGE.glob("*.py"))
+    endpoints = [endpoint.name for module in modules for endpoint in _endpoints(ast.parse(module.read_text()))]
+
+    assert endpoints == ["receive_notifications", "receive_lifecycle"]
+    for module in modules:
+        assert _boilerplate(module.read_text()) == [], module.name
+
+
+def test_the_graph_routes_import_nothing_but_the_core_the_common_vocabulary_the_calendar_and_themselves():
+    files = sorted(GRAPH_PACKAGE.rglob("*.py"))
+
+    assert {path.name for path in files} >= {"__init__.py", "notifications.py", "params.py"}
+    offenders = {
+        path.relative_to(REPO_ROOT).as_posix(): found
+        for path in files
+        if (found := _violations(path.read_text(), package=_package(path), allowed=GRAPH_ALLOWED))
+    }
+    assert offenders == {}

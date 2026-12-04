@@ -185,3 +185,40 @@ async def test_two_calls_storing_overlapping_keys_in_opposite_order_wait_instead
         ("k1", JobStatus.PENDING),
         ("k2", JobStatus.PENDING),
     ]
+
+
+async def test_two_calls_pulling_overlapping_kinds_forward_in_opposite_order_wait_instead_of_deadlocking(
+    db: Database, kind: str
+):
+    """``enqueue_kinds`` with pending twins due later: each call updates - and so locks - the twins it pulls forward.
+    The rows go in in kind order, whatever order the caller names the kinds in."""
+    later = f"{kind}.later"
+
+    async def store(session: AsyncSession, *kinds: str, delay: timedelta = timedelta(0)) -> None:
+        await queue.enqueue_kinds(session, {name: [queue.NewJob({}, KEY)] for name in kinds}, delay=delay)
+
+    async with db.session() as setup:
+        await store(setup, kind, later, delay=timedelta(days=3))
+
+    first, second = db.session_factory(), db.session_factory()
+    try:
+        # The first transaction holds the twin of `kind` ...
+        await store(first, kind)
+        # ... when the second names `later` before `kind`: in kind order it waits on `kind` and holds nothing yet ...
+        pending = asyncio.create_task(store(second, later, kind))
+        await asyncio.sleep(0.5)
+        assert not pending.done(), "the second call waits for the first"
+        # ... so the first can still pull `later` forward; in the given order it would be the second's: a deadlock.
+        await asyncio.wait_for(store(first, later), timeout=NO_WAIT)
+        await first.commit()
+        await asyncio.wait_for(pending, timeout=10)
+        await second.commit()
+    finally:
+        await first.close()
+        await second.close()
+
+    async with db.session(write=False) as check:
+        due = await check.execute(
+            select(Job.kind, Job.available_at <= func.now()).where(Job.kind.in_([kind, later])).order_by(Job.kind)
+        )
+        assert [tuple(row) for row in due] == [(kind, True), (later, True)]
