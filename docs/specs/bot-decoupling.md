@@ -203,10 +203,12 @@ kind name `discord_account` stays in the contract.
   session is gone 60 days after login at the latest; until then a replayed refresh token is still denied as one of
   an ended session, naming the account.
 - **Where.** `app/services/auth/housekeeping.py` holds the constant and `delete_expired_sessions(session, *, limit,
-now=None)` / `delete_expired_action_tokens(...)` over one private `_delete_expired`:
-  `DELETE ... WHERE id IN (SELECT id ... WHERE expires_at < :cutoff ORDER BY expires_at LIMIT :n FOR UPDATE SKIP
-LOCKED)`. Housekeeping never waits on a request, so it cannot deadlock with one. It writes no audit entry: the
-  history is in `auth_audit_log`, which has no foreign key to either table.
+now=None)` / `delete_expired_action_tokens(...)` over one private `_delete_expired`, whose statement
+  `_delete_oldest` builds: `WITH doomed AS MATERIALIZED (SELECT id ... WHERE expires_at < :cutoff ORDER BY expires_at
+  LIMIT :n FOR UPDATE SKIP LOCKED) DELETE ... WHERE id IN (SELECT id FROM doomed)` - as a plain subquery of the
+  `DELETE`, Postgres may run the batch once per row and delete more than `:n`. Housekeeping never waits on a request,
+  so it cannot deadlock with one. It writes no audit entry: the history is in `auth_audit_log`, which has no foreign
+  key to either table.
 - **Worker.** `git mv app/workers/reaper.py app/workers/housekeeping.py`; the loop, signals, backstop and heartbeat
   stay. `run_cycle` runs one batch (`DELETE_BATCH_LIMIT = 1000`) per pass and cycle, each in its own transaction,
   every 30 s, and logs one `housekeeping_cycle` line with `sessions_deleted`, `action_tokens_deleted` and
