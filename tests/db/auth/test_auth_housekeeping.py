@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete, func, select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import Database
@@ -22,6 +23,7 @@ from app.core.db.models import (
 from app.services.auth.audit import Operator
 from app.services.auth.housekeeping import (
     RETENTION_AFTER_EXPIRY,
+    _delete_oldest,
     delete_expired_action_tokens,
     delete_expired_sessions,
 )
@@ -129,6 +131,16 @@ async def test_a_call_deletes_at_most_limit_rows_oldest_first(
     assert await _remaining(session, UserSession) == {doomed[2]}
     assert await delete_expired_sessions(session, limit=2, now=NOW) == 1
     assert await delete_expired_sessions(session, limit=2, now=NOW) == 0
+
+
+@pytest.mark.parametrize("model", [UserSession, UserActionToken])
+def test_the_batch_is_read_once_whatever_plan_postgres_picks(model: type[UserSession | UserActionToken]):
+    """As a plain subquery of the ``DELETE`` the batch can be run once per row and then exceeds its limit; which
+    plan Postgres picks depends on its statistics, so the statement's shape is pinned, not a run."""
+    statement = str(_delete_oldest(model, CUTOFF, 2).compile(dialect=postgresql.dialect()))
+
+    assert statement.startswith("WITH doomed AS MATERIALIZED")
+    assert "FOR UPDATE SKIP LOCKED" in statement
 
 
 async def test_housekeeping_writes_no_audit_entry_and_leaves_the_account_alone(

@@ -10,7 +10,7 @@ session, naming the account. Nothing is audited per row: the history of a sessio
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
-from sqlalchemy import CursorResult, delete, select
+from sqlalchemy import CursorResult, Delete, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import UserActionToken, UserSession
@@ -35,13 +35,22 @@ async def _delete_expired(
     waited on: they go in a later batch. Housekeeping never waits on a request, so it cannot deadlock with one; a
     request may wait for one short batch."""
     cutoff = (now or datetime.now(UTC)) - RETENTION_AFTER_EXPIRY
+    result = await session.execute(_delete_oldest(model, cutoff, limit))
+    # ``execute`` is typed as ``Result``; a DELETE always yields a ``CursorResult`` with ``rowcount``.
+    return cast(CursorResult, result).rowcount
+
+
+def _delete_oldest(model: type[UserSession | UserActionToken], cutoff: datetime, limit: int) -> Delete:
+    """Delete the ``limit`` rows of ``model`` that expired longest before ``cutoff``. The batch is a materialized CTE:
+    as a plain subquery of the ``DELETE`` the planner may run it once per row, and each run skips the rows this
+    statement already deleted and takes the next ones - more than ``limit`` rows would go."""
     doomed = (
         select(model.id)
         .where(model.expires_at < cutoff)
         .order_by(model.expires_at)
         .limit(limit)
         .with_for_update(skip_locked=True)
+        .cte("doomed")
+        .prefix_with("MATERIALIZED")
     )
-    result = await session.execute(delete(model).where(model.id.in_(doomed)))
-    # ``execute`` is typed as ``Result``; a DELETE always yields a ``CursorResult`` with ``rowcount``.
-    return cast(CursorResult, result).rowcount
+    return delete(model).where(model.id.in_(select(doomed.c.id)))
