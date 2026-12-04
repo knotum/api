@@ -14,9 +14,10 @@ transaction.
 A line names a job by its id and kind. A handler's error is logged and stored by its class and status only - its
 message, its traceback and the payload may carry what the logs exclude.
 
-**Watchdog.** The loop stamps its progress at the start of every cycle, after the claim and after every outcome. When
-no stamp came for longer than a handler may run plus ``STALL_MARGIN`` - a handler that ignores cancellation, a call
-that hangs past every timeout - the beat task logs ``jobs_loop_stalled`` and ends the process at once with
+**Watchdog.** The loop stamps its progress at the start of every cycle, after the claim, once a failed job's outcome
+is recorded - before its report, which ``ALERT_DEADLINE`` bounds - and after every job. When no stamp came for longer
+than a handler may run plus ``STALL_MARGIN`` - a handler that ignores cancellation, a call that hangs past every
+timeout - the beat task logs ``jobs_loop_stalled`` and ends the process at once with
 ``os._exit(1)``; compose starts it again, and the job is claimed again after its lease. A stalled loop is no reason to
 degrade the beat: ``/health`` would take the API down with it (decision F). And no graceful exit: a handler that ignores
 cancellation would hang the shutdown as well.
@@ -42,6 +43,7 @@ from app.core.config import get_settings
 from app.core.db import Database
 from app.core.db.models import JobStatus, WorkerCycleStatus
 from app.core.logging import configure_logging, get_logger
+from app.integrations.alerts.client import post_alert
 from app.services.jobs import queue
 from app.services.jobs.handler import Handler, JobContext
 from app.services.system import WorkerName, record_worker_heartbeat
@@ -56,6 +58,9 @@ HANDLER_TIMEOUT = queue.JOB_LEASE - timedelta(minutes=2)
 QUEUE_CALL_TIMEOUT = timedelta(seconds=30)
 # How much longer than a handler may run the loop may go without progress before the watchdog ends the process.
 STALL_MARGIN = timedelta(minutes=1)
+# The longest a failed job's alert may take in total - httpx bounds each phase only. Below the stall margin, so a
+# report never trips the watchdog.
+ALERT_DEADLINE = timedelta(seconds=20)
 
 # Kind -> the handler that works it. A kind registers its handler here; a job of a kind without one waits (decision G).
 HANDLERS: dict[str, Handler] = {}
@@ -79,6 +84,7 @@ class Cadence:
     handler_timeout: timedelta = HANDLER_TIMEOUT
     queue_call_timeout: timedelta = QUEUE_CALL_TIMEOUT
     stall_margin: timedelta = STALL_MARGIN
+    alert_deadline: timedelta = ALERT_DEADLINE
 
 
 CADENCE = Cadence()
@@ -144,7 +150,8 @@ async def _queue_session(context: JobContext, cadence: Cadence) -> AsyncGenerato
 
 async def _work(context: JobContext, state: WorkerState, job: queue.ClaimedJob, cadence: Cadence) -> None:
     if not job.runnable:
-        await report_failed(context, job, queue.LEASE_EXPIRED)
+        state.progress()  # the claim recorded the outcome
+        await report_failed(context, job, queue.LEASE_EXPIRED, deadline=cadence.alert_deadline)
         return
     handler = HANDLERS.get(job.kind)
     if handler is None:
@@ -178,7 +185,8 @@ async def _work(context: JobContext, state: WorkerState, job: queue.ClaimedJob, 
             "job_attempt_failed", **fields, error=error, next_status=None if status is None else status.value
         )
         if status is JobStatus.FAILED:
-            await report_failed(context, job, error)
+            state.progress()  # the outcome is recorded; the report is no part of it
+            await report_failed(context, job, error, deadline=cadence.alert_deadline)
     if not held:
         # Another claim took the job after its lease: the outcome is that claim's to record.
         logger.warning("job_claim_stale", job_id=str(job.id), kind=job.kind, attempts=job.attempts)
@@ -241,12 +249,24 @@ def retry_after(error: BaseException) -> timedelta | None:
     return None
 
 
-async def report_failed(context: JobContext, job: queue.ClaimedJob, error: str) -> None:
-    """A job became ``failed``: it will not run again (decision I). Logged here; the alert follows with P0-3. Never
-    raises: a failing report changes nothing about the job and never degrades the beat."""
+def alert_text(job: queue.ClaimedJob, error: str) -> str:
+    """The alert of a failed job: its kind, id, attempts and error label - nothing else (decision I)."""
+    return f"knotum API job failed: {job.kind} {job.id} after {job.attempts} attempt(s) ({error})"
+
+
+async def report_failed(
+    context: JobContext, job: queue.ClaimedJob, error: str, *, deadline: timedelta = ALERT_DEADLINE
+) -> None:
+    """A job became ``failed``: it will not run again (decision I). Logged, and posted once with ``post_alert`` -
+    which sends nothing without ``ALERTS__DISCORD_WEBHOOK_URL`` - within ``deadline``. Never raises: a failing report
+    is logged by its class, is never repeated, changes nothing about the job and never degrades the beat."""
     try:
         logger.error("job_failed", job_id=str(job.id), kind=job.kind, attempts=job.attempts, error=error)
+        async with asyncio.timeout(deadline.total_seconds()):
+            await post_alert(context.settings.alerts, alert_text(job, error))
     except Exception as exc:
+        # Never `logger.exception` here: with console logging and locals shown, the traceback would print the webhook
+        # URL that `write` holds in its `path` local.
         logger.error("job_report_failed", job_id=str(job.id), kind=job.kind, error=type(exc).__name__)
 
 

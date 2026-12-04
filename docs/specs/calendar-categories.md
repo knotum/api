@@ -1,6 +1,6 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1, P0-2 | Arc `calendar`
+> Status: In progress - P0-1 to P0-3 | Arc `calendar`
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -54,7 +54,7 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 | **F - Worker** | A second worker process, `python -m app.workers.jobs`, the compose service `jobs`. It looks for a due job every `POLL_INTERVAL` (5 s) and works one job at a time. It beats for `/health` as `WorkerName.JOBS` from its own task, whatever job runs; only a failing claim, `succeed`, `fail` or `defer` degrades the beat - a failing handler never does - and a loop that makes no progress for longer than a handler may run ends the process. | One job at a time stays far below Outlook's four concurrent requests per mailbox. `/health` gates the deploy and the API container: a calendar that cannot be reached must not take the API down. |
 | **G - Unknown kind** | A job whose kind has no handler is not an attempt: it is made due again after `RETRY_CAP` and logged. | During a deploy the old worker can meet a kind the new API stored; wave 1 stores kinds whose handlers come with wave 2. |
 | **H - Housekeeping** | The housekeeping worker deletes `succeeded` jobs 30 days and `failed` jobs 90 days after `finished_at`, as one more pass of `PASSES`. | The existing place for expiring rows; a failed job stays longer as evidence. |
-| **I - Failure report** | When a job becomes `failed`, the worker posts its kind, id, attempts and error class to `ALERTS__DISCORD_WEBHOOK_URL`. Without the setting it only logs. The post has no dry run and is never repeated. | ADR 0011, point 7. A failing alert must not fail or loop the job. |
+| **I - Failure report** | When a job becomes `failed`, the worker posts its kind, id, attempts and error class to `ALERTS__DISCORD_WEBHOOK_URL`. Without the setting it only logs. The post has no dry run and is never repeated. | ADR 0011, point 7. A failing alert must not fail or loop the job. The `failed` job is the report's trace, and the URL's token its identity: the post keeps no pending row and has no identity read. |
 | **J - Mailboxes are data** | `calendar.mailbox` holds an address, `active`, an optional rule override and the mailbox's subscription and delta state. Routes under `/api/v1/calendar/mailboxes` write it and store the job that brings Graph in line. Only a mailbox that exists for lessons is added. | Adding a mailbox needs no deploy and no restart. A person's own mailbox holds what the knotum API has no business reading. |
 | **K - Scope** | A new scope `calendar:manage`, in the admin role, not in `VOUCHED_SCOPES`. | Who may add a mailbox decides whose calendar the knotum API writes. |
 | **L - `clientState`** | A random value per subscription (`secrets.token_urlsafe(48)`). The mailbox stores its SHA-256 digest before the subscription is created; a notification's value is digested and compared with `hmac.compare_digest`. | Graph returns it in every notification and never in a listing. A copy of the database must not be able to forge a notification. |
@@ -266,10 +266,10 @@ Standing criteria, for every slice:
   two refusals of `live` in `tests/integrations/graph/test_graph_token.py`, and `CORE_TO_INTEGRATIONS` in
   `tests/integrations/test_integrations_architecture.py`.
 - _Acceptance criteria:_
-  - [ ] The post goes to `discord.com` only; a URL on another host does not load, and its error repeats no input.
-  - [ ] No log line, error or `repr` holds the URL or a segment of its path; the log line names a template.
-  - [ ] A failing post is logged and changes nothing about the job.
-  - [ ] Under pytest, `live` on a real transport is refused as before.
+  - [x] The post goes to `discord.com` only; a URL on another host does not load, and its error repeats no input.
+  - [x] No log line, error or `repr` holds the URL or a segment of its path; the log line names a template.
+  - [x] A failing post is logged and changes nothing about the job.
+  - [x] Under pytest, `live` on a real transport is refused as before.
 
 **P0-4 - Rules.**
 - _Technique:_ `app/services/calendar/rules.py`, pure like `calendar_rules.py`: `classify(event, rules)`.

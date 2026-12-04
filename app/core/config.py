@@ -6,6 +6,7 @@ from knotum_core.config import CoreSettings
 from pydantic import BeforeValidator, Field, StrictInt
 from pydantic_settings import SettingsConfigDict
 
+from app.integrations.alerts.config import AlertSettings
 from app.integrations.graph.config import GraphSettings
 from app.integrations.sevdesk.config import SevdeskSettings
 
@@ -36,7 +37,8 @@ class BillingSettings(CoreSettings):
 
 
 class Settings(CoreSettings):
-    # The settings hold secrets (the database URL, the sevDesk token): no validation error repeats an input.
+    # The settings hold secrets (the database URL, the sevDesk token, the alert URL): no validation error repeats an
+    # input.
     model_config = SettingsConfigDict(hide_input_in_errors=True)
 
     auth: AuthSettings
@@ -46,6 +48,7 @@ class Settings(CoreSettings):
     sevdesk: SevdeskSettings = Field(default_factory=lambda: SevdeskSettings(_env_file=None))
     graph: GraphSettings = Field(default_factory=lambda: GraphSettings(_env_file=None))
     billing: BillingSettings = Field(default_factory=lambda: BillingSettings(_env_file=None))
+    alerts: AlertSettings = Field(default_factory=lambda: AlertSettings(_env_file=None))
 
 
 @lru_cache(maxsize=1)
