@@ -646,6 +646,12 @@ async def test_a_labels_report_starts_from_a_fresh_progress_stamp(alerting, stub
         return FINDING
 
     cadence = ROOMY
+    slack = timedelta(milliseconds=100)
+    assert (
+        cadence.alert_deadline + slack
+        < cadence.handler_timeout + cadence.stall_margin
+        < cadence.handler_timeout * 0.8 + cadence.alert_deadline - slack
+    )
     webhook = _webhook(monkeypatch, delay=1)
     _handle(monkeypatch, long_then_finds)
     jobs = iter([_job()])
