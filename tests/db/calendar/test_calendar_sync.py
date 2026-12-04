@@ -523,6 +523,41 @@ async def test_an_item_that_shows_it_cannot_be_tagged_is_no_candidate(
     assert (await state(tagging.database, mailbox_id))[0] == NEW_LINK
 
 
+NOT_TEAMS: dict[str, Any] = {"isOnlineMeeting": False, "onlineMeetingProvider": "unknown"}
+
+
+@pytest.mark.parametrize(
+    ("item", "candidate"),
+    [
+        (graph_event(), True),
+        (graph_event(location="+49 30 23125", **NOT_TEAMS), True),
+        (graph_event(location="https://discord.gg/abc123", **NOT_TEAMS), True),
+        (graph_event(location=..., **NOT_TEAMS), True),
+        (graph_event(location=None, **NOT_TEAMS), True),
+        (graph_event(**NOT_TEAMS), False),
+        (graph_event(location="", **NOT_TEAMS), False),
+    ],
+    ids=[
+        "teams",
+        "phone",
+        "discord",
+        "location-not-said",
+        "null-location-not-said",
+        "other-location",
+        "empty-location",
+    ],
+)
+async def test_the_default_rules_preselect_by_the_location_too(
+    tagging: JobContext, fake: FakeGraph, item: dict[str, Any], candidate: bool
+):
+    fake.on("GET", DELTA_PATH, collection([item], delta_link=NEW_LINK))
+    mailbox_id = await add_mailbox(tagging.database)
+
+    await handler(fake)(tagging, payload(mailbox_id))
+
+    assert await candidates(tagging.database, mailbox_id) == ({UNTAGGED} if candidate else set())
+
+
 async def test_stored_rules_that_no_longer_pass_fail_the_job_before_any_graph_request(
     tagging: JobContext, fake: FakeGraph
 ):

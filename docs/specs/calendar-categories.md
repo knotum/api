@@ -491,6 +491,8 @@ Decided by the maintainer on 2026-12-04:
 - **A category a person removes is set again** at the event's next notification or sync: the rules cannot tell
   "removed" from "never set", and goal 2 promises only that a category an event has is kept. A removal that should
   last needs another category on the event.
+- **The sync's 30-day window counts from the round's beginning** (decision Q): `delta_window_start` lies 7 days
+  before it, so a round whose stored window start is more than 37 days back starts a new one.
 
 ## Open questions
 
