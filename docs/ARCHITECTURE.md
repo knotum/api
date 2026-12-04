@@ -134,8 +134,9 @@ failure report (`post_alert`), which keeps no row of its own: the `failed` job i
   the knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11)
   with its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float;
   a position keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4).
-- **Microsoft Graph** (`graph/`): the read of the one lesson calendar. Settings `GRAPH__*` (`GraphSettings`, all
-  optional; the certificate and its key are PEM texts base64-encoded into one line, as secrets). The app token
+- **Microsoft Graph** (`graph/`): the read of billing's lesson calendar, and the events of a lesson mailbox row.
+  Settings `GRAPH__*` (`GraphSettings`, all optional; the certificate and its key are PEM texts base64-encoded into
+  one line, as secrets). The app token
   (`credential.py`) is a client-credentials grant with a client assertion signed PS256 by `pyjwt[crypto]`, sent
   through the guarded transport as a read (`read_form`) and cached in memory until shortly before it expires. A
   `GraphClient` comes from `connect`, which confirms the calendar first (`verify_calendar` in `identity.py`): the
@@ -150,6 +151,15 @@ failure report (`post_alert`), which keeps no row of its own: the `failed` job i
   the identity check, as `IdentityCheckError`). Graph has no trial:
   the client treats its tenant as a `live` account, which no test run reaches. Log lines and errors name paths by
   their templates (`CALENDAR_VIEW_TEMPLATE`), never the mailbox or a calendar id.
+  `connect(settings, mailbox=...)` is the client for a `calendar.mailbox` row: it reads neither `GRAPH__MAILBOX` nor
+  `GRAPH__CALENDAR_NAME` and confirms that the mailbox's default calendar is owned by the row's address
+  (`verify_default_calendar`; calendar-categories decision T), and only such a client reaches an event.
+  `get_event` reads one event with only `TAGGING_FIELDS` - for a series master its `exceptionOccurrences` too, with
+  only `EXCEPTION_FIELDS`, refused if Graph pages them - and answers a `404` with `None`; `set_categories` replaces
+  the category list with a `PATCH` of only the categories, planned in `dry_run`, never repeated: a `429` reaches the
+  caller with its `Retry-After`, a write that may have arrived is an `OutcomeUnknownError`. An object id is sent
+  only inside the alphabet `GRAPH_ID`, as one percent-encoded path segment (`id_segment`; `EVENT_TEMPLATE` in logs
+  and errors); any other id is refused before anything is sent.
 - **Alerts** (`alerts/`): the operations alert of the jobs worker
   ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 7). Settings `ALERTS__*`
   (`AlertSettings`, optional): `ALERTS__DISCORD_WEBHOOK_URL`, a secret whose path carries the webhook's token, loads

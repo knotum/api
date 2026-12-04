@@ -1,8 +1,9 @@
 """Graph's calendars and events as the knotum API reads them.
 
-The models declare only what the import uses and ignore the rest. Times arrive in UTC (the client asks for it)
-with seven fractional digits; ``originalStart`` may be missing or ``null``, and an empty subject or location may be
-``null`` too - each reads as its default. A name, a subject and a location stay out of ``repr``.
+The models declare only what the import and the tagging use and ignore the rest. Times arrive in UTC (the client
+asks for it) with seven fractional digits; ``originalStart`` may be missing or ``null``, and an empty subject or
+location may be ``null`` too - each reads as its default. A name, a subject and a location stay out of ``repr``, and
+so does an id of the tagging's models.
 """
 
 from enum import StrEnum
@@ -58,6 +59,13 @@ class Calendar(GraphModel):
     owner: EmailAddress | None = None
 
 
+class DefaultCalendar(GraphModel):
+    """A mailbox's default calendar as its identity check reads it: its id and its owner (decision T)."""
+
+    id: str = Field(repr=False)
+    owner: EmailAddress | None = None
+
+
 class EventType(StrEnum):
     SINGLE_INSTANCE = "singleInstance"
     OCCURRENCE = "occurrence"
@@ -83,3 +91,31 @@ class CalendarEvent(GraphModel):
     categories: Annotated[tuple[str, ...], BeforeValidator(lambda value: () if value is None else value)] = ()
     location: Annotated[str, BeforeValidator(_display_name)] = Field(default="", repr=False)
     """The location's display name."""
+
+
+class EventException(GraphModel):
+    """An exception of a series as the tagging keeps it: its id and its categories, everything else dropped."""
+
+    id: str = Field(repr=False)
+    categories: tuple[str, ...]
+
+
+class TaggingEvent(GraphModel):
+    """One event as the tagging reads it (``get_event``): exactly what the rules and decision P need.
+
+    ``categories``, ``isOnlineMeeting``, ``onlineMeetingProvider`` and ``location`` are required keys: a default for
+    a missing one could hide a category, a Teams sign or a phone number and cause a write no later run corrects. A
+    ``null`` provider or location - or an empty location object - reads as "none". ``subject`` and
+    ``seriesMasterId`` may be missing. ``exception_occurrences`` is ``None`` unless the read expanded them.
+    """
+
+    id: str = Field(repr=False)
+    type: EventType
+    series_master_id: str | None = Field(default=None, repr=False)
+    subject: Text = Field(default="", repr=False)
+    categories: tuple[str, ...]
+    is_online_meeting: bool
+    online_meeting_provider: str | None
+    location: Annotated[str, BeforeValidator(_display_name)] = Field(repr=False)
+    """The location's display name."""
+    exception_occurrences: tuple[EventException, ...] | None = None

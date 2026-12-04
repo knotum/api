@@ -117,6 +117,21 @@ async def test_a_path_outside_the_base_url_is_refused(path: str):
     assert handler.requests == []
 
 
+@pytest.mark.parametrize("path", ["/x/..%2Fadmin", "/..%2Fadmin", "/x/.%2F..%2Fadmin", "/x%2F.."])
+async def test_a_path_that_decodes_to_a_dot_segment_is_refused_in_dry_run_too(path: str):
+    """httpx keeps ``..%2F`` as one raw segment; the guard reads the decoded path, so a server that decodes ``%2F``
+    before resolving dot segments never sees one."""
+    handler = Recorded()
+
+    async with _http(handler, mode=IntegrationMode.DRY_RUN) as http:
+        with pytest.raises(IntegrationRefusedError, match="outside the base URL"):
+            await http.write("PATCH", path, json={})
+        with pytest.raises(IntegrationRefusedError, match="outside the base URL"):
+            await http.read(path)
+
+    assert handler.requests == []
+
+
 async def test_a_dry_run_write_to_a_foreign_host_is_refused_too():
     async with _http(Recorded(), mode=IntegrationMode.DRY_RUN) as http:
         with pytest.raises(IntegrationRefusedError, match="allowlist"):
