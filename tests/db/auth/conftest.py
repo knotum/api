@@ -1,7 +1,7 @@
 """Fixtures for auth tests that run the real app, or the auth services, against the test database."""
 
 from collections import Counter
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -32,6 +32,7 @@ from app.core.db.models import (
     UserActionToken,
     UserSession,
 )
+from app.core.logging import LoggingSettings, configure_logging
 from app.main import app
 from app.services.auth.audit import AuditEventType, Operator
 from app.services.auth.users import create_user_account
@@ -295,6 +296,13 @@ def live_tokens(session: AsyncSession) -> Callable[[UUID], Awaitable[list[UserAc
         return list(await session.scalars(statement.execution_options(populate_existing=True)))
 
     return _live_tokens
+
+
+@pytest.fixture
+def restore_logging() -> Iterator[None]:
+    """Put the logging configuration back, so a level a test turns up ends with the test."""
+    yield
+    configure_logging(LoggingSettings())
 
 
 @pytest.fixture

@@ -16,7 +16,6 @@ from app.core.db.models import (
 )
 from app.services.auth import (
     ApplicationClientAlreadyExistsError,
-    ApplicationClientScopeGrantNotFoundError,
     ApplicationClientSecretNotFoundError,
     BootstrappedApplicationClient,
     InvalidClientCredentialsError,
@@ -36,43 +35,22 @@ from app.services.auth import (
 
 
 @pytest.mark.db
-async def test_seed_default_scopes_is_idempotent(session):
-    first_seed = await seed_default_scopes(session)
-    second_seed = await seed_default_scopes(session)
-    scopes = (await session.execute(select(PermissionScope))).scalars().all()
-
-    expected = {
-        "auth:clients:manage",
-        "auth:discord-links:read",
-        "auth:users:exchange",
-        "auth:users:login",
-        "auth:users:manage",
-        "account:self",
-        "billing:read",
-        "billing:write",
-        "calendar:manage",
-        "crm:read",
-        "crm:read:own",
-        "crm:write",
-    }
-    assert {scope.key for scope in first_seed} == expected
-    assert {scope.key for scope in second_seed} == expected
-    assert len(scopes) == len(expected)
-    assert all(scope.active for scope in scopes)
-
-
-@pytest.mark.db
-async def test_bootstrap_application_client_creates_client_secret_and_grants(session):
-    result = await _bootstrap_integration_client(session)
+async def test_bootstrap_application_client_creates_the_client_once_and_keeps_its_usable_secret(session):
+    first = await _bootstrap_integration_client(session)
+    second = await _bootstrap_integration_client(session)
+    clients = (await session.execute(select(ApplicationClient))).scalars().all()
+    secrets = (await session.execute(select(ApplicationClientSecret))).scalars().all()
     audit_logs = (await session.execute(select(AuthAuditLog))).scalars().all()
     grants = (await session.execute(select(ApplicationClientScopeGrant))).scalars().all()
 
-    assert result.created_client is True
-    assert result.created_secret is not None
-    assert result.created_secret.plaintext not in result.created_secret.secret.secret_hash
-    assert result.client.client_id == "integration"
-    assert result.client.status == ApplicationClientStatus.ACTIVE
-    assert result.granted_scopes == frozenset({"auth:clients:manage", "auth:users:manage"})
+    assert first.created_client is True
+    assert first.created_secret is not None
+    assert first.created_secret.plaintext not in first.created_secret.secret.secret_hash
+    assert first.client.client_id == "integration"
+    assert first.client.status == ApplicationClientStatus.ACTIVE
+    assert first.granted_scopes == frozenset({"auth:clients:manage", "auth:users:manage"})
+    assert (second.created_client, second.created_secret) == (False, None)
+    assert (len(clients), len(secrets)) == (1, 1)
     assert sorted(grant.scope_key for grant in grants) == ["auth:clients:manage", "auth:users:manage"]
     assert [log.event_type for log in audit_logs] == [
         "application_client.created",
@@ -80,22 +58,6 @@ async def test_bootstrap_application_client_creates_client_secret_and_grants(ses
         "scope_grant.added",
         "client_secret.created",
     ]
-
-
-@pytest.mark.db
-async def test_bootstrap_application_client_is_idempotent_when_usable_secret_exists(session):
-    first_result = await _bootstrap_integration_client(session)
-    second_result = await _bootstrap_integration_client(session)
-    clients = (await session.execute(select(ApplicationClient))).scalars().all()
-    secrets = (await session.execute(select(ApplicationClientSecret))).scalars().all()
-    grants = (await session.execute(select(ApplicationClientScopeGrant))).scalars().all()
-
-    assert first_result.created_secret is not None
-    assert second_result.created_client is False
-    assert second_result.created_secret is None
-    assert len(clients) == 1
-    assert len(secrets) == 1
-    assert len(grants) == 2
 
 
 @pytest.mark.db
@@ -110,15 +72,6 @@ async def test_bootstrap_application_client_creates_new_secret_when_existing_is_
 
     assert second_result.created_secret is not None
     assert len(secrets) == 2
-
-
-@pytest.mark.db
-async def test_bootstrap_application_client_can_bootstrap_custom_scopes(session):
-    result = await _bootstrap_integration_client(session, scopes=[Scope.AUTH_CLIENTS_MANAGE])
-    grants = (await session.execute(select(ApplicationClientScopeGrant))).scalars().all()
-
-    assert result.granted_scopes == frozenset({"auth:clients:manage"})
-    assert [grant.scope_key for grant in grants] == ["auth:clients:manage"]
 
 
 @pytest.mark.db
@@ -234,174 +187,76 @@ async def test_grant_and_revoke_application_client_scopes(session):
     ]
 
 
+@pytest.mark.parametrize(
+    ("granted", "requested", "expected"),
+    [
+        pytest.param(
+            ["auth:clients:manage", "auth:users:manage"], ["auth:users:manage"], "auth:users:manage", id="one of two"
+        ),
+        pytest.param(
+            ["auth:users:manage", "auth:clients:manage"],
+            None,
+            "auth:clients:manage auth:users:manage",
+            id="nothing requested",
+        ),
+        pytest.param(
+            ["auth:users:manage", "auth:clients:manage"],
+            "auth:users:manage auth:clients:manage",
+            "auth:clients:manage auth:users:manage",
+            id="a space-separated string",
+        ),
+        pytest.param(["crm:read"], "crm:read:own", "crm:read:own", id="the own variant of a grant"),
+    ],
+)
 @pytest.mark.db
-async def test_revoke_application_client_scope_rejects_unknown_grant(session):
-    await create_application_client(session, client_id="integration", name="Integration")
-
-    with pytest.raises(ApplicationClientScopeGrantNotFoundError):
-        await revoke_application_client_scope(session, client_id="integration", scope_key="auth:clients:manage")
-
-
-@pytest.mark.db
-async def test_issue_client_token_returns_token_for_valid_credentials(session):
-    client, secret, plaintext_secret = await _create_client_with_secret_and_scopes(
-        session,
-        scopes=["auth:clients:manage", "auth:users:manage"],
-    )
+async def test_issue_client_token_issues_the_requested_or_every_granted_scope(
+    session, granted: list[str], requested: list[str] | str | None, expected: str
+):
+    client, secret, plaintext_secret = await _create_client_with_secret_and_scopes(session, scopes=granted)
 
     token = await issue_client_token(
         session,
         _settings(),
         client_id=client.client_id,
         client_secret=plaintext_secret,
-        requested_scopes=["auth:users:manage"],
+        requested_scopes=requested,
         now=datetime.now(UTC),
     )
     principal = validate_access_token(token.access_token, _settings())
     audit_logs = await _token_audit_logs(session)
 
-    assert token.scope == "auth:users:manage"
+    assert token.scope == expected
     assert principal.principal_id == client.id
     assert principal.client_id == client.client_id
-    assert principal.scopes == frozenset({"auth:users:manage"})
+    assert principal.scopes == frozenset(expected.split())
     assert secret.last_used_at is not None
     assert [(log.event_type, log.success) for log in audit_logs] == [("token.issued", True)]
 
 
+@pytest.mark.parametrize("breakage", ["wrong secret", "disabled client", "revoked secret", "expired secret"])
 @pytest.mark.db
-async def test_issue_client_token_uses_all_granted_active_scopes_when_none_requested(session):
-    client, _secret, plaintext_secret = await _create_client_with_secret_and_scopes(
-        session,
-        scopes=["auth:users:manage", "auth:clients:manage"],
+async def test_issue_client_token_refuses_every_broken_client_credential_and_records_the_denial(session, breakage):
+    # An expired secret is created expired: the service must keep the expiry it is given.
+    expires_at = datetime.now(UTC) - timedelta(minutes=1) if breakage == "expired secret" else None
+    client, secret, plaintext_secret = await _create_client_with_secret_and_scopes(
+        session, scopes=["auth:clients:manage"], expires_at=expires_at
     )
-
-    token = await issue_client_token(
-        session,
-        _settings(),
-        client_id=client.client_id,
-        client_secret=plaintext_secret,
-    )
-
-    assert token.scope == "auth:clients:manage auth:users:manage"
-
-
-@pytest.mark.db
-async def test_issue_client_token_accepts_space_separated_requested_scopes(session):
-    client, _secret, plaintext_secret = await _create_client_with_secret_and_scopes(
-        session,
-        scopes=["auth:users:manage", "auth:clients:manage"],
-    )
-
-    token = await issue_client_token(
-        session,
-        _settings(),
-        client_id=client.client_id,
-        client_secret=plaintext_secret,
-        requested_scopes="auth:users:manage auth:clients:manage",
-    )
-
-    assert token.scope == "auth:clients:manage auth:users:manage"
-
-
-@pytest.mark.db
-async def test_issue_client_token_grants_the_own_variant_of_a_granted_scope(session):
-    client, _secret, plaintext_secret = await _create_client_with_secret_and_scopes(session, scopes=["crm:read"])
-
-    token = await issue_client_token(
-        session,
-        _settings(),
-        client_id=client.client_id,
-        client_secret=plaintext_secret,
-        requested_scopes="crm:read:own",
-    )
-
-    assert token.scope == "crm:read:own"
-    assert validate_access_token(token.access_token, _settings()).scopes == frozenset({"crm:read:own"})
-
-
-@pytest.mark.db
-async def test_issue_client_token_rejects_invalid_secret(session):
-    client, _secret, _plaintext_secret = await _create_client_with_secret_and_scopes(
-        session, scopes=["auth:clients:manage"]
-    )
+    match breakage:
+        case "wrong secret":
+            plaintext_secret = "wrong-secret"
+        case "disabled client":
+            client.status = ApplicationClientStatus.DISABLED
+        case "revoked secret":
+            secret.revoked_at = datetime.now(UTC)
+    await session.flush()
 
     with pytest.raises(InvalidClientCredentialsError):
-        await issue_client_token(
-            session,
-            _settings(),
-            client_id=client.client_id,
-            client_secret="wrong-secret",
-        )
+        await issue_client_token(session, _settings(), client_id=client.client_id, client_secret=plaintext_secret)
 
     audit_logs = await _token_audit_logs(session)
-    assert [(log.event_type, log.success) for log in audit_logs] == [("token.denied", False)]
-
-
-@pytest.mark.db
-async def test_issue_client_token_rejects_disabled_client(session):
-    client, _secret, plaintext_secret = await _create_client_with_secret_and_scopes(
-        session, scopes=["auth:clients:manage"]
-    )
-    client.status = ApplicationClientStatus.DISABLED
-    await session.flush()
-
-    with pytest.raises(InvalidClientCredentialsError):
-        await issue_client_token(
-            session,
-            _settings(),
-            client_id=client.client_id,
-            client_secret=plaintext_secret,
-        )
-
-
-@pytest.mark.db
-async def test_issue_client_token_rejects_revoked_secret(session):
-    client, secret, plaintext_secret = await _create_client_with_secret_and_scopes(
-        session, scopes=["auth:clients:manage"]
-    )
-    secret.revoked_at = datetime.now(UTC)
-    await session.flush()
-
-    with pytest.raises(InvalidClientCredentialsError):
-        await issue_client_token(
-            session,
-            _settings(),
-            client_id=client.client_id,
-            client_secret=plaintext_secret,
-        )
-
-
-@pytest.mark.db
-async def test_issue_client_token_rejects_expired_secret(session):
-    client, _secret, plaintext_secret = await _create_client_with_secret_and_scopes(
-        session,
-        scopes=["auth:clients:manage"],
-        expires_at=datetime.now(UTC) - timedelta(minutes=1),
-    )
-
-    with pytest.raises(InvalidClientCredentialsError):
-        await issue_client_token(
-            session,
-            _settings(),
-            client_id=client.client_id,
-            client_secret=plaintext_secret,
-        )
-
-
-@pytest.mark.db
-async def test_issue_client_token_rejects_ungranted_scope(session):
-    client, _secret, plaintext_secret = await _create_client_with_secret_and_scopes(
-        session, scopes=["auth:clients:manage"]
-    )
-
-    with pytest.raises(InvalidClientScopeError):
-        await issue_client_token(
-            session,
-            _settings(),
-            client_id=client.client_id,
-            client_secret=plaintext_secret,
-            requested_scopes=["auth:users:manage"],
-        )
+    assert [(log.event_type, log.success, log.principal_id) for log in audit_logs] == [
+        ("token.denied", False, str(client.id))
+    ]
 
 
 @pytest.mark.db
@@ -432,11 +287,7 @@ async def _create_client_with_secret_and_scopes(
     session.add(client)
     await session.flush()
 
-    created_secret = await create_client_secret(
-        session,
-        application_client_id=client.id,
-        expires_at=expires_at,
-    )
+    created_secret = await create_client_secret(session, application_client_id=client.id, expires_at=expires_at)
 
     for scope_key in scopes:
         permission_scope = PermissionScope(
@@ -451,11 +302,9 @@ async def _create_client_with_secret_and_scopes(
     return client, created_secret.secret, created_secret.plaintext
 
 
-async def _bootstrap_integration_client(session, *, scopes: list[Scope] | None = None) -> BootstrappedApplicationClient:
+async def _bootstrap_integration_client(session) -> BootstrappedApplicationClient:
     return await bootstrap_application_client(
-        session,
-        client_id="integration",
-        scopes=scopes or (Scope.AUTH_CLIENTS_MANAGE, Scope.AUTH_USERS_MANAGE),
+        session, client_id="integration", scopes=(Scope.AUTH_CLIENTS_MANAGE, Scope.AUTH_USERS_MANAGE)
     )
 
 

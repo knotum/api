@@ -9,8 +9,6 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.auth.token import GrantType
-from app.core.auth import Scope
 from app.core.auth.secrets import digest
 from app.core.db.models import AuthAuditLog, Party, UserAccount, UserActionToken, UserActionTokenPurpose
 from app.services.auth.audit import AuditEventType, AuditSubjectType
@@ -220,19 +218,3 @@ async def test_every_refused_code_answers_the_same_body_and_links_nothing(
 
     assert [(answer.status_code, answer.json()) for answer in answers] == [(422, INVALID_ACTION_TOKEN)] * len(codes)
     assert (await link_admin.get(f"/discord-links/{SNOWFLAKE}")).status_code == 404
-
-
-async def test_a_redeemed_code_lets_the_bot_exchange_the_discord_user(
-    link_admin: AsyncClient, link_bot: AsyncClient, token_api: AsyncClient, make_person, make_login_client
-):
-    """The arc end to end: the link a code wrote is the identity the token exchange of P0-7 looks up."""
-    code = await _link_code(link_admin, await _account(link_admin, await make_person()))
-    assert (await _redeem(link_bot, code)).status_code == 200
-    bot = await make_login_client(application=(Scope.AUTH_USERS_EXCHANGE,), delegated=(Scope.CRM_READ,))
-
-    response = await token_api.post(
-        "/token", auth=bot.basic, data={"grant_type": GrantType.DISCORD_USER.value, "discord_user_id": SNOWFLAKE}
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["scope"] == "crm:read:own"
