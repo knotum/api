@@ -4,6 +4,8 @@
 > half done (knotum Bot has the caller since 2026-09-21, knotum/bot#11; knotum Site open) and P0-3 (retire the
 > built-in auto-add) open. P2 *Shared workflow* done: the workflow
 > lives in [`knotum/workflows`][workflows] since 2026-09-20, the repos keep a caller (#133).
+> Tests deleted on 2026-12-05 ([`test-budget.md`](test-budget.md), B1): `test_triage_workflow.py` is gone with no
+> replacement (a broken workflow fails CI by itself); the slices below name the files they had then.
 > Tracking: [#127](https://github.com/knotum/api/issues/127)
 > Platform arc (the knotum API first, then knotum Site and knotum Bot), same shape as
 > [`release-flow.md`](release-flow.md): written here because the knotum API is the first adopter; the **platform
