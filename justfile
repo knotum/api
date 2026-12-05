@@ -44,25 +44,25 @@ generate-clients: generate-python-client
 
 # Generate only the Python client.
 generate-python-client:
-    @mkdir -p "{{ python_client_dir }}"
+    @mkdir -p {{ quote(python_client_dir) }}
     uvx \
         --from "openapi-python-client==0.29.0" \
         --with "ruff==0.16.2" \
         openapi-python-client generate \
         --path openapi.json \
-        --config "{{ python_client_config }}" \
-        --custom-template-path "{{ python_client_templates }}" \
+        --config {{ quote(python_client_config) }} \
+        --custom-template-path {{ quote(python_client_templates) }} \
         --meta uv \
         --fail-on-warning \
         --overwrite \
-        --output-path "{{ python_client_dir }}"
+        --output-path {{ quote(python_client_dir) }}
 
 # Build the clients from the generated source code.
 build-clients: build-python-client
 
 # Build only the Python client.
 build-python-client: generate-python-client
-    uv build "{{ python_client_dir }}" --no-sources --clear --out-dir dist/python
+    uv build {{ quote(python_client_dir) }} --no-sources --clear --out-dir dist/python
 
 # Build and smoke-test the generated clients as installable distributions.
 test-clients: test-python-client
@@ -83,7 +83,7 @@ dev:
 
 dev-local-core:
     @echo "Starting the knotum API server with editable knotum-core..."
-    @uv run --with-editable {{ knotum_core }} fastapi dev --reload-dir app --reload-dir {{ knotum_core }}/src
+    @uv run --with-editable {{ quote(knotum_core) }} fastapi dev --reload-dir app --reload-dir {{ quote(knotum_core / "src") }}
 
 # --- Testing ---
 
@@ -107,10 +107,10 @@ test-guard:
     node --test .claude/hooks/
 
 test-file file:
-    uv run pytest {{ file }}
+    uv run pytest {{ quote(file) }}
 
 test-one test:
-    uv run pytest -k {{ test }}
+    uv run pytest -k {{ quote(test) }}
 
 # --- Workers ---
 
@@ -160,7 +160,7 @@ contract-sevdesk:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n "${CI:-}" ]; then echo "contract-sevdesk never runs in CI" >&2; exit 1; fi
-    source "{{justfile_directory()}}/scripts/sevdesk_trial_env.sh" "{{justfile_directory()}}"
+    source {{ quote(justfile_directory() / "scripts/sevdesk_trial_env.sh") }} {{ quote(justfile_directory()) }}
     if [ ! -f "$env_file" ]; then echo "no trial configured: $env_file does not exist"; exit 0; fi
     KNOTUM_API_CONTRACT_RUN=1 uv run --env-file "$env_file" pytest -m contract
 
@@ -178,7 +178,7 @@ sevdesk-doctor account *args:
     esac
     case "$account" in
         trial)
-            source "{{justfile_directory()}}/scripts/sevdesk_trial_env.sh" "{{justfile_directory()}}"
+            source {{ quote(justfile_directory() / "scripts/sevdesk_trial_env.sh") }} {{ quote(justfile_directory()) }}
             if [ ! -f "$env_file" ]; then echo "no trial configured: $env_file does not exist" >&2; exit 1; fi
             exec uv run --env-file "$env_file" python -m app.cli.sevdesk_doctor --account trial "$@" ;;
         live)
@@ -193,7 +193,7 @@ sevdesk-spike *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n "${CI:-}" ]; then echo "sevdesk-spike never runs in CI" >&2; exit 1; fi
-    source "{{justfile_directory()}}/scripts/sevdesk_trial_env.sh" "{{justfile_directory()}}"
+    source {{ quote(justfile_directory() / "scripts/sevdesk_trial_env.sh") }} {{ quote(justfile_directory()) }}
     if [ ! -f "$env_file" ]; then echo "no trial configured: $env_file does not exist" >&2; exit 1; fi
     exec uv run --env-file "$env_file" python -m scripts.sevdesk_spike "$@"
 
@@ -202,7 +202,7 @@ sevdesk-spike *args:
 docker-build image="knotum-api:local":
     @test -n "${KNOTUM_READ_TOKEN:-}" || (echo 'Set KNOTUM_READ_TOKEN, for example: export KNOTUM_READ_TOKEN=$(gh auth token)' >&2; exit 1)
     docker build --secret id=github_token,env=KNOTUM_READ_TOKEN -f dockerfile -t ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) .
-    docker tag ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) {{ image }}
+    docker tag ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) {{ quote(image) }}
 
 docker-run image="knotum-api:local":
-    docker run --rm --env-file .env -p 8000:8000 {{ image }}
+    docker run --rm --env-file .env -p 8000:8000 {{ quote(image) }}

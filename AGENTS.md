@@ -83,6 +83,7 @@ Everything runs through [`just`](justfile), which wraps `uv`:
   workflow.
 - **Shared workflows**: `deploy.yml` and `triage.yml` only call the platform's workflows in
   `knotum/workflows` (`@v1`); change their behavior there, not here.
+- **Recipe values reach bash only through `quote()`** (`{{ quote(x) }}`, never `"{{ x }}"`).
 
 ## Data and secrets
 
