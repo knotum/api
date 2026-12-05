@@ -1,4 +1,4 @@
-"""Invoice drafts: the saveInvoice body under § 19 UStG in exact decimal strings, the save and the reconcile reads."""
+"""Invoice drafts: the saveInvoice body under § 19 UStG in exact decimal strings, and its save."""
 
 import json
 import traceback
@@ -9,18 +9,12 @@ from typing import Any
 import httpx
 import pytest
 
-from app.integrations.errors import (
-    IdentityCheckError,
-    IntegrationRefusedError,
-    OutcomeUnknownError,
-    UnexpectedResponseError,
-)
+from app.integrations.errors import IdentityCheckError, IntegrationRefusedError, OutcomeUnknownError
 from app.integrations.sevdesk import client as sevdesk_client
 from app.integrations.sevdesk.client import SevdeskClient
 from app.integrations.sevdesk.invoices import InvoiceDraft, PositionDraft, euros, hours, invoice_payload
-from app.integrations.sevdesk.models import Invoice, InvoicePosition
 from app.integrations.transport import PlannedRequest
-from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, objects, page
+from tests.integrations.sevdesk.fake_sevdesk import TOKEN, FakeSevdesk, objects
 
 POSITION_DRAFT = PositionDraft(name="Maths", minutes=90, price_cents=3000, unity_id=12, part_id=31)
 DRAFT = InvoiceDraft(
@@ -36,18 +30,8 @@ DRAFT = InvoiceDraft(
 )
 
 
-def test_the_body_is_a_draft_under_section_19():
-    body = invoice_payload(DRAFT, contact_person_id=11)
-
-    assert list(body) == [
-        "invoice",
-        "invoicePosSave",
-        "invoicePosDelete",
-        "discountSave",
-        "discountDelete",
-        "takeDefaultAddress",
-    ]
-    assert body["invoice"] == {
+BODY = {
+    "invoice": {
         "objectName": "Invoice",
         "mapAll": True,
         "invoiceDate": "2026-11-02",
@@ -65,11 +49,8 @@ def test_the_body_is_a_draft_under_section_19():
         "header": "Invoice 2026-10",
         "footText": "Synthetic foot text",
         "customerInternalNote": "knotum-api:run-0001",
-    }
-    invoice = body["invoice"]
-    assert isinstance(invoice, dict)
-    assert [type(invoice[key]) for key in ("taxRate", "discount")] == [int, int], "0, never False"
-    assert body["invoicePosSave"] == [
+    },
+    "invoicePosSave": [
         {
             "objectName": "InvoicePos",
             "mapAll": True,
@@ -80,8 +61,22 @@ def test_the_body_is_a_draft_under_section_19():
             "unity": {"id": 12, "objectName": "Unity"},
             "part": {"id": 31, "objectName": "Part"},
         }
-    ]
-    assert (body["invoicePosDelete"], body["discountSave"], body["discountDelete"]) == (None, None, None)
+    ],
+    "invoicePosDelete": None,
+    "discountSave": None,
+    "discountDelete": None,
+    "takeDefaultAddress": True,
+}
+"""The ``saveInvoice`` body of ``DRAFT`` with contact person 11, as sevDesk's System 2.0 takes a draft under § 19."""
+
+
+def test_the_body_is_a_draft_under_section_19():
+    body = invoice_payload(DRAFT, contact_person_id=11)
+
+    assert body == BODY and list(body) == list(BODY)
+    invoice = body["invoice"]
+    assert isinstance(invoice, dict)
+    assert [type(invoice[key]) for key in ("taxRate", "discount")] == [int, int], "0, never False"
     assert body["takeDefaultAddress"] is True
 
 
@@ -154,11 +149,6 @@ def test_no_float_appears_in_the_body():
     ]
 
 
-@pytest.mark.parametrize(("minutes", "expected"), [(15, "0.25"), (45, "0.75"), (60, "1"), (90, "1.5"), (600, "10")])
-def test_minutes_become_exact_hours(minutes: int, expected: str):
-    assert f"{hours(minutes):f}" == expected
-
-
 @pytest.mark.parametrize("minutes", [50, 1, 100])
 def test_minutes_without_an_exact_decimal_hour_are_refused_by_hours(minutes: int):
     with pytest.raises(ValueError, match="exact"):
@@ -196,12 +186,12 @@ def test_a_position_takes_ints_only(change: dict[str, Any]):
         PositionDraft(**arguments)
 
 
-@pytest.mark.parametrize("minutes", range(15, 601, 15))
-@pytest.mark.parametrize("cents", [0, 4, 2996, 3000, 4500, 6000, 99996])
-def test_every_quarter_hour_position_is_whole_cents(minutes: int, cents: int):
-    position = PositionDraft(name="Position", minutes=minutes, price_cents=cents, unity_id=12)
+def test_every_quarter_hour_position_is_whole_cents():
+    for minutes in range(15, 601, 15):
+        for cents in (0, 4, 2996, 3000, 4500, 6000, 99996):
+            position = PositionDraft(name="Position", minutes=minutes, price_cents=cents, unity_id=12)
 
-    assert hours(position.minutes) * position.price_cents == minutes * cents // 60
+            assert hours(position.minutes) * position.price_cents == minutes * cents // 60, (minutes, cents)
 
 
 @pytest.mark.parametrize(("minutes", "cents"), [(0, 3000), (-60, 3000), (60, -1)])
@@ -233,126 +223,6 @@ def test_euros_takes_int_cents_only(cents: object):
         euros(cents)  # ty: ignore[invalid-argument-type]
 
 
-# --- reading invoices: lenient parsing, strict types, whole cents ---
-
-INVOICE = {
-    "id": "501",
-    "objectName": "Invoice",
-    "invoiceNumber": None,
-    "status": "100",
-    "contact": {"id": "21", "objectName": "Contact"},
-    "invoiceDate": "2026-11-02T00:00:00+01:00",
-    "taxRule": {"id": "11", "objectName": "TaxRule"},
-    "smallSettlement": "1",
-    "sumNet": "45.00",
-    "sumGross": "45.00",
-    "customerInternalNote": "knotum-api:run-0001",
-    "sevClient": {"id": str(ACCOUNT_ID), "objectName": "SevClient"},
-}
-POSITION = {
-    "id": "601",
-    "invoice": {"id": "501", "objectName": "Invoice"},
-    "part": {"id": "31", "objectName": "Part"},
-    "unity": {"id": "12", "objectName": "Unity"},
-    "quantity": "1.5",
-    "price": "30",
-    "taxRate": "0",
-    "positionNumber": "0",
-    "name": "Maths",
-}
-
-
-def test_string_numbers_and_booleans_parse_into_strict_types():
-    invoice = Invoice.model_validate(INVOICE)
-    position = InvoicePosition.model_validate(POSITION)
-
-    assert (invoice.id, invoice.status, invoice.contact.id, invoice.small_settlement) == (501, 100, 21, True)
-    assert (invoice.sum_net_cents, invoice.sum_gross_cents) == (4500, 4500)
-    assert invoice.tax_rule is not None and invoice.tax_rule.id == 11
-    assert (position.quantity, position.price_cents, position.position_number) == (Decimal("1.5"), 3000, 0)
-    assert Invoice.model_validate({**INVOICE, "smallSettlement": "0"}).small_settlement is False
-
-
-@pytest.mark.parametrize("bad", [{"status": "draft"}, {"contact": None}, {"id": "five"}])
-def test_a_wrong_type_is_rejected(bad):
-    with pytest.raises(ValueError):
-        Invoice.model_validate({**INVOICE, **bad})
-
-
-@pytest.mark.parametrize("amount", ["45.00", "45", "45.0000", 45, Decimal("45.00")])
-def test_an_amount_in_whole_cents_is_read_to_the_cent(amount: object):
-    invoice = Invoice.model_validate({**INVOICE, "sumGross": amount})
-
-    assert invoice.sum_gross_cents == 4500 and type(invoice.sum_gross_cents) is int
-
-
-@pytest.mark.parametrize(("amount", "message"), [("45.005", "below a cent"), ("0.001", "below a cent"), (0.3, "float")])
-def test_an_amount_below_a_cent_or_a_float_is_refused(amount: object, message: str):
-    with pytest.raises(ValueError, match=message):
-        Invoice.model_validate({**INVOICE, "sumNet": amount})
-    with pytest.raises(ValueError, match=message):
-        InvoicePosition.model_validate({**POSITION, "price": amount})
-
-
-# --- reads the reconcile needs ---
-
-
-async def test_an_invoice_is_read_by_id(settings, fake_sevdesk: FakeSevdesk):
-    fake_sevdesk.on("GET", "/Invoice/501", objects(INVOICE))
-
-    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
-        invoice = await client.get_invoice(501)
-
-    assert invoice is not None and invoice.id == 501
-
-
-async def test_an_invoice_read_by_id_must_be_the_one_asked_for(settings, fake_sevdesk: FakeSevdesk):
-    fake_sevdesk.on("GET", "/Invoice/501", objects({**INVOICE, "id": "502"}))
-
-    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
-        with pytest.raises(UnexpectedResponseError, match=r"GET /Invoice/\{id\}: the answer is not the object"):
-            await client.get_invoice(501)
-
-
-async def test_find_invoices_pages_and_filters_by_the_note_itself(settings, fake_sevdesk: FakeSevdesk, monkeypatch):
-    monkeypatch.setattr(sevdesk_client, "PAGE_LIMIT", 2)
-    other = {**INVOICE, "id": "502", "customerInternalNote": "knotum-api:run-0002"}
-    pages = {"0": [INVOICE, other], "2": [{**INVOICE, "id": "503"}]}
-    fake_sevdesk.on("GET", "/Invoice", lambda request: page(pages[request.url.params["offset"]], total=3))
-
-    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
-        found = await client.find_invoices("knotum-api:run-0001")
-
-    assert [invoice.id for invoice in found] == [501, 503]
-    params = [dict(request.url.params) for request in fake_sevdesk.requests[1:]]
-    assert params == [
-        {"customerInternalNote": "knotum-api:run-0001", "limit": "2", "offset": "0", "countAll": "true"},
-        {"customerInternalNote": "knotum-api:run-0001", "limit": "2", "offset": "2", "countAll": "true"},
-    ]
-
-
-async def test_the_positions_of_an_invoice(settings, fake_sevdesk: FakeSevdesk):
-    fake_sevdesk.on("GET", "/Invoice/501/getPositions", page([POSITION]))
-
-    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
-        positions = await client.invoice_positions(501)
-
-    assert [(position.id, position.quantity, position.price_cents) for position in positions] == [
-        (601, Decimal("1.5"), 3000)
-    ]
-
-
-async def test_the_invoice_numbering(settings, fake_sevdesk: FakeSevdesk):
-    sequence = {"id": "5", "format": "RE-[%NUMBER%]", "nextSequence": "1001", "type": "RE"}
-    fake_sevdesk.on("GET", "/SevSequence/Factory/getByType", objects(sequence))
-
-    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
-        numbering = await client.invoice_sequence()
-
-    assert (numbering.id, numbering.format, numbering.next_sequence) == (5, "RE-[%NUMBER%]", 1001)
-    assert dict(fake_sevdesk.requests[-1].url.params) == {"objectType": "Invoice", "type": "RE"}
-
-
 # --- the saveInvoice write ---
 
 
@@ -375,7 +245,9 @@ async def test_a_save_without_contact_person_is_refused(settings, fake_sevdesk: 
 
 
 async def test_a_live_save_returns_the_saved_draft(live_settings, fake_sevdesk: FakeSevdesk):
-    saved = objects({"invoice": INVOICE, "invoicePos": [POSITION]}, status=201)
+    invoice = {"id": "501", "status": "100", "contact": {"id": "21", "objectName": "Contact"}}
+    position = {"id": "601", "invoice": {"id": "501", "objectName": "Invoice"}, "quantity": "1.5", "price": "30"}
+    saved = objects({"invoice": invoice, "invoicePos": [position]}, status=201)
     fake_sevdesk.on("POST", "/Invoice/Factory/saveInvoice", saved)
 
     async with SevdeskClient.connect(live_settings, transport=fake_sevdesk.transport) as client:
@@ -383,9 +255,10 @@ async def test_a_live_save_returns_the_saved_draft(live_settings, fake_sevdesk: 
 
     assert not isinstance(result, PlannedRequest)
     assert (result.invoice.id, result.invoice.status, [p.id for p in result.positions]) == (501, 100, [601])
-    sent = json.loads(fake_sevdesk.requests[-1].content)
-    assert sent["invoice"]["customerInternalNote"] == "knotum-api:run-0001"
-    assert (sent["invoicePosSave"][0]["quantity"], sent["invoicePosSave"][0]["price"]) == ("1.5", "30.00")
+    request = fake_sevdesk.requests[-1]
+    assert (request.method, str(request.url)) == ("POST", "https://my.sevdesk.de/api/v1/Invoice/Factory/saveInvoice")
+    assert json.loads(request.content) == BODY
+    assert fake_sevdesk.sent("POST") == ["POST /Invoice/Factory/saveInvoice"]
 
 
 SAVE_FAILURES = {

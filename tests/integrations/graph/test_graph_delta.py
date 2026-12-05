@@ -10,7 +10,6 @@ import pytest
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
 from app.integrations.config import IntegrationMode
 from app.integrations.errors import (
-    IdentityCheckError,
     IntegrationError,
     IntegrationRefusedError,
     IntegrationRejectedError,
@@ -121,16 +120,8 @@ async def test_a_first_round_asks_for_the_window_in_utc_without_select_and_with_
     assert dict(request.url.params) == {"startDateTime": "2026-11-23T00:00:00Z", "endDateTime": "2027-11-30T00:00:00Z"}
     assert request.headers["Prefer"] == f"odata.maxpagesize={PAGE_SIZE}"
     assert request.headers.get_list("Prefer") == [f"odata.maxpagesize={PAGE_SIZE}"]
+    assert fake_graph.requests[1].headers["Prefer"] == 'outlook.timezone="UTC"', "the page size is the delta's own"
     assert round_ == DeltaRound((), DELTA_LINK)
-
-
-async def test_billing_s_reads_keep_their_headers(settings, fake_graph: FakeGraph):
-    """The page size is a delta read's own: the identity read of the same client keeps the client's preference."""
-    fake_graph.on("GET", DELTA_PATH, collection([], delta_link=DELTA_LINK))
-
-    await first_round(settings, fake_graph)
-
-    assert fake_graph.requests[1].headers["Prefer"] == 'outlook.timezone="UTC"'
 
 
 async def test_the_pages_are_followed_and_the_delta_link_returned(settings, fake_graph: FakeGraph):
@@ -203,22 +194,14 @@ async def test_a_link_may_spell_the_mailbox_as_graph_does(settings, fake_graph: 
 # --- the items ---
 
 
-async def test_a_removed_item_is_skipped(settings, fake_graph: FakeGraph):
-    fake_graph.on("GET", DELTA_PATH, collection([removed(), removed(MASTER_ID), whole_event()], delta_link=DELTA_LINK))
-
-    round_ = await first_round(settings, fake_graph)
-
-    assert len(round_.events) == 1 and round_.events[0].type is EventType.SINGLE_INSTANCE
-
-
-@pytest.mark.parametrize("marker", [{}, None], ids=["empty", "null"])
+@pytest.mark.parametrize("marker", [{"reason": "deleted"}, {}, None], ids=["deleted", "empty", "null"])
 async def test_a_removed_item_is_skipped_whatever_its_marker_holds(settings, fake_graph: FakeGraph, marker):
-    item = {"id": EVENT_ID, "@removed": marker}
-    fake_graph.on("GET", DELTA_PATH, collection([item, whole_event(id=MASTER_ID)], delta_link=DELTA_LINK))
+    item = {"@odata.type": "#microsoft.graph.event", "id": EVENT_ID, "@removed": marker}
+    fake_graph.on("GET", DELTA_PATH, collection([item, removed(MASTER_ID), whole_event()], delta_link=DELTA_LINK))
 
     round_ = await first_round(settings, fake_graph)
 
-    assert [event.id for event in round_.events] == [MASTER_ID]
+    assert [(event.id, event.type) for event in round_.events] == [(EVENT_ID, EventType.SINGLE_INSTANCE)]
 
 
 async def test_an_occurrence_with_only_id_type_and_master_is_a_candidate(settings, fake_graph: FakeGraph):
@@ -434,34 +417,47 @@ MALFORMED_LINKS = [
 
 
 @pytest.mark.parametrize("link", HOSTILE_LINKS + MALFORMED_LINKS)
-async def test_a_stored_link_that_is_no_delta_of_the_mailbox_sends_nothing(settings, fake_graph, link: str):
+def test_a_link_that_is_no_delta_of_the_mailbox_is_refused_naming_nothing(link: str):
     with pytest.raises(IntegrationRefusedError) as raised:
-        await next_round(settings, fake_graph, link)
+        _delta_link(link, mailbox=ROW_MAILBOX, refused=IntegrationRefusedError)
 
     assert type(raised.value) is IntegrationRefusedError
-    assert fake_graph.sent() == [TOKEN, IDENTITY]
     assert_names_nothing(exception_texts(raised.value))
 
 
-@pytest.mark.parametrize("link", HOSTILE_LINKS + MALFORMED_LINKS)
-async def test_a_next_link_that_is_no_delta_of_the_mailbox_is_not_followed(settings, fake_graph, link: str):
-    fake_graph.on("GET", DELTA_PATH, collection([], next_link=link))
+SITES = {
+    "a stored link is not sent": (
+        f"https://{GRAPH_HOST}/v1.0/users/{OTHER_MAILBOX}/calendarView/delta?$deltatoken={DELTA_TOKEN}",
+        "stored",
+        IntegrationRefusedError,
+        [TOKEN, IDENTITY],
+    ),
+    "a next link is not followed": (
+        f"https://graph.example.org{DELTA_PATH}?$skiptoken={SKIP_TOKEN}",
+        "next",
+        UnexpectedResponseError,
+        [TOKEN, IDENTITY, DELTA],
+    ),
+    "a delta link is not returned": (
+        f"https://{GRAPH_HOST}/v1.0/users/{ROW_MAILBOX}/events?$deltatoken={DELTA_TOKEN}",
+        "delta",
+        UnexpectedResponseError,
+        [TOKEN, IDENTITY, DELTA],
+    ),
+}
 
-    with pytest.raises(UnexpectedResponseError) as raised:
-        await first_round(settings, fake_graph)
 
-    assert fake_graph.sent() == [TOKEN, IDENTITY, DELTA]
-    assert_names_nothing(exception_texts(raised.value))
+@pytest.mark.parametrize(("link", "site", "error", "sent"), SITES.values(), ids=SITES.keys())
+async def test_a_hostile_link_is_neither_sent_followed_nor_returned(
+    settings, fake_graph: FakeGraph, link: str, site: str, error, sent
+):
+    if site != "stored":
+        fake_graph.on("GET", DELTA_PATH, collection([], **{f"{site}_link": link}))
 
+    with pytest.raises(error) as raised:
+        await (next_round(settings, fake_graph, link) if site == "stored" else first_round(settings, fake_graph))
 
-@pytest.mark.parametrize("link", HOSTILE_LINKS + MALFORMED_LINKS)
-async def test_a_delta_link_that_is_no_delta_of_the_mailbox_is_not_returned(settings, fake_graph, link: str):
-    fake_graph.on("GET", DELTA_PATH, collection([], delta_link=link))
-
-    with pytest.raises(UnexpectedResponseError) as raised:
-        await next_round(settings, fake_graph)
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY, DELTA]
+    assert fake_graph.sent() == sent
     assert_names_nothing(exception_texts(raised.value))
 
 
@@ -494,14 +490,6 @@ async def test_a_round_takes_a_window_or_a_link(settings, fake_graph: FakeGraph,
             await client.calendar_delta(**arguments)
 
     assert fake_graph.sent() == [TOKEN, IDENTITY]
-
-
-async def test_billing_s_client_reads_no_delta(settings, fake_graph: FakeGraph):
-    async with connect(settings, fake_graph, mailbox=None) as client:
-        with pytest.raises(IdentityCheckError, match="default calendar is not confirmed"):
-            await client.calendar_delta(start=START, end=END)
-
-    assert not any("delta" in line for line in fake_graph.sent())
 
 
 # --- what a log line, an error and a repr name ---

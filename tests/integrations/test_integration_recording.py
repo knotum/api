@@ -3,15 +3,13 @@
 import base64
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
 
 from app.integrations.config import IntegrationAccount, IntegrationMode
-from app.integrations.recording import RUN_ID as RUN_ID_FORMAT
-from app.integrations.recording import SCRUBBED, Recorder, RecordingError, Scrubber, new_run_id
+from app.integrations.recording import SCRUBBED, Recorder, RecordingError, Scrubber
 from app.integrations.transport import Exchange, IntegrationHttp
 from tests.test_fixture_scan import leaks
 
@@ -383,13 +381,7 @@ def test_what_a_response_reveals_is_scrubbed_from_its_own_request_path():
 # --- the recorder: armed after the identity check, one directory per run, never overwriting ---
 
 
-def test_a_new_run_id_has_the_run_id_format():
-    run_id = new_run_id(datetime(2026, 11, 10, 12, 0, tzinfo=UTC))
-
-    assert RUN_ID_FORMAT.fullmatch(run_id) and run_id.startswith("run20261110120000")
-
-
-@pytest.mark.parametrize("run_id", ["a", "20261110T120000-ab12", "run123", f"{RUN_ID}x", f"x{RUN_ID}", "run-../x"])
+@pytest.mark.parametrize("run_id", ["a", f"{RUN_ID}x", f"x{RUN_ID}", "run-../x"])
 def test_a_run_id_outside_the_format_is_refused(run_id: str, tmp_path: Path):
     with pytest.raises(ValueError, match="run id"):
         Recorder(tmp_path, run_id=run_id)

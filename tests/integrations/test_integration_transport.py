@@ -347,20 +347,7 @@ async def test_a_read_s_own_header_replaces_the_client_s_for_that_read_only():
 
 @pytest.mark.parametrize(
     "name",
-    [
-        "Authorization",
-        "authorization",
-        "AUTHORIZATION",
-        "aUtHoRiZaTiOn",
-        "Proxy-Authorization",
-        "proxy-AUTHORIZATION",
-        "Cookie",
-        "COOKIE",
-        "Host",
-        "hOST",
-        "X-Synthetic-Key",
-        "x-synthetic-key",
-    ],
+    ["aUtHoRiZaTiOn", "proxy-AUTHORIZATION", "COOKIE", "hOST", "x-synthetic-key"],
 )
 async def test_a_read_s_own_header_never_replaces_a_credential_a_cookie_or_the_host(name: str):
     handler = Recorded()
@@ -384,8 +371,8 @@ async def test_a_read_s_own_header_never_replaces_a_credential_a_cookie_or_the_h
 
 @pytest.mark.parametrize(
     "name",
-    ["", " Prefer", "Prefer ", "Pre fer", "Prefer:", "Prefer\r\nAuthorization", "Prefer\n", "Pre\x00fer", "Préfer"],
-    ids=["empty", "leading-space", "trailing-space", "inner-space", "colon", "crlf", "lf", "nul", "non-ascii"],
+    ["", " Prefer", "Pre fer", "Prefer:", "Prefer\r\nAuthorization", "Prefer\n", "Pre\x00fer", "Préfer"],
+    ids=["empty", "leading-space", "inner-space", "colon", "crlf", "lf", "nul", "non-ascii"],
 )
 async def test_a_read_s_own_header_name_that_is_no_http_token_is_refused_before_sending(name: str):
     handler = Recorded()
@@ -416,16 +403,15 @@ async def test_a_live_write_is_sent():
 
 @pytest.mark.usefixtures("contract_run")
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "method"),
     [
-        httpx.ReadTimeout("timed out"),
-        httpx.WriteTimeout("timed out"),
-        httpx.ConnectTimeout("timed out"),
-        httpx.ConnectError("refused"),
-        httpx.RemoteProtocolError("closed"),
+        (httpx.ReadTimeout("timed out"), "POST"),
+        (httpx.WriteTimeout("timed out"), "PUT"),
+        (httpx.ConnectTimeout("timed out"), "DELETE"),
+        (httpx.ConnectError("refused"), "POST"),
+        (httpx.RemoteProtocolError("closed"), "PUT"),
     ],
 )
-@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
 async def test_a_write_that_fails_in_transit_is_not_retried_and_its_outcome_is_unknown(failure, method):
     handler = Recorded(raises=failure)
 
@@ -450,7 +436,7 @@ async def test_a_read_that_fails_in_transit_is_unavailable_and_not_retried():
 
 
 @pytest.mark.usefixtures("contract_run")
-@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("status", [302, 307])
 async def test_a_redirected_write_is_neither_followed_nor_a_success(status: int):
     handler = Recorded(httpx.Response(status, headers={"Location": f"{BASE_URL}/Elsewhere"}))
 
@@ -468,28 +454,30 @@ def _message(reply: Reply) -> str | None:
     return None
 
 
+REMOTE = "Synthetic remote message"
+ERROR_STATUSES = [
+    (True, httpx.Response(400, json={"error": {"message": REMOTE}}), IntegrationRejectedError, REMOTE),
+    (True, httpx.Response(422, json={"error": {"message": REMOTE}}), IntegrationRejectedError, REMOTE),
+    (True, httpx.Response(500, json={"error": {"message": REMOTE}}), OutcomeUnknownError, REMOTE),
+    (True, httpx.Response(503, json={"error": {"message": REMOTE}}), OutcomeUnknownError, REMOTE),
+    (False, httpx.Response(404, json={"error": {"message": REMOTE}}), IntegrationRejectedError, REMOTE),
+    (False, httpx.Response(500, json={"error": {"message": REMOTE}}), IntegrationUnavailableError, REMOTE),
+    (True, httpx.Response(500, content=b"<html>not json</html>"), OutcomeUnknownError, None),
+    (False, httpx.Response(500, content=b"<html>not json</html>"), IntegrationUnavailableError, None),
+]
+
+
 @pytest.mark.usefixtures("contract_run")
-@pytest.mark.parametrize(
-    ("write", "status", "error"),
-    [
-        (True, 400, IntegrationRejectedError),
-        (True, 422, IntegrationRejectedError),
-        (True, 500, OutcomeUnknownError),
-        (True, 503, OutcomeUnknownError),
-        (False, 404, IntegrationRejectedError),
-        (False, 500, IntegrationUnavailableError),
-    ],
-)
-async def test_an_error_status_maps_to_the_error_model(write: bool, status: int, error: type[IntegrationError]):
-    handler = Recorded(httpx.Response(status, json={"error": {"message": "Synthetic remote message"}}))
+@pytest.mark.parametrize(("write", "answer", "error", "remote"), ERROR_STATUSES)
+async def test_an_error_status_maps_to_the_error_model(write: bool, answer, error: type[IntegrationError], remote):
+    handler = Recorded(answer)
 
     async with _http(handler, error_message=_message) as http:
         with pytest.raises(error) as raised:
             await (http.write("POST", "/Things", json={}) if write else http.read("/Things"))
 
-    assert raised.value.status == status
-    assert raised.value.remote_message == "Synthetic remote message"
-    assert "Synthetic remote message" not in str(raised.value)
+    assert (raised.value.status, raised.value.remote_message) == (answer.status_code, remote)
+    assert REMOTE not in str(raised.value)
     assert len(handler.requests) == 1
 
 
@@ -504,18 +492,6 @@ async def test_a_failing_observer_never_hides_the_outcome_of_a_write():
         reply = await http.write("POST", "/Things", json={})
 
     assert isinstance(reply, Reply) and reply.status == 201
-
-
-@pytest.mark.usefixtures("contract_run")
-@pytest.mark.parametrize("write", [False, True])
-async def test_an_unreadable_error_body_keeps_the_error(write: bool):
-    handler = Recorded(httpx.Response(500, content=b"<html>not json</html>"))
-
-    async with _http(handler, error_message=_message) as http:
-        with pytest.raises(OutcomeUnknownError if write else IntegrationUnavailableError) as raised:
-            await (http.write("POST", "/Things", json={}) if write else http.read("/Things"))
-
-    assert raised.value.status == 500 and raised.value.remote_message is None
 
 
 class _FailingLogger:

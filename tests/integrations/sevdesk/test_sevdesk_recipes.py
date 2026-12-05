@@ -241,31 +241,41 @@ def test_the_doctor_and_the_spike_without_a_trial_env_file_fail(recipe: tuple[st
     assert recipes.uv_calls() == []
 
 
-def test_the_spike_loads_the_trial_env_file(recipes: Recipes, trial_env_file):
-    assert recipes.run("sevdesk-spike", "--step", "version").returncode == 0
+TRIAL_RECIPES = {
+    "the contract run, contract tests only": (
+        ("contract-sevdesk",),
+        None,
+        "KNOTUM_API_CONTRACT_RUN=1 uv run --env-file {env} pytest -m contract",
+    ),
+    "the doctor on the trial": (
+        ("sevdesk-doctor", "trial", "--discover"),
+        None,
+        "KNOTUM_API_CONTRACT_RUN= uv run --env-file {env} python -m app.cli.sevdesk_doctor --account trial --discover",
+    ),
+    "the spike": (
+        ("sevdesk-spike", "--step", "version"),
+        None,
+        "KNOTUM_API_CONTRACT_RUN= uv run --env-file {env} python -m scripts.sevdesk_spike --step version",
+    ),
+    "the doctor on live, without the trial's file": (
+        ("sevdesk-doctor", "live"),
+        "live",
+        "KNOTUM_API_CONTRACT_RUN= uv run python -m app.cli.sevdesk_doctor --account live",
+    ),
+}
 
-    assert recipes.uv_calls() == [
-        f"KNOTUM_API_CONTRACT_RUN= uv run --env-file {trial_env_file} python -m scripts.sevdesk_spike --step version"
-    ]
 
+@pytest.mark.parametrize(("recipe", "account", "call"), TRIAL_RECIPES.values(), ids=TRIAL_RECIPES.keys())
+def test_each_trial_recipe_loads_the_trial_env_file(
+    recipe: tuple[str, ...], account: str | None, call: str, recipes: Recipes, trial_env_file, monkeypatch
+):
+    if account is not None:  # a trial recipe refuses any SEVDESK__ variable of the shell
+        monkeypatch.setenv("SEVDESK__ACCOUNT", account)
 
-def test_the_contract_run_loads_the_trial_env_file_and_runs_the_contract_tests_only(recipes: Recipes, trial_env_file):
-    result = recipes.run("contract-sevdesk")
+    result = recipes.run(*recipe)
 
     assert result.returncode == 0, result.stderr
-    assert recipes.uv_calls() == [f"KNOTUM_API_CONTRACT_RUN=1 uv run --env-file {trial_env_file} pytest -m contract"]
-
-
-def test_the_doctor_loads_the_trial_env_file_for_the_trial_only(recipes: Recipes, trial_env_file, monkeypatch):
-    assert recipes.run("sevdesk-doctor", "trial", "--discover").returncode == 0
-    monkeypatch.setenv("SEVDESK__ACCOUNT", "live")
-    assert recipes.run("sevdesk-doctor", "live").returncode == 0
-
-    assert recipes.uv_calls() == [
-        f"KNOTUM_API_CONTRACT_RUN= uv run --env-file {trial_env_file} python -m app.cli.sevdesk_doctor --account trial"
-        " --discover",
-        "KNOTUM_API_CONTRACT_RUN= uv run python -m app.cli.sevdesk_doctor --account live",
-    ]
+    assert recipes.uv_calls() == [call.format(env=trial_env_file)]
 
 
 @pytest.mark.parametrize(
@@ -299,20 +309,19 @@ def test_the_test_recipes_deselect_the_contract_tests(recipe: str, selection: st
 # --- the contract run's connect ---
 
 
-async def test_an_expired_trial_skips_the_contract_run(settings, fake_sevdesk: FakeSevdesk):
-    fake_sevdesk.on("GET", "/SevClient", httpx.Response(401, json={"error": {"message": "Authentication required"}}))
+FAILED_CHECKS = {
+    "an expired trial": (
+        httpx.Response(401, json={"error": {"message": "Authentication required"}}),
+        pytest.skip.Exception,
+    ),
+    "another account": (objects([{"id": "4712", "name": "Example TRIAL"}]), IdentityCheckError),
+    "a server error": (httpx.Response(500), IdentityCheckError),
+    "a forbidden token": (httpx.Response(403), IdentityCheckError),
+}
 
-    with pytest.raises(pytest.skip.Exception, match="trial expired"):
-        async with connect_trial(settings, transport=fake_sevdesk.transport):
-            pass
 
-
-@pytest.mark.parametrize(
-    "answer",
-    [objects([{"id": "4712", "name": "Example TRIAL"}]), httpx.Response(500), httpx.Response(403)],
-    ids=["another account", "a server error", "a forbidden token"],
-)
-async def test_any_other_failed_check_fails_the_contract_run(answer, settings, fake_sevdesk: FakeSevdesk):
+@pytest.mark.parametrize(("answer", "outcome"), FAILED_CHECKS.values(), ids=FAILED_CHECKS.keys())
+async def test_only_an_expired_trial_skips_the_contract_run(answer, outcome, settings, fake_sevdesk: FakeSevdesk):
     fake_sevdesk.on("GET", "/SevClient", answer)
 
     # A skip is no exception but an outcome: catch it too, or a wrong skip would pass as a skipped test.
@@ -320,4 +329,4 @@ async def test_any_other_failed_check_fails_the_contract_run(answer, settings, f
         async with connect_trial(settings, transport=fake_sevdesk.transport):
             pass
 
-    assert isinstance(raised.value, IdentityCheckError)
+    assert type(raised.value) is outcome

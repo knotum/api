@@ -1,6 +1,6 @@
 # Spec: Test budget (a written test contract, and fewer tests that guard it)
 
-> Status: In progress - A1 to B3 done; accepted 2026-12-05 | Arc `test-budget`
+> Status: In progress - A1 to B4 done; accepted 2026-12-05 | Arc `test-budget`
 > Decisions E-01 to E-08 are the maintainer's (2026-12-05) and closed. knotum Site runs the same arc in parallel:
 > the wording E-01 adds to `AGENTS.md` is shared and stays identical in both repositories, except for the table
 > idiom (`pytest.mark.parametrize` here, `test.each` there).
@@ -211,7 +211,7 @@ Review levels: `deep` for B1, B3, B4, B5-2, B5-3, B5-7 and B6 (money, auth, migr
 - _Tests that change:_ `tests/integrations/`.
 - _Tests:_ BIL-13 to BIL-18, CAL-5, CAL-7 to CAL-9, CAL-17, CAL-18, JOB-14, DP-1.
 - _Acceptance criteria:_
-  - [ ] One request-pinning test per endpoint the clients call; the score of `app/integrations/sevdesk/` not lower.
+  - [x] One request-pinning test per endpoint the clients call; the score of `app/integrations/sevdesk/` not lower.
 
 **B5-1 to B5-7 - DB tests,** one slice per folder, with the root unit tests of the same area.
 - _Technique:_ merge cases into parametrized tables, remove behaviour already asserted on another layer (API vs
