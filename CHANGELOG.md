@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.7.0](https://github.com/knotum/api/compare/v0.6.0...v0.7.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* rename the runtime identifiers to knotum ([#284](https://github.com/knotum/api/issues/284))
+* rename to knotum-api ([#281](https://github.com/knotum/api/issues/281))
+
+### Features
+
+* **billing:** add students' rates and the seed-demo command ([#229](https://github.com/knotum/api/issues/229)) ([368a7ad](https://github.com/knotum/api/commit/368a7ad9d85f122002f5fe473b899283e2827d19))
+* **billing:** add the calendar rules and the calendar alias table ([#233](https://github.com/knotum/api/issues/233)) ([e1feb6e](https://github.com/knotum/api/commit/e1feb6e77e3e8101ceb14eadeb9f355c6bbd5f4b))
+* **billing:** add the lesson and rate schema and the billing scopes ([#226](https://github.com/knotum/api/issues/226)) ([f46e292](https://github.com/knotum/api/commit/f46e29286fb06625996f57d746386941d76a57d9))
+* **billing:** add the lessons and their life cycle ([#227](https://github.com/knotum/api/issues/227)) ([fff80a0](https://github.com/knotum/api/commit/fff80a01659bd989d13acc816aaa9bb56a9ca74d))
+* **billing:** add the payer mapping backfill command ([#231](https://github.com/knotum/api/issues/231)) ([5f4de4f](https://github.com/knotum/api/commit/5f4de4ffc7ef096e0707723ed1dc4b05e7994b38))
+* **billing:** add the payer of a lesson and the sevDesk contact link ([#230](https://github.com/knotum/api/issues/230)) ([d5820b8](https://github.com/knotum/api/commit/d5820b8ca01a7d3c9f9ce7ff54af55a5d1407ffd))
+* **billing:** import the lesson calendar ([#234](https://github.com/knotum/api/issues/234)) ([e15529d](https://github.com/knotum/api/commit/e15529dd8749e19216104f1a8bdccf5ba2249f67))
+* **calendar:** accept Microsoft Graph's notifications ([#269](https://github.com/knotum/api/issues/269)) ([1db8c86](https://github.com/knotum/api/commit/1db8c863ec82896b76bd253be7cf56469277dbbe))
+* **calendar:** add the category rules and their settings ([#267](https://github.com/knotum/api/issues/267)) ([cafa33b](https://github.com/knotum/api/commit/cafa33b7df12485ae7f2eec45f42b01faa9206b9))
+* **calendar:** add the lesson mailboxes and their routes ([#268](https://github.com/knotum/api/issues/268)) ([b3798dc](https://github.com/knotum/api/commit/b3798dcb90270e35b3c9fb866d9cb15028f546f9))
+* **calendar:** keep a mailbox's subscription and category list ([#275](https://github.com/knotum/api/issues/275)) ([9c3d108](https://github.com/knotum/api/commit/9c3d108fe0fd8f884633d02f752274d08fec0719))
+* **calendar:** sync a mailbox's events from the delta ([#274](https://github.com/knotum/api/issues/274)) ([58064f3](https://github.com/knotum/api/commit/58064f355297d51a91e12e0e56e30ea6bd1e8a1d))
+* **calendar:** tag an event with its category ([#273](https://github.com/knotum/api/issues/273)) ([d343b56](https://github.com/knotum/api/commit/d343b5664a6457e0dc7afe87f4d27b0dc773048f))
+* **graph:** add subscriptions, the category list and the delta ([#272](https://github.com/knotum/api/issues/272)) ([951a707](https://github.com/knotum/api/commit/951a707310c50715a8eb3a18f037f6be90b24115))
+* **graph:** read one event and set its categories ([#271](https://github.com/knotum/api/issues/271)) ([0836b37](https://github.com/knotum/api/commit/0836b37db550764494d8cb6d09cd3b2412385e34))
+* **integrations:** add the fixture recorder and the sevDesk spike script ([#215](https://github.com/knotum/api/issues/215)) ([71b91f1](https://github.com/knotum/api/commit/71b91f1a4ba2f434cd8741940bc9411d402c5922))
+* **integrations:** add the guarded outbound transport and integration modes ([#211](https://github.com/knotum/api/issues/211)) ([2ef35be](https://github.com/knotum/api/commit/2ef35be31d713bc322317a1d827122eb9f27d7bd))
+* **integrations:** add the sevDesk client with its identity check ([#212](https://github.com/knotum/api/issues/212)) ([a3927b2](https://github.com/knotum/api/commit/a3927b2eb62ee5ed9fb11fae918d680b6f6a83a5))
+* **integrations:** add the sevDesk doctor and the contract-test run ([#218](https://github.com/knotum/api/issues/218)) ([019c91b](https://github.com/knotum/api/commit/019c91b62d1cf8f6e358afb958992ef806f5b5d9))
+* **integrations:** add the sevDesk invoice drafts ([#213](https://github.com/knotum/api/issues/213)) ([cbc2a5b](https://github.com/knotum/api/commit/cbc2a5b3c3b6366b40f7d0c2946ab07921358c5a))
+* **integrations:** read the lesson calendar through Microsoft Graph ([#232](https://github.com/knotum/api/issues/232)) ([a33c6e7](https://github.com/knotum/api/commit/a33c6e7f1badce423ce2c0b0033f009fbb975106))
+* **integrations:** walk the fixture manifest's remaining rows in the spike ([#216](https://github.com/knotum/api/issues/216)) ([897c987](https://github.com/knotum/api/commit/897c987e62f3011b30fbde2d083ca3d8b45956b1))
+* **jobs:** add the job queue ([#263](https://github.com/knotum/api/issues/263)) ([285c7ee](https://github.com/knotum/api/commit/285c7ee8ea1e891872e98492016d8afd79e3e78b))
+* **jobs:** add the jobs worker ([#265](https://github.com/knotum/api/issues/265)) ([cca653b](https://github.com/knotum/api/commit/cca653bf57d43786c5f96faa28ac030047bccfc4))
+* **jobs:** report a failed job to a Discord webhook ([#266](https://github.com/knotum/api/issues/266)) ([e79074f](https://github.com/knotum/api/commit/e79074fc0db38d3bb2122d0c160ffab8b83014c6))
+
+
+### Bug Fixes
+
+* **auth:** keep the housekeeping batch to its limit ([#299](https://github.com/knotum/api/issues/299)) ([5a44c65](https://github.com/knotum/api/commit/5a44c65a39d66745e9d3ada4e4f9b2bdca71ab98))
+* **billing:** give no lesson to an appointment off the minute ([#245](https://github.com/knotum/api/issues/245)) ([35bfb68](https://github.com/knotum/api/commit/35bfb68715eaeda8eea716e4da74703e616b7c82))
+* **billing:** recognise a first meeting whose subject contains Kennenlern ([#240](https://github.com/knotum/api/issues/240)) ([907deef](https://github.com/knotum/api/commit/907deef6b3cd3dd98860d0c6c84798ebd164a9d1))
+* **billing:** refuse a lesson start that is not on the minute ([#235](https://github.com/knotum/api/issues/235)) ([d2fa8ac](https://github.com/knotum/api/commit/d2fa8ac74e026364722f3f41c4e53215eb9104e2))
+* **billing:** show the backfill's rate span and refuse a decimal default rate ([#237](https://github.com/knotum/api/issues/237)) ([b6352c0](https://github.com/knotum/api/commit/b6352c02bc1c0813732f658edd78f10bb911c0e2))
+* **db:** keep a malformed database URL out of validation errors ([#238](https://github.com/knotum/api/issues/238)) ([aa1a888](https://github.com/knotum/api/commit/aa1a888be98358f6c78b54d21de4bccab0a11912))
+* **db:** keep the database URLs out of the settings representation ([#243](https://github.com/knotum/api/issues/243)) ([f66923e](https://github.com/knotum/api/commit/f66923e207232326639f1c62783fd179b75aa4ea))
+* **integrations:** send the invoice's tax rate and discount to sevDesk ([#246](https://github.com/knotum/api/issues/246)) ([6612e85](https://github.com/knotum/api/commit/6612e858f48e746e7f3220f0417664160bf5b899))
+* **scripts:** stop the RBAC script on a failed Exchange write ([#223](https://github.com/knotum/api/issues/223)) ([8e787da](https://github.com/knotum/api/commit/8e787da70ae41b07ed8e8630860867de9e0abc89))
+* **tests:** keep the leak tests' ids out of log timestamps ([#224](https://github.com/knotum/api/issues/224)) ([3a8b443](https://github.com/knotum/api/commit/3a8b443f9a51fc81417d853dc867f9eb1fbc6762))
+
+
+### Code Refactoring
+
+* rename the runtime identifiers to knotum ([#284](https://github.com/knotum/api/issues/284)) ([5e4737f](https://github.com/knotum/api/commit/5e4737ff14db45379ccbfab2165e4cc972241f9d))
+* rename to knotum-api ([#281](https://github.com/knotum/api/issues/281)) ([b68439e](https://github.com/knotum/api/commit/b68439e28d7ab8ed588ac09845b1e3f618e25b08))
+
 ## [0.6.0](https://github.com/nachhilfe-leon-weimann/skillforge/compare/v0.5.0...v0.6.0) (2026-10-01)
 
 
