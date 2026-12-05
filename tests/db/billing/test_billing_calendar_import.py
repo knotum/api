@@ -35,7 +35,7 @@ from tests.db.billing.calendar_support import (
     reader,
     snapshot,
 )
-from tests.integrations.graph.fake_graph import CALENDARS, VIEW_PATH, Credential, FakeGraph, answer, fixture
+from tests.integrations.graph.fake_graph import VIEW_PATH, Credential, FakeGraph, fixture
 
 pytestmark = pytest.mark.db
 
@@ -174,26 +174,6 @@ async def test_the_moved_occurrence_of_g2_is_the_same_occurrence_and_its_planned
 # --- a touched lesson never changes ---
 
 
-async def test_a_ticked_lesson_whose_appointment_moved_is_unchanged_and_its_occurrence_flagged(
-    session: AsyncSession, fake: FakeGraph, run
-):
-    await new_student(session, MAX)
-    answer_view(fake, fixture_events("g2-series-first-read"))
-    await run(*G2_DAYS)
-    ticked = await _lesson_of(session, G2_MOVED)
-    await _tick(session, ticked)
-    ticked_id = ticked.id
-    row = await _row(session, ticked_id)
-
-    answer_view(fake, fixture_events("g2-series-second-read"))
-    counts = await run(*G2_DAYS)
-
-    assert await _row(session, ticked_id) == row
-    assert counts.lessons_updated == 0 and counts.changed == 1
-    event = await _event(session, G2_MOVED)
-    assert (event.changed, event.starts_at) == (True, dt.datetime(2026, 12, 3, 14, tzinfo=dt.UTC))
-
-
 async def test_a_ticked_lesson_whose_appointment_shrank_is_unchanged_and_its_occurrence_flagged(
     session: AsyncSession, fake: FakeGraph, run
 ):
@@ -211,27 +191,6 @@ async def test_a_ticked_lesson_whose_appointment_shrank_is_unchanged_and_its_occ
 
     assert await _row(session, ticked_id) == row
     assert (await _event(session, G2_MOVED)).changed is True
-
-
-async def test_a_ticked_lesson_whose_appointment_vanished_stays_and_its_occurrence_is_flagged(
-    session: AsyncSession, fake: FakeGraph, run
-):
-    await new_student(session, MAX)
-    first_read = fixture_events("g2-series-first-read")
-    answer_view(fake, first_read)
-    await run(*G2_DAYS)
-    ticked = await _lesson_of(session, G2_MOVED)
-    await _tick(session, ticked)
-    ticked_id = ticked.id
-    row = await _row(session, ticked_id)
-
-    answer_view(fake, [event for event in first_read if event["id"] != G2_MOVED])
-    counts = await run(*G2_DAYS)
-
-    assert await _row(session, ticked_id) == row
-    assert (counts.lessons_removed, counts.changed) == (0, 1)
-    event = await _event(session, G2_MOVED)
-    assert (event.changed, event.last_seen_at) == (True, NOW)
 
 
 async def test_a_cancelled_lesson_the_import_created_does_not_follow_a_removed_category(
@@ -824,27 +783,19 @@ async def test_an_occurrence_with_a_lesson_is_never_deleted_by_the_retention_rul
 # --- a failed read ---
 
 
-@pytest.mark.parametrize(
-    "failure",
-    ["refused", "identity", "unavailable", "unexpected", "throttled"],
-)
+@pytest.mark.parametrize("failure", ["unexpected", "throttled"])
 async def test_a_failed_read_is_calendar_unavailable_and_changes_no_row(
     session: AsyncSession, fake: FakeGraph, run, failure: str
 ):
     """The read comes before any write: a waiting occurrence that the failed import's ``now`` makes 90 days old
-    would be deleted by a retention run before the read."""
+    would be deleted by a retention run before the read. The other failures of the read are the route's table
+    (`test_every_failure_of_the_calendar_is_502_calendar_unavailable_and_writes_nothing`)."""
     await new_student(session, MAX)
     waiting = graph_event("waiting", "Mathe mit Student Z", dt.datetime(2026, 12, 2, 15, tzinfo=dt.UTC))
     answer_view(fake, [*fixture_events("g2-series-first-read"), waiting])
     await run(*G2_DAYS)
     before = await snapshot(session)
     match failure:
-        case "refused":
-            fake.on("GET", VIEW_PATH, answer("g6-mailbox-outside-scope"))
-        case "identity":
-            fake.on("GET", CALENDARS["request"]["path"], httpx.Response(200, json={"value": []}))
-        case "unavailable":
-            fake.on("GET", VIEW_PATH, httpx.Response(503, json={"error": {"code": "ServiceUnavailable"}}))
         case "unexpected":
             fake.on("GET", VIEW_PATH, httpx.Response(200, json={"value": [{"subject": "Mathe mit Max Mustermann"}]}))
         case "throttled":
@@ -1265,6 +1216,7 @@ async def test_a_student_who_lost_the_role_after_the_roster_was_read_is_unmatche
 
 
 CORRECTIONS: dict[str, dict[str, Any]] = {
+    "tick": {"status": LessonStatus.HELD},
     "minutes": {"minutes": 45},
     "start": {"starts_at": dt.datetime(2026, 12, 1, 15, 30, tzinfo=dt.UTC)},
     "note": {"note": "Synthetic note"},
@@ -1274,11 +1226,12 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
 
 @pytest.mark.parametrize("change", ["moved", "vanished"])
 @pytest.mark.parametrize("correction", list(CORRECTIONS))
-async def test_a_planned_lesson_corrected_by_hand_is_touched_and_never_follows_or_goes(
+async def test_a_lesson_ticked_or_corrected_by_hand_is_touched_and_never_follows_or_goes(
     session: AsyncSession, fake: FakeGraph, run, correction: str, change: str
 ):
     """Untouched means as the import made it: `planned`, no note, no own rate, the start and length of its
-    occurrence as last seen. A hand correction is never reverted and never dropped with the lesson."""
+    occurrence as last seen. A tick or a hand correction is never reverted and never dropped with the lesson: the
+    occurrence is flagged instead."""
     await new_student(session, MAX)
     first_read = fixture_events("g2-series-first-read")
     answer_view(fake, first_read)
@@ -1295,6 +1248,7 @@ async def test_a_planned_lesson_corrected_by_hand_is_touched_and_never_follows_o
 
     assert await _row(session, planned_id) == row
     assert (counts.lessons_updated, counts.lessons_removed, counts.changed) == (0, 0, 1)
+    assert (await _event(session, G2_MOVED)).changed is True
 
 
 async def test_a_second_vanishing_is_flagged_again_after_the_occurrence_was_seen_in_between(

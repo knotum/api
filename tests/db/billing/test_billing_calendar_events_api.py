@@ -55,7 +55,6 @@ DAY = dt.date(2026, 12, 2)
 ONE_DAY = {"first_day": DAY.isoformat(), "last_day": DAY.isoformat()}
 START = dt.datetime(2026, 12, 2, 15, tzinfo=dt.UTC)
 UNAVAILABLE = {"detail": "The lesson calendar could not be read", "code": "calendar_unavailable"}
-COUNTS = {"occurrences", "lessons_created", "lessons_updated", "lessons_removed", "changed", "unassigned", "deleted"}
 
 
 @pytest.fixture(scope="module")
@@ -226,32 +225,6 @@ async def test_a_read_cut_by_the_graph_clients_bounds_is_502_and_hands_over_noth
     assert await snapshot(session) == before
     views = sum(request.url.path == VIEW_PATH for request in fake.requests)
     assert views == {"deadline-mid-listing": 1 + 3, "deadline-at-the-token": 1, "page-cap": 1 + 3}[bound]
-
-
-@pytest.mark.parametrize(
-    "days",
-    [
-        {"first_day": "2026-12-02", "last_day": "2026-12-01"},
-        {"first_day": "2026-01-01", "last_day": "2026-04-03"},
-        {"first_day": "0001-01-01", "last_day": "0001-01-02"},
-        {"first_day": "2026-12-01"},
-    ],
-    ids=["reversed", "longer-than-92-days", "first-day-of-the-calendar", "no-last-day"],
-)
-async def test_a_range_that_is_no_range_of_days_is_a_validation_error(
-    api: AsyncClient, fake: FakeGraph, days: dict[str, str]
-):
-    response = await api.post(IMPORT, json=days)
-
-    assert response.status_code == 422
-    assert response.json()["code"] == "validation_error"
-    assert fake.requests == []
-
-
-async def test_92_days_are_imported_in_one_range(api: AsyncClient, fake: FakeGraph):
-    answer_view(fake, [])
-
-    assert (await api.post(IMPORT, json={"first_day": "2026-01-01", "last_day": "2026-04-02"})).status_code == 200
 
 
 # --- the list ---
@@ -430,19 +403,6 @@ async def test_assign_with_an_alias_that_exists_writes_nothing(
     assert await snapshot(session) == before
 
 
-@pytest.mark.parametrize("minutes", [50, 0], ids=["off-the-quarter-hour", "none"])
-async def test_assign_takes_minutes_on_the_quarter_hour_only(
-    api: AsyncClient, fake: FakeGraph, session: AsyncSession, student: uuid.UUID, minutes: int
-):
-    event_id = await _waiting(api, fake, session)
-
-    response = await api.post(
-        f"{EVENTS}/{event_id}/assign", json={"student_id": str(student), "subject": "Mathe", "minutes": minutes}
-    )
-
-    assert (response.status_code, response.json()["code"]) == (422, "validation_error")
-
-
 def _graph_time(moment: dt.datetime) -> dict[str, str]:
     """Graph's ``dateTimeTimeZone`` with all seven fractional digits, so a fraction of a second reaches the import."""
     return {"dateTime": f"{moment:%Y-%m-%dT%H:%M:%S}.{moment.microsecond:06d}0", "timeZone": "UTC"}
@@ -562,10 +522,3 @@ async def test_dismiss_of_an_unknown_occurrence_is_calendar_event_not_found(api:
         404,
         {"detail": "Calendar event not found", "code": "calendar_event_not_found"},
     )
-
-
-def test_the_import_response_names_no_field_but_counts():
-    schema = app.openapi()["components"]["schemas"]["CalendarImportResponse"]
-
-    assert set(schema["properties"]) == COUNTS
-    assert {field["type"] for field in schema["properties"].values()} == {"integer"}

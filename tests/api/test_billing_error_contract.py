@@ -209,6 +209,36 @@ async def test_crm_error_on_a_billing_route_status_code_and_detail(expectation: 
     assert INTERNAL not in response.text
 
 
+# (endpoint, a body its request model refuses): the route reads its body through that model (BIL-2, BIL-8, BIL-13).
+REFUSED_BODIES: list[tuple[str, dict[str, Any]]] = [
+    ("put_rate", {"cents_per_hour": -4}),
+    ("import_calendar", {"first_day": "2026-11-08", "last_day": "2026-11-02"}),
+    ("assign_calendar_event", {**ASSIGNMENT, "minutes": 50}),
+    ("put_sevdesk_contact", {"sevdesk_contact_id": "04711"}),
+]
+
+
+@pytest.mark.parametrize(("name", "body"), REFUSED_BODIES, ids=[name for name, _ in REFUSED_BODIES])
+async def test_a_body_the_request_model_refuses_is_a_422_before_the_service_runs(
+    name: str, body: dict[str, Any], monkeypatch
+):
+    endpoint = ENDPOINTS[name]
+    calls: list[object] = []
+
+    async def service(*args, **kwargs):
+        calls.append(args)
+
+    monkeypatch.setattr(f"app.services.billing.{endpoint.stub}", service)
+
+    async with _client() as client:
+        response = await client.request(
+            endpoint.method, f"/api/v1/billing{endpoint.path}", json=body, headers=_auth_headers()
+        )
+
+    assert (response.status_code, response.json()["code"]) == (422, "validation_error")
+    assert calls == []
+
+
 @pytest.mark.parametrize("error_type", CATALOG, ids=lambda error_type: error_type.__name__)
 def test_catalog_class_carries_its_code_message_and_exposure(error_type: type[DomainError]):
     code, status, message, expose_message = CATALOG[error_type]
