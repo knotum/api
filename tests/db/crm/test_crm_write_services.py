@@ -222,6 +222,12 @@ async def _update_contact_info(session: AsyncSession, seed: Seed) -> ContactInfo
     return ContactInfoResponse.from_model(contact_info)
 
 
+async def _relabel_contact_info(session: AsyncSession, seed: Seed) -> ContactInfoResponse:
+    contact_info_id = await _first_contact_info_id(session, seed.person_id)
+    contact_info = await contact_infos.update_contact_info(session, seed.person_id, contact_info_id, label="work")
+    return ContactInfoResponse.from_model(contact_info)
+
+
 async def _remove_contact_info(session: AsyncSession, seed: Seed) -> None:
     contact_info_id = await _first_contact_info_id(session, seed.person_id)
     await contact_infos.remove_contact_info(session, seed.person_id, contact_info_id)
@@ -299,6 +305,12 @@ WRITES = [
     # A child write returns the child: the scenario maps it, which must not lazy-load either.
     Write(contact_infos.add_contact_info, _add_contact_info, touches=lambda seed: (seed.company_id,)),
     Write(contact_infos.update_contact_info, _update_contact_info, touches=lambda seed: (seed.person_id,)),
+    Write(
+        contact_infos.update_contact_info,
+        _relabel_contact_info,
+        touches=lambda seed: (seed.person_id,),
+        label="[label only]",
+    ),
     Write(contact_infos.remove_contact_info, _remove_contact_info, touches=lambda seed: (seed.person_id,)),
     Write(
         persons.update_person,
@@ -342,31 +354,25 @@ async def _stamps(session: AsyncSession, party_ids: Iterable[uuid.UUID]) -> dict
 
 
 @pytest.mark.parametrize("write", WRITES, ids=lambda write: write.id)
-async def test_write_result_maps_to_the_detail_without_a_lazy_load(write: Write, session: AsyncSession, seed: Seed):
+async def test_write_answers_the_detail_and_moves_updated_at_of_exactly_the_parties_it_touches(
+    write: Write, session: AsyncSession, seed: Seed
+):
+    touched = write.touches(seed)
+    assert write.creates or touched, "a write on an existing aggregate names the parties it touches"
+    before = await _stamps(session, seed.parties)
+
     result = await write.run(session, seed)
 
+    after = await _stamps(session, seed.parties)
+    assert seed.bystander_id in after
+    assert {party_id for party_id in after if after[party_id] != before[party_id]} == set(touched)
+    assert all(after[party_id] > before[party_id] for party_id in touched)
     if isinstance(result, Party):
         detail = party_detail(result)
         assert detail.id == result.id
-        assert detail.updated_at == result.updated_at
-    for party_id in write.touches(seed):
-        assert party_detail(await parties.load_party(session, party_id)).id == party_id
-
-
-@pytest.mark.parametrize("write", [write for write in WRITES if not write.creates], ids=lambda write: write.id)
-async def test_write_moves_updated_at_of_every_party_it_touches(
-    write: Write, session: AsyncSession, seed: Seed, updated_at
-):
-    touched = write.touches(seed)
-    assert touched, "a write on an existing aggregate names the parties it touches"
-    before = {party_id: await updated_at(party_id) for party_id in touched}
-
-    result = await write.run(session, seed)
-
+        assert detail.updated_at == (await _stamps(session, [result.id]))[result.id]
     for party_id in touched:
-        assert await updated_at(party_id) > before[party_id]
-    if isinstance(result, Party):
-        assert party_detail(result).updated_at == await updated_at(result.id)
+        assert party_detail(await parties.load_party(session, party_id)).id == party_id
 
 
 @pytest.mark.parametrize("create", ["person", "company"])
@@ -415,18 +421,6 @@ async def test_the_detail_maps_both_roles_with_their_subjects_in_title_order(ses
     updated = party_detail(await persons.update_person(session, seed.person_id, firstname="Maximilian"))
     assert isinstance(updated, PersonDetail)
     assert updated.student == detail.student and updated.tutor == detail.tutor
-
-
-@pytest.mark.parametrize("write", WRITES, ids=lambda write: write.id)
-async def test_write_moves_no_party_beyond_those_it_touches(write: Write, session: AsyncSession, seed: Seed):
-    untouched = seed.parties - set(write.touches(seed))
-    before = await _stamps(session, untouched)
-
-    await write.run(session, seed)
-
-    after = await _stamps(session, untouched)
-    assert seed.bystander_id in after
-    assert after == {party_id: before[party_id] for party_id in after}
 
 
 async def test_subject_writes_move_no_party(session: AsyncSession, seed: Seed):

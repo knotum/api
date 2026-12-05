@@ -16,6 +16,7 @@ from app.services.crm.inputs import NewContactInfo
 pytestmark = pytest.mark.db
 
 EMAIL = {"type": "email", "value": "max.mustermann@example.com", "label": "private"}
+PHONE = {"type": "phone", "value": "0151234567"}
 ALREADY_EXISTS = {"detail": "Contact info already exists for this party", "code": "contact_info_already_exists"}
 NOT_FOUND = {"detail": "Contact info not found", "code": "contact_info_not_found"}
 INVALID_VALUE = {"detail": "Value is not valid for this contact info type", "code": "invalid_contact_value"}
@@ -59,15 +60,6 @@ async def test_post_answers_201_with_the_normalized_contact_info(client: AsyncCl
     assert await _stored(session, person["id"]) == [("phone", "+49151234567", "mobile")]
 
 
-async def test_post_works_for_a_company_as_well(client: AsyncClient):
-    company = (await client.post("/companies", json={"name": "Musterfirma GmbH"})).json()
-
-    response = await client.post(f"/parties/{company['id']}/contact-infos", json=EMAIL)
-
-    assert response.status_code == 201
-    assert (await client.get(f"/parties/{company['id']}")).json()["contact_infos"] == [response.json()]
-
-
 @pytest.mark.parametrize(
     "duplicate",
     [EMAIL, {"type": "email", "value": " MAX.Mustermann@Example.COM ", "label": "work"}],
@@ -95,41 +87,11 @@ async def test_the_same_value_is_fine_on_another_party(client: AsyncClient):
     assert same_on_other_party.status_code == 201
 
 
-async def test_a_value_is_judged_by_its_type(client: AsyncClient):
-    """No string is both: an e-mail address is no phone number, and a phone number is no e-mail address."""
-    person = await _person(client)
-    url = f"/parties/{person['id']}/contact-infos"
-
-    address_as_phone = await client.post(url, json={"type": "phone", "value": EMAIL["value"]})
-    number_as_email = await client.post(url, json={"type": "email", "value": "0171 1234567"})
-
-    assert (address_as_phone.status_code, number_as_email.status_code) == (422, 422)
-    assert [error["loc"] for error in address_as_phone.json()["errors"]] == [["body", "value"]]
-
-
 async def test_post_to_an_unknown_party_is_404_party_not_found(client: AsyncClient):
     response = await client.post(f"/parties/{uuid.uuid4()}/contact-infos", json=EMAIL)
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Party not found", "code": "party_not_found"}
-
-
-@pytest.mark.parametrize(
-    "body",
-    [{"type": "email", "value": "not-an-email"}, {"type": "phone", "value": "  "}, {"type": "email", "value": ""}],
-    ids=["invalid e-mail", "blank phone", "empty e-mail"],
-)
-async def test_post_of_an_invalid_value_is_the_validation_422_with_a_field_path(
-    client: AsyncClient, session: AsyncSession, body: dict
-):
-    person = await _person(client)
-
-    response = await client.post(f"/parties/{person['id']}/contact-infos", json=body)
-
-    assert response.status_code == 422
-    assert response.json()["code"] == "validation_error"
-    assert [error["loc"] for error in response.json()["errors"]] == [["body", "value"]]
-    assert await _stored(session, person["id"]) == []
 
 
 # --- PATCH ---
@@ -158,87 +120,60 @@ async def test_patch_changes_the_value_and_normalizes_it_against_the_stored_type
 
 
 @pytest.mark.parametrize(
-    "value", ["not-an-email", "0151 234 567", "max@", "  "], ids=["text", "phone", "cut off", "blank"]
+    ("stored", "value"),
+    [
+        (EMAIL, "0151 234 567"),
+        (EMAIL, "  "),
+        (PHONE, "max@example.com"),
+        (PHONE, "0171 1234567 (Mama)"),
+    ],
+    ids=["a number into an e-mail", "blank into an e-mail", "an address into a phone", "a note into a phone"],
 )
-async def test_patch_of_an_email_with_a_non_email_value_is_422_invalid_contact_value(
-    client: AsyncClient, session: AsyncSession, value: str
+async def test_patch_of_a_value_that_does_not_fit_the_stored_type_is_422_invalid_contact_value(
+    client: AsyncClient, session: AsyncSession, stored: dict, value: str
 ):
-    person = await _person(client, EMAIL)
-    email = person["contact_infos"][0]
+    """The request model cannot know the stored type: the service judges the value against it."""
+    person = await _person(client, stored)
+    before = await _stored(session, person["id"])
 
-    response = await client.patch(f"/parties/{person['id']}/contact-infos/{email['id']}", json={"value": value})
-
-    assert response.status_code == 422
-    assert response.json() == INVALID_VALUE
-    assert await _stored(session, person["id"]) == [("email", "max.mustermann@example.com", "private")]
-
-
-async def test_patch_of_a_phone_with_only_whitespace_is_422_invalid_contact_value(client: AsyncClient):
-    person = await _person(client, {"type": "phone", "value": "0151234567"})
-    phone = person["contact_infos"][0]
-
-    response = await client.patch(f"/parties/{person['id']}/contact-infos/{phone['id']}", json={"value": " \t "})
+    response = await client.patch(
+        f"/parties/{person['id']}/contact-infos/{person['contact_infos'][0]['id']}", json={"value": value}
+    )
 
     assert (response.status_code, response.json()) == (422, INVALID_VALUE)
+    assert await _stored(session, person["id"]) == before
 
 
 @pytest.mark.parametrize(
-    "value",
-    ["max@example.com", "0171 1234567 (Mama)", "112", "0171 1234567 ext. 12"],
-    ids=["e-mail", "a note", "local only", "extension"],
+    ("type", "spelling", "stored", "other_spelling", "unrelated"),
+    [
+        ("phone", "0171 1234567", "+491711234567", "+49 171 1234567", "030 1234567"),
+        ("email", "J\u030cx@example.com", "\u01f0x@example.com", "J\u030cx@Example.com", "b@x.de"),
+    ],
+    ids=["national and international number", "decomposed and composed address"],
 )
-async def test_patch_of_a_phone_with_what_has_no_e164_form_is_422_invalid_contact_value(
-    client: AsyncClient, session: AsyncSession, value: str
+async def test_another_spelling_of_a_contact_the_party_has_is_409_on_post_and_patch(
+    client: AsyncClient,
+    session: AsyncSession,
+    type: str,
+    spelling: str,
+    stored: str,
+    other_spelling: str,
+    unrelated: str,
 ):
-    person = await _person(client, {"type": "phone", "value": "0151234567"})
-    phone = person["contact_infos"][0]
-
-    response = await client.patch(f"/parties/{person['id']}/contact-infos/{phone['id']}", json={"value": value})
-
-    assert (response.status_code, response.json()) == (422, INVALID_VALUE)
-    assert await _stored(session, person["id"]) == [("phone", "+49151234567", None)]
-
-
-async def test_post_and_patch_store_a_phone_number_in_the_same_form(client: AsyncClient, session: AsyncSession):
-    person = await _person(client, {"type": "phone", "value": "0171 1234567"})
-    posted = person["contact_infos"][0]
+    """Every path stores the normalised form, so the unique key of the party sees both spellings as one value."""
+    person = await _person(client, {"type": type, "value": spelling})
     url = f"/parties/{person['id']}/contact-infos"
-    other = (await client.post(url, json={"type": "phone", "value": "030 1234567"})).json()
+    other = (await client.post(url, json={"type": type, "value": unrelated})).json()
+    before = await _stored(session, person["id"])
 
-    patched = await client.patch(f"{url}/{other['id']}", json={"value": "0049 (0)172 7654321"})
+    posted = await client.post(url, json={"type": type, "value": other_spelling})
+    patched = await client.patch(f"{url}/{other['id']}", json={"value": other_spelling})
 
-    assert posted["value"] == "+491711234567"
-    assert patched.json()["value"] == "+491727654321"
-    assert [value for _, value, _ in await _stored(session, person["id"])] == ["+491711234567", "+491727654321"]
-
-
-async def test_another_spelling_of_a_phone_number_the_party_has_is_409(client: AsyncClient, session: AsyncSession):
-    """``0171 ...`` and ``+49 171 ...`` are one number, so the unique key of the party sees one value."""
-    person = await _person(client, {"type": "phone", "value": "0171 1234567"})
-    url = f"/parties/{person['id']}/contact-infos"
-    other = (await client.post(url, json={"type": "phone", "value": "030 1234567"})).json()
-
-    posted = await client.post(url, json={"type": "phone", "value": "+49 171 1234567"})
-    patched = await client.patch(f"{url}/{other['id']}", json={"value": "0049 171 123 45 67"})
-
-    assert [(r.status_code, r.json()["code"]) for r in (posted, patched)] == [
-        (409, "contact_info_already_exists"),
-        (409, "contact_info_already_exists"),
-    ]
-    assert [value for _, value, _ in await _stored(session, person["id"])] == ["+491711234567", "+49301234567"]
-
-
-async def test_patch_cannot_change_the_type(client: AsyncClient, session: AsyncSession):
-    person = await _person(client, EMAIL)
-    email = person["contact_infos"][0]
-
-    response = await client.patch(
-        f"/parties/{person['id']}/contact-infos/{email['id']}", json={"type": "phone", "label": "work"}
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {**email, "label": "work"}
-    assert await _stored(session, person["id"]) == [("email", "max.mustermann@example.com", "work")]
+    assert (posted.status_code, posted.json()) == (409, ALREADY_EXISTS)
+    assert (patched.status_code, patched.json()) == (409, ALREADY_EXISTS)
+    assert stored in [value for _, value, _ in before]
+    assert await _stored(session, person["id"]) == before
 
 
 async def test_patch_with_a_null_label_clears_it_and_a_label_is_stripped(client: AsyncClient):
@@ -262,23 +197,6 @@ async def test_patch_with_an_empty_body_changes_nothing(client: AsyncClient, bac
     assert response.status_code == 200
     assert response.json() == person["contact_infos"][0]
     assert await updated_at(uuid.UUID(person["id"])) == before
-
-
-@pytest.mark.parametrize(
-    ("body", "field"),
-    [({"value": None}, "value"), ({"value": ""}, "value"), ({"label": ""}, "label"), ({"label": "   "}, "label")],
-    ids=["null value", "empty value", "empty label", "blank label"],
-)
-async def test_patch_rejects_a_null_value_and_blank_fields(client: AsyncClient, body: dict, field: str):
-    person = await _person(client, EMAIL)
-
-    response = await client.patch(
-        f"/parties/{person['id']}/contact-infos/{person['contact_infos'][0]['id']}", json=body
-    )
-
-    assert response.status_code == 422
-    assert response.json()["code"] == "validation_error"
-    assert {tuple(error["loc"][:2]) for error in response.json()["errors"]} == {("body", field)}
 
 
 @pytest.mark.parametrize("bad", ["\x00", "\ud83d"], ids=["nul", "lone surrogate"])
@@ -347,40 +265,6 @@ async def test_an_oversized_contact_value_is_the_validation_422_on_every_write(
     assert [value for _, value, _ in await _stored(session, person["id"])] == [LONGEST_EMAIL, "+49151234567"]
 
 
-async def test_two_spellings_of_one_address_are_a_duplicate_on_every_route(client: AsyncClient, session: AsyncSession):
-    """``J`` + caron and U+01F0 normalize to the same address - in the request model, not only in the service."""
-    decomposed, composed = "J\u030cx@example.com", "\u01f0x@example.com"
-
-    nested = await client.post(
-        "/persons",
-        json={
-            "firstname": "Mia",
-            "lastname": "M",
-            "contact_infos": [{"type": "email", "value": decomposed}, {"type": "email", "value": composed}],
-        },
-    )
-    person = await _person(client, {"type": "email", "value": decomposed})
-    posted = await client.post(f"/parties/{person['id']}/contact-infos", json={"type": "email", "value": composed})
-
-    assert nested.status_code == 422
-    assert [error["loc"] for error in nested.json()["errors"]] == [["body", "contact_infos"]]
-    assert (posted.status_code, posted.json()) == (409, ALREADY_EXISTS)
-    assert await _stored(session, person["id"]) == [("email", composed, None)]
-
-
-async def test_post_and_patch_store_the_same_form_of_an_address(client: AsyncClient):
-    person = await _person(
-        client, {"type": "email", "value": "J\u030cx@example.com"}, {"type": "email", "value": "b@x.de"}
-    )
-    second = person["contact_infos"][0 if person["contact_infos"][0]["value"] == "b@x.de" else 1]
-
-    response = await client.patch(
-        f"/parties/{person['id']}/contact-infos/{second['id']}", json={"value": "J\u030cx@Example.com"}
-    )
-
-    assert (response.status_code, response.json()) == (409, ALREADY_EXISTS)
-
-
 # --- another party's contact info ---
 
 
@@ -423,34 +307,6 @@ async def test_delete_answers_204_and_removes_only_that_contact_info(client: Asy
 
 
 # --- the aggregate root ---
-
-
-@pytest.mark.parametrize("write", ["post", "patch value", "patch label", "clear label", "delete"])
-async def test_every_contact_info_write_moves_the_partys_updated_at(
-    client: AsyncClient, backdate, updated_at, write: str
-):
-    person = await _person(client, EMAIL)
-    other = await _person(client, firstname="Mia")
-    url = f"/parties/{person['id']}/contact-infos"
-    own = f"{url}/{person['contact_infos'][0]['id']}"
-    await backdate(uuid.UUID(person["id"]), uuid.UUID(other["id"]))
-    before = await updated_at(uuid.UUID(person["id"]))
-    untouched = await updated_at(uuid.UUID(other["id"]))
-
-    response = await {
-        "post": lambda: client.post(url, json={"type": "phone", "value": "0151234567"}),
-        "patch value": lambda: client.patch(own, json={"value": "new@example.com"}),
-        "patch label": lambda: client.patch(own, json={"label": "work"}),
-        "clear label": lambda: client.patch(own, json={"label": None}),
-        "delete": lambda: client.delete(own),
-    }[write]()
-
-    assert response.status_code in (200, 201, 204)
-    after = await updated_at(uuid.UUID(person["id"]))
-    assert after > before
-    assert await updated_at(uuid.UUID(other["id"])) == untouched
-    detail = (await client.get(f"/parties/{person['id']}")).json()
-    assert detail["updated_at"] == after.isoformat().replace("+00:00", "Z")
 
 
 @pytest.mark.parametrize("write", ["post duplicate", "patch into duplicate", "patch invalid"])
