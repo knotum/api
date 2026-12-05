@@ -206,37 +206,3 @@ docker-build image="knotum-api:local":
 
 docker-run image="knotum-api:local":
     docker run --rm --env-file .env -p 8000:8000 {{ image }}
-
-# --- Local Postgres ---
-
-postgres := "../infra/postgres/justfile"
-
-pg-up:
-    just --justfile {{ postgres }} up
-
-pg-down:
-    just --justfile {{ postgres }} down
-
-pg-restart:
-    just --justfile {{ postgres }} restart
-
-pg-logs:
-    just --justfile {{ postgres }} logs
-
-pg-psql:
-    just --justfile {{ postgres }} psql
-
-pg-bash:
-    just --justfile {{ postgres }} bash
-
-pg-reset:
-    just --justfile {{ postgres }} reset
-
-pg-ps:
-    just --justfile {{ postgres }} ps
-
-pg-create-db name:
-    just --justfile {{ postgres }} create-db {{ name }}
-
-pg-drop-db name:
-    just --justfile {{ postgres }} drop-db {{ name }}
