@@ -1,6 +1,6 @@
 # Spec: Test budget (a written test contract, and fewer tests that guard it)
 
-> Status: In progress - A1 to B5-6 done; accepted 2026-12-05 | Arc `test-budget`
+> Status: In progress - A1 to B5-7 done; accepted 2026-12-05 | Arc `test-budget`
 > Decisions E-01 to E-08 are the maintainer's (2026-12-05) and closed. knotum Site runs the same arc in parallel:
 > the wording E-01 adds to `AGENTS.md` is shared and stays identical in both repositories, except for the table
 > idiom (`pytest.mark.parametrize` here, `test.each` there).
@@ -229,7 +229,7 @@ Review levels: `deep` for B1, B3, B4, B5-2, B5-3, B5-7 and B6 (money, auth, migr
 - _Tests that change:_ the slice's files and their fixtures.
 - _Tests:_ the rows named per slice.
 - _Acceptance criteria:_
-  - [ ] `just check-all` is green; the scores not lower.
+  - [x] `just check-all` is green; the scores not lower.
 
 **B6 - API and auth unit tests.**
 - _Technique:_ `tests/api/` and `tests/auth/` as in B5; one test per endpoint keeps its status codes and

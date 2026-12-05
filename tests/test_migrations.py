@@ -15,11 +15,3 @@ def _script_directory() -> ScriptDirectory:
 def test_migrations_have_a_single_head():
     script = _script_directory()
     assert len(script.get_heads()) == 1, "Expected exactly one Alembic head; merge the divergent revisions."
-
-
-def test_migration_chain_is_walkable_to_base():
-    script = _script_directory()
-    revisions = list(script.walk_revisions())
-    assert revisions, "No Alembic revisions found."
-    # The oldest revision must be the baseline (down_revision is None).
-    assert revisions[-1].down_revision is None
