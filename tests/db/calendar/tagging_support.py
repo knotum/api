@@ -6,16 +6,17 @@ of a single instance and a series master, and the requests the fake saw, by name
 import json
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from functools import partial
 from typing import Any
 
 import httpx
 from pydantic import SecretStr
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select, update
 
 from app.core.config import Settings
 from app.core.db import Database
-from app.core.db.models import Job, Mailbox
+from app.core.db.models import Job, JobStatus, Mailbox
 from app.integrations.alerts.config import AlertSettings
 from app.integrations.config import IntegrationMode
 from app.integrations.graph.config import GraphSettings
@@ -95,6 +96,23 @@ async def add_mailbox(
         session.add(mailbox)
         await session.flush()
         return mailbox.id
+
+
+async def all_jobs(db: Database) -> list[Job]:
+    """Every job, in the order it was stored."""
+    async with db.session(write=False) as session:
+        return list(await session.scalars(select(Job).order_by(Job.created_at)))
+
+
+async def make_due(db: Database) -> None:
+    """Make every pending job due now, as its delay or backoff would later."""
+    async with db.session() as session:
+        await session.execute(update(Job).where(Job.status == JobStatus.PENDING).values(available_at=func.now()))
+
+
+async def db_now(db: Database) -> datetime:
+    async with db.session(write=False) as session:
+        return (await session.execute(select(func.now()))).scalar_one()
 
 
 def payload(mailbox_id: uuid.UUID, event_id: str = EVENT_ID) -> dict[str, Any]:

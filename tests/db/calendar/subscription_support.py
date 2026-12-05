@@ -13,7 +13,7 @@ from functools import partial
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.core.db import Database
 from app.core.db.models import Job, JobStatus, Mailbox
@@ -202,11 +202,6 @@ async def pending(db: Database) -> dict[str, Job]:
     by_kind = {job.kind: job for job in found}
     assert len(by_kind) == len(found)
     return by_kind
-
-
-async def db_now(db: Database) -> datetime:
-    async with db.session(write=False) as session:
-        return (await session.execute(select(func.now()))).scalar_one()
 
 
 def requests(fake: FakeGraph) -> list[str]:

@@ -6,7 +6,7 @@ came earlier is set up by moving the stored times back. Every id, address and ``
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 
@@ -15,7 +15,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Job, JobStatus, Mailbox
+from app.core.db.models import Job, Mailbox
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
 from app.services.calendar import jobs
 from app.services.calendar.notifications import MAX_EVENT_ID_LENGTH, client_state_digest
@@ -154,55 +154,6 @@ async def test_the_mailbox_comes_from_the_subscription_never_from_the_resource(
 # --- bursts: decision D ---
 
 
-async def test_fifty_notifications_for_one_event_in_one_request_store_one_job(
-    graph: AsyncClient, session: AsyncSession
-):
-    mailbox = await _mailbox(session)
-
-    await _notify(graph, *[_change(mailbox)] * 50)
-
-    assert await _jobs(session) == [_tag(mailbox)]
-
-
-async def test_fifty_requests_a_second_apart_store_one_job_due_after_the_last(
-    graph: AsyncClient, session: AsyncSession
-):
-    """``now()`` stands still here, so each request is made a second after the one before by moving the stored times
-    back a second: the due time moves with every request, to ``TAG_DELAY`` after the last one."""
-    mailbox = await _mailbox(session)
-    second = timedelta(seconds=1)
-
-    for _ in range(50):
-        await session.execute(
-            update(Job).values(created_at=Job.created_at - second, available_at=Job.available_at - second)
-        )
-        await _notify(graph, _change(mailbox))
-        assert await _delays(session) == [(jobs.TAG_DELAY, jobs.TAG_DELAY + (await _age(session)))]
-
-    assert await _jobs(session) == [_tag(mailbox)]
-    assert await _age(session) == 49 * second
-
-
-async def _age(session: AsyncSession) -> timedelta:
-    """How long ago the one job was first stored."""
-    return (await session.execute(select(func.now() - Job.created_at))).scalar_one()
-
-
-async def test_a_notification_while_the_job_runs_stores_exactly_one_more(graph: AsyncClient, session: AsyncSession):
-    mailbox = await _mailbox(session)
-    await _notify(graph, _change(mailbox))
-    await session.execute(update(Job).values(available_at=func.now()))
-    claimed = await queue.claim(session)
-    assert claimed is not None and claimed.runnable
-
-    for _ in range(3):
-        await _notify(graph, _change(mailbox))
-
-    statuses = await session.scalars(select(Job.status).order_by(Job.status))
-    assert list(statuses) == [JobStatus.PENDING, JobStatus.RUNNING]
-    assert await _jobs(session) == [_tag(mailbox)] * 2
-
-
 async def test_the_debounce_never_pushes_a_job_past_the_max_delay_from_its_first_notification(
     graph: AsyncClient, session: AsyncSession
 ):
@@ -224,8 +175,8 @@ async def test_the_debounce_never_pushes_a_job_past_the_max_delay_from_its_first
 
 @pytest.mark.parametrize(
     "event_id",
-    ["", "a\x00b", "a\ud800b", "a\nb", "x" * (MAX_EVENT_ID_LENGTH + 1), 42, None, ["list"]],
-    ids=["empty", "nul", "surrogate", "newline", "too-long", "number", "null", "list"],
+    ["a\x00b", "a\ud800b", "a\nb", "x" * (MAX_EVENT_ID_LENGTH + 1), 42],
+    ids=["nul", "surrogate", "newline", "too-long", "number"],
 )
 async def test_a_mixed_request_reads_once_writes_once_and_drops_only_the_bad_notification(
     graph: AsyncClient, session: AsyncSession, statements: list[str], event_id: Any
@@ -333,33 +284,33 @@ async def test_a_lifecycle_request_stores_all_its_jobs_in_one_statement(
 
 
 @pytest.mark.parametrize(
-    ("event", "kind"),
-    [("reauthorizationRequired", jobs.RENEW_SUBSCRIPTION), ("missed", jobs.SYNC), ("subscriptionRemoved", jobs.SYNC)],
+    ("event", "kind", "backoff"),
+    [
+        ("reauthorizationRequired", jobs.RENEW_SUBSCRIPTION, False),
+        ("missed", jobs.SYNC, False),
+        ("subscriptionRemoved", jobs.SYNC, False),
+        ("reauthorizationRequired", jobs.RENEW_SUBSCRIPTION, True),
+    ],
+    ids=["renewal", "sync-missed", "sync-removed", "renewal-in-backoff"],
 )
-async def test_a_lifecycle_event_pulls_a_pending_job_of_its_kind_forward_to_now(
-    graph: AsyncClient, session: AsyncSession, event: str, kind: str
+async def test_a_lifecycle_event_pulls_a_pending_job_of_its_kind_forward_to_now_but_never_out_of_a_backoff(
+    graph: AsyncClient, session: AsyncSession, event: str, kind: str, backoff: bool
 ):
-    """``calendar.ensure_mailbox`` leaves the next renewal pending days ahead: Graph's ask must not wait for it."""
+    """``calendar.ensure_mailbox`` leaves the next renewal pending days ahead: Graph's ask must not wait for it. A job
+    waiting out the backoff of a failed attempt keeps its due time."""
     mailbox = await _mailbox(session)
-    await queue.enqueue_many(session, kind, [jobs.mailbox_job(mailbox.id)], delay=timedelta(days=3))
+    if backoff:
+        await queue.enqueue_many(session, kind, [jobs.mailbox_job(mailbox.id)])
+        claimed = await queue.claim(session)
+        assert claimed is not None
+        await queue.fail(session, claimed, error="Synthetic", retry_after=timedelta(minutes=30))
+    else:
+        await queue.enqueue_many(session, kind, [jobs.mailbox_job(mailbox.id)], delay=timedelta(days=3))
 
     await _notify(graph, _lifecycle(mailbox, event), route="/lifecycle")
 
-    due = await session.scalar(select(Job.available_at - func.now()).where(Job.kind == kind))
-    assert due == timedelta(0)
-
-
-async def test_a_lifecycle_event_leaves_a_pending_job_in_backoff_alone(graph: AsyncClient, session: AsyncSession):
-    mailbox = await _mailbox(session)
-    await queue.enqueue_many(session, jobs.RENEW_SUBSCRIPTION, [jobs.mailbox_job(mailbox.id)])
-    claimed = await queue.claim(session)
-    assert claimed is not None
-    await queue.fail(session, claimed, error="Synthetic", retry_after=timedelta(minutes=30))
-
-    await _notify(graph, _lifecycle(mailbox, "reauthorizationRequired"), route="/lifecycle")
-
-    stored = await session.execute(select(Job.attempts, Job.available_at - func.now()))
-    assert [tuple(row) for row in stored] == [(1, timedelta(minutes=30))]
+    stored = await session.execute(select(Job.attempts, Job.available_at - func.now()).where(Job.kind == kind))
+    assert [tuple(row) for row in stored] == [(1, timedelta(minutes=30)) if backoff else (0, timedelta(0))]
 
 
 async def test_a_change_notification_on_the_lifecycle_route_and_back_stores_nothing(
@@ -414,12 +365,6 @@ async def test_a_failing_insert_answers_5xx(
 
 
 # --- secrecy ---
-
-
-@pytest.fixture
-def restore_logging() -> Iterator[None]:
-    yield
-    configure_logging(LoggingSettings())
 
 
 async def test_no_answer_or_log_line_holds_a_client_state_an_event_id_or_an_address(

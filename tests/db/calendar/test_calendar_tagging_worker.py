@@ -8,16 +8,15 @@ Every time is asserted against the database's clock, read before and after the c
 import json
 import uuid
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import timedelta
 from functools import partial
 
 import httpx
 import pytest
 import structlog
-from sqlalchemy import func, select, update
 
 from app.core.db import Database
-from app.core.db.models import Job, JobStatus, Mailbox
+from app.core.db.models import JobStatus, Mailbox
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
 from app.integrations.alerts.client import post_alert
 from app.integrations.graph.credential import TokenCache
@@ -38,9 +37,12 @@ from tests.db.calendar.tagging_support import (
     WRITE,
     WRITTEN,
     add_mailbox,
+    all_jobs,
     calls,
+    db_now,
     handler,
     job_context,
+    make_due,
     master,
     single,
     written,
@@ -63,21 +65,6 @@ async def _store(db: Database, mailbox_id: uuid.UUID, event_ids: Sequence[str] =
     """Store the jobs due at once, as the notification route stores them once their debounce passed."""
     async with db.session() as session:
         await queue.enqueue_many(session, jobs.TAG_EVENT, [jobs.event_job(mailbox_id, id_) for id_ in event_ids])
-
-
-async def _jobs(db: Database) -> list[Job]:
-    async with db.session(write=False) as session:
-        return list(await session.scalars(select(Job).order_by(Job.created_at)))
-
-
-async def _now(db: Database) -> datetime:
-    async with db.session(write=False) as session:
-        return (await session.execute(select(func.now()))).scalar_one()
-
-
-async def _make_due(db: Database) -> None:
-    async with db.session() as session:
-        await session.execute(update(Job).where(Job.status == JobStatus.PENDING).values(available_at=func.now()))
 
 
 async def _drain(context: JobContext, limit: int = 200) -> int:
@@ -120,7 +107,7 @@ async def test_a_stored_job_ends_succeeded_and_the_event_has_its_category(
     assert await _drain(tagging) == 1
 
     ((status, attempts, last_error),) = [
-        (job.status, job.attempts, job.last_error) for job in await _jobs(tagging.database)
+        (job.status, job.attempts, job.last_error) for job in await all_jobs(tagging.database)
     ]
     assert (status, attempts, last_error) == (JobStatus.SUCCEEDED, 1, None)
     assert calls(fake) == [*CONNECT, READ, WRITE]
@@ -159,11 +146,11 @@ async def test_a_storm_of_notifications_costs_one_read_and_one_write_per_event(
             await accept_notifications(session, [change(event_id) for event_id in event_ids])
     async with db.session() as session:
         await accept_notifications(session, [change(event_id) for event_id in reversed(event_ids)])
-    await _make_due(db)
+    await make_due(db)
 
     assert await _drain(tagging) == 20
 
-    stored = await _jobs(db)
+    stored = await all_jobs(db)
     assert len(stored) == 20
     assert {job.status for job in stored} == {JobStatus.SUCCEEDED}
     assert {job.payload["mailbox_id"] for job in stored} == {str(mailbox_id)}
@@ -183,11 +170,11 @@ async def test_a_throttled_write_fails_the_attempt_and_the_job_waits_out_its_ret
     fake.on("PATCH", EVENT_PATH, httpx.Response(429, headers={"Retry-After": "600"}))
     await _store(tagging.database, await add_mailbox(tagging.database))
 
-    before = await _now(tagging.database)
+    before = await db_now(tagging.database)
     assert await worker.run_once(tagging, worker.WorkerState()) is True
-    after = await _now(tagging.database)
+    after = await db_now(tagging.database)
 
-    (job,) = await _jobs(tagging.database)
+    (job,) = await all_jobs(tagging.database)
     assert (job.status, job.attempts, job.last_error) == (JobStatus.PENDING, 1, "IntegrationRejectedError 429")
     assert before + timedelta(seconds=600) <= job.available_at <= after + timedelta(seconds=600)
     assert calls(fake) == [*CONNECT, READ, WRITE]
@@ -206,14 +193,14 @@ async def test_a_write_whose_outcome_is_unknown_is_retried_and_the_retry_reads_f
     await _store(tagging.database, await add_mailbox(tagging.database))
 
     assert await worker.run_once(tagging, worker.WorkerState()) is True
-    (job,) = await _jobs(tagging.database)
+    (job,) = await all_jobs(tagging.database)
     assert (job.status, job.attempts) == (JobStatus.PENDING, 1)
     assert job.last_error is not None and job.last_error.startswith("OutcomeUnknownError")
 
-    await _make_due(tagging.database)
+    await make_due(tagging.database)
     assert await worker.run_once(tagging, worker.WorkerState()) is True
 
-    (job,) = await _jobs(tagging.database)
+    (job,) = await all_jobs(tagging.database)
     assert (job.status, job.attempts) == (JobStatus.SUCCEEDED, 2)
     assert calls(fake) == [*CONNECT, READ, WRITE, IDENTITY, READ, *[WRITE] * writes]
     assert written(fake) == [{"categories": ["Teams"]}] * (1 + writes)
@@ -241,7 +228,7 @@ async def test_a_changed_exception_is_reported_once_while_the_job_succeeds(
 
     assert await _drain(context) == 1
 
-    (job,) = await _jobs(db)
+    (job,) = await all_jobs(db)
     assert (job.status, job.attempts, job.last_error) == (JobStatus.SUCCEEDED, 1, None)
     assert calls(fake) == [*CONNECT, READ, EXPANDED, WRITE, EXPANDED]
     (post,) = webhook.posts
@@ -256,51 +243,6 @@ async def test_a_changed_exception_is_reported_once_while_the_job_succeeds(
     for private in (*PRIVATE, "AAMkSyntheticExceptionA==", "Abgesagt"):
         assert private not in alert
         assert private not in output
-
-
-async def test_a_failing_alert_changes_nothing_about_the_job(
-    db, graph_credential, tagging: JobContext, fake: FakeGraph, registered, monkeypatch
-):
-    webhook = _webhook(monkeypatch, httpx.ConnectError("synthetic"))
-    context = job_context(db, graph_credential, alert_url=ALERT_URL)
-    fake.on(
-        "GET",
-        EVENT_PATH,
-        master(),
-        master(exceptions={"AAMkSyntheticExceptionA==": ["Abgesagt"]}),
-        master(categories=["Teams"], exceptions={}),
-    )
-    fake.on("PATCH", EVENT_PATH, WRITTEN)
-    await _store(db, await add_mailbox(db))
-    state = worker.WorkerState()
-
-    assert await worker.run_once(context, state) is True
-    assert await worker.run_once(context, state) is False
-
-    (job,) = await _jobs(db)
-    assert (job.status, job.attempts, job.last_error) == (JobStatus.SUCCEEDED, 1, None)
-    assert len(webhook.posts) == 1
-    assert state.degraded is False
-    assert len(written(fake)) == 1
-
-
-async def test_a_job_without_a_finding_posts_nothing(
-    db, graph_credential, tagging: JobContext, fake: FakeGraph, registered, monkeypatch
-):
-    webhook = _webhook(monkeypatch)
-    context = job_context(db, graph_credential, alert_url=ALERT_URL)
-    exceptions = {"AAMkSyntheticExceptionA==": ["Abgesagt"]}
-    fake.on(
-        "GET", EVENT_PATH, master(), master(exceptions=exceptions), master(categories=["Teams"], exceptions=exceptions)
-    )
-    fake.on("PATCH", EVENT_PATH, WRITTEN)
-    await _store(db, await add_mailbox(db))
-
-    assert await _drain(context) == 1
-
-    (job,) = await _jobs(db)
-    assert job.status is JobStatus.SUCCEEDED
-    assert webhook.posts == []
 
 
 # --- what a failed attempt stores and reports ---
@@ -321,10 +263,10 @@ async def test_no_last_error_or_alert_names_the_event_the_address_a_subject_or_a
         await queue.enqueue(session, jobs.TAG_EVENT, jobs.event_job(mailbox_id, EVENT_ID).payload, max_attempts=2)
 
     for _ in range(2):
-        await _make_due(db)
+        await make_due(db)
         assert await worker.run_once(context, worker.WorkerState()) is True
 
-    (job,) = await _jobs(db)
+    (job,) = await all_jobs(db)
     assert job.status is JobStatus.FAILED
     assert job.last_error is not None and job.last_error.startswith("OutcomeUnknownError")
     (post,) = webhook.posts

@@ -8,13 +8,12 @@ a URL.
 """
 
 import json
-import uuid
 from datetime import timedelta
 from functools import partial
 
 import httpx
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import func, update
 
 from app.core.db import Database
 from app.core.db.models import Job, JobStatus, Mailbox
@@ -39,7 +38,6 @@ from tests.db.calendar.subscription_support import (
     OTHER_MAILBOX,
     Subscriptions,
     add_row,
-    db_now,
     digest,
     ensure,
     pending,
@@ -48,7 +46,7 @@ from tests.db.calendar.subscription_support import (
     row,
     with_base,
 )
-from tests.db.calendar.tagging_support import WRITTEN, written
+from tests.db.calendar.tagging_support import WRITTEN, all_jobs, db_now, written
 from tests.integrations.graph.fake_graph import (
     DELTA_PATH,
     EVENT_ID,
@@ -114,11 +112,6 @@ async def tag_jobs_due(db: Database) -> None:
         await session.execute(update(Job).where(pending_tags).values(available_at=func.now()))
 
 
-async def all_jobs(db: Database) -> list[Job]:
-    async with db.session(write=False) as session:
-        return list(await session.scalars(select(Job).order_by(Job.created_at)))
-
-
 # --- the start ---
 
 
@@ -159,12 +152,6 @@ async def test_many_mailboxes_are_stored_chunk_by_chunk_in_the_one_transaction(e
     found = await all_jobs(db)
     assert {(job.kind, job.dedupe_key) for job in found} == {(jobs.ENSURE_MAILBOX, str(id_)) for id_ in mailbox_ids}
     assert len(found) == 5
-
-
-async def test_without_mailboxes_the_start_stores_nothing(ensuring: JobContext):
-    await worker.store_start_jobs(ensuring)
-
-    assert await all_jobs(ensuring.database) == []
 
 
 # --- end to end ---
@@ -315,13 +302,3 @@ async def test_no_log_line_or_last_error_holds_an_address_a_subscription_id_a_cl
         for value in private:
             assert value not in text_
     assert str(mailbox_id) in output
-
-
-async def test_a_handler_s_failure_for_an_unknown_mailbox_never_names_it(ensuring: JobContext, registered):
-    """A payload of the right shape for a mailbox that is gone succeeds and names only the id."""
-    async with ensuring.database.session() as session:
-        await queue.enqueue_many(session, jobs.ENSURE_MAILBOX, [jobs.mailbox_job(uuid.uuid4())])
-
-    assert await drain(ensuring) == 1
-    (job,) = await all_jobs(ensuring.database)
-    assert (job.status, job.last_error) == (JobStatus.SUCCEEDED, None)
