@@ -101,8 +101,6 @@ pytest_add_cli_args_test_selection = [
     "-m",
     "not contract",
     "--ignore-glob=*architecture*",
-    # Adds a model to `Base.metadata` for good; mutmut runs pytest several times in one process.
-    "--deselect=tests/db/test_base.py::test_base_table_args_extending",
 ]
 # What the tests read besides `app/` and `tests/`.
 also_copy = [
