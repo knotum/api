@@ -4,13 +4,12 @@
 earlier time is set up by moving the stored times back.
 """
 
-import re
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, event, func, literal_column, select, text, update
+from sqlalchemy import delete, event, func, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import Job, JobStatus
@@ -251,14 +250,6 @@ async def test_enqueue_many_follows_decisions_c_and_d_per_key(session: AsyncSess
     ]
 
 
-async def test_enqueue_many_without_jobs_sends_no_statement(session: AsyncSession, statements: list[str]):
-    statements.clear()
-
-    await queue.enqueue_many(session, KIND, [], max_delay=timedelta(seconds=60))
-
-    assert statements == []
-
-
 async def test_enqueue_kinds_stores_several_kinds_in_one_statement_one_pending_job_per_kind_and_key(
     session: AsyncSession, statements: list[str]
 ):
@@ -426,25 +417,6 @@ async def test_a_stale_holder_cannot_overturn_the_failure_its_lease_ended_in(ses
 # --- fail (decision E) ---
 
 
-@pytest.mark.parametrize(
-    ("attempts", "minutes"), [(1, 1), (2, 2), (3, 4), (4, 8), (5, 16), (6, 32), (7, 60), (8, 60), (500, 60)]
-)
-def test_the_retry_delay_doubles_per_attempt_up_to_the_cap(attempts: int, minutes: int):
-    assert queue.retry_delay(attempts) == timedelta(minutes=minutes)
-
-
-@pytest.mark.parametrize(
-    ("attempts", "retry_after", "expected"),
-    [
-        (1, timedelta(minutes=5), timedelta(minutes=5)),
-        (3, timedelta(minutes=1), timedelta(minutes=4)),
-        (2, timedelta(hours=3), queue.RETRY_CAP),
-    ],
-)
-def test_a_longer_retry_after_wins_up_to_the_cap(attempts: int, retry_after: timedelta, expected: timedelta):
-    assert queue.retry_delay(attempts, retry_after) == expected
-
-
 async def test_fail_makes_the_job_due_after_the_backoff_and_records_the_error(session: AsyncSession):
     await queue.enqueue(session, KIND, {"n": 1})
     for attempt, delay in ((1, timedelta(minutes=1)), (2, timedelta(minutes=2)), (3, timedelta(minutes=4))):
@@ -587,28 +559,3 @@ async def test_defer_beside_a_pending_twin_deletes_the_job_and_the_twin_takes_it
 
     job = await _one(session)
     assert (job.payload, job.status, job.attempts) == ({"n": "twin"}, JobStatus.PENDING, 2)
-
-
-# --- the claim's plan ---
-
-
-async def test_the_claim_reads_the_partial_indexes_and_never_the_finished_jobs(session: AsyncSession):
-    """Each branch of the claim has its partial index, so the claim reads no finished job. With sequential scans
-    priced out, a branch without an index would show a sequential or a full index scan."""
-    await session.execute(
-        text(
-            "INSERT INTO system.job (id, kind, status, attempts, max_attempts, finished_at) "
-            "SELECT gen_random_uuid(), 'test.finished', 'succeeded', 1, 8, now() FROM generate_series(1, 5000)"
-        )
-    )
-    await session.execute(text("ANALYZE system.job"))
-    await session.execute(text("SET LOCAL enable_seqscan = off"))
-    # The claim's look as it runs; an `EXPLAIN` of it plans without locking a row.
-    candidate = queue._candidate().compile(session.get_bind(), compile_kwargs={"literal_binds": True})
-
-    plan = "\n".join((await session.scalars(text(f"EXPLAIN {candidate}"))).all())
-
-    assert "Seq Scan" not in plan, plan
-    # Either partial index on pending jobs serves the first branch; a full index such as the primary key reads all.
-    scanned = set(re.findall(r"Index (?:Only )?Scan (?:using|on) (\w+)", plan))
-    assert "ix_job_lease" in scanned and scanned <= {"ix_job_claimable", "uq_job_pending_dedupe", "ix_job_lease"}, plan

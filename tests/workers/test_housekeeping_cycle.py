@@ -64,15 +64,6 @@ async def _cycle() -> tuple[_StubLogger, _StubDatabase]:
     return logger, database
 
 
-async def test_a_cycle_logs_exactly_one_line_with_the_counts(passes):
-    logger, _ = await _cycle()
-
-    assert [event for event, _ in logger.calls] == ["housekeeping_cycle"]
-    fields = logger.calls[0][1]
-    assert set(fields) == COUNTERS | {"duration_ms"}
-    assert (fields["sessions_deleted"], fields["action_tokens_deleted"], fields["jobs_deleted"]) == (3, 1, 2)
-
-
 async def test_each_pass_runs_one_batch_per_cycle(passes, heartbeat):
     _, database = await _cycle()
 

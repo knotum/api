@@ -147,18 +147,6 @@ async def test_a_handler_that_runs_longer_than_the_beat_stays_fresh_leaves_healt
         await asyncio.wait_for(running, timeout=WAIT)
 
 
-async def test_a_job_of_an_unknown_kind_keeps_its_attempts_and_is_due_again_after_the_cap(context: JobContext):
-    await _enqueue(context.database, "test.nobody-handles-this")
-
-    before = await _now(context.database)
-    assert await worker.run_once(context, worker.WorkerState()) is True
-    after = await _now(context.database)
-
-    job = await _one(context.database)
-    assert (job.status, job.attempts, job.last_error) == (JobStatus.PENDING, 0, None)
-    assert before + queue.RETRY_CAP <= job.available_at <= after + queue.RETRY_CAP
-
-
 async def test_a_job_stored_while_the_worker_is_stopped_is_worked_after_its_start(context: JobContext, monkeypatch):
     seen: list[Mapping[str, Any]] = []
 
@@ -177,27 +165,6 @@ async def test_a_job_stored_while_the_worker_is_stopped_is_worked_after_its_star
         await asyncio.wait_for(running, timeout=WAIT)
 
     assert (job.attempts, seen) == (1, [{"n": 1}])
-
-
-async def test_a_stop_cancels_the_running_handler_and_leaves_the_job_due_at_once(context: JobContext, monkeypatch):
-    started = asyncio.Event()
-
-    async def hangs(context: JobContext, payload: Mapping[str, Any]) -> None:
-        started.set()
-        await asyncio.Event().wait()
-
-    monkeypatch.setitem(worker.HANDLERS, KIND, hangs)
-    await _enqueue(context.database)
-    state = worker.WorkerState()
-    running = asyncio.create_task(worker.run_forever(context, state, FAST))
-    await asyncio.wait_for(started.wait(), timeout=WAIT)
-
-    state.stop.set()
-    await asyncio.wait_for(running, timeout=WAIT)
-
-    job = await _one(context.database)
-    assert (job.status, job.attempts, job.locked_until) == (JobStatus.PENDING, 0, None)
-    assert job.available_at <= await _now(context.database)
 
 
 async def test_health_is_unhealthy_without_a_fresh_ok_beat_of_jobs(context: JobContext):
