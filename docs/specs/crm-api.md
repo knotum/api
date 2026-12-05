@@ -3,6 +3,8 @@
 > Status: Implemented - P0 and P1 on `main` (2026-09) | Domain arc `crm`
 > **Amended 2026-11-11:** decision K and `PartyInUseError` - a billing lesson or rate also guards a party's delete,
 > and the detail reads "Party is still in use" ([`billing.md`](billing.md), PD9, built in its SF2-1).
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the paths below name the new home.
 > Builds on [`api-conventions.md`](api-conventions.md) (P0-1 to P0-4 and P1 merged) and on
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (Accepted). **Supersedes P0-5 of `api-conventions.md`.**
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
@@ -360,9 +362,8 @@ criteria of P0-5 in `api-conventions.md`, which this spec supersedes.
       `params.py`; its path parameters carry a description and `examples=[...]`.
 - [x] Every property of every CRM schema and every CRM path and query parameter has a description in
       `openapi.json` (a test over `app.openapi()`).
-- _Proven by:_ `test_the_crm_endpoints_carry_no_boilerplate` in
-  [`test_crm_architecture.py`](../../tests/api/test_crm_architecture.py) (an AST check over all 21 endpoints, with a
-  probe that it catches each kind) and the description and `examples` tests in
+- _Proven by:_ `test_the_endpoints_neither_catch_errors_nor_raise_http_exceptions_and_type_every_parameter_by_an_alias` in
+  [`test_architecture.py`](../../tests/test_architecture.py) (an AST check over every CRM endpoint) and the description and `examples` tests in
   [`test_crm_openapi.py`](../../tests/api/test_crm_openapi.py), which walk every schema reachable from a CRM
   operation. "No inline `Annotated[...]`" is checked positively: every endpoint parameter is a bare name imported
   from `params.py`, `schemas.py` or `app.api.v1.common` (plus FastAPI's `Response`) and has no default - so an

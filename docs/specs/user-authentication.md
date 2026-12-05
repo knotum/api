@@ -3,6 +3,8 @@
 > Status: Implemented (2026-09) | Domain arc `auth`
 > Code moved on 2026-09-25: the auth services went from `app/core/auth/services/` to `app/services/auth/` and the
 > operator commands from `app/core/auth/bootstrap.py` to `app/cli/bootstrap.py`; the paths below name the new home.
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the slices below name the tests they had then.
 > Tracking: [#85](https://github.com/knotum/api/issues/85)
 > The bot parts are superseded by [`bot-decoupling.md`](bot-decoupling.md) (2026-09): the bot schema, the grant
 > engine and `bot:*` leave the knotum API; the token exchange and Discord links are built there, tutor reach in its own arc.

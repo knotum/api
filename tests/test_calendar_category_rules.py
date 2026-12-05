@@ -1,8 +1,6 @@
-"""The category rules (calendar-categories spec, "Rules", decisions N and O, P0-4): which category an event gets, and
-that the module stays pure. Every title and location is synthetic."""
+"""The category rules (calendar-categories spec, "Rules", decisions N and O, P0-4): which category an event gets; that
+the module stays pure is `tests/test_architecture.py`'s. Every title and location is synthetic."""
 
-import ast
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -20,11 +18,6 @@ from app.services.calendar.rules import (
     is_teams_meeting,
     matches,
 )
-from tests.test_billing_calendar_rules import FORBIDDEN_NAMES
-from tests.test_billing_calendar_rules import _imports as _imported_names
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-RULES = REPO_ROOT / "app/services/calendar/rules.py"
 
 LESSON = "Mathematik mit Max Mustermann"
 FIRST_MEETING = "Kennenlernen mit Erika Mustermann"
@@ -485,76 +478,3 @@ def test_no_event_shows_its_title_or_location_in_its_repr():
     event = _event("Mathe mit Jonas Probe", location=PHONE, categories=("Discord",))
 
     assert "Jonas" not in repr(event) and "23125" not in repr(event)
-
-
-# --- Pure: no session, no network, no clock, no logging ---
-
-
-# Exactly what the module imports; a new import is a decision this list records.
-ALLOWED_IMPORTS = {
-    "re",
-    "collections.abc.Iterable",
-    "dataclasses.dataclass",
-    "dataclasses.field",
-    "enum.StrEnum",
-    "typing.Protocol",
-}
-
-
-def _impurities(source: str, *, package: str = "app.services.calendar") -> list[str]:
-    """What makes the module impure: an import outside ``ALLOWED_IMPORTS`` - SQLAlchemy, ``app.core``, an
-    integration, the job queue, another domain, ``socket``, ``logging``, ``time``, ``datetime`` - and every use of
-    billing's ``FORBIDDEN_NAMES`` (a clock, a dynamic import, a file, the console). The limits of a static check are
-    billing's (``_impurities`` in ``tests/test_billing_calendar_rules.py``)."""
-    found = sorted(_imported_names(source, package=package) - ALLOWED_IMPORTS)
-    for node in ast.walk(ast.parse(source)):
-        match node:
-            case ast.Attribute(attr=name) | ast.Name(id=name) | ast.Constant(value=str(name)) if (
-                name in FORBIDDEN_NAMES
-            ):
-                found.append(f"{name} at line {node.lineno}")
-    return found
-
-
-def test_the_category_rules_are_pure():
-    assert _impurities(RULES.read_text()) == []
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "import sqlalchemy",
-        "from sqlalchemy.ext.asyncio import AsyncSession",
-        "from app.core.db import Database",
-        "from app.core.config import CalendarRule",
-        "from app.core.logging import get_logger",
-        "from app.integrations.graph import client",
-        "from app.services.jobs import queue",
-        "from app.services.billing.calendar_rules import is_phone_number",
-        "from . import jobs",
-        "import httpx",
-        "import socket",
-        "import logging",
-        "import structlog",
-        "import time",
-        "from datetime import datetime\ndatetime.now()",
-        "import datetime",
-        "from datetime import date\ndate.today()",
-        "import asyncio\nasyncio.get_running_loop().time()",
-        "__import__('socket')",
-        "from importlib import import_module",
-        "print('x')",
-        "open('x')",
-    ],
-)
-def test_the_purity_check_catches_every_form(source: str):
-    assert _impurities(source)
-
-
-def test_the_purity_check_lets_the_modules_own_imports_pass():
-    allowed = (
-        "import re\nfrom collections.abc import Iterable\nfrom dataclasses import dataclass, field\n"
-        "from enum import StrEnum\nfrom typing import Protocol"
-    )
-
-    assert _impurities(allowed) == []

@@ -1,6 +1,6 @@
 """The one way out of the knotum API: an HTTP client bound to one integration's base URL, host allowlist and mode.
 
-The only module in ``app/`` that imports httpx (``tests/integrations/test_integrations_architecture.py``).
+The only module in ``app/`` that imports httpx (``tests/test_architecture.py``).
 Every request passes ``_GuardedTransport``, which refuses a URL outside the base URL and the host allowlist and,
 under pytest, any real network; ``live`` mode under pytest needs an ``httpx.MockTransport`` or the contract run
 against a ``trial`` account. ``write`` sends nothing in ``dry_run`` and returns the ``PlannedRequest`` instead; a form

@@ -1,6 +1,6 @@
 # Spec: Test budget (a written test contract, and fewer tests that guard it)
 
-> Status: In progress - A1 to B1 done; accepted 2026-12-05 | Arc `test-budget`
+> Status: In progress - A1 to B2 done; accepted 2026-12-05 | Arc `test-budget`
 > Decisions E-01 to E-08 are the maintainer's (2026-12-05) and closed. knotum Site runs the same arc in parallel:
 > the wording E-01 adds to `AGENTS.md` is shared and stays identical in both repositories, except for the table
 > idiom (`pytest.mark.parametrize` here, `test.each` there).
@@ -194,7 +194,7 @@ Review levels: `deep` for B1, B3, B4, B5-2, B5-3, B5-7 and B6 (money, auth, migr
   `tests/test_calendar_category_rules.py`.
 - _Tests:_ OPS-4, DP-8, BIL-5, BIL-8, BIL-20.
 - _Acceptance criteria:_
-  - [ ] Each boundary named in `AGENTS.md` and `docs/ARCHITECTURE.md` has exactly one test, and breaking it fails
+  - [x] Each boundary named in `AGENTS.md` and `docs/ARCHITECTURE.md` has exactly one test, and breaking it fails
         that test (shown once, in the PR).
 
 **B3 - Script tests.**

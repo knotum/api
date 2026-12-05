@@ -185,7 +185,7 @@ def test_a_test_run_with_the_contract_flag_but_without_the_contract_marker_fails
         sys.executable,
         "-m",
         "pytest",
-        "tests/integrations/test_integrations_architecture.py",
+        "tests/test_network_guard.py",
         "-p",
         "no:cacheprovider",
     ]
