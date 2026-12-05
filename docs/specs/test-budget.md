@@ -1,9 +1,12 @@
 # Spec: Test budget (a written test contract, and fewer tests that guard it)
 
-> Status: Accepted (2026-12-05) | Arc `test-budget`
+> Status: In progress - A1 done; accepted 2026-12-05 | Arc `test-budget`
 > Decisions E-01 to E-08 are the maintainer's (2026-12-05) and closed. knotum Site runs the same arc in parallel:
 > the wording E-01 adds to `AGENTS.md` is shared and stays identical in both repositories, except for the table
 > idiom (`pytest.mark.parametrize` here, `test.each` there).
+> Since #303 (2026-12-05) pull requests use the organisation's template (`knotum/.github`), which already carries
+> `Tests: +N / −M` and a collapsed _Deleted tests_ block: E-05 changes no file here, and what this spec puts under
+> _For the maintainer_ goes into the chat handoff (`AGENTS.md`, _Briefs and handoffs_).
 > Builds on [`AGENTS.md`](../../AGENTS.md) (_How we work_, _Definition of done_), the [spec guide](README.md) and
 > the [agent work guide](../agent-work.md).
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
@@ -42,7 +45,7 @@ The maintainer's decisions (2026-12-05), closed:
 
 | Topic | Decision | Rationale |
 |---|---|---|
-| **E-01 - Budget rules** | `AGENTS.md` loses "tests" from _Decide yourself_ and gains the section _Test budget_ after _How we work_, verbatim as in [Test budget rules](#test-budget-rules). | The rules an agent would break before looking them up belong in `AGENTS.md`; knotum Site carries the same words. |
+| **E-01 - Budget rules** | `AGENTS.md` loses "tests" from _Decide yourself_ and gains the section _Test budget_ after _How we work_, verbatim as in [Test budget rules](#test-budget-rules). Amended 2026-12-09: a deleted failing test is named in the chat handoff, since #303 removed _For the maintainer_ from the PR. | The rules an agent would break before looking them up belong in `AGENTS.md`; knotum Site carries the same words. |
 | **E-02 - Review** | _Definition of done_ adds: "A review asks for a new test only where a contract row is unguarded, and lists tests in the diff that guard no contract as deletion candidates." | Reviews were a source of new tests; they now also prune. |
 | **E-03 - `docs/testing.md`** | A new file in the shape of knotum Site's: principle, layers, _Contracts per area_ (billing, auth and rights, data-protection guards, migrations, calendar sync and categories, jobs, CRM; each derived from its spec), _Out of scope_ (with the configuration rule), rules. Linked from _Where to look_ ("write a test"). | One place that tells what a test is for; the contract rows are what a slice's `_Tests:_` line names. |
 | **E-04 - Spec guide** | `docs/specs/README.md` gains `## Test contract` in the shape, a `_Tests:_` line in the slice template, the rule "Tests follow the contract", a slice size that counts tests, and the rule "An unattended arc lands as a stack". | A spec names what its tests guard before a slice writes one. |
@@ -85,7 +88,7 @@ The section E-01 adds to `AGENTS.md`, verbatim:
 - Prefer a row in an existing table (`pytest.mark.parametrize`) over a new test; a new test file needs its
   reason in the PR. No expected value computed by the code under test; no mock of the unit under test.
 - A PR adds fewer test lines than code lines; more needs one sentence of reason in the PR.
-- A failing test that guards no contract is deleted, not repaired; name it under _For the maintainer_.
+- A failing test that guards no contract is deleted, not repaired; name it in the chat handoff.
 - The PR body states `Tests: +N / −M cases` and lists the title of every added test; deleted titles go into a
   collapsed `<details>` block.
 ```
@@ -121,8 +124,8 @@ Standing criteria, for every slice:
 - [ ] `just check` is green; `just check-all` for A2, B5 and B6.
 - [ ] A pruning slice (B, C) changes nothing under `app/`, `scripts/`, `migrations/` or `.claude/hooks/`.
 - [ ] A B slice states the measures of [Measurement](#measurement) before and after, and its `Tests:` line.
-- [ ] Every test the slice keeps or adds guards a row of `docs/testing.md`; the PR lists debatable deletions under
-      _For the maintainer_.
+- [ ] Every test the slice keeps or adds guards a row of `docs/testing.md`; the debatable deletions are listed for
+      the maintainer.
 - [ ] Nothing in E-07 is deleted unless it duplicates another test, and then only with the maintainer's answer.
 
 Review levels: `deep` for B1, B3, B4, B5-2, B5-3, B5-7 and B6 (money, auth, migrations or data protection);
@@ -130,13 +133,13 @@ Review levels: `deep` for B1, B3, B4, B5-2, B5-3, B5-7 and B6 (money, auth, migr
 
 **A1 - Rules.**
 - _Technique:_ E-01 to E-05: `AGENTS.md` (_Decide yourself_, the section _Test budget_, _Definition of done_, a row
-  in _Where to look_), `docs/testing.md`, `docs/specs/README.md`, `.github/pull_request_template.md`.
+  in _Where to look_), `docs/testing.md`, `docs/specs/README.md`; E-05 is the organisation's template (see the status block).
 - _Tests that change:_ none.
 - _Tests:_ none.
 - _Acceptance criteria:_
-  - [ ] `AGENTS.md`'s _Test budget_ equals [Test budget rules](#test-budget-rules) character for character.
-  - [ ] `docs/testing.md` has a row id for every contract row and a source (spec, ADR or `AGENTS.md` rule) per area.
-  - [ ] The spec guide holds the five changes of E-04; the template has the `Tests:` line and the `<details>` block.
+  - [x] `AGENTS.md`'s _Test budget_ equals [Test budget rules](#test-budget-rules) character for character.
+  - [x] `docs/testing.md` has a row id for every contract row and a source (spec, ADR or `AGENTS.md` rule) per area.
+  - [x] The spec guide holds the five changes of E-04; the template has the `Tests:` line and the `<details>` block.
 
 **A2 - Baseline.**
 - _Technique:_ E-06: mutmut in the `dev` dependency group, `[tool.mutmut]` in `pyproject.toml` with the scope of
