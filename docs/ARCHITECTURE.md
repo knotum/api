@@ -323,7 +323,7 @@ CRM rules only, never against Discord state. The full design is in the [CRM API 
   would fail in the enclosing transaction.
 - **Errors.** A missing thing named in the path is a 404, one referenced in the body a 422; what
   needs no database is checked by the request model. The catalog is closed at 15 classes in
-  `app/services/crm/errors.py`, each pinned per route by `tests/api/test_crm_error_contract.py`.
+  `app/services/crm/errors.py`, each pinned per route by `tests/api/test_route_contract.py`.
 - **Personal data stays out of logs.** Validation and domain messages never repeat a name or a
   contact value, text Postgres cannot store is rejected by the request models
   (`require_storable_text`), and the engine runs with `hide_parameters=True`.
@@ -450,7 +450,7 @@ writes `billing:write`.
   before it connects, it prints the smallest and the largest rate of the file in euros per hour (`Mapping.lines`). The
   payer already stored on a lesson (PD1) is not touched.
 - **Errors.** The catalog is closed (the spec's "Error catalog"); its classes live in `app/services/billing/errors.py`
-  and are pinned per route by `tests/api/test_billing_error_contract.py`.
+  and are pinned per route by `tests/api/test_route_contract.py`.
 
 ## Calendar
 
@@ -594,7 +594,7 @@ created by `seed_default_scopes`, which the client grant route and `just bootstr
   5. The answer is `202` whatever was dropped, so no caller learns which subscription exists; a failing write is a
      `500`, which Graph retries.
 - **Errors and logs.** The catalog is closed at `mailbox_not_found` and `mailbox_already_exists`
-  (`app/services/calendar/errors.py`, pinned per route by `tests/api/test_calendar_error_contract.py`). An address
+  (`app/services/calendar/errors.py`, pinned per route by `tests/api/test_route_contract.py`). An address
   is a tutor's personal data: no answer to a refused request, error message, `repr` or log line holds it, and an
   error names a mailbox by its id. No answer or log line of the Graph routes holds a `clientState`, an event id or a
   subscription id either.

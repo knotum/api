@@ -5,6 +5,9 @@
 > approval.
 > Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
 > `tests/test_architecture.py`, one table row per boundary; the slices below name the files they had then.
+> Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
+> live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
+> `tests/api/test_auth_token_grants.py`; the slices below name the files they had then.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
 > [`api-conventions.md`](api-conventions.md), [`crm-api.md`](crm-api.md) and

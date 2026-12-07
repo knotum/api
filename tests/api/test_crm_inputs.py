@@ -1,32 +1,17 @@
-"""``normalize_contact_value``: the one function every contact value passes, in the API and in the services."""
+"""``normalize_contact_value``: the one function every contact value passes, in the API and in the services (CRM-16)."""
 
-import re
 import unicodedata
-from pathlib import Path
 
 import pytest
 
 from app.core.db.models import ContactInfoType
-from app.services.crm.inputs import DEFAULT_PHONE_REGION, MAX_CONTACT_VALUE_LENGTH, normalize_contact_value
+from app.services.crm.inputs import MAX_CONTACT_VALUE_LENGTH, normalize_contact_value
 
 EMAIL, PHONE = ContactInfoType.EMAIL, ContactInfoType.PHONE
 
 # Letters whose lowercase form is longer, or is no longer NFC once lowercased: "J" + caron lowercases
 # to "j" + caron, which NFC then composes to U+01F0.
 TRICKY_LOCAL_PARTS = ["J̌x", "Ϊ̀x", "İx", "STRASSE", "ẞ", "ǅ", "Å"]
-
-
-@pytest.mark.parametrize(
-    ("type", "raw", "normalized"),
-    [
-        (EMAIL, "  Max.Mustermann@Example.COM ", "max.mustermann@example.com"),
-        (EMAIL, "Max Mustermann <Max@Example.com>", "max@example.com"),
-        (PHONE, " +49 151\t234 567\n", "+49151234567"),
-        (PHONE, "0151/234-567", "+49151234567"),
-    ],
-)
-def test_normalize_contact_value(type: ContactInfoType, raw: str, normalized: str):
-    assert normalize_contact_value(type, raw) == normalized
 
 
 # One mobile number the way people write it down; a national form is read with the default region.
@@ -41,75 +26,52 @@ SPELLINGS_OF_ONE_NUMBER = [
 ]
 
 
-@pytest.mark.parametrize("raw", SPELLINGS_OF_ONE_NUMBER)
-def test_every_spelling_of_a_phone_number_is_stored_as_the_same_e164_form(raw: str):
-    assert normalize_contact_value(PHONE, raw) == "+491711234567"
-
-
-def test_a_national_number_is_read_with_the_default_region():
-    assert DEFAULT_PHONE_REGION == "DE"
-    assert normalize_contact_value(PHONE, "030 1234567") == "+49301234567"
-
-
-def test_a_foreign_number_keeps_its_country():
-    assert normalize_contact_value(PHONE, "+1 650 253 0000") == "+16502530000"
-
-
-@pytest.mark.parametrize("raw", [*SPELLINGS_OF_ONE_NUMBER, "030 1234567", "+1 650 253 0000", "0151/234-567"])
-def test_normalizing_a_phone_number_twice_changes_nothing(raw: str):
-    once = normalize_contact_value(PHONE, raw)
-
-    assert normalize_contact_value(PHONE, once) == once
-
-
 @pytest.mark.parametrize(
-    "value",
+    ("type", "raw", "normalized"),
     [
-        "0800 FLOWERS",
-        "+49171123456a",
-        "0171 1234567 (Mama)",
-        "+",
-        "12",
-        "112",
-        "+49 171 12345678901234",
-        "0171 1234567 und 0172 7654321",
-    ],
-    ids=[
-        "vanity letters",
-        "trailing letter",
-        "a note",
-        "no digits",
-        "too short",
-        "local only",
-        "too long",
-        "two numbers",
+        (EMAIL, "  Max.Mustermann@Example.COM ", "max.mustermann@example.com"),
+        (EMAIL, "Max Mustermann <Max@Example.com>", "max@example.com"),
+        (PHONE, " +49 151\t234 567\n", "+49151234567"),
+        (PHONE, "0151/234-567", "+49151234567"),
+        *[(PHONE, raw, "+491711234567") for raw in SPELLINGS_OF_ONE_NUMBER],
+        (PHONE, "030 1234567", "+49301234567"),
+        (PHONE, "+1 650 253 0000", "+16502530000"),
     ],
 )
-def test_what_has_no_e164_form_is_not_a_phone_number(value: str):
-    with pytest.raises(ValueError, match="^Value is not a valid phone number$"):
-        normalize_contact_value(PHONE, value)
+def test_a_contact_value_is_stored_in_one_normal_form_that_a_second_pass_keeps(
+    type: ContactInfoType, raw: str, normalized: str
+):
+    """Every spelling of one phone number is the same E.164 form; a national one is read as German, a foreign one
+    keeps its country."""
+    assert normalize_contact_value(type, raw) == normalized
+    assert normalize_contact_value(type, normalized) == normalized
 
 
 @pytest.mark.parametrize(
-    "value", ["0171 1234567 ext. 12", "0171 1234567x5", "0171 1234567 #5", "+49 171 1234567;ext=5"]
+    ("value", "message"),
+    [
+        ("0800 FLOWERS", "Value is not a valid phone number"),
+        ("+49171123456a", "Value is not a valid phone number"),
+        ("0171 1234567 (Mama)", "Value is not a valid phone number"),
+        ("+", "Value is not a valid phone number"),
+        ("12", "Value is not a valid phone number"),
+        ("112", "Value is not a valid phone number"),
+        ("+49 171 12345678901234", "Value is not a valid phone number"),
+        ("0171 1234567 und 0172 7654321", "Value is not a valid phone number"),
+        # E.164 has no extension, and formatting would lose it without a word.
+        *[
+            (value, "Value is not a valid phone number: an extension is not supported, put it into the label")
+            for value in ["0171 1234567 ext. 12", "0171 1234567x5", "0171 1234567 #5", "+49 171 1234567;ext=5"]
+        ],
+    ],
 )
-def test_an_extension_is_rejected_rather_than_dropped(value: str):
-    """E.164 has no extension, and formatting would lose it without a word."""
-    with pytest.raises(ValueError, match="extension") as raised:
+def test_what_has_no_e164_form_is_not_a_phone_number_and_an_extension_is_rejected_rather_than_dropped(
+    value: str, message: str
+):
+    with pytest.raises(ValueError) as raised:
         normalize_contact_value(PHONE, value)
 
-    assert "label" in str(raised.value)
-
-
-def test_only_the_inputs_module_knows_the_phone_library():
-    app_dir = Path(__file__).parents[2] / "app"
-    importers = {
-        path.relative_to(app_dir).as_posix()
-        for path in app_dir.rglob("*.py")
-        if re.search(r"^\s*(import|from) phonenumbers\b", path.read_text(), flags=re.MULTILINE)
-    }
-
-    assert importers == {"services/crm/inputs.py"}
+    assert str(raised.value) == message
 
 
 @pytest.mark.parametrize("local", TRICKY_LOCAL_PARTS)

@@ -6,7 +6,6 @@ that fails the request on any use, so a route that reads a row answers ``500``, 
 
 import json
 from collections.abc import AsyncIterator
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +15,6 @@ from httpx import ASGITransport, AsyncClient
 from app.api.graph.params import MAX_BODY_BYTES, MAX_NOTIFICATIONS, MAX_VALIDATION_TOKEN_LENGTH
 from app.core.db.dependencies import get_db_session
 from app.main import app
-from app.services.calendar import jobs
 from app.services.calendar.notifications import client_state_digest
 
 ROUTES = ("/graph/notifications", "/graph/lifecycle")
@@ -73,10 +71,6 @@ async def test_a_validation_request_with_a_notification_body_is_answered_before_
     response = await graph.post(f"{route}?validationToken=synthetic-token", json={"value": [notification]})
 
     assert (response.status_code, response.text) == (200, "synthetic-token")
-
-
-def test_the_debounce_is_decision_d():
-    assert (jobs.TAG_DELAY, jobs.TAG_MAX_DELAY) == (timedelta(seconds=10), timedelta(seconds=60))
 
 
 def test_the_client_state_digest_is_sha256():

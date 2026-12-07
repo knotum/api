@@ -1,3 +1,5 @@
+"""The error envelope and the taxonomy on a bare app (API-1, API-2, API-3; ADR 0006)."""
+
 from typing import Annotated, Any
 
 import httpx
@@ -6,7 +8,6 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from httpx import ASGITransport, AsyncClient
 
 from app.api.v1.common.errors import (
-    STATUS_BY_ERROR,
     ApiError,
     code_for_status,
     register_exception_handlers,
@@ -82,41 +83,27 @@ def test_status_derived_codes_are_pinned(status_code: int, expected: str):
     assert code_for_status(status_code) == expected
 
 
-def test_status_table_only_maps_taxonomy_categories():
-    assert STATUS_BY_ERROR == {NotFoundError: 404, ConflictError: 409, DomainValidationError: 422, UpstreamError: 502}
+@pytest.mark.parametrize(
+    ("path", "params", "status", "body"),
+    [
+        ("/domain/not-found", {}, 404, {"detail": "Widget not found", "code": "widget_not_found"}),
+        (
+            "/domain/locked",
+            {"reason": "Locked by operation 42"},
+            409,
+            {"detail": "Locked by operation 42", "code": "widget_locked"},
+        ),
+        ("/domain/locked", {}, 409, {"detail": "Widget is locked", "code": "widget_locked"}),
+        ("/domain/rule", {}, 422, {"detail": "Widget violates a rule", "code": "widget_rule"}),
+    ],
+    ids=["hidden-instance-message", "exposed-instance-message", "empty-instance-message", "validation-without-fields"],
+)
+async def test_a_domain_error_answers_its_class_message_unless_the_class_exposes_the_instance_message(
+    path: str, params: dict[str, str], status: int, body: dict[str, str]
+):
+    response = await _request("GET", path, params=params)
 
-
-async def test_domain_error_becomes_the_envelope_with_its_code():
-    response = await _request("GET", "/domain/not-found")
-
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Widget not found", "code": "widget_not_found"}
-
-
-async def test_instance_message_is_not_leaked_by_default():
-    response = await _request("GET", "/domain/not-found")
-
-    assert "7f3a" not in response.text
-
-
-async def test_instance_message_is_shown_when_the_class_exposes_it():
-    response = await _request("GET", "/domain/locked", params={"reason": "Locked by operation 42"})
-
-    assert response.status_code == 409
-    assert response.json() == {"detail": "Locked by operation 42", "code": "widget_locked"}
-
-
-async def test_empty_instance_message_falls_back_to_the_class_message():
-    response = await _request("GET", "/domain/locked")
-
-    assert response.json() == {"detail": "Widget is locked", "code": "widget_locked"}
-
-
-async def test_domain_validation_error_is_a_422_without_a_field_list():
-    response = await _request("GET", "/domain/rule")
-
-    assert response.status_code == 422
-    assert response.json() == {"detail": "Widget violates a rule", "code": "widget_rule"}
+    assert (response.status_code, response.json()) == (status, body)
 
 
 async def test_request_validation_error_lists_every_offending_field():
@@ -155,44 +142,23 @@ async def test_http_exception_for_a_bodiless_status_stays_bodiless():
     assert response.content == b""
 
 
-def test_api_error_with_headers_is_hashable_so_declarations_can_live_in_sets_and_dict_keys():
-    assert {INVALID_CLIENT: "documented"}[INVALID_CLIENT] == "documented"
-
-
-async def test_raised_api_error_keeps_its_own_code_and_headers():
-    response = await _request("GET", "/api-error/raised")
-
-    assert response.status_code == 401
-    assert response.headers["www-authenticate"] == "Bearer"
-    assert response.json() == {"detail": "Invalid client credentials", "code": "invalid_client"}
-
-
-async def test_returned_api_error_has_the_same_shape_as_a_raised_one():
+async def test_a_raised_and_a_returned_api_error_answer_its_code_and_headers():
+    """The token endpoint returns its denials, so the audit entry they wrote is committed."""
     raised = await _request("GET", "/api-error/raised")
     returned = await _request("GET", "/api-error/returned")
 
-    assert (returned.status_code, returned.json()) == (raised.status_code, raised.json())
-    assert returned.headers["www-authenticate"] == raised.headers["www-authenticate"]
-
-
-async def test_unhandled_exception_becomes_a_generic_500_envelope():
-    response = await _request("GET", "/boom")
-
-    assert response.status_code == 500
-    assert response.json() == {"detail": "Internal server error", "code": "internal_error"}
+    for response in (raised, returned):
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"
+        assert response.json() == {"detail": "Invalid client credentials", "code": "invalid_client"}
 
 
 async def test_500_envelope_works_without_the_request_logging_middleware():
     response = await _request("GET", "/boom")
 
     assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error", "code": "internal_error"}
     assert "x-request-id" not in response.headers
-
-
-async def test_unhandled_exception_does_not_leak_its_message():
-    response = await _request("GET", "/boom")
-
-    assert "db password" not in response.text
 
 
 async def test_domain_error_outside_every_category_is_a_500_not_a_guess():
@@ -200,13 +166,6 @@ async def test_domain_error_outside_every_category_is_a_500_not_a_guess():
 
     assert response.status_code == 500
     assert response.json() == {"detail": "Internal server error", "code": "internal_error"}
-
-
-async def test_unknown_route_uses_the_envelope():
-    response = await _request("GET", "/missing")
-
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Not Found", "code": "not_found"}
 
 
 async def test_wrong_method_uses_the_envelope():

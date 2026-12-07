@@ -1,0 +1,814 @@
+"""One test per route the app serves: who may call it, and what each of its domain errors answers.
+
+AUTH-2, AUTH-3, BIL-1, CAL-10 and CRM-14 (the guard), API-2, API-3 and API-5 (the domain errors and their
+documentation). ``ROUTES`` names every route with the scope it demands, which must follow its domain's rule; a route
+added without a row fails here, one left out of `openapi.json` too unless ``HIDDEN`` names it. Each error row stubs
+the service function the route calls, raises the error with an internal message and pins the status, ``code`` and
+``detail`` a client sees; every route documents exactly the codes of its rows and its ``declared`` ones.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from fastapi.routing import APIRoute, iter_route_contexts
+
+from app.core.auth import DiscordLogin, PasswordLogin, Principal, Scope, UserPrincipal
+from app.core.auth import dependencies as auth_dependencies
+from app.core.auth.roles import Role
+from app.core.auth.scopes import CLIENT_ONLY_SCOPES, VOUCHED_SCOPES
+from app.core.errors import DomainError
+from app.main import app
+from app.services.auth import (
+    ApplicationClientAlreadyExistsError,
+    ApplicationClientNotFoundError,
+    ApplicationClientScopeGrantNotFoundError,
+    ApplicationClientSecretNotFoundError,
+    InvalidClientScopeError,
+)
+from app.services.auth import action_tokens as action_tokens_service
+from app.services.auth.errors import (
+    DiscordAccountAlreadyLinkedError,
+    DiscordLinkNotFoundError,
+    InvalidActionTokenError,
+    LinkPartyNotAPersonError,
+    UnknownLinkPartyError,
+)
+from app.services.billing import errors as billing
+from app.services.calendar.errors import MailboxAlreadyExistsError, MailboxNotFoundError
+from app.services.crm import errors as crm
+from tests.api.stubbed_app import SETTINGS, application_headers, person_headers, stubbed_client
+
+HTTP_METHODS = {"get", "put", "post", "delete", "patch"}
+ID = "00000000-0000-0000-0000-0000000000aa"
+OTHER_ID = "00000000-0000-0000-0000-0000000000bb"
+SNOWFLAKE = "123456789012345678"
+PATH_VALUES = {
+    "alias_id": ID,
+    "client_id": "x",
+    "contact_info_id": ID,
+    "dependency_name": "database",
+    "discord_user_id": SNOWFLAKE,
+    "event_id": ID,
+    "lesson_id": ID,
+    "mailbox_id": ID,
+    "mode": "application",
+    "party_id": ID,
+    "role": "admin",
+    "scope_key": "auth:clients:manage",
+    "secret_id": ID,
+    "subject_id": "1",
+    "to_party_id": OTHER_ID,
+    "type": "parent_of",
+    "user_id": ID,
+    "valid_from": "2026-09-01",
+    "worker_name": "jobs",
+}
+INTERNAL = "internal: row 7f3a of lessons.quokka@example.org"
+FORBIDDEN = {"detail": "Not enough permissions", "code": "forbidden"}
+DERIVED_CODES = {"validation_error", "missing_token", "invalid_token", "forbidden"}
+
+type Error = tuple[Exception, int, str, str]
+"""A domain error a route answers: the raised error, the status, the ``code`` and the ``detail`` a client sees."""
+
+
+@dataclass(frozen=True)
+class Route:
+    scope: Scope | None
+    """What the guard demands; ``None``: any valid token."""
+    stub: str | None = None
+    """The service function the route calls, raising each of ``errors``."""
+    errors: tuple[Error, ...] = ()
+    json: dict[str, Any] | None = None
+    reach: bool = False
+    """Reach-aware (``require_access``): a person restricted to ``:own`` passes, an application with it does not."""
+    login_client: bool = False
+    """The login client's alone: an application principal, never a person's token."""
+    declared: frozenset[str] = frozenset()
+    """Error codes the route documents whose answers the DB tests drive; ``errors`` adds its own."""
+    public: bool = False
+    """No guard at all: the document names no security requirement."""
+
+
+def _public(*declared: str) -> Route:
+    return Route(None, public=True, declared=frozenset(declared))
+
+
+PUBLIC = _public()
+NOT_FOUND, STATE = "user_account_not_found", "user_account_state"
+
+
+def _users(*declared: str, json: dict[str, Any] | None = None) -> Route:
+    """An account route: its answers need the database, so `tests/db/auth/` drives them and the row pins the codes."""
+    return Route(Scope.AUTH_USERS_MANAGE, declared=frozenset(declared), json=json)
+
+
+def _crm(stub: str, *errors: Error, scope: Scope = Scope.CRM_WRITE, **fields: Any) -> Route:
+    return Route(scope, f"app.services.crm.{stub}", errors, **fields)
+
+
+def _billing(stub: str, *errors: Error, scope: Scope = Scope.BILLING_WRITE, **fields: Any) -> Route:
+    return Route(scope, f"app.services.billing.{stub}", errors, **fields)
+
+
+def _mailboxes(stub: str, *errors: Error, **fields: Any) -> Route:
+    return Route(Scope.CALENDAR_MANAGE, f"app.services.calendar.mailboxes.{stub}", errors, **fields)
+
+
+def _clients(stub: str, *errors: Error, **fields: Any) -> Route:
+    return Route(Scope.AUTH_CLIENTS_MANAGE, f"app.api.v1.auth.clients.{stub}", errors, **fields)
+
+
+PARTY_NOT_FOUND: Error = (crm.PartyNotFoundError(INTERNAL), 404, "party_not_found", "Party not found")
+PERSON_NOT_FOUND: Error = (crm.PersonNotFoundError(INTERNAL), 404, "person_not_found", "Person not found")
+ROLE_NOT_FOUND: Error = (crm.RoleNotFoundError(INTERNAL), 404, "role_not_found", "Role not assigned")
+UNKNOWN_SUBJECTS: Error = (
+    crm.UnknownSubjectError("Unknown subject: 5, 7"),
+    422,
+    "unknown_subject",
+    "Unknown subject: 5, 7",
+)
+CONTACT_INFO_EXISTS: Error = (
+    crm.ContactInfoAlreadyExistsError(INTERNAL),
+    409,
+    "contact_info_already_exists",
+    "Contact info already exists for this party",
+)
+CONTACT_INFO_NOT_FOUND: Error = (
+    crm.ContactInfoNotFoundError(INTERNAL),
+    404,
+    "contact_info_not_found",
+    "Contact info not found",
+)
+SUBJECT_NOT_FOUND: Error = (crm.SubjectNotFoundError(INTERNAL), 404, "subject_not_found", "Subject not found")
+SUBJECT_EXISTS: Error = (
+    crm.SubjectAlreadyExistsError(INTERNAL),
+    409,
+    "subject_already_exists",
+    "Subject already exists",
+)
+PARTY_IN_USE = "Party is still in use"
+INVALID_RELATION = "Invalid party relation"
+PERSON = {"firstname": "Max", "lastname": "Mustermann"}
+SUBJECT = {"title": "Mathematics"}
+
+LESSON_NOT_FOUND: Error = (billing.LessonNotFoundError(INTERNAL), 404, "lesson_not_found", "Lesson not found")
+UNKNOWN_STUDENT: Error = (billing.UnknownStudentError(INTERNAL), 422, "unknown_student", "Unknown student")
+NOT_QUARTER_HOUR: Error = (
+    billing.RateNotQuarterHourError(INTERNAL),
+    422,
+    "rate_not_quarter_hour",
+    "A rate must be at least 0 cents per hour and divisible by 4",
+)
+LESSON_EXISTS: Error = (
+    billing.LessonAlreadyExistsError(INTERNAL),
+    409,
+    "lesson_already_exists",
+    "The student already has a lesson at this start",
+)
+ALIAS_EXISTS: Error = (
+    billing.CalendarAliasAlreadyExistsError(INTERNAL),
+    409,
+    "calendar_alias_already_exists",
+    "An alias for this calendar name already exists",
+)
+EVENT_NOT_FOUND: Error = (
+    billing.CalendarEventNotFoundError(INTERNAL),
+    404,
+    "calendar_event_not_found",
+    "Calendar event not found",
+)
+LESSON = {"student_id": ID, "subject": "Mathe", "starts_at": "2026-11-02T16:00:00+01:00", "minutes": 60}
+
+MAILBOX_NOT_FOUND: Error = (MailboxNotFoundError(INTERNAL), 404, "mailbox_not_found", "Mailbox not found")
+
+CLIENT_NOT_FOUND: Error = (
+    ApplicationClientNotFoundError(INTERNAL),
+    404,
+    "application_client_not_found",
+    "Application client not found",
+)
+LINK_NOT_FOUND: Error = (DiscordLinkNotFoundError(INTERNAL), 404, "discord_link_not_found", "Discord link not found")
+ALREADY_LINKED: Error = (
+    DiscordAccountAlreadyLinkedError(INTERNAL),
+    409,
+    "discord_account_already_linked",
+    "The Discord account is linked to another party",
+)
+DISCORD_LINKS = "app.services.auth.discord_links"
+
+ROUTES: dict[tuple[str, str], Route] = {
+    ("GET", "/"): PUBLIC,
+    ("GET", "/health"): PUBLIC,
+    ("GET", "/health/live"): PUBLIC,
+    ("GET", "/health/dependencies"): PUBLIC,
+    ("GET", "/health/dependencies/{dependency_name}"): PUBLIC,
+    ("GET", "/health/workers"): PUBLIC,
+    ("GET", "/health/workers/{worker_name}"): PUBLIC,
+    ("POST", "/api/v1/auth/token"): _public(
+        "unsupported_grant_type",
+        "invalid_scope",
+        "invalid_grant",
+        "unauthorized_client",
+        "invalid_client",
+        "invalid_request",
+    ),
+    # auth: the token's own principal, the clients, the accounts, the Discord links, the login client's routes
+    ("GET", "/api/v1/auth/me"): Route(None),
+    ("GET", "/api/v1/auth/clients"): Route(Scope.AUTH_CLIENTS_MANAGE),
+    ("POST", "/api/v1/auth/clients"): _clients(
+        "create_application_client",
+        (
+            ApplicationClientAlreadyExistsError(INTERNAL),
+            409,
+            "application_client_already_exists",
+            "Application client already exists",
+        ),
+        json={"client_id": "x", "name": "X"},
+    ),
+    ("GET", "/api/v1/auth/clients/{client_id}"): _clients("get_application_client", CLIENT_NOT_FOUND),
+    ("PATCH", "/api/v1/auth/clients/{client_id}"): _clients(
+        "update_application_client", CLIENT_NOT_FOUND, json={"name": "Y"}
+    ),
+    ("POST", "/api/v1/auth/clients/{client_id}/secrets"): _clients(
+        "create_application_client_secret", CLIENT_NOT_FOUND, json={}
+    ),
+    ("DELETE", "/api/v1/auth/clients/{client_id}/secrets/{secret_id}"): _clients(
+        "revoke_application_client_secret",
+        CLIENT_NOT_FOUND,
+        (
+            ApplicationClientSecretNotFoundError(INTERNAL),
+            404,
+            "application_client_secret_not_found",
+            "Application client secret not found",
+        ),
+    ),
+    ("POST", "/api/v1/auth/clients/{client_id}/scopes"): _clients(
+        "grant_application_client_scopes",
+        CLIENT_NOT_FOUND,
+        (InvalidClientScopeError(INTERNAL), 400, "invalid_scope", "Invalid requested scope"),
+        json={"scopes": ["auth:clients:manage"], "mode": "application"},
+    ),
+    ("DELETE", "/api/v1/auth/clients/{client_id}/scopes/{mode}/{scope_key}"): _clients(
+        "revoke_application_client_scope",
+        CLIENT_NOT_FOUND,
+        (
+            ApplicationClientScopeGrantNotFoundError(INTERNAL),
+            404,
+            "application_client_scope_grant_not_found",
+            "Application client scope grant not found",
+        ),
+    ),
+    ("POST", "/api/v1/auth/users"): _users(
+        "unknown_account_party",
+        "account_party_not_a_person",
+        "user_account_already_exists",
+        "user_email_already_in_use",
+        json={"party_id": ID, "email": "admin@example.org", "roles": ["admin"]},
+    ),
+    ("GET", "/api/v1/auth/users"): Route(Scope.AUTH_USERS_MANAGE),
+    ("GET", "/api/v1/auth/users/{user_id}"): _users(NOT_FOUND),
+    ("PATCH", "/api/v1/auth/users/{user_id}"): _users(
+        NOT_FOUND, "user_email_already_in_use", STATE, json={"status": "disabled"}
+    ),
+    ("PUT", "/api/v1/auth/users/{user_id}/roles/{role}"): _users(NOT_FOUND),
+    ("DELETE", "/api/v1/auth/users/{user_id}/roles/{role}"): _users(NOT_FOUND, "user_role_not_found"),
+    ("POST", "/api/v1/auth/users/{user_id}/invitation"): _users(NOT_FOUND, STATE),
+    ("POST", "/api/v1/auth/users/{user_id}/password-reset"): _users(NOT_FOUND, STATE),
+    ("POST", "/api/v1/auth/users/{user_id}/discord-link-code"): _users(NOT_FOUND, STATE),
+    ("DELETE", "/api/v1/auth/users/{user_id}/sessions"): _users(NOT_FOUND),
+    ("GET", "/api/v1/auth/discord-links"): Route(Scope.AUTH_DISCORD_LINKS_READ),
+    ("GET", "/api/v1/auth/discord-links/{discord_user_id}"): Route(
+        Scope.AUTH_DISCORD_LINKS_READ, f"{DISCORD_LINKS}.get_discord_link", (LINK_NOT_FOUND,)
+    ),
+    ("PUT", "/api/v1/auth/discord-links/{discord_user_id}"): Route(
+        Scope.AUTH_USERS_MANAGE,
+        f"{DISCORD_LINKS}.link_discord_account",
+        (
+            (UnknownLinkPartyError(INTERNAL), 422, "unknown_link_party", "Unknown party"),
+            (
+                LinkPartyNotAPersonError(INTERNAL),
+                422,
+                "link_party_not_a_person",
+                "A Discord link belongs to a person, not to a company",
+            ),
+            ALREADY_LINKED,
+        ),
+        json={"party_id": ID},
+    ),
+    ("DELETE", "/api/v1/auth/discord-links/{discord_user_id}"): Route(
+        Scope.AUTH_USERS_MANAGE, f"{DISCORD_LINKS}.unlink_discord_account", (LINK_NOT_FOUND,)
+    ),
+    ("POST", "/api/v1/auth/discord-links/redeem"): Route(
+        Scope.AUTH_USERS_EXCHANGE,
+        "app.services.auth.discord_link_codes.redeem_discord_link_code",
+        (
+            (InvalidActionTokenError(INTERNAL), 422, "invalid_action_token", "Invalid or expired token"),
+            ALREADY_LINKED,
+        ),
+        json={"token": "sf_ua_the-link-code", "discord_user_id": SNOWFLAKE},
+        login_client=True,
+    ),
+    ("POST", "/api/v1/auth/password/redeem"): Route(
+        Scope.AUTH_USERS_LOGIN,
+        login_client=True,
+        declared=frozenset({"invalid_action_token", "weak_password"}),
+        json={"token": "sf_ua_the-reset-token", "new_password": "correct horse battery staple"},
+    ),
+    ("POST", "/api/v1/auth/revoke"): Route(
+        Scope.AUTH_USERS_LOGIN, login_client=True, json={"refresh_token": "sf_rt_the-refresh-token"}
+    ),
+    # crm: reads need crm:read - the party reads admit a person restricted to their reach - and writes crm:write
+    ("GET", "/api/v1/crm/parties"): Route(Scope.CRM_READ, reach=True),
+    ("GET", "/api/v1/crm/parties/{party_id}"): _crm(
+        "parties.load_party", PARTY_NOT_FOUND, scope=Scope.CRM_READ, reach=True
+    ),
+    ("DELETE", "/api/v1/crm/parties/{party_id}"): _crm(
+        "parties.delete_party",
+        PARTY_NOT_FOUND,
+        # The class exposes its message: the service names the kinds of links for the client.
+        (
+            crm.PartyInUseError(f"{PARTY_IN_USE}: discord_account, sevdesk_contact"),
+            409,
+            "party_in_use",
+            f"{PARTY_IN_USE}: discord_account, sevdesk_contact",
+        ),
+        (crm.PartyInUseError(), 409, "party_in_use", PARTY_IN_USE),
+    ),
+    ("POST", "/api/v1/crm/persons"): _crm(
+        "persons.create_person",
+        UNKNOWN_SUBJECTS,
+        (crm.UnknownSubjectError(), 422, "unknown_subject", "Unknown subject"),
+        json=PERSON,
+    ),
+    ("PATCH", "/api/v1/crm/persons/{party_id}"): _crm(
+        "persons.update_person", PERSON_NOT_FOUND, json={"firstname": "Max"}
+    ),
+    ("PUT", "/api/v1/crm/persons/{party_id}/student"): _crm(
+        "roles.put_student_role",
+        PERSON_NOT_FOUND,
+        UNKNOWN_SUBJECTS,
+        json={"preferred_meeting_tool": "discord", "subject_ids": [1]},
+    ),
+    ("DELETE", "/api/v1/crm/persons/{party_id}/student"): _crm(
+        "roles.remove_student_role", PERSON_NOT_FOUND, ROLE_NOT_FOUND
+    ),
+    ("PUT", "/api/v1/crm/persons/{party_id}/tutor"): _crm(
+        "roles.put_tutor_role", PERSON_NOT_FOUND, UNKNOWN_SUBJECTS, json={"subject_ids": [1]}
+    ),
+    ("DELETE", "/api/v1/crm/persons/{party_id}/tutor"): _crm(
+        "roles.remove_tutor_role", PERSON_NOT_FOUND, ROLE_NOT_FOUND
+    ),
+    ("POST", "/api/v1/crm/parties/{party_id}/contact-infos"): _crm(
+        "contact_infos.add_contact_info",
+        PARTY_NOT_FOUND,
+        CONTACT_INFO_EXISTS,
+        json={"type": "email", "value": "max.mustermann@example.com"},
+    ),
+    ("PATCH", "/api/v1/crm/parties/{party_id}/contact-infos/{contact_info_id}"): _crm(
+        "contact_infos.update_contact_info",
+        CONTACT_INFO_NOT_FOUND,
+        CONTACT_INFO_EXISTS,
+        (
+            crm.InvalidContactValueError(INTERNAL),
+            422,
+            "invalid_contact_value",
+            "Value is not valid for this contact info type",
+        ),
+        json={"value": "a@b.example"},
+    ),
+    ("DELETE", "/api/v1/crm/parties/{party_id}/contact-infos/{contact_info_id}"): _crm(
+        "contact_infos.remove_contact_info", CONTACT_INFO_NOT_FOUND
+    ),
+    ("GET", "/api/v1/crm/parties/{party_id}/relations"): _crm(
+        "relations.list_relations", PARTY_NOT_FOUND, scope=Scope.CRM_READ
+    ),
+    ("PUT", "/api/v1/crm/parties/{party_id}/relations/{type}/{to_party_id}"): _crm(
+        "relations.put_relation",
+        PARTY_NOT_FOUND,
+        (crm.RelatedPartyNotFoundError(INTERNAL), 404, "related_party_not_found", "Related party not found"),
+        (
+            crm.InvalidPartyRelationError(f"{INVALID_RELATION}: pays_for must point to a person"),
+            422,
+            "invalid_party_relation",
+            f"{INVALID_RELATION}: pays_for must point to a person",
+        ),
+        (crm.InvalidPartyRelationError(), 422, "invalid_party_relation", INVALID_RELATION),
+    ),
+    ("DELETE", "/api/v1/crm/parties/{party_id}/relations/{type}/{to_party_id}"): _crm(
+        "relations.remove_relation",
+        (crm.PartyRelationNotFoundError(INTERNAL), 404, "party_relation_not_found", "Party relation not found"),
+    ),
+    ("POST", "/api/v1/crm/companies"): Route(Scope.CRM_WRITE, json={"name": "Musterfirma GmbH"}),
+    ("PATCH", "/api/v1/crm/companies/{party_id}"): _crm(
+        "companies.update_company",
+        (crm.CompanyNotFoundError(INTERNAL), 404, "company_not_found", "Company not found"),
+        json={"name": "Musterfirma"},
+    ),
+    ("GET", "/api/v1/crm/subjects"): Route(Scope.CRM_READ),
+    ("POST", "/api/v1/crm/subjects"): _crm("subjects.create_subject", SUBJECT_EXISTS, json=SUBJECT),
+    ("PATCH", "/api/v1/crm/subjects/{subject_id}"): _crm(
+        "subjects.update_subject", SUBJECT_NOT_FOUND, SUBJECT_EXISTS, json=SUBJECT
+    ),
+    ("DELETE", "/api/v1/crm/subjects/{subject_id}"): _crm(
+        "subjects.delete_subject",
+        SUBJECT_NOT_FOUND,
+        (
+            crm.SubjectInUseError(INTERNAL),
+            409,
+            "subject_in_use",
+            "Subject is still assigned to students or tutors",
+        ),
+    ),
+    # billing: reads need billing:read, writes billing:write, and neither stands in for the other
+    ("GET", "/api/v1/billing/lessons"): Route(Scope.BILLING_READ),
+    ("POST", "/api/v1/billing/lessons"): _billing(
+        "lessons.create_lesson", UNKNOWN_STUDENT, NOT_QUARTER_HOUR, LESSON_EXISTS, json=LESSON
+    ),
+    ("GET", "/api/v1/billing/lessons/{lesson_id}"): _billing(
+        "lessons.get_lesson", LESSON_NOT_FOUND, scope=Scope.BILLING_READ
+    ),
+    ("PATCH", "/api/v1/billing/lessons/{lesson_id}"): _billing(
+        "lessons.update_lesson",
+        LESSON_NOT_FOUND,
+        UNKNOWN_STUDENT,
+        NOT_QUARTER_HOUR,
+        (
+            billing.LessonNotBillableError(INTERNAL),
+            422,
+            "lesson_not_billable",
+            "Only a held or cancelled lesson can be billable",
+        ),
+        LESSON_EXISTS,
+        json={"status": "held"},
+    ),
+    ("GET", "/api/v1/billing/students/{party_id}/rates"): _billing(
+        "rates.list_rates", PARTY_NOT_FOUND, scope=Scope.BILLING_READ
+    ),
+    ("PUT", "/api/v1/billing/students/{party_id}/rates/{valid_from}"): _billing(
+        "rates.put_rate", PARTY_NOT_FOUND, UNKNOWN_STUDENT, NOT_QUARTER_HOUR, json={"cents_per_hour": 3000}
+    ),
+    ("DELETE", "/api/v1/billing/students/{party_id}/rates/{valid_from}"): _billing(
+        "rates.delete_rate",
+        PARTY_NOT_FOUND,
+        (billing.RateNotFoundError(INTERNAL), 404, "rate_not_found", "Rate not found"),
+    ),
+    ("GET", "/api/v1/billing/students/{party_id}/payer"): _billing(
+        "payers.get_student_payer", PARTY_NOT_FOUND, scope=Scope.BILLING_READ
+    ),
+    ("POST", "/api/v1/billing/lessons/{lesson_id}/resolve-payer"): _billing(
+        "payers.resolve_lesson_payer", LESSON_NOT_FOUND
+    ),
+    ("PUT", "/api/v1/billing/parties/{party_id}/sevdesk-contact"): _billing(
+        "payers.link_sevdesk_contact",
+        PARTY_NOT_FOUND,
+        (
+            billing.SevdeskContactAlreadyLinkedError(INTERNAL),
+            409,
+            "sevdesk_contact_already_linked",
+            "The party or the sevDesk contact is already linked",
+        ),
+        json={"sevdesk_contact_id": "1234567"},
+    ),
+    ("DELETE", "/api/v1/billing/parties/{party_id}/sevdesk-contact"): _billing(
+        "payers.unlink_sevdesk_contact", PARTY_NOT_FOUND
+    ),
+    ("PUT", "/api/v1/billing/parties/{party_id}/manual-billing"): _billing(
+        "payers.put_manual_payer", PARTY_NOT_FOUND, json={}
+    ),
+    ("DELETE", "/api/v1/billing/parties/{party_id}/manual-billing"): _billing(
+        "payers.delete_manual_payer", PARTY_NOT_FOUND
+    ),
+    ("POST", "/api/v1/billing/calendar/import"): _billing(
+        "calendar.import_calendar",
+        (
+            billing.CalendarUnavailableError(INTERNAL),
+            502,
+            "calendar_unavailable",
+            "The lesson calendar could not be read",
+        ),
+        json={"first_day": "2026-11-02", "last_day": "2026-11-08"},
+    ),
+    ("GET", "/api/v1/billing/calendar/events"): Route(Scope.BILLING_READ),
+    ("POST", "/api/v1/billing/calendar/events/{event_id}/assign"): _billing(
+        "calendar.assign_event",
+        EVENT_NOT_FOUND,
+        UNKNOWN_STUDENT,
+        (
+            billing.CalendarEventNotAssignableError(INTERNAL),
+            422,
+            "calendar_event_not_assignable",
+            "The calendar event cannot become a lesson: its start is not on a whole minute",
+        ),
+        (
+            billing.CalendarEventAlreadyAssignedError(INTERNAL),
+            409,
+            "calendar_event_already_assigned",
+            "The calendar event already has a lesson",
+        ),
+        LESSON_EXISTS,
+        ALIAS_EXISTS,
+        json={"student_id": ID, "subject": "Mathe", "minutes": 60},
+    ),
+    ("POST", "/api/v1/billing/calendar/events/{event_id}/dismiss"): _billing("calendar.dismiss_event", EVENT_NOT_FOUND),
+    ("GET", "/api/v1/billing/calendar/aliases"): Route(Scope.BILLING_READ),
+    ("POST", "/api/v1/billing/calendar/aliases"): _billing(
+        "calendar_aliases.create_alias",
+        UNKNOWN_STUDENT,
+        ALIAS_EXISTS,
+        json={"name": "Student B", "student_id": ID},
+    ),
+    ("DELETE", "/api/v1/billing/calendar/aliases/{alias_id}"): _billing(
+        "calendar_aliases.delete_alias",
+        (billing.CalendarAliasNotFoundError(INTERNAL), 404, "calendar_alias_not_found", "Calendar alias not found"),
+    ),
+    # calendar: every route needs calendar:manage, reads too
+    ("GET", "/api/v1/calendar/mailboxes"): _mailboxes("list_mailboxes"),
+    ("POST", "/api/v1/calendar/mailboxes"): _mailboxes(
+        "create_mailbox",
+        (
+            MailboxAlreadyExistsError(INTERNAL),
+            409,
+            "mailbox_already_exists",
+            "A mailbox with this address already exists",
+        ),
+        json={"address": "lessons.b@example.org"},
+    ),
+    ("PATCH", "/api/v1/calendar/mailboxes/{mailbox_id}"): _mailboxes(
+        "update_mailbox", MAILBOX_NOT_FOUND, json={"active": False}
+    ),
+    ("POST", "/api/v1/calendar/mailboxes/{mailbox_id}/sync"): _mailboxes("request_sync", MAILBOX_NOT_FOUND),
+}
+
+
+SCOPE_BY_DOMAIN = {
+    "/api/v1/crm/": (Scope.CRM_READ, Scope.CRM_WRITE),
+    "/api/v1/billing/": (Scope.BILLING_READ, Scope.BILLING_WRITE),
+    "/api/v1/calendar/": (Scope.CALENDAR_MANAGE, Scope.CALENDAR_MANAGE),
+}
+SCOPE_EXCEPTIONS: dict[tuple[str, str], Scope] = {}
+"""Routes of a domain that demand another scope than its rule, each on purpose: none today."""
+
+HIDDEN = {("POST", "/graph/notifications"), ("POST", "/graph/lifecycle")}
+"""Microsoft Graph's webhooks: out of `openapi.json` on purpose (CAL-13, `test_graph_notifications.py`)."""
+
+
+def _app_routes() -> set[tuple[str, str]]:
+    """Every route the app serves, read from the routes themselves: a route the document leaves out shows up too."""
+    return {
+        (method, path)
+        for context in iter_route_contexts(app.routes)
+        if isinstance(context.original_route, APIRoute) and (path := context.path)
+        for method in context.methods or ()
+    }
+
+
+def _operations() -> dict[tuple[str, str], dict[str, Any]]:
+    return {
+        (method.upper(), path): operation
+        for path, item in app.openapi()["paths"].items()
+        for method, operation in item.items()
+        if method in HTTP_METHODS
+    }
+
+
+@pytest.mark.parametrize("key", sorted(ROUTES.keys() | (_app_routes() - HIDDEN)), ids=" ".join)
+async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(key: tuple[str, str], monkeypatch):
+    method, template = key
+    assert key in _app_routes() - HIDDEN, "the table names a route the app does not have"
+    assert key in _operations(), "a route the app serves is missing from openapi.json"
+    assert key in ROUTES, "a new route needs its row: its scope and its errors"
+    route = ROUTES[key]
+    operation = _operations()[key]
+    assert _documented_codes(operation) == {code for _, _, code, _ in route.errors} | route.declared
+    if route.public:
+        assert "security" not in operation
+        return
+    path = template.format(**PATH_VALUES)
+    assert route.scope == _domain_scope(method, template, route.scope)
+    assert _documented_scopes(operation) == _required_scopes(route)
+
+    async with stubbed_client(raise_app_exceptions=False) as client:
+        unauthenticated = await client.request(method, path)
+        assert unauthenticated.status_code == 401
+        assert unauthenticated.json()["code"] == "unauthorized"
+        assert unauthenticated.headers["www-authenticate"] == _challenge(route)
+
+        for headers in _lacking(route):
+            response = await client.request(method, path, headers=headers)
+            assert (response.status_code, response.json()) == (403, FORBIDDEN)
+
+        if route.stub is not None:
+            monkeypatch.setattr(route.stub, _raises(HTTPException(status_code=418)))
+        for headers in _holding(route):
+            response = await client.request(method, path, json=route.json, headers=headers)
+            assert _passed_guard_and_validation(response.status_code), response.text
+
+        if route.login_client:
+            app.dependency_overrides[auth_dependencies.get_current_principal] = _person_with_every_scope
+            response = await client.request(method, path, json=route.json)
+            assert (response.status_code, response.json()) == (
+                403,
+                {"detail": "Application principal required", "code": "forbidden"},
+            )
+            del app.dependency_overrides[auth_dependencies.get_current_principal]
+
+        for error, status, code, detail in route.errors:
+            assert route.stub is not None and route.scope is not None
+            monkeypatch.setattr(route.stub, _raises(error))
+            response = await client.request(method, path, json=route.json, headers=application_headers(route.scope))
+            assert (response.status_code, response.json()) == (status, {"detail": detail, "code": code}), code
+            assert INTERNAL not in response.text
+
+
+# A body each request model refuses: the route reads its body through that model (BIL-2, BIL-8, BIL-13).
+REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
+    ("PUT", "/api/v1/billing/students/{party_id}/rates/{valid_from}"): {"cents_per_hour": -4},
+    ("POST", "/api/v1/billing/calendar/import"): {"first_day": "2026-11-08", "last_day": "2026-11-02"},
+    ("POST", "/api/v1/billing/calendar/events/{event_id}/assign"): {
+        "student_id": ID,
+        "subject": "Mathe",
+        "minutes": 50,
+    },
+    ("PUT", "/api/v1/billing/parties/{party_id}/sevdesk-contact"): {"sevdesk_contact_id": "04711"},
+}
+
+
+@pytest.mark.parametrize("key", REFUSED_BODIES, ids=" ".join)
+async def test_a_body_the_request_model_refuses_is_a_422_before_the_service_runs(key: tuple[str, str], monkeypatch):
+    method, template = key
+    route = ROUTES[key]
+    assert route.stub is not None and route.scope is not None
+    calls: list[object] = []
+
+    async def service(*args: object, **kwargs: object) -> None:
+        calls.append(args)
+
+    monkeypatch.setattr(route.stub, service)
+    async with stubbed_client(raise_app_exceptions=False) as client:
+        response = await client.request(
+            method, template.format(**PATH_VALUES), json=REFUSED_BODIES[key], headers=application_headers(route.scope)
+        )
+
+    assert (response.status_code, response.json()["code"]) == (422, "validation_error")
+    assert calls == []
+
+
+def _passed_guard_and_validation(status: int) -> bool:
+    """Past the guard and the request model: the 418 of the stubbed service or session the route reached, or a 2xx
+    from a route that answers without either. Never a 401/403, a 422 or a 5xx."""
+    return 200 <= status < 300 or status == 418
+
+
+def _domain_scope(method: str, template: str, scope: Scope | None) -> Scope | None:
+    """The scope a domain's rule demands: reads its read scope, writes its write scope; calendar has one scope.
+    A route outside these domains, or one of ``SCOPE_EXCEPTIONS``, keeps the scope of its row."""
+    if (method, template) in SCOPE_EXCEPTIONS:
+        return SCOPE_EXCEPTIONS[(method, template)]
+    for prefix, (read, write) in SCOPE_BY_DOMAIN.items():
+        if template.startswith(prefix):
+            return read if method == "GET" else write
+    return scope
+
+
+def _documented_scopes(operation: dict[str, Any]) -> list[list[str]]:
+    return [
+        [str(scope) for scope in scopes] for requirement in operation["security"] for scopes in requirement.values()
+    ]
+
+
+def _required_scopes(route: Route) -> list[list[str]]:
+    """The alternatives the document names: none for a token without scope, ``crm:read:own`` next to a reach scope."""
+    if route.scope is None:
+        return [[]]
+    return [[route.scope], [Scope.CRM_READ_OWN]] if route.reach else [[route.scope]]
+
+
+def _challenge(route: Route) -> str:
+    if route.scope is None:
+        return "Bearer"
+    return f'Bearer scope="{Scope.CRM_READ_OWN if route.reach else route.scope}"'
+
+
+def _lacking(route: Route) -> list[dict[str, str]]:
+    """Tokens that hold every scope but the one the route demands: an application's and a person's - and for a
+    login client's route the token the bot obtained for a Discord user, since no person's token passes there."""
+    if route.scope is None:
+        return []
+    # A person restricted to their reach passes a reach-aware route; an application with `:own` does not.
+    person_lacks = {route.scope, Scope.CRM_READ_OWN} if route.reach else {route.scope}
+    lacking = [
+        application_headers(*(set(Scope) - {route.scope})),
+        person_headers(*(set(Scope) - CLIENT_ONLY_SCOPES - person_lacks)),
+    ]
+    if route.login_client:
+        lacking.append(person_headers(*VOUCHED_SCOPES, login=DiscordLogin(), client_id="knotum-bot"))
+    return lacking
+
+
+def _holding(route: Route) -> list[dict[str, str]]:
+    if route.scope is None:
+        return [application_headers(Scope.CRM_READ), person_headers(Scope.ACCOUNT_SELF)]
+    holding = [application_headers(route.scope)]
+    if not route.login_client:
+        holding.append(person_headers(route.scope))
+    if route.reach:
+        holding.append(person_headers(Scope.ACCOUNT_SELF, Scope.CRM_READ_OWN))
+    return holding
+
+
+async def _person_with_every_scope() -> Principal:
+    """Built without a token: a signed person's token cannot carry the client-only scope the route demands."""
+    return UserPrincipal(
+        principal_id=uuid4(),
+        client_id="portal",
+        scopes=frozenset(Scope),
+        party_id=uuid4(),
+        roles=frozenset({Role.ADMIN}),
+        login=PasswordLogin(session_id=uuid4()),
+    )
+
+
+def _documented_codes(operation: dict[str, Any]) -> set[str]:
+    """Every error example of an operation, minus the ones every guarded route derives."""
+    return {
+        code
+        for response in operation["responses"].values()
+        for code in response.get("content", {}).get("application/json", {}).get("examples", {})
+    } - DERIVED_CODES
+
+
+def _raises(error: Exception):
+    async def _inner(*args: object, **kwargs: object) -> None:
+        raise error
+
+    return _inner
+
+
+# The closed catalogs: every error class of a domain lives in its errors module and is pinned on a route above.
+CATALOGS = {
+    "crm": ("app.services.crm", "app.api.v1.crm"),
+    "billing": ("app.services.billing", "app.api.v1.billing"),
+    "calendar": ("app.services.calendar", "app.api.v1.calendar"),
+}
+# The closed catalog of the billing spec: no class outside it may ever exist.
+BILLING_SPEC_CATALOG = {
+    "LessonNotFoundError", "RateNotFoundError", "CalendarEventNotFoundError", "CalendarAliasNotFoundError",
+    "InvoiceNotFoundError", "PrepaidAccountNotFoundError", "PrepaidEntryNotFoundError",
+    "LessonAlreadyExistsError", "LessonChargedError", "CalendarAliasAlreadyExistsError",
+    "CalendarEventAlreadyAssignedError", "SevdeskContactAlreadyLinkedError", "PreviewOutdatedError",
+    "InvoiceStateError", "PrepaidAccountAlreadyOpenError", "PrepaidAccountNotSettledError",
+    "PrepaidAccountStartsBeforeLastCloseError", "PrepaidEntryAlreadyVoidedError",
+    "UnknownStudentError", "RateNotQuarterHourError", "LessonNotBillableError", "CalendarEventNotAssignableError",
+    "MixedPayersError", "InvoiceBlockedError", "PrepaidEntryNotVoidableError", "TopupAmountOutOfRangeError",
+    "SevdeskUnavailableError", "SevdeskRefusedError", "CalendarUnavailableError",
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("domain", CATALOGS)
+def test_every_error_of_a_domain_is_in_its_catalog_and_pinned_on_a_route(domain: str):
+    packages = CATALOGS[domain]
+    # Importing the app has imported every module of the domain, so a class defined outside errors.py shows up.
+    defined = {error for error in _subclasses(DomainError) if error.__module__.startswith(packages)}
+    pinned = {type(error) for route in ROUTES.values() for error, *_ in route.errors}
+
+    assert defined
+    assert {error.__module__ for error in defined} == {f"app.services.{domain}.errors"}
+    assert defined <= pinned
+    if domain == "billing":
+        assert {error.__name__ for error in defined} <= BILLING_SPEC_CATALOG
+
+
+def _subclasses(error_type: type[DomainError]) -> set[type[DomainError]]:
+    found = set(error_type.__subclasses__())
+    return found.union(*(_subclasses(subclass) for subclass in found))
+
+
+async def test_a_login_clients_route_validates_the_token_once(monkeypatch):
+    """One guard declaration: the scope and the principal type are checked on a single validation."""
+    validate = auth_dependencies.validate_access_token
+    validations: list[str] = []
+
+    def counting(token: str, settings: object) -> Principal:
+        validations.append(token)
+        return validate(token, SETTINGS)
+
+    monkeypatch.setattr(auth_dependencies, "validate_access_token", counting)
+    monkeypatch.setattr(action_tokens_service, "redeem_action_token", _returns_none)
+    async with stubbed_client() as client:
+        response = await client.post(
+            "/api/v1/auth/password/redeem",
+            json={"token": "sf_ua_whatever", "new_password": "correct horse battery staple"},
+            headers=application_headers(Scope.AUTH_USERS_LOGIN),
+        )
+
+    assert response.status_code == 204
+    assert len(validations) == 1
+
+
+async def _returns_none(*_args: object, **_kwargs: object) -> None:
+    return None

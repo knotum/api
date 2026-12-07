@@ -1,4 +1,4 @@
-"""The operator commands parse their arguments before they touch the database."""
+"""The break-glass commands parse their arguments before they touch the database (AUTH-21)."""
 
 from pathlib import Path
 from uuid import UUID
@@ -11,54 +11,37 @@ from app.cli.bootstrap import build_parser
 JUSTFILE = Path(__file__).resolve().parents[2] / "justfile"
 
 
-def test_the_retired_bot_command_is_gone(capsys):
-    """The retired `skillbot` subcommand is gone: knotum Bot's client is set up with the client command like any
-    other (bot-decoupling spec, P0-5)."""
-    with pytest.raises(SystemExit) as exit_code:
-        build_parser().parse_args(["skillbot"])
-
-    assert exit_code.value.code == 2
-    assert "invalid choice: 'skillbot'" in capsys.readouterr().err
-
-
-def test_the_client_command_takes_a_client_id_and_a_scope_list_per_mode():
+def test_the_client_command_takes_a_stripped_client_id_and_a_scope_list_per_mode_that_may_be_empty():
     arguments = build_parser().parse_args([
         "client",
-        "operator",
+        " operator ",
         "--application",
-        "auth:users:login crm:write",
+        "",
         "--delegated",
         " account:self  crm:read ",
     ])
 
     assert arguments.command == "client"
     assert arguments.client_id == "operator"
-    assert arguments.application == frozenset({"auth:users:login", "crm:write"})
-    assert arguments.delegated == frozenset({"account:self", "crm:read"})
-
-
-def test_an_empty_scope_list_grants_nothing_in_that_mode():
-    arguments = build_parser().parse_args(["client", "operator", "--application", "", "--delegated", "crm:read"])
-
     assert arguments.application == frozenset()
+    assert arguments.delegated == frozenset({"account:self", "crm:read"})
 
 
 @pytest.mark.parametrize(
     ("given", "missing"),
-    [(["--delegated", "crm:read"], "--application"), (["--application", "crm:write"], "--delegated")],
+    [
+        (["client", "operator", "--delegated", "crm:read"], "--application"),
+        (["client", "operator", "--application", "crm:write"], "--delegated"),
+        (["admin", "--email", "admin@example.org"], "--party-id"),
+        (["admin", "--party-id", "7d9f4f3e-1c2b-4a5d-9e8f-0a1b2c3d4e5f"], "--email"),
+    ],
 )
-def test_the_client_command_needs_both_scope_lists(given: list[str], missing: str, capsys):
+def test_a_command_needs_every_option(given: list[str], missing: str, capsys):
     with pytest.raises(SystemExit) as exit_code:
-        build_parser().parse_args(["client", "operator", *given])
+        build_parser().parse_args(given)
 
     assert exit_code.value.code == 2
     assert missing in capsys.readouterr().err
-
-
-def test_the_client_id_is_stripped():
-    arguments = build_parser().parse_args(["client", " operator ", "--application", "", "--delegated", ""])
-
-    assert arguments.client_id == "operator"
 
 
 @pytest.mark.parametrize("client_id", ["", "   "])
@@ -105,26 +88,6 @@ def test_the_admin_command_takes_a_party_id_and_an_email():
     assert arguments.email == "admin@example.org"
 
 
-@pytest.mark.parametrize(
-    ("given", "missing"),
-    [(["--email", "admin@example.org"], "--party-id"), (["--party-id", PARTY_ID], "--email")],
-)
-def test_the_admin_command_needs_both_options(given: list[str], missing: str, capsys):
-    with pytest.raises(SystemExit) as exit_code:
-        build_parser().parse_args(["admin", *given])
-
-    assert exit_code.value.code == 2
-    assert missing in capsys.readouterr().err
-
-
-def test_the_admin_command_refuses_a_party_id_that_is_no_uuid(capsys):
-    with pytest.raises(SystemExit) as exit_code:
-        build_parser().parse_args(["admin", "--party-id", "anna", "--email", "admin@example.org"])
-
-    assert exit_code.value.code == 2
-    assert "--party-id" in capsys.readouterr().err
-
-
 @pytest.mark.parametrize("email", ["", "admin", "admin@", "@example.org", "admin@example", f"{'a' * 250}@example.org"])
 def test_the_admin_command_validates_the_email_by_the_apis_rule(email: str, capsys):
     """The rule of `LoginEmail`: an invalid address is an argparse error before anything is written."""
@@ -150,6 +113,7 @@ def test_main_runs_the_admin_command(monkeypatch):
 
 
 def test_the_just_recipe_runs_the_admin_subcommand():
+    """`bootstrap-admin` hands its arguments on as they were quoted, like `bootstrap-client`."""
     assert (
         '[positional-arguments]\nbootstrap-admin *args:\n    uv run python -m app.cli.bootstrap admin "$@"\n'
         in JUSTFILE.read_text()

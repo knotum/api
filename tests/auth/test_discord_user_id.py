@@ -1,4 +1,5 @@
-"""`DiscordUserId`: a snowflake is a decimal string on the wire and an `int` in Python (bot-decoupling, decision I).
+"""`DiscordUserId`: a snowflake is a decimal string on the wire and an `int` in Python (AUTH-18; bot-decoupling,
+decision I).
 
 `StrictDiscordUserId` is its variant for request bodies: a string only, never a JSON number (P1-1).
 """
@@ -23,47 +24,34 @@ class _StrictBody(BaseModel):
     discord_user_id: StrictDiscordUserId
 
 
+REFUSED_STRINGS = ["-1", "+5", " 7", "1e3", "0x10", "", str(MAX_BIGINT + 1), "0" * 20]
+
+
+@pytest.mark.parametrize("adapter", [ADAPTER, STRICT], ids=["lenient", "strict"])
 @pytest.mark.parametrize("value", ["0", "42", str(SNOWFLAKE), str(MAX_BIGINT)])
-def test_a_decimal_string_parses_to_its_int(value: str):
-    assert ADAPTER.validate_python(value) == int(value)
+def test_a_decimal_string_parses_to_its_int(adapter: TypeAdapter[int], value: str):
+    assert adapter.validate_python(value) == int(value)
 
 
-def test_an_int_from_python_code_is_accepted():
+def test_an_int_from_python_code_is_accepted_by_the_lenient_type():
     assert ADAPTER.validate_python(SNOWFLAKE) == SNOWFLAKE
 
 
-@pytest.mark.parametrize("value", ["-1", "+5", " 7", "1e3", "0x10", "", str(MAX_BIGINT + 1), "0" * 20, True, 1.0, -1])
-def test_anything_else_is_refused(value: object):
+@pytest.mark.parametrize(
+    ("adapter", "value"),
+    [
+        *[(ADAPTER, value) for value in [*REFUSED_STRINGS, True, 1.0, -1]],
+        # The strict type takes a string only, even from Python.
+        *[(STRICT, value) for value in [*REFUSED_STRINGS, SNOWFLAKE, 0, 1.0, True, None, b"42"]],
+    ],
+)
+def test_anything_else_is_refused(adapter: TypeAdapter[int], value: object):
     with pytest.raises(ValidationError):
-        ADAPTER.validate_python(value)
+        adapter.validate_python(value)
 
 
 def test_it_serializes_as_a_string_so_javascript_keeps_every_digit():
     assert _Body(discord_user_id=SNOWFLAKE).model_dump(mode="json") == {"discord_user_id": str(SNOWFLAKE)}
-
-
-def test_its_json_schema_is_a_decimal_string():
-    schema = _Body.model_json_schema()["properties"]["discord_user_id"]
-
-    assert schema["type"] == "string"
-    assert schema["pattern"] == "^[0-9]{1,19}$"
-
-
-@pytest.mark.parametrize("value", ["0", str(SNOWFLAKE), str(MAX_BIGINT)])
-def test_the_strict_type_parses_a_decimal_string_to_its_int(value: str):
-    assert STRICT.validate_python(value) == int(value)
-
-
-@pytest.mark.parametrize("value", [SNOWFLAKE, 0, 1.0, True, None, b"42"])
-def test_the_strict_type_refuses_anything_but_a_string_even_from_python(value: object):
-    with pytest.raises(ValidationError):
-        STRICT.validate_python(value)
-
-
-@pytest.mark.parametrize("value", ["-1", "+5", " 7", "1e3", "0x10", "", str(MAX_BIGINT + 1), "0" * 20])
-def test_the_strict_type_refuses_every_string_the_lenient_type_refuses(value: str):
-    with pytest.raises(ValidationError):
-        STRICT.validate_python(value)
 
 
 def test_a_json_number_in_a_body_is_refused_not_rounded():

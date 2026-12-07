@@ -5,6 +5,9 @@
 > operator commands from `app/core/auth/bootstrap.py` to `app/cli/bootstrap.py`; the paths below name the new home.
 > Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
 > `tests/test_architecture.py`, one table row per boundary; the slices below name the tests they had then.
+> Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
+> live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
+> `tests/api/test_auth_token_grants.py`; the slices below name the tests they had then.
 > Tracking: [#85](https://github.com/knotum/api/issues/85)
 > The bot parts are superseded by [`bot-decoupling.md`](bot-decoupling.md) (2026-09): the bot schema, the grant
 > engine and `bot:*` leave the knotum API; the token exchange and Discord links are built there, tutor reach in its own arc.
@@ -573,7 +576,8 @@ exchange, Discord links, the retirement of the grant engine and the change signa
       output, as the archived `test_auth_users_logging.py` does).
 - [x] Every property of every new schema, every new property of a changed schema and every new path and query
       parameter has a description in `openapi.json`; an auth schema a slice changes derives from `ApiModel`; the
-      operation IDs of the auth routes match `^auth_[a-z_]+$`.
+      operation IDs of the auth routes match `^auth_[a-z_]+$`. _Proven by_ `test_every_property_and_parameter_is_described`
+      and the operation ID test in [`test_openapi_contract.py`](../../tests/api/test_openapi_contract.py).
 - [x] `just check-all` is green; `openapi.json` is regenerated with `just openapi`, never edited.
 - [x] **knotum Bot keeps working.** `client_credentials`, the claims of an application token and every `/bot` route
       behave exactly as before for an application principal: the `client_credentials` response body keeps exactly

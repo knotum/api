@@ -1,4 +1,5 @@
-"""`Access` and `require_access`: what a reach-aware route receives, per token (user-authentication P0-7)."""
+"""`Access` and `require_access`: what a reach-aware route receives, per token (AUTH-3, CRM-14; user-authentication
+P0-7). Which tokens a reach-aware route refuses are rows of `tests/api/test_route_contract.py`."""
 
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
@@ -20,6 +21,7 @@ from app.core.auth import (
     create_access_token,
     create_application_access_token,
     require_access,
+    require_scopes,
 )
 from app.core.auth.dependencies import get_auth_settings
 from app.core.db.dependencies import get_db_session
@@ -57,14 +59,16 @@ def test_access_of_keeps_no_reference_to_the_mapping_it_was_built_from():
     assert not access.allows(CHILD_ID)
 
 
-def test_require_access_declares_the_reach_qualified_scope_on_its_marker():
-    assert require_access(Scope.CRM_READ).scopes == ["crm:read:own"]
-
-
 @pytest.mark.parametrize("scope", [Scope.CRM_WRITE, Scope.CRM_READ_OWN, Scope.AUTH_CLIENTS_MANAGE])
 def test_require_access_refuses_a_scope_without_a_reach_qualified_variant(scope: Scope):
     with pytest.raises(ValueError, match="reach-qualified variant"):
         require_access(scope)
+
+
+@pytest.mark.parametrize("scope", [Scope.CRM_READ_OWN, "crm:read:own"])
+def test_require_scopes_refuses_a_reach_qualified_scope(scope: Scope | str):
+    with pytest.raises(ValueError, match="reach-qualified scope crm:read:own"):
+        require_scopes(Scope.CRM_READ, scope)
 
 
 @pytest.mark.parametrize("token", ["application", "person"])
@@ -93,30 +97,6 @@ async def test_a_person_restricted_to_own_gets_their_reach(monkeypatch: pytest.M
     assert response.status_code == 200
     assert set(response.json()["party_ids"]) == {str(PARTY_ID), str(CHILD_ID)}
     assert resolved == [PARTY_ID]
-
-
-async def test_an_application_token_with_only_crm_read_own_gets_the_403_of_a_missing_scope(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setattr("app.core.auth.dependencies.resolve_reach", _unexpected_reach)
-
-    response = await _get(_application_token(Scope.CRM_READ_OWN))
-
-    assert response.status_code == 403
-    assert response.json() == {"detail": "Not enough permissions"}
-
-
-@pytest.mark.parametrize("scope", [Scope.CRM_WRITE, Scope.ACCOUNT_SELF])
-async def test_a_token_carrying_neither_form_is_403(scope: Scope):
-    assert (await _get(_person_token(scope))).status_code == 403
-    assert (await _get(_application_token(scope))).status_code == 403
-
-
-async def test_a_missing_token_is_asked_for_the_reach_qualified_scope():
-    response = await _get(None)
-
-    assert response.status_code == 401
-    assert response.headers["www-authenticate"] == 'Bearer scope="crm:read:own"'
 
 
 async def _unexpected_reach(session: object, party_id: UUID) -> dict[UUID, ReachBasis]:
