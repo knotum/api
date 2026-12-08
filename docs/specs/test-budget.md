@@ -1,15 +1,41 @@
 # Spec: Test budget (a written test contract, and fewer tests that guard it)
 
-> Status: In progress - A1 to B6 done; accepted 2026-12-05 | Arc `test-budget`
+> Status: Implemented (2026-12-08); accepted 2026-12-05 | Arc `test-budget`
 > Decisions E-01 to E-08 are the maintainer's (2026-12-05) and closed. knotum Site runs the same arc in parallel:
 > the wording E-01 adds to `AGENTS.md` is shared and stays identical in both repositories, except for the table
 > idiom (`pytest.mark.parametrize` here, `test.each` there).
-> Since #303 (2026-12-05) pull requests use the organisation's template (`knotum/.github`), which already carries
-> `Tests: +N / −M` and a collapsed _Deleted tests_ block: E-05 changes no file here, and what this spec puts under
-> _For the maintainer_ goes into the chat handoff (`AGENTS.md`, _Briefs and handoffs_).
+> **Amended 2026-12-05:** since #303 pull requests use the organization's template (`knotum/.github`), which
+> already carries `Tests: +N / −M` and a collapsed _Deleted tests_ block: E-05 changes no file here, and what this
+> spec puts under _For the maintainer_ goes into the chat handoff (`AGENTS.md`, _Briefs and handoffs_).
 > Builds on [`AGENTS.md`](../../AGENTS.md) (_How we work_, _Definition of done_), the [spec guide](README.md) and
 > the [agent work guide](../agent-work.md).
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
+>
+> **Result (C1, 2026-12-08):** before is A2's branch, after is B6's, measured on the same machine; the times
+> alternate A2 and B6 twice, because single runs of the same tree differ by up to 90 s there.
+>
+> | Measure | Before (A2) | After (B6) | Change |
+> |---|---|---|---|
+> | Test files | 183 | 160 | −13 % |
+> | Test lines | 45,216 | 37,517 | −17 % |
+> | Cases (without the contract tests) | 4,831 | 3,234 | −33 % |
+> | `just check` (two runs each) | 99 s and 94 s | 80 s and 71 s | −22 % |
+> | `just check-all` (two runs each) | 580 s and 566 s | 552 s and 464 s | −11 % |
+> | Score `app/api/v1/auth` | 79.7 % | 81.8 % | +2.1 pt |
+> | Score `app/api/v1/billing` | 88.2 % | 88.2 % | ±0.0 pt |
+> | Score `app/core/auth` | 79.4 % | 88.8 % | +9.4 pt |
+> | Score `app/integrations/sevdesk` | 89.7 % | 90.4 % | +0.7 pt |
+> | Score `app/services/auth` | 86.0 % | 86.0 % | ±0.0 pt |
+> | Score `app/services/billing` | 90.2 % | 90.1 % | −0.1 pt |
+> | Mutation score, all six | 86.8 % | 87.8 % | +1.0 pt |
+>
+> B5-4 to B5-7 ran no mutation of their own (the maintainer's call): B6's incremental run covers them. Every
+> scope directory is at least as high as in the baseline except `app/services/billing`, one mutant lower: an
+> ordering by random `uuid4` ids that runs catch by chance (B2). B5-2's run found two kills its fold had lost
+> (`create_client_secret` dropping `expires_at`); B5-2 restores them. `validate_access_token` accepting a token
+> without `exp`, `iat` or `jti` (see the baseline) is caught now, by B6's route contract. The maintainer kept every
+> E-07 deletion of #307, #310, #311, #312, #313 and #318 (2026-12-09); a follow-up test PR after the merge makes the
+> ordering tests deterministic and adds the gaps that predate the arc.
 
 ## Problem statement
 
@@ -18,7 +44,7 @@ Agent-written tests have outgrown the code: 183 test files, about 45,200 lines a
 the integration tests 7,600, the API tests 6,400 and the script tests 2,100.
 
 The maintainer reads test titles, not test code. Most tests therefore add maintenance, not confidence: a change in
-behaviour breaks dozens of near-identical cases, and nobody can say which of them guards something a user relies
+behavior breaks dozens of near-identical cases, and nobody can say which of them guards something a user relies
 on. There is no test contract that says what the tests are for.
 
 ## Goals
@@ -111,7 +137,7 @@ and in one series with the measures of every B slice, so that before and after c
 
 | Measure | Value |
 |---|---|
-| Test files and lines | 183 files, 45,214 lines (`app/` and `scripts/`: 22,630 lines) |
+| Test files and lines | 183 files, 45,216 lines (`app/` and `scripts/`: 22,630 lines) |
 | Cases | 4,831 collected without the contract tests |
 | `just check` | 79.5 s wall clock, 3,366 tests (idle machine) |
 | `just check-all` | 485 s wall clock, 4,831 tests (idle machine) |
@@ -146,19 +172,21 @@ ids are caught by chance from run to run; a slice names them, not counts them as
 
 Standing criteria, for every slice:
 
-- [ ] `just check` is green; `just check-all` for A2, B5 and B6.
-- [ ] A pruning slice (B, C) changes nothing under `app/`, `scripts/`, `migrations/` or `.claude/hooks/`.
-- [ ] A B slice states the measures of [Measurement](#measurement) before and after, and its `Tests:` line.
-- [ ] Every test the slice keeps or adds guards a row of `docs/testing.md`; the debatable deletions are listed for
+- [x] `just check` is green; `just check-all` for A2, B5 and B6.
+- [x] A pruning slice (B, C) changes nothing under `app/`, `scripts/`, `migrations/` or `.claude/hooks/`
+      (B2 only rewrote the test path that `app/integrations/transport.py`'s docstring and
+      `app/integrations/AGENTS.md` name, by `AGENTS.md`'s rule on moved code).
+- [x] A B slice states the measures of [Measurement](#measurement) before and after, and its `Tests:` line.
+- [x] Every test the slice keeps or adds guards a row of `docs/testing.md`; the debatable deletions are listed for
       the maintainer.
-- [ ] Nothing in E-07 is deleted unless it duplicates another test, and then only with the maintainer's answer.
+- [x] Nothing in E-07 is deleted unless it duplicates another test, and then only with the maintainer's answer.
 
 Review levels: `deep` for B1, B3, B4, B5-2, B5-3, B5-7 and B6 (money, auth, migrations or data protection);
 `evidence` for the others.
 
 **A1 - Rules.**
 - _Technique:_ E-01 to E-05: `AGENTS.md` (_Decide yourself_, the section _Test budget_, _Definition of done_, a row
-  in _Where to look_), `docs/testing.md`, `docs/specs/README.md`; E-05 is the organisation's template (see the status block).
+  in _Where to look_), `docs/testing.md`, `docs/specs/README.md`; E-05 is the organization's template (see the status block).
 - _Tests that change:_ none.
 - _Tests:_ none.
 - _Acceptance criteria:_
@@ -214,7 +242,7 @@ Review levels: `deep` for B1, B3, B4, B5-2, B5-3, B5-7 and B6 (money, auth, migr
   - [x] One request-pinning test per endpoint the clients call; the score of `app/integrations/sevdesk/` not lower.
 
 **B5-1 to B5-7 - DB tests,** one slice per folder, with the root unit tests of the same area.
-- _Technique:_ merge cases into parametrized tables, remove behaviour already asserted on another layer (API vs
+- _Technique:_ merge cases into parametrized tables, remove behavior already asserted on another layer (API vs
   service), move pure checks to the unit layer, share fixtures. The slices:
   - B5-1 `tests/db/crm/` and `tests/db/models/` - CRM-1 to CRM-16, API-6, API-7.
   - B5-2 `tests/db/auth/` and `tests/db/test_auth_service.py` - AUTH-4 to AUTH-23.
@@ -244,11 +272,11 @@ Review levels: `deep` for B1, B3, B4, B5-2, B5-3, B5-7 and B6 (money, auth, migr
 - _Tests that change:_ none.
 - _Tests:_ none.
 - _Acceptance criteria:_
-  - [ ] The table holds test files, test lines, cases, `just check` and `just check-all` time and the scores.
+  - [x] The table holds test files, test lines, cases, `just check` and `just check-all` time and the scores.
 
 ## Test contract
 
-This arc adds no behaviour, so it adds no contract rows of its own. Its guard is the measurement: the mutation
+This arc adds no behavior, so it adds no contract rows of its own. Its guard is the measurement: the mutation
 scores of `just mutate` may not fall, and the counts show the budget. A1 writes the rows every other area's tests
 guard.
 
