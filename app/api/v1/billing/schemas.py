@@ -73,7 +73,8 @@ StartsAt = Annotated[
     Field(examples=["2026-11-02T16:00:00+01:00"]),
 ]
 Minutes = Annotated[int, Field(gt=0, le=MAX_LESSON_MINUTES, multiple_of=15, examples=[60])]
-CentsPerHour = Annotated[int, Field(ge=0, le=MAX_CENTS_PER_HOUR, examples=[3000])]
+# Strict: lax parsing would take a rate written as euros (`"32.00"`) as 32 cents, and `true` as 1.
+CentsPerHour = Annotated[int, Field(strict=True, ge=0, le=MAX_CENTS_PER_HOUR, examples=[3000])]
 CalendarName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
