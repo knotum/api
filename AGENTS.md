@@ -11,6 +11,7 @@ commands, conventions and working rules; the _why_ lives in [`docs/`](docs/). "T
 | start anything larger | [`docs/PROJECT.md`](docs/PROJECT.md): intent, borders, principles - a contradicting ADR is superseded, a spec updated, or the sketch changes first |
 | need the current structure | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): layers, modules, CRM, auth, workers |
 | implement a slice or write a spec | its spec in `docs/specs/`; the pattern is in [`docs/specs/README.md`](docs/specs/README.md) |
+| work on the admin (billing screens, calendar, series, registration) | the cross-repo roadmap in knotum Site, [`docs/admin/roadmap.md`](https://github.com/knotum/site/blob/main/docs/admin/roadmap.md), and its screens in `docs/admin/mockups/` there |
 | want the reason behind a rule | [`docs/decisions/`](docs/decisions/) (ADRs) and the specs - an accepted ADR's body never changes, a new ADR supersedes or amends it |
 | call another system | [`app/integrations/AGENTS.md`](app/integrations/AGENTS.md); the layer in `ARCHITECTURE.md` |
 | touch the database | [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md); schemas `core`, `ext`, `auth`, `system`, `billing`, `calendar` |
