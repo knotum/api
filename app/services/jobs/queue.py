@@ -202,8 +202,8 @@ async def claim(session: AsyncSession) -> ClaimedJob | None:
 
 
 def _candidate() -> Select[uuid.UUID]:
-    """The claim's look for one due job: each branch matches a partial index (``ix_job_claimable``, ``ix_job_lease``),
-    so finished jobs are never read."""
+    """The claim's look for one due job. Each branch has a partial index that holds no finished job
+    (``ix_job_claimable``, ``ix_job_lease``); whether a claim uses them is the planner's choice."""
     due = or_(
         and_(Job.status == JobStatus.PENDING, Job.available_at <= func.now()),
         and_(Job.status == JobStatus.RUNNING, Job.locked_until <= func.now()),

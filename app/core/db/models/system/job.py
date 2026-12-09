@@ -34,7 +34,7 @@ class Job(TimestampMixin, SystemBase):
         # A running job without a lease would never be claimed again.
         CheckConstraint("(locked_until IS NOT NULL) = (status = 'running')", name="ck_job_lease"),
         # The claim's two branches: the due pending jobs, and the running jobs whose lease passed. Finished jobs are
-        # in neither index, so a claim never reads them.
+        # in neither index; whether a claim uses them is the planner's choice.
         Index("ix_job_claimable", "available_at", postgresql_where=text("status = 'pending'")),
         Index("ix_job_lease", "locked_until", postgresql_where=text("status = 'running'")),
         # The arbiter of the queue's `ON CONFLICT`: one pending job per kind and key.
