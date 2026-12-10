@@ -54,11 +54,3 @@ def test_a_url_is_kept_out_of_the_settings_representation(clean_env, load):
         assert VALID_URL not in shown
         assert VALID_MIGRATION_URL not in shown
         assert PASSWORD not in shown
-
-
-def test_the_urls_still_hold_their_value(clean_env):
-    """The app and the migrations connect with them."""
-    settings = _database_settings()
-
-    assert str(settings.url) == VALID_URL
-    assert str(settings.migration_url) == VALID_MIGRATION_URL

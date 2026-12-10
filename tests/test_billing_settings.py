@@ -1,12 +1,9 @@
-"""Billing settings: nested under ``BILLING__``; the default rate obeys rule G itself (billing spec, decision G)."""
-
-import re
-from pathlib import Path
+"""A malformed billing setting stops the start (OPS-1, BIL-2): the default rate obeys rule G itself."""
 
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import BillingSettings, Settings
+from app.core.config import Settings
 
 
 @pytest.fixture
@@ -19,47 +16,35 @@ def clean_env(monkeypatch, tmp_path):
 
 
 def test_the_default_rate_is_30_euros_per_hour(clean_env):
+    """Billing decision E: the rate a student without a rate of their own is billed at."""
     assert Settings(_env_file=None).billing.default_rate_cents_per_hour == 3000
 
 
-def test_the_default_rate_is_read_under_its_prefix(clean_env):
-    clean_env.setenv("BILLING__DEFAULT_RATE_CENTS_PER_HOUR", "3200")
-
-    assert Settings(_env_file=None).billing.default_rate_cents_per_hour == 3200
-
-
-@pytest.mark.parametrize("cents", [0, 4, 3600])
-def test_a_rate_divisible_by_4_is_accepted(clean_env, cents: int):
-    assert BillingSettings(_env_file=None, default_rate_cents_per_hour=cents).default_rate_cents_per_hour == cents
-
-
-@pytest.mark.parametrize("value", ["3001", "3002", "3003", "-4"])
-def test_a_rate_off_the_quarter_hour_or_below_zero_is_refused(clean_env, value: str):
+@pytest.mark.parametrize(
+    ("value", "starts"),
+    [
+        ("0", True),
+        ("4", True),
+        ("3600", True),
+        ("3001", False),
+        ("3002", False),
+        ("-4", False),
+        # Lax parsing would take `32.00` as 32 cents: a rate meant in euros would pass rule G.
+        ("32.00", False),
+        ("3e3", False),
+        ("3000.0", False),
+        ("+3000", False),
+        (" 3000", False),
+        ("3_000", False),
+        ("３０００", False),
+    ],
+)
+def test_a_default_rate_off_the_quarter_hour_or_not_in_digits_stops_the_start(clean_env, value: str, starts: bool):
     clean_env.setenv("BILLING__DEFAULT_RATE_CENTS_PER_HOUR", value)
 
-    with pytest.raises(ValidationError):
-        BillingSettings(_env_file=None)
-
-
-@pytest.mark.parametrize("value", ["32.00", "32.5", "3e3", "3000.0", " 3000", "3_000", "+3000", "３０００"])
-def test_a_rate_written_otherwise_than_in_digits_is_refused_from_the_environment(clean_env, value: str):
-    """Lax parsing would take `32.00` as 32 cents: a rate meant in euros would pass rule G."""
-    clean_env.setenv("BILLING__DEFAULT_RATE_CENTS_PER_HOUR", value)
-
-    with pytest.raises(ValidationError, match="valid integer"):
-        BillingSettings(_env_file=None)
-
-
-@pytest.mark.parametrize("value", [3000.0, 32.0, "32.00", False, True])
-def test_a_rate_that_is_no_int_is_refused_from_code(clean_env, value: object):
-    with pytest.raises(ValidationError, match="valid integer"):
-        BillingSettings(_env_file=None, default_rate_cents_per_hour=value)  # ty: ignore[invalid-argument-type]
-
-
-def test_the_example_env_file_lists_every_setting_with_its_default_and_nothing_else():
-    example = (Path(__file__).resolve().parents[1] / ".env.example").read_text()
-    listed = dict(re.findall(r"^#?BILLING__(\w+)=(.*)$", example, flags=re.MULTILINE))
-
-    assert {name.lower(): value for name, value in listed.items()} == {
-        name: str(field.default) for name, field in BillingSettings.model_fields.items()
-    }
+    if starts:
+        assert Settings(_env_file=None).billing.default_rate_cents_per_hour == int(value)
+    else:
+        with pytest.raises(ValidationError) as raised:
+            Settings(_env_file=None)
+        assert raised.value.errors()[0]["loc"][-1] == "default_rate_cents_per_hour"

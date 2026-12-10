@@ -4,6 +4,8 @@
 > P1: P1-1 implemented - `compose.yml` pins the deployed version, `v0.5.0` (2026-09-25) was the first release
 > to move the pin; P1-4 in #125; P1-2 and P1-3 dropped. P2 *Shared workflows* done: the deploy lives in
 > [`knotum/workflows`][workflows] since 2026-09-20 (#133).
+> Tests deleted on 2026-12-05 ([`test-budget.md`](test-budget.md), B1): `test_release_config.py` is gone with no
+> replacement (a broken release config fails the release PR or CI by itself); the slices below name the files they had then.
 > Platform arc (the knotum API first, then knotum Bot and knotum Site): knotum Bot adopted the flow (knotum/bot#10) and
 > released `v0.1.0` through it on 2026-09-21. **Amended 2026-10-01:** Dokploy ran a compose file it stores, never
 > the repo's; the deploy now stores the released `compose.yml` first ("Which compose does Dokploy run?",
