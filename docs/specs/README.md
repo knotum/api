@@ -26,6 +26,8 @@ are [`user-authentication.md`](user-authentication.md), [`crm-api.md`](crm-api.m
 ### Must-have (P0)           standing criteria first, then P0-1, P0-2, ...
 ### Nice-to-have (P1)
 ### Future considerations (P2)
+## Test contract             what the arc's tests guard, per layer: what a user relies on, and what costs money,
+                             rights or data when wrong; the first slice adds it to docs/testing.md
 ## Decided (formerly open questions)
 ## Open questions
 ## Timeline / phasing        waves, stack order, shared files
@@ -38,6 +40,7 @@ A slice:
 **P0-3 - <Name>.**
 - _Technique:_ the symbols, files and steps - `resolve_token_scopes` in `scopes.py`, one Alembic revision.
 - _Tests that change:_ the existing tests this slice may edit, by name; every other test stays as it is.
+- _Tests:_ the contract rows this slice guards, or "none".
 - _Plan:_ [task plan](../plans/<spec>-<phase>.md), only when a phase needs one.
 - _Acceptance criteria:_
   - [ ] a statement a reviewer can check, with the command or the test that shows it.
@@ -51,9 +54,13 @@ A slice:
   GitHub, a live API) and how; anything not verified says so.
 - **Every requirement names its symbols and files** and has criteria a reviewer can check, ticked in the PR that
   fulfils them.
-- **A slice fits one review.** It lands as one PR with its tests and adds at most about 400 lines of code, migrations
-  included; tests, docs and generated files (`openapi.json`, `uv.lock`) do not count. The maintainer then reads it in
-  one sitting. A larger requirement is split into several, one slice each.
+- **A slice fits one review.** It lands as one PR and adds at most about 400 lines of code and tests, migrations
+  included; docs and generated files (`openapi.json`, `uv.lock`) do not count, nor do deletions, pure moves and
+  renames. Many files count against it even when each is small. The maintainer then reads it in one sitting. A
+  larger requirement is split into several, one slice each.
+- **Tests follow the contract.** A spec names what its tests guard before any slice writes one; a spec without a
+  test contract is not ready, and a test outside it needs a reason in the PR. A spec written before the test budget
+  takes its contract from [`docs/testing.md`](../testing.md).
 - **Edits to tests are declared.** *Tests that change* lists the tests a slice may touch, so a changed assertion
   elsewhere is a finding, not a fix.
 - **Standing criteria** hold for every slice (an import boundary, no secret in a log, `just check-all` green) and
@@ -62,6 +69,9 @@ A slice:
   resolve them - `openapi.json` is regenerated, never merged by hand.
 - **Closed catalogs stop the agent.** If a requirement seems to need a new error class, scope or decision, the
   rules say stop and report.
+- **An unattended arc lands as a stack**, one PR per slice; only the slice that makes the change visible is `feat:`
+  or `fix:`, the others `refactor:`, `test:` or `chore:`. A mechanical change (moves, renames, generated code) may
+  land as one large PR with `Review: evidence`; money, auth and data protection never do.
 
 ## Rules
 
