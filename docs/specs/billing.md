@@ -88,6 +88,8 @@
 > proposal follows the maintainer's answer knotum Site reports, not yet confirmed here; new test row BIL-45.
 > **Amended 2026-12-09:** following the roadmap's decision of 2026-12-09, a tentative appointment is no lesson
 > (`reason = tentative`, checked right after all-day); the slice is CW-1 of [`calendar-week.md`](calendar-week.md).
+> **Amended 2026-12-09 by [`registration.md`](registration.md):** the overview reads (RG-15, RG-16) and the creation of a
+> payer's sevDesk contact (RG-9, RG-10) are billing code owned by `registration.md`; this spec carries pointer rows.
 > **Amended 2026-12-13** (approved by the maintainer in the session): M12, M14 to M16, M19 and M25 as proposed and
 > M21 as amended on 2026-12-12 - the answers knotum Site had reported from its session of 2026-12-12
 > ([For the maintainer](#for-the-maintainer)); SF2-5b, SF2-6 and SF6-9 no longer wait for an answer. The first
@@ -546,6 +548,10 @@ description TEXT NOT NULL                                -- TOPUP_POSITION_DESCR
 No table stores a balance, a "billed" flag or a link from a lesson to its invoice: all three are derived from
 active charges and entries.
 
+`billing.sevdesk_contact_write` - one row per write of a payer's sevDesk contact (contact, address, e-mail), ADR
+0010's four steps, with the partial unique index `uq_sevdesk_contact_write_live` - is defined in
+[`registration.md`](registration.md), RG-10.
+
 Every column that references a party has its row in `EXTERNAL_LINKS`, and the delete guard reports its kind:
 
 | Column | Kind | Slice |
@@ -560,6 +566,7 @@ Every column that references a party has its row in `EXTERNAL_LINKS`, and the de
 | `prepaid_account.payer_party_id` | `prepaid_account` | SFP-1a |
 | `topup_position.student_party_id` | `topup_position` | SFP-2a |
 | `payer_deferral.payer_party_id` | `payer_deferral` | SF5-6 |
+| `sevdesk_contact_write.party_id` | `sevdesk_contact_write` | RG-10 of [`registration.md`](registration.md) |
 
 ### A lesson's life
 
@@ -1567,6 +1574,8 @@ Target shape, under `/api/v1/billing`, tag `billing`. R is `billing:read`, W is 
 | `POST /prepaid-accounts/{account_id}/topups` | W | SFP-2a | Creates the top-up draft on the invoice path. |
 | `POST /invoices/{invoice_id}/accept-sevdesk-amount` | W | SFP-2b | Reads the top-up from sevDesk, then rebooks its credit with the sum read if it differs. |
 | `GET /sync-status` | R | SF4-4 | How current the calendar import and the invoice refresh are ([Sync status](#sync-status)). |
+| `GET /overview` | R | RG-15 of [`registration.md`](registration.md) | Key figures of a week or month: held and scheduled minutes, revenue, cancellations, per-day or per-ISO-week buckets. |
+| `GET /overview/students` | R | RG-16 of [`registration.md`](registration.md) | The same figures per student, paged. |
 
 Only `POST /invoices/{invoice_id}/send` sends, and only while `BILLING__SEND_INVOICES` is on; no route cancels,
 reminds or books in sevDesk or enshrines an invoice by any other way, and none passes a request through to a
@@ -1636,6 +1645,7 @@ repository.
 | `SEVDESK__CONTACT_PERSON_ID` | SF1-2 | The contact person on invoices. |
 | `SEVDESK__HOUR_UNIT_ID` | SF1-2 | The unit `Std`. |
 | `SEVDESK__PART_IDS` | SF5-4 | Subject label to sevDesk part id (PD4). |
+| `SEVDESK__CUSTOMER_CATEGORY_ID` | RG-9 of [`registration.md`](registration.md) | The category id of a new contact; account data; empty means unset; checked by `just sevdesk-doctor`. |
 | `GRAPH__MODE` | SF4-1 | As for sevDesk. Billing's import only reads, so both values behave alike for it; from SF2-7 the `Abgesagt` write leaves only in `live`. The Graph client's writes are the calendar categories arc's (`set_categories` and the subscription calls), SF2-7's, and the lesson-calendar event writes of `calendar-week.md` (CW-3) and `calendar-series.md` (CS-2). _Amended 2026-12-04 by the calendar-categories arc: the calendar client now writes - an event's categories, a subscription, the category list - and in `dry_run` only plans those writes; billing's reads behave alike in both modes._ _Amended 2026-12-09: said "The calendar client has no write - its token request is declared a read"._ |
 | `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID` | SF4-1 | The Entra app `knotum-api`. |
 | `GRAPH__CERTIFICATE_PEM`, `GRAPH__PRIVATE_KEY_PEM` | SF4-1 | This location's credential in secret settings: the PEM text, base64-encoded into one line. No file is mounted. |
@@ -3136,6 +3146,9 @@ get a mutation probe.
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
 - **BIL-20 changes with SF6-8:** the client's writes are `saveInvoice` and the one send call; nothing cancels,
   reminds, books or deletes.
+- **BIL-20 changes again with RG-9 of [`registration.md`](registration.md):** the client's writes are `saveInvoice`,
+  the send call of SF6-8 and the three contact creates.
+- BIL-38 to BIL-40 are defined in [`registration.md`](registration.md).
 - **BIL-6** covers the payer deferral from SF5-6 on.
 
 ## Decided (formerly open questions)
@@ -3355,6 +3368,9 @@ independent review has no open finding.
   draft it created, on the trial (S18)." (decision B, superseded by the maintainer's deliberate change)._
 - In a billing slice, write to the lesson calendar but through SF2-7's job, or remove a category there. Run the
   probe of SP-CAL2 (calendar-categories' SP-2) against Microsoft: it is the maintainer's. _Added 2026-12-09._
+- Create a contact, an address or a communication way in sevDesk anywhere but
+  `app/services/billing/sevdesk_contacts.py` (RG-10 of [`registration.md`](registration.md)), for a payer the
+  maintainer took over, or in the spike's contact steps on the trial (RG-8). _Added 2026-12-09._
 - Create a test object in the real account.
 - Write family-visible German text outside `app/services/billing/texts.py`, put a person's name into it, or change
   a text of [Family-visible texts](#family-visible-texts) without the maintainer's approval in the session.

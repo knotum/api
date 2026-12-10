@@ -3,6 +3,9 @@
 > Status: Implemented - P0 and P1 on `main` (2026-09) | Domain arc `crm`
 > **Amended 2026-11-11:** decision K and `PartyInUseError` - a billing lesson or rate also guards a party's delete,
 > and the detail reads "Party is still in use" ([`billing.md`](billing.md), PD9, built in its SF2-1).
+> **Amended 2026-12-12:** subject aliases - `core.subject_alias`, `SubjectDetail` with `aliases` on the subject
+> routes, titles and aliases one name space ([`registration.md`](registration.md), decision S, built in its RG-20);
+> RG-20 renames `_unique_title` to `_unique_names` and rewrites the paths below that name it.
 > Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
 > `tests/test_architecture.py`, one table row per boundary; the paths below name the new home.
 > Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
@@ -40,6 +43,8 @@ correcting mistakes. That shapes the API more than any future UI does.
 ## Non-goals
 
 - **A composite onboarding endpoint.** Nested create (decision C) covers the need; revisit with a real UI.
+  The registration's take-over ([`registration.md`](registration.md)) is that revisit: it composes the CRM's write
+  services from outside the CRM, and the CRM gains no route for it.
 - **User principals, delegation, object-level authorization, `/users/me`.** Only application clients exist today.
 - **Addresses.** There is no address model yet; postal-code data, if needed, comes from the OpenPLZ API, not a local
   table.
@@ -142,9 +147,9 @@ PUT    /parties/{party_id}/relations/{type}/{to_party_id}
 DELETE /parties/{party_id}/relations/{type}/{to_party_id}
 
 # Subjects - reference data
-GET    /subjects
-POST   /subjects
-PATCH  /subjects/{subject_id}
+GET    /subjects                                        SubjectDetail: id, title, aliases
+POST   /subjects                                        {title, aliases}
+PATCH  /subjects/{subject_id}                           {title, aliases}; a sent aliases list replaces all
 DELETE /subjects/{subject_id}
 ```
 
@@ -178,7 +183,8 @@ type PartyDetail = Annotated[PersonDetail | CompanyDetail, Field(discriminator="
 class StudentRole:          preferred_meeting_tool, subjects: list[SubjectResponse]
 class TutorRole:            subjects: list[SubjectResponse]
 class ContactInfoResponse:  id, type: ContactInfoType, value, label
-class SubjectResponse:      id, title
+class SubjectResponse:      id, title                      # what a role embeds: PARTY_GRAPH loads no alias
+class SubjectDetail:        id, title, aliases: list[str]  # the subject routes; aliases sorted ignoring case
 class RelationResponse:     type: PartyRelationType, direction: RelationDirection, party: PartyListItem, created_at
 ```
 
@@ -188,6 +194,11 @@ class RelationResponse:     type: PartyRelationType, direction: RelationDirectio
   side, and `party` is always the _other_ side.
 - `party_detail(party: Party) -> PersonDetail | CompanyDetail` dispatches on `party.type` with `match` and
   `assert_never`, so `ty` proves exhaustiveness. Mapping stays in explicit `from_model` classmethods.
+- `SubjectDetail` answers `GET`, `POST` and `PATCH /subjects`; `SubjectResponse` stays what a role embeds, so a
+  party's detail shows no aliases and `PARTY_GRAPH` stays as it is. Two aliases of one request equal ignoring case,
+  more than `MAX_SUBJECT_ALIASES`, or an alias equal ignoring case to the `title` of the same request are the
+  validation 422 (decision I(2)); a sent list replaces the subject's aliases in full, an empty one removes them, a
+  `PATCH` without it keeps them.
 
 ```python
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -201,8 +212,8 @@ class StudentRoleRequest:       preferred_meeting_tool: PreferredMeetingTool, su
 class TutorRoleRequest:         subject_ids: set[int] = set()
 class ContactInfoCreateRequest: type: ContactInfoType, value: str, label: Name | None = None
 class ContactInfoUpdateRequest: value: str | MISSING, label: Name | None | MISSING     # type is immutable
-class SubjectCreateRequest:     title: Name
-class SubjectUpdateRequest:     title: Name | MISSING
+class SubjectCreateRequest:     title: Name, aliases: list[Name] = []       # at most MAX_SUBJECT_ALIASES (20)
+class SubjectUpdateRequest:     title: Name | MISSING, aliases: list[Name] | MISSING
 ```
 
 - Contact values are normalized by one function, `normalize_contact_value(type, value)` in `inputs.py`: an
@@ -267,7 +278,8 @@ Per route (401 / 403 / the validation 422 are derived and never declared):
   a plain 404 and leaks nothing.
 - Uniqueness is decided by the database constraint, not by check-then-insert: `begin_nested()` + `flush()` +
   translating `IntegrityError`, exactly as `upsert_command_env` and `link_discord_account` do. The explicit `flush()`
-  forces the violation inside the service instead of at commit.
+  forces the violation inside the service instead of at commit. _Amended 2026-12-12:_ a title against an alias is the
+  one check no index can make; `_unique_names` makes it under a table lock (**Subject names** under Service layer).
 
 **Relation rules** (`invalid_party_relation`; additionally `from != to` for every type):
 
@@ -303,7 +315,8 @@ class RelationListParams(PageParams):
   visible after a later timestamp has already been seen - ask from the newest `updated_at` seen minus an overlap.
   The whole pull contract is "Change signals" in [`ARCHITECTURE.md`](../ARCHITECTURE.md#change-signals); every
   list item carries `updated_at` since P0-6 of [`bot-decoupling.md`](bot-decoupling.md).
-- Fixed order as verified above. `GET /subjects` takes the bare `PageQuery` and orders by `lower(title), id`.
+- Fixed order as verified above. `GET /subjects` takes the bare `PageQuery` and orders by `lower(title), id`; an
+  item's `aliases` are sorted ignoring case.
   Relations order by `created_at, type, other party id`.
 - All query parameters of an endpoint live in its one model (the query-model trap of `api-conventions.md`).
 
@@ -344,6 +357,19 @@ updated_at = now()` for the given IDs, then `flush()`), `return await load_party
   reassigned collection would delete and re-insert unchanged rows - does not hold for a loaded collection:
   SQLAlchemy turns a deleted and a pending object with the same key into no statement.) `unknown_subject` is one
   `select(Subject.id).where(Subject.id.in_(ids))` plus a set difference; the `detail` lists the unknown IDs sorted.
+- **Subject names.** Titles and aliases are one name space: no title or alias equals, case ignored, another
+  subject's title or any other alias, nor an alias its own subject's title. `_unique_names` (formerly
+  `_unique_title`) takes `LOCK TABLE core.subject IN SHARE ROW EXCLUSIVE MODE` before an update loads the subject,
+  and before its SAVEPOINT, so subject writes run one after the other while readers and a role's foreign key are not
+  blocked; inside the SAVEPOINT it makes the change, flushes and raises `SubjectAlreadyExistsError` when a title or
+  alias of the written subject occurs twice among all titles and aliases by `lower()`. That one check refuses both
+  directions - a new title equal to an alias, a new alias equal to a title - and the second of two concurrent writes,
+  which waits for the lock and then sees the first one's committed names. An update loads the subject with its
+  aliases only after the lock (`populate_existing=True`), so the set it replaces is the committed one and a subject
+  deleted meanwhile is `404 subject_not_found`. `uq_subject_title_lower` and `uq_subject_alias_lower` stay the
+  backstop within each table. An update deletes the aliases it drops and flushes before it adds new ones (the unit
+  of work inserts before it deletes). `list_subjects` and `get_subject` load the aliases with `selectinload`. The
+  catalog stays closed; subjects stay outside the aggregate (`NOT_AGGREGATE_WRITES`).
 - **Transactions.** The request-scoped transaction of `get_db_session` makes every route atomic, including the
   nested `POST /persons`.
 
@@ -352,6 +378,13 @@ updated_at = now()` for the given IDs, then `flush()`), `return await load_party
 `core.subject.title` gets a unique functional index `uq_subject_title_lower` on `lower(title)` (model
 `__table_args__`, an explicit Alembic revision, and the entry in
 [`DATABASE_SCHEMA.md`](../DATABASE_SCHEMA.md)). No other schema change.
+
+_Amended 2026-12-12 ([`registration.md`](registration.md), decision S, built in its RG-20):_ `core.subject_alias`
+(`subject_id` INTEGER NOT NULL referencing `core.subject` ON DELETE CASCADE, `alias` TEXT NOT NULL, primary key
+`(subject_id, alias)`) with the unique functional index `uq_subject_alias_lower` on `lower(alias)`; the model
+`SubjectAlias` and `Subject.aliases`, a revision of its own and the entry in `DATABASE_SCHEMA.md`. A take-over maps
+a form's subject title by a subject's title, else by its alias. Uniqueness across the two tables is the check of
+_Subject names_ above, since no index spans two tables.
 
 ## Requirements
 
