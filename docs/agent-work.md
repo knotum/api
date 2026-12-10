@@ -7,7 +7,8 @@ templates and the reasons. Briefs and handoffs live in the chat and on issues, n
 ## Brief
 
 A brief tells whoever builds a task what to build and where the context is. It names a spec and a slice instead
-of retelling them. For a task the Task issue is the brief: its form asks for the same fields.
+of retelling them. For a task the Task issue is the brief: its form asks for the goal, the slice, the scope and
+the gotchas, and the slice it links gives the context and the criteria.
 
 ```markdown
 **Goal:** the outcome in one or two sentences.

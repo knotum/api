@@ -38,7 +38,7 @@ and _Done_. `triage.yml` puts every issue and PR on it with its Module and assig
    branch below.
 5. **PR.** A draft from the pull request template, `Fixes #<task>`. A slice split into a stack says
    `Part of #<task>` in every PR but the last. The shared check (`pr-check.yml`) holds title, issue line and
-   `Review:` line.
+   `Review:` line; a revert made with GitHub's button needs a `revert:` title and both lines too.
 6. **Questions.** Open questions go into the PR's blocks; while one is open, the PR stays a draft labelled
    `needs-answers`.
 7. **Answered.** Once every answer is worked in, the agent removes the label and comments
@@ -60,9 +60,10 @@ A question stays in the PR it arises in, in one of three blocks of the descripti
 - **Decided by the agent** - reversible points under _Decide yourself_ in `AGENTS.md`, each with its reason, for
   information.
 
-A question that is the same in both repos stands in one PR; the other links it. An answer counts when the
-maintainer's account gives it, and it settles what to build, never an action: a live call, a data step or a merge
-needs the maintainer in the session.
+A question that is the same in both repos stands in one PR; the other links it. Agents work under the
+maintainer's login, so every comment an agent posts starts with `<!-- agent -->`, and an agent never unchecks a
+proposal. An answer is an unmarked comment from the maintainer's login, or a proposal the maintainer unchecked; it
+settles what to build, never an action: a live call, a data step or a merge needs the maintainer in the session.
 
 ## Why
 
