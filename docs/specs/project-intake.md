@@ -206,7 +206,8 @@ Checked on 2026-09-20 against the live org (read-only API calls).
         *(knotum Bot: the caller is on `main` since knotum/bot#11, 2026-09-21, with `PROJECT_MODULE` = `bot`; its
         merge was the first run - "Module is already set to "bot"", "Moved into "Iteration 13"". A new issue and
         a new PR there are the remaining live test. knotum Site: the caller is on `main` since knotum/site#130,
-        2026-09-21; a new issue and a new PR there are the live test.)*
+        2026-09-21; both criteria hold - issue knotum/site#350 and PR knotum/site#349, 2026-12-10: on the board
+        with Module `site` and the author assigned, 5 seconds after they were opened.)*
   - [ ] `diff` between the three `triage.yml` files is empty. *(knotum API and knotum Bot: empty, and the caller's
         test is identical too; knotum API and knotum Site: empty on 2026-12-10, knotum Bot not compared again
         since both moved to `pull_request` on 2026-12-03)*
