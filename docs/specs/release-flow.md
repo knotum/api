@@ -166,9 +166,11 @@ What is identical in every repo; everything else is repo-specific detail behind 
 - **Workflows:** `ci.yml` (PRs and pushes to `main`; contains the job **`check`**), `release.yml` (push to
   `main`: release-please, then build / publish / deploy when `release_created`), `deploy.yml` (`workflow_call`
   + `workflow_dispatch`; the repo's entry point for a deploy). Outside the release flow, `triage.yml` puts
-  issues and PRs on the project board - its contract lives in [`project-intake.md`](project-intake.md).
-- **Shared workflows:** `deploy.yml` and `triage.yml` are callers of the workflows of the same name in the public
-  repo [`knotum/workflows`][workflows], referenced as `...@v1` with `secrets: inherit`. Its `deploy.yml` and
+  issues and PRs on the project board - its contract lives in [`project-intake.md`](project-intake.md) - and
+  `pr-check.yml` checks every PR's title, issue line and `Review:` line ([workflow](../process/workflow.md)).
+- **Shared workflows:** `deploy.yml`, `triage.yml` and `pr-check.yml` are callers of the workflows of the same name
+  in the public repo [`knotum/workflows`][workflows], referenced as `...@v1`, the first two with
+  `secrets: inherit` (`pr-check.yml` needs none). Its `deploy.yml` and
   the script next to it are the only code that talks to Dokploy; it declares the `production` environment and the
   concurrency group `deploy-production` itself, so a caller declares neither. Moving the tag `v1` rolls a change
   out to every repo; a change callers have to follow is a `v2`. The README there has the callers to copy.
@@ -335,7 +337,7 @@ section "Branches, PRs and merging" of [`AGENTS.md`](../../AGENTS.md).*
 ## Adoption in the other repos
 
 Order: the knotum API (this spec) -> knotum Bot -> knotum Site. What is identical comes from the shared repo (see the
-platform contract): a new adopter copies the two callers from its README and `ci.yml`, `build.yml`,
+platform contract): a new adopter copies the callers from its README and `ci.yml`, `build.yml`,
 `release.yml` and the release-please config from here, then adapts those to its stack.
 
 - **knotum Site:** `release-type: node` on the root `package.json`; replaces its manual `release.yml` (bot commit

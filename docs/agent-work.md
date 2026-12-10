@@ -1,13 +1,14 @@
 # Agent work
 
 How agents hand work to each other and back, for the knotum API and knotum Site alike. The rules are in each repo's
-`AGENTS.md`; this page holds the templates and the reasons. Briefs and handoffs live in the chat or on a PR, never
-as a file in the repository.
+`AGENTS.md`, the flow from spec to merge in [`process/workflow.md`](process/workflow.md); this page holds the
+templates and the reasons. Briefs and handoffs live in the chat and on issues, never as a file in the repository.
 
 ## Brief
 
 A brief tells whoever builds a task what to build and where the context is. It names a spec and a slice instead
-of retelling them.
+of retelling them. For a task the Task issue is the brief: its form asks for the goal, the slice, the scope and
+the gotchas, and the slice it links gives the context and the criteria.
 
 ```markdown
 **Goal:** the outcome in one or two sentences.
@@ -32,18 +33,20 @@ Write everything for the repository in English, add no AI attribution lines and 
 
 ## Handoff
 
-Every session ends with a handoff in the chat; at the end of a phase it also goes onto the phase's last PR as a
-comment. It records the work, links instead of retelling and never becomes a file. It is as compact as a PR body
-should be: bullets over paragraphs, nothing the diff or the spec already says.
+Every session ends with a handoff in the chat and, as a comment, on the issue it worked on: the Task, or the Bug.
+A session that ends a Feature's last task, or works on no single task, puts it on the Feature. It records the work,
+links instead of retelling and never becomes a file. It is as compact as a PR body should be: bullets over
+paragraphs, nothing the diff, the spec or the PR's blocks already say.
 
 ```markdown
 **Handoff** · YYYY-MM-DD
 
-- **Done:** the PRs, in merge order, with links.
+- **Done:** the PRs, in merge order, with links, and the issues they fix.
+- **Waiting for answers:** per PR labelled `needs-answers`, how many questions in _Decide_ and in _Proposals_.
 - **Open:** what remains, and known problems.
-- **Rulings:** what the session decided that the spec did not settle, with the reason.
 - **Risks:** what could still go wrong, and where to look first.
-- **Next:** the next slice or step.
+- **For the maintainer:** settings, board fields and steps only the maintainer takes.
+- **Next:** the next task.
 ```
 
 ## Why
@@ -61,10 +64,14 @@ should be: bullets over paragraphs, nothing the diff or the spec already says.
   named gaps can be checked; a mutation probe shows that the test which should catch a broken money, rights or
   data rule really does.
 - **Compact bodies and handoffs.** The maintainer reads every PR body and handoff; what the diff or the spec already
-  says costs reading time and adds nothing, and a bullet is found again faster than a paragraph.
+  says costs reading time and adds nothing, and a bullet is found again faster than a paragraph. The rulings a
+  session took stand in its PR's _Decided by the agent_, next to the change, so the handoff only counts what waits.
+- **The handoff on the issue.** A chat ends with the session; the issue is where the next session and the
+  maintainer look for the state of the work.
 - **Stop and ask.** Reversible choices cost less to correct in review than to wait for, so agents decide them
   and say so. What families see, money, data, legal texts and live systems cannot be taken back after the merge,
-  so they are asked first - all questions in one message, because every round trip stalls the work.
+  so they are asked first - in the PR they arise in, sorted by the attention they need
+  ([workflow](process/workflow.md#open-questions-in-a-pr)), because every round trip stalls the work.
 
 Who merges, why every PR lands only by squash and how stacks merge is in
 [`release-flow.md`](specs/release-flow.md), decisions C and F.

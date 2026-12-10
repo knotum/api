@@ -1,7 +1,8 @@
 # Specs
 
 A spec is the work order for one arc: why it exists, what is decided, and slices an agent can implement without
-asking back. It is also the plan - progress shows only in its checkboxes and its status block. The reference specs
+asking back. It is also the plan - progress shows in its checkboxes and its status block; the work on it runs
+through issues ([workflow](../process/workflow.md)). The reference specs
 are [`user-authentication.md`](user-authentication.md), [`crm-api.md`](crm-api.md),
 [`api-conventions.md`](api-conventions.md) and [`release-flow.md`](release-flow.md).
 
@@ -77,9 +78,11 @@ A slice:
 
 - A spec's *Rules for implementing agents* apply in addition to [`AGENTS.md`](../../AGENTS.md); if they contradict
   it, ask.
-- Progress shows only in the checkboxes and the status block: a slice PR ticks its own boxes, and a change of
+- Progress shows in the checkboxes and the status block: a slice PR ticks its own boxes, and a change of
   course gets an **Amended** line with its date. Moved code gets a status line saying what moved where.
-- No tracking issues. Existing `> Tracking:` lines stay as history.
+- A spec's arc belongs to a Feature issue, and its PR says `Part of #<feature>`; once it is merged, each slice
+  gets a Task issue that links the slice and copies nothing ([workflow](../process/workflow.md)). Existing
+  `> Tracking:` lines stay as history.
 - A task plan for a phase lives versioned in `docs/plans/`, linked from the slice as `_Plan:_`; it replaces tool
   defaults such as `docs/superpowers/`. Briefs and handoffs never become files ([`agent-work.md`](../agent-work.md)).
 - A spec that is also the decision record says so in its status block; otherwise a lasting decision gets an ADR in
