@@ -299,13 +299,9 @@ async def _create_models(url: str) -> None:
         await engine.dispose()
 
 
-# Known drift: the migrations (0001_baseline, 0004_discord_account_flags) give these columns a server default, the
-# model only a Python default. Each entry maps to its definition at head and in the models, so type and nullability
-# stay compared. Remove an entry once the model and the migrations agree.
-_KNOWN_DRIFT = {
-    ("column", "ext.discord_account", "active"): ("boolean NOT NULL DEFAULT true", "boolean NOT NULL"),
-    ("column", "ext.discord_account", "is_primary"): ("boolean NOT NULL DEFAULT false", "boolean NOT NULL"),
-}
+# Known drift: a column whose migrations and model disagree, mapped to its definition at head and in the models, so
+# type and nullability stay compared. Empty while the two agree; an entry leaves with the fix that ends its drift.
+_KNOWN_DRIFT: dict[tuple[object, ...], tuple[str, str]] = {}
 
 
 def _without_drift(catalog: list[tuple[object, ...]]) -> tuple[list[tuple[object, ...]], dict[tuple, object]]:
