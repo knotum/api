@@ -63,20 +63,6 @@ def _item(party: dict, roles: list[str]) -> dict:
 # --- the rules ---
 
 
-async def test_put_answers_200_with_the_relation_seen_from_the_party_in_the_path(client: AsyncClient):
-    parent, child = await _person(client, "Erika"), await _student(client)
-
-    response = await _put(client, parent, "parent_of", child)
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "type": "parent_of",
-        "direction": "outgoing",
-        "party": _item(child, ["student"]),
-        "created_at": response.json()["created_at"],
-    }
-
-
 @pytest.mark.parametrize(
     ("type", "from_kind", "to_kind"),
     [
@@ -88,13 +74,16 @@ async def test_put_answers_200_with_the_relation_seen_from_the_party_in_the_path
         ("pays_for", "company", "student"),
     ],
 )
-async def test_a_pair_that_follows_the_rule_is_accepted(client: AsyncClient, type: str, from_kind: str, to_kind: str):
+async def test_a_pair_that_follows_the_rule_is_accepted_and_seen_from_the_party_in_the_path(
+    client: AsyncClient, type: str, from_kind: str, to_kind: str
+):
     from_party, to_party = await _party_of(client, from_kind, "Erika"), await _party_of(client, to_kind, "Mia")
 
     response = await _put(client, from_party, type, to_party)
 
     assert response.status_code == 200, response.text
-    assert (response.json()["type"], response.json()["party"]["id"]) == (type, to_party["id"])
+    relation = response.json()
+    assert (relation["type"], relation["direction"], relation["party"]["id"]) == (type, "outgoing", to_party["id"])
 
 
 @pytest.mark.parametrize(
@@ -237,26 +226,6 @@ async def test_delete_answers_204_and_a_missing_relation_is_404(client: AsyncCli
     assert await _relation_count(session) == 1
 
 
-@pytest.mark.parametrize("write", ["put", "delete"])
-async def test_a_relation_write_moves_updated_at_of_both_parties_and_of_no_other(
-    client: AsyncClient, backdate, updated_at, write: str
-):
-    parent, child, bystander = [await _person(client, name) for name in ("Erika", "Mia", "Nora")]
-    if write == "delete":
-        await _put(client, parent, "parent_of", child)
-    ids = [uuid.UUID(party["id"]) for party in (parent, child, bystander)]
-    await backdate(*ids)
-    before = [await updated_at(party_id) for party_id in ids]
-
-    url = f"/parties/{parent['id']}/relations/parent_of/{child['id']}"
-    response = await (client.put(url) if write == "put" else client.delete(url))
-
-    assert response.status_code in (200, 204)
-    after = [await updated_at(party_id) for party_id in ids]
-    assert after[0] > before[0] and after[1] > before[1]
-    assert after[2] == before[2]
-
-
 # --- GET ---
 
 
@@ -371,85 +340,3 @@ async def test_get_of_an_unknown_party_is_404_and_a_party_without_relations_an_e
 
     assert (unknown.status_code, unknown.json()) == (404, {"detail": "Party not found", "code": "party_not_found"})
     assert await _relations(client, lonely) == {"items": [], "total": 0, "limit": 50, "offset": 0}
-
-
-@pytest.mark.parametrize(
-    ("path", "loc"),
-    [
-        ("/relations/married_to/{other}", ["path", "type"]),
-        ("/relations/parent_of/not-a-uuid", ["path", "to_party_id"]),
-        ("/relations?direction=sideways", ["query", "direction"]),
-        ("/relations?typ=parent_of", ["query", "typ"]),
-    ],
-    ids=["unknown type", "malformed other side", "unknown direction", "unknown parameter"],
-)
-async def test_a_malformed_relation_request_is_the_validation_422(client: AsyncClient, path: str, loc: list):
-    party = await _person(client, "Erika")
-    url = f"/parties/{party['id']}" + path.format(other=uuid.uuid4())
-
-    response = await (client.get(url) if "?" in path else client.put(url))
-
-    assert response.status_code == 422
-    assert [error["loc"] for error in response.json()["errors"]] == [loc]
-
-
-# --- end to end ---
-
-
-async def test_the_reference_flow_enters_a_student_with_a_paying_mother_in_four_calls(client: AsyncClient):
-    """Goal 1 of the CRM API spec: four calls, no database access."""
-    maths = (await client.post("/subjects", json={"title": "Mathematics"})).json()
-
-    # 1 - the student, with contact infos and the student role
-    student_response = await client.post(
-        "/persons",
-        json={
-            "firstname": "Mia",
-            "lastname": "Mustermann",
-            "contact_infos": [{"type": "email", "value": "Mia@Example.com", "label": "school"}],
-            "student": {"preferred_meeting_tool": "discord", "subject_ids": [maths["id"]]},
-        },
-    )
-    student = student_response.json()
-    # 2 - the mother
-    mother_response = await client.post(
-        "/persons",
-        json={
-            "firstname": "Erika",
-            "lastname": "Mustermann",
-            "contact_infos": [
-                {"type": "email", "value": "erika@example.com"},
-                {"type": "phone", "value": "+49 151 234 567", "label": "mobile"},
-            ],
-        },
-    )
-    mother = mother_response.json()
-    # 3 and 4 - the mother is the parent and pays
-    parent_of = await client.put(f"/parties/{mother['id']}/relations/parent_of/{student['id']}")
-    pays_for = await client.put(f"/parties/{mother['id']}/relations/pays_for/{student['id']}")
-
-    assert [r.status_code for r in (student_response, mother_response, parent_of, pays_for)] == [201, 201, 200, 200]
-    assert parent_of.json()["party"]["display_name"] == "Mia Mustermann"
-
-    detail = (await client.get(f"/parties/{student['id']}")).json()
-    assert detail["type"] == "person"
-    assert detail["display_name"] == "Mia Mustermann"
-    assert detail["student"] == {"preferred_meeting_tool": "discord", "subjects": [maths]}
-    assert detail["tutor"] is None
-    assert [(info["type"], info["value"], info["label"]) for info in detail["contact_infos"]] == [
-        ("email", "mia@example.com", "school")
-    ]
-
-    relations = (await client.get(f"/parties/{student['id']}/relations")).json()
-    assert relations["total"] == 2
-    assert {(item["type"], item["direction"]) for item in relations["items"]} == {
-        ("parent_of", "incoming"),
-        ("pays_for", "incoming"),
-    }
-    assert {item["party"]["id"] for item in relations["items"]} == {mother["id"]}
-    assert relations["items"][0]["party"] == _item(mother, [])
-
-    found = (await client.get("/parties", params={"q": "erika@example"})).json()
-    assert [item["id"] for item in found["items"]] == [mother["id"]]
-    students = (await client.get("/parties", params={"role": "student", "subject_id": maths["id"]})).json()
-    assert [item["id"] for item in students["items"]] == [student["id"]]

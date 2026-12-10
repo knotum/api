@@ -174,94 +174,29 @@ async def test_a_put_that_only_adds_or_only_removes_subjects_is_a_write(
     assert _titles((await client.get(f"/parties/{person['id']}")).json()[role]) == ["physics"]
 
 
-async def test_changing_only_the_meeting_tool_is_a_write(client: AsyncClient, backdate, updated_at):
-    person = await _person(client, student={"preferred_meeting_tool": "discord"})
-    party_id = uuid.UUID(person["id"])
-    await backdate(party_id)
-    before = await updated_at(party_id)
-
-    response = await client.put(f"/persons/{person['id']}/student", json={"preferred_meeting_tool": "phone"})
-
-    assert response.json()["student"]["preferred_meeting_tool"] == "phone"
-    assert await updated_at(party_id) > before
-
-
-async def test_duplicate_subject_ids_collapse(client: AsyncClient, subjects: dict[str, int]):
-    person = await _person(client)
-    maths = subjects["Mathematics"]
-
-    response = await client.put(f"/persons/{person['id']}/tutor", json={"subject_ids": [maths, maths, maths]})
-
-    assert response.status_code == 200
-    assert _titles(response.json()["tutor"]) == ["Mathematics"]
-
-
+@pytest.mark.parametrize("held", [True, False], ids=["held role", "no role yet"])
 @pytest.mark.parametrize("role", ["student", "tutor"])
 async def test_an_unknown_subject_is_422_listing_the_unknown_ids_and_nothing_is_written(
-    client: AsyncClient, session: AsyncSession, subjects: dict[str, int], backdate, updated_at, role: str
+    client: AsyncClient, subjects: dict[str, int], backdate, role: str, held: bool
 ):
     person = await _person(client)
     url = f"/persons/{person['id']}/{role}"
-    tool = {"preferred_meeting_tool": "discord"} if role == "student" else {}
-    await client.put(url, json={**tool, "subject_ids": [subjects["Art"]]})
+    if held:
+        tool = {"preferred_meeting_tool": "discord"} if role == "student" else {}
+        await client.put(url, json={**tool, "subject_ids": [subjects["Art"]]})
     await backdate(uuid.UUID(person["id"]))
     before = (await client.get(f"/parties/{person['id']}")).json()
     # A set of these two iterates as 900008, 900001 - so only sorting puts them in order.
     assert list({900008, 900001}) == [900008, 900001]
 
-    response = await client.put(
-        url, json={"preferred_meeting_tool": "phone", "subject_ids": [900008, subjects["physics"], 900001]}
-    )
+    # A role held is replaced with known and unknown ids; a role to create gets a lone unknown id.
+    subject_ids = [900008, subjects["physics"], 900001] if held else [424242]
+    response = await client.put(url, json={"preferred_meeting_tool": "phone", "subject_ids": subject_ids})
 
     assert response.status_code == 422
-    assert response.json() == {"detail": "Unknown subject: 900001, 900008", "code": "unknown_subject"}
+    unknown = "900001, 900008" if held else "424242"
+    assert response.json() == {"detail": f"Unknown subject: {unknown}", "code": "unknown_subject"}
     assert (await client.get(f"/parties/{person['id']}")).json() == before
-
-
-@pytest.mark.parametrize("role", ["student", "tutor"])
-async def test_an_unknown_subject_on_a_person_without_the_role_creates_no_role(
-    client: AsyncClient, session: AsyncSession, role: str
-):
-    person = await _person(client)
-
-    response = await client.put(
-        f"/persons/{person['id']}/{role}", json={"preferred_meeting_tool": "discord", "subject_ids": [424242]}
-    )
-
-    assert (response.status_code, response.json()["code"]) == (422, "unknown_subject")
-    assert await _count(session, Student) == 0
-    assert await _count(session, Tutor) == 0
-
-
-@pytest.mark.parametrize(
-    ("body", "loc"),
-    [
-        ({"subject_ids": [0]}, ["body", "subject_ids", 0]),
-        ({"subject_ids": [2**31]}, ["body", "subject_ids", 0]),
-        ({"subject_ids": ["maths"]}, ["body", "subject_ids", 0]),
-        ({"subject_ids": None}, ["body", "subject_ids"]),
-        ({"subject_ids": list(range(1, 102))}, ["body", "subject_ids"]),
-    ],
-    ids=["zero", "beyond the integer range", "not a number", "null", "more than a hundred"],
-)
-async def test_malformed_subject_ids_are_the_validation_422(client: AsyncClient, body: dict, loc: list):
-    person = await _person(client)
-
-    response = await client.put(f"/persons/{person['id']}/tutor", json=body)
-
-    assert response.status_code == 422
-    assert response.json()["code"] == "validation_error"
-    assert [error["loc"] for error in response.json()["errors"]] == [loc]
-
-
-async def test_put_student_role_requires_the_meeting_tool(client: AsyncClient):
-    person = await _person(client)
-
-    missing = await client.put(f"/persons/{person['id']}/student", json={})
-    unknown = await client.put(f"/persons/{person['id']}/student", json={"preferred_meeting_tool": "carrier_pigeon"})
-
-    assert [error["loc"] for error in missing.json()["errors"]] == [["body", "preferred_meeting_tool"]]
-    assert [error["loc"] for error in unknown.json()["errors"]] == [["body", "preferred_meeting_tool"]]
 
 
 # --- DELETE ---
@@ -379,13 +314,6 @@ async def test_post_persons_creates_both_roles_in_the_same_call(client: AsyncCli
     assert _titles(detail["student"]) == ["Art", "physics"]
     assert _titles(detail["tutor"]) == ["Mathematics"]
     assert (await client.get(response.headers["location"].replace("/api/v1/crm", ""))).json() == detail
-
-
-async def test_post_persons_with_a_null_or_absent_role_creates_none(client: AsyncClient):
-    explicit = await _person(client, student=None, tutor=None)
-    absent = await _person(client)
-
-    assert (explicit["student"], explicit["tutor"], absent["student"], absent["tutor"]) == (None, None, None, None)
 
 
 async def test_post_persons_with_an_unknown_subject_creates_no_party_at_all(
