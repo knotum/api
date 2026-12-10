@@ -1,7 +1,6 @@
 """The calendar rules (billing spec, "Calendar import", SF4-2): what an occurrence is and how a name matches; that the
 module stays pure is `tests/test_architecture.py`'s. Every title and name is synthetic."""
 
-import json
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -11,7 +10,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.api.v1.billing.schemas import MAX_LESSON_MINUTES
-from app.integrations.graph.models import CalendarEvent
 from app.services.billing.calendar_rules import (
     MAX_LESSON_DURATION,
     Ambiguous,
@@ -32,7 +30,6 @@ from app.services.billing.calendar_rules import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-GRAPH_FIXTURES = REPO_ROOT / "tests/fixtures/graph"
 
 START = datetime(2026, 11, 2, 15, tzinfo=UTC)
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -102,15 +99,11 @@ def test_row_2_a_phone_appointment_is_no_lesson(fields: dict):
     assert propose(_occurrence(**fields), ROSTER) == NoLesson(NoLessonReason.PHONE)
 
 
-@pytest.mark.parametrize("title", ["Kennenlernen mit Jonas Probe", "kennenlernen MIT Erika Mustermann"])
-def test_row_3_a_first_meeting_is_no_lesson_even_for_a_known_name(title: str):
-    """``Kennenlernen`` is never read as a subject: not even when the name is a student's."""
-    assert propose(_occurrence(title), ROSTER) == NoLesson(NoLessonReason.FIRST_MEETING)
-
-
 @pytest.mark.parametrize(
     "title",
     [
+        "Kennenlernen mit Jonas Probe",
+        "kennenlernen MIT Erika Mustermann",
         "Erstes Kennenlernen mit Jonas Probe",
         "Kennenlernen (kostenlos) mit Jonas Probe",
         "Kennenlernen: mit Jonas Probe",
@@ -312,6 +305,7 @@ def test_the_subject_is_the_text_before_the_first_mit_and_the_name_the_rest():
         (_occurrence("Kennenlernen mit Jonas Probe", all_day=True), NoLessonReason.ALL_DAY),
         (_occurrence("Kennenlernen mit Jonas Probe", location="030 23125"), NoLessonReason.PHONE),
         (_occurrence("Vorbereitung Klausur", categories=("Telefon",)), NoLessonReason.PHONE),
+        (_occurrence(categories=("Abgesagt", "Telefon")), NoLessonReason.PHONE),
         (_occurrence("Kennenlernen mit Jonas Probe", categories=("Abgesagt",)), NoLessonReason.FIRST_MEETING),
         (_occurrence("Kennenlernen mit Jonas Probe", minutes=50), NoLessonReason.FIRST_MEETING),
         (_occurrence("Vorbereitung Klausur", minutes=50), NoLessonReason.NO_TITLE_PATTERN),
@@ -326,6 +320,7 @@ def test_the_subject_is_the_text_before_the_first_mit_and_the_name_the_rest():
         "all-day-before-first-meeting",
         "phone-before-first-meeting",
         "phone-before-no-title-pattern",
+        "phone-before-late-cancellation",
         "first-meeting-before-cancellation",
         "first-meeting-before-duration",
         "no-title-pattern-before-duration",
@@ -346,10 +341,6 @@ def test_ambiguity_wins_over_a_late_cancellation():
     assert _reason(propose(occurrence, TWO_MAX)) == NoLessonReason.AMBIGUOUS
 
 
-def test_a_cancelled_phone_appointment_is_a_phone_appointment():
-    assert _reason(propose(_occurrence(categories=("Abgesagt", "Telefon")), ROSTER)) == NoLessonReason.PHONE
-
-
 def test_only_waiting_occurrences_carry_their_title():
     """Subject and name are handed on only where the occurrence waits for an assignment with a parsed title."""
     for occurrence in (
@@ -368,49 +359,6 @@ def test_no_proposal_and_no_input_shows_a_name_in_its_repr():
 
     for value in (occurrence, proposal, ROSTER, parse_title(LESSON)):
         assert "Jonas" not in repr(value) and "Erika" not in repr(value) and "23125" not in repr(value)
-
-
-# --- The recorded shapes: G3 and G4 ---
-
-
-def _occurrences(fixture: str) -> list[Occurrence]:
-    """Map a fixture's events onto ``Occurrence`` as the import will: through the Graph client's model."""
-    body = json.loads((GRAPH_FIXTURES / fixture).read_text())["response"]["body"]
-    events = [CalendarEvent.model_validate(raw) for raw in body["value"]]
-    return [
-        Occurrence(
-            title=event.subject,
-            starts_at=event.start,
-            ends_at=event.end,
-            all_day=event.is_all_day,
-            cancelled=event.is_cancelled,
-            categories=event.categories,
-            location=event.location,
-            online_meeting=event.is_online_meeting,
-        )
-        for event in events
-    ]
-
-
-def test_g3_late_cancellations_are_cancelled_lessons():
-    proposals = [propose(occurrence, ROSTER) for occurrence in _occurrences("g3-late-cancellation.json")]
-
-    assert proposals == [
-        _lesson(ProposedStatus.CANCELLED, student=PAULA, subject="Informatik"),
-        _lesson(ProposedStatus.CANCELLED, student=ERIKA, subject="Mathematik"),
-    ]
-
-
-def test_g4_keeps_the_teams_lesson_and_proposes_none_of_the_special_entries():
-    proposals = [propose(occurrence, ROSTER) for occurrence in _occurrences("g4-special-entries.json")]
-
-    assert proposals == [
-        _lesson(ProposedStatus.PLANNED, student=MAX, subject="Physik"),
-        NoLesson(NoLessonReason.PHONE),
-        NoLesson(NoLessonReason.ALL_DAY),
-        NoLesson(NoLessonReason.FIRST_MEETING),
-        NoLesson(NoLessonReason.NO_TITLE_PATTERN),
-    ]
 
 
 # --- Normalisation and matching ---

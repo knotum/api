@@ -379,25 +379,19 @@ def test_a_file_without_a_rate_prints_no_span(tmp_path: Path):
 # --- The command ------------------------------------------------------------------------------------------------
 
 
-def test_the_command_is_a_dry_run_unless_apply_is_given():
-    parser = billing_backfill.build_parser()
-
-    assert parser.parse_args(["/outside/mapping.csv"]).apply is False
-    assert parser.parse_args(["/outside/mapping.csv", "--apply"]).apply is True
-
-
-def test_main_runs_the_command(monkeypatch):
+@pytest.mark.parametrize(("flags", "apply"), [([], False), (["--apply"], True)], ids=["dry run", "apply"])
+def test_the_command_is_a_dry_run_unless_apply_is_given(monkeypatch, flags: list[str], apply: bool):
     calls = []
 
     async def run(file: str, *, apply: bool) -> None:
         calls.append((file, apply))
 
     monkeypatch.setattr(billing_backfill, "billing_backfill", run)
-    monkeypatch.setattr("sys.argv", ["billing_backfill", "/outside/confirmed mapping.csv", "--apply"])
+    monkeypatch.setattr("sys.argv", ["billing_backfill", "/outside/confirmed mapping.csv", *flags])
 
     billing_backfill.main()
 
-    assert calls == [("/outside/confirmed mapping.csv", True)]
+    assert calls == [("/outside/confirmed mapping.csv", apply)]
 
 
 def test_the_just_recipe_hands_its_arguments_on_as_quoted():

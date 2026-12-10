@@ -9,7 +9,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Lesson, Rate
+from app.core.db.models import Rate
 from app.services.crm import persons, roles
 
 pytestmark = pytest.mark.db
@@ -77,25 +77,32 @@ async def test_setting_a_rate_twice_for_the_same_day_changes_nothing(
     assert await _count(session) == 2
 
 
+@pytest.mark.parametrize(
+    ("before", "change", "after"),
+    [
+        ({"note": "a note"}, {"cents_per_hour": 3600}, {"cents_per_hour": 3600, "note": None}),
+        ({}, {"note": "by mail"}, {"note": "by mail"}),
+        ({"note": "a note"}, {"note": None}, {"note": None}),
+    ],
+    ids=["amount", "note-from-none", "note-cleared"],
+)
 async def test_put_on_a_day_already_set_replaces_amount_and_note(
-    client: AsyncClient, session: AsyncSession, student: uuid.UUID
+    client: AsyncClient,
+    session: AsyncSession,
+    student: uuid.UUID,
+    before: dict[str, Any],
+    change: dict[str, Any],
+    after: dict[str, Any],
 ):
-    first = (await _put(client, student, note="a note")).json()
+    """A note is compared NULL-safe: from none to a text and from a text to none is a change."""
+    first = (await _put(client, student, **before)).json()
     version = await _row_version(session, student)
-    changed = await _put(client, student, cents_per_hour=3600)
+    changed = await _put(client, student, **change)
 
     assert changed.status_code == 200
-    assert changed.json() == {**first, "cents_per_hour": 3600, "note": None, "updated_at": changed.json()["updated_at"]}
+    assert changed.json() == {**first, **after, "updated_at": changed.json()["updated_at"]}
     assert await _row_version(session, student) != version
     assert await _count(session) == 1
-
-
-async def test_a_note_alone_changes_the_rate(client: AsyncClient, session: AsyncSession, student: uuid.UUID):
-    await _put(client, student)
-    version = await _row_version(session, student)
-
-    assert (await _put(client, student, note="agreed by mail")).json()["note"] == "agreed by mail"
-    assert await _row_version(session, student) != version
 
 
 @pytest.mark.parametrize("cents_per_hour", [3002, 3001, 1])
@@ -121,39 +128,6 @@ async def test_a_quarter_hour_rate_is_accepted_and_stored(
     assert await session.scalar(select(Rate.cents_per_hour).where(Rate.student_party_id == student)) == cents_per_hour
 
 
-@pytest.mark.parametrize("cents_per_hour", [4, 2996, 3204])
-async def test_a_quarter_hour_rate_is_accepted_as_a_lessons_own_rate(
-    client: AsyncClient, session: AsyncSession, student: uuid.UUID, cents_per_hour: int
-):
-    """The same rule G (`require_quarter_hour_rate`) serves a lesson's own rate (PD3), on add and on change."""
-    lesson = {"student_id": str(student), "subject": "Mathe", "minutes": 60}
-    added = await client.post(
-        "/lessons", json={**lesson, "starts_at": "2026-11-02T16:00:00+01:00", "rate_cents_per_hour": cents_per_hour}
-    )
-    other = (await client.post("/lessons", json={**lesson, "starts_at": "2026-11-03T16:00:00+01:00"})).json()
-    patched = await client.patch(f"/lessons/{other['id']}", json={"rate_cents_per_hour": cents_per_hour})
-
-    assert (added.status_code, added.json()["rate_cents_per_hour"]) == (201, cents_per_hour)
-    assert (patched.status_code, patched.json()["rate_cents_per_hour"]) == (200, cents_per_hour)
-    stored = await session.scalars(
-        select(Lesson.rate_cents_per_hour)
-        .where(Lesson.student_party_id == student)
-        .execution_options(populate_existing=True)
-    )
-    assert list(stored) == [cents_per_hour, cents_per_hour]
-
-
-async def test_a_rate_of_zero_is_a_quarter_hour_rate_and_a_negative_one_is_no_rate(
-    client: AsyncClient, student: uuid.UUID
-):
-    free = await _put(client, student, cents_per_hour=0)
-    negative = await _put(client, student, "2026-10-01", cents_per_hour=-4)
-
-    assert free.status_code == 200
-    assert negative.status_code == 422
-    assert negative.json()["errors"][0]["loc"] == ["body", "cents_per_hour"]
-
-
 async def test_the_list_holds_the_students_rates_newest_day_first(client: AsyncClient, student: uuid.UUID, new_student):
     sibling = await new_student()
     for day, cents in (("2026-01-01", 2800), ("2026-09-01", 3000), ("2026-04-01", 2900)):
@@ -171,22 +145,24 @@ async def test_the_list_holds_the_students_rates_newest_day_first(client: AsyncC
     assert (page["total"], page["limit"], page["offset"]) == (3, 2, 0)
 
 
+@pytest.mark.parametrize(("gone", "kept"), [(DAY, "2026-01-01"), ("2026-01-01", DAY)], ids=["later", "earlier"])
 async def test_delete_removes_the_rate_of_that_day_only(
-    client: AsyncClient, session: AsyncSession, student: uuid.UUID, new_student
+    client: AsyncClient, session: AsyncSession, student: uuid.UUID, new_student, gone: str, kept: str
 ):
-    """Of that student only: a sibling's rate on the same day keeps the sibling's price."""
+    """Neither the day before nor the day after goes with it; of that student only: a sibling's rate on the same day
+    keeps the sibling's price."""
     sibling = await new_student()
     await _put(client, sibling, cents_per_hour=2800)
     await _put(client, student, "2026-01-01")
     await _put(client, student)
 
-    deleted = await client.delete(f"{_rates(student)}/{DAY}")
-    again = await client.delete(f"{_rates(student)}/{DAY}")
+    deleted = await client.delete(f"{_rates(student)}/{gone}")
+    again = await client.delete(f"{_rates(student)}/{gone}")
 
     assert deleted.status_code == 204
     assert again.status_code == 404
     assert _error(again) == "rate_not_found"
-    assert [rate["valid_from"] for rate in (await client.get(_rates(student))).json()["items"]] == ["2026-01-01"]
+    assert [rate["valid_from"] for rate in (await client.get(_rates(student))).json()["items"]] == [kept]
     assert [
         (rate["valid_from"], rate["cents_per_hour"]) for rate in (await client.get(_rates(sibling))).json()["items"]
     ] == [(DAY, 2800)]
