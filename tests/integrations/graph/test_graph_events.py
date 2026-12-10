@@ -1,12 +1,15 @@
 """A client for a lesson mailbox row: decision T first, then one event read with the tagging's fields and one write
-of its categories - planned in ``dry_run``, never repeated, its id one path segment (calendar-categories, P0-7)."""
+of its categories, its id one path segment (calendar-categories, P0-7); the write's outcomes are in
+``test_graph_writes.py``."""
 
 import asyncio
 import json
-from urllib.parse import quote
+from datetime import UTC, datetime
+from urllib.parse import unquote
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
 from app.integrations.config import IntegrationMode
@@ -26,6 +29,7 @@ from app.integrations.graph.client import (
     READ_DEADLINE_SECONDS,
     TAGGING_FIELDS,
     GraphClient,
+    id_segment,
 )
 from app.integrations.graph.config import GraphSettings
 from app.integrations.graph.credential import TokenCache
@@ -43,6 +47,7 @@ from tests.integrations.graph.fake_graph import (
     ROW_MAILBOX,
     SUBJECT,
     TOKEN_REQUEST,
+    VIEW_PATH,
     WINDOW,
     FakeGraph,
     default_calendar,
@@ -184,17 +189,30 @@ async def test_a_mailbox_that_is_no_address_is_refused_before_anything_is_sent(s
     assert fake_graph.requests == []
 
 
-async def test_billing_s_client_reaches_no_event(settings, fake_graph: FakeGraph):
-    async with connect(settings, fake_graph, mailbox=None) as client:
+async def test_billing_s_client_reaches_nothing_but_its_calendar(settings, fake_graph: FakeGraph):
+    """Decision T: only a client for a mailbox row reaches an event, the category list, a subscription or the delta."""
+    subscribing = settings.model_copy(update={"notification_base_url": "https://knotum.example.org"})
+    async with connect(subscribing, fake_graph, mailbox=None) as client:
         await client.calendar_view(*WINDOW)
-        with pytest.raises(IdentityCheckError, match="default calendar is not confirmed"):
-            await client.get_event(EVENT_ID)
-        with pytest.raises(IdentityCheckError, match="default calendar is not confirmed"):
-            await client.set_categories(EVENT_ID, ["Teams"])
+        for call in (
+            client.get_event(EVENT_ID),
+            client.set_categories(EVENT_ID, ["Teams"]),
+            client.master_categories(),
+            client.create_category("Teams", "preset8"),
+            client.list_subscriptions(),
+            client.create_subscription(SecretStr("SyntheticClientState"), datetime(2026, 12, 6, tzinfo=UTC)),
+            client.renew_subscription("synthetic-subscription", datetime(2026, 12, 6, tzinfo=UTC)),
+            client.delete_subscription("synthetic-subscription"),
+            client.calendar_delta(start=WINDOW[0], end=WINDOW[1]),
+        ):
+            with pytest.raises(IdentityCheckError, match="default calendar is not confirmed"):
+                await call
 
-    assert not any("/events/" in line for line in fake_graph.sent())
-    assert f"GET {GRAPH_HOST}{CALENDARS['request']['path']}" in fake_graph.sent()
+    assert fake_graph.sent()[-1] == f"GET {GRAPH_HOST}{VIEW_PATH}"
     assert IDENTITY not in fake_graph.sent()
+    assert not any(
+        part in line for line in fake_graph.sent() for part in ("/events", "/outlook", "/subscriptions", "delta")
+    )
 
 
 # --- the tagging read ---
@@ -357,50 +375,6 @@ def test_the_tagging_model_hides_ids_subject_and_location_from_repr():
 # --- the write ---
 
 
-async def test_a_dry_run_write_returns_the_planned_request_and_sends_nothing(settings, fake_graph: FakeGraph):
-    planned = await write_categories(settings, fake_graph)
-
-    url = f"https://{GRAPH_HOST}{EVENTS_PATH}/{quote(EVENT_ID, safe='')}"
-    assert planned == PlannedRequest("PATCH", url, {"categories": ["Teams"]})
-    assert fake_graph.sent() == [TOKEN, IDENTITY]
-
-
-async def test_a_live_write_sends_one_patch_with_only_the_categories(live, fake_graph: FakeGraph):
-    fake_graph.on("PATCH", EVENT_PATH, httpx.Response(200, json=graph_event(categories=["Teams"])))
-
-    assert await write_categories(live, fake_graph) is None
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY, WRITE]
-    patch = fake_graph.requests[-1]
-    assert json.loads(patch.content) == {"categories": ["Teams"]}
-    assert patch.headers["Content-Type"] == "application/json"
-    assert patch.url.query == b"" and "If-Match" not in patch.headers
-
-
-async def test_a_throttled_write_is_raised_with_its_retry_after_and_not_repeated(live, fake_graph: FakeGraph):
-    fake_graph.on("PATCH", EVENT_PATH, throttled("7"), httpx.Response(200, json={}))
-
-    with pytest.raises(IntegrationRejectedError) as raised:
-        await write_categories(live, fake_graph)
-
-    assert (raised.value.status, raised.value.retry_after) == (429, "7")
-    assert fake_graph.sent() == [TOKEN, IDENTITY, WRITE] and fake_graph.sleeps == []
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [httpx.ReadTimeout("timed out"), httpx.RemoteProtocolError("closed"), httpx.Response(500), httpx.Response(503)],
-    ids=["read-timeout", "protocol-error", "500", "503"],
-)
-async def test_a_write_that_may_have_arrived_is_an_unknown_outcome_sent_once(live, fake_graph: FakeGraph, failure):
-    fake_graph.on("PATCH", EVENT_PATH, failure, httpx.Response(200, json={}))
-
-    with pytest.raises(OutcomeUnknownError):
-        await write_categories(live, fake_graph)
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY, WRITE]
-
-
 @pytest.mark.parametrize("categories", [[], (), "Teams"])
 async def test_a_write_sets_at_least_one_category_and_takes_no_bare_string(settings, fake_graph, categories):
     async with connect(settings, fake_graph) as client:
@@ -448,13 +422,14 @@ async def test_a_write_cut_at_the_deadline_is_an_unknown_outcome(live, fake_grap
     assert_names_nothing(exception_texts(raised.value))
 
 
-# --- hostile event ids: an allowlist, one segment ---
+# --- hostile ids: an allowlist, one segment (the shared check here, one case per method) ---
 
 ALLOWED_IDS = {
     "slash": "a/b",
     "base64": "AAMk+/=",
     "url-safe": "AAMk-_==",
     "slashes-only": "//",
+    "uuid": "0fc0d6db-0073-42e5-a186-853da75fb308",
     "one": "A",
     "512": "A" * 511 + "=",
 }
@@ -464,14 +439,15 @@ REFUSED_IDS = {
     "dot-dot": "..",
     "dot-slash": "../x",
     "inner-dot": "a.b",
+    "another-mailbox": "../users/other@example.org/events",
     "percent": "50%",
     "encoded-slash": "%2F",
     "encoded-dots": "%2E%2E",
     "backslash": "a\\b",
     "space": "a b",
-    "question-mark": "a?b",
+    "question-mark": "a?b=c",
     "hash": "a#b",
-    "non-ascii": "Ünïcødé",
+    "non-ascii": "Ünïcødé-€",
     "full-width-dots": "\uff0e\uff0e",
     "lone-surrogate": "a\ud800b",
     "nul": "a\x00b",
@@ -483,6 +459,24 @@ REFUSED_IDS = {
 }
 
 
+@pytest.mark.parametrize("value", ALLOWED_IDS.values(), ids=ALLOWED_IDS.keys())
+def test_an_id_of_graph_s_alphabet_is_one_percent_encoded_segment(value: str):
+    segment = id_segment(value, EVENT_TEMPLATE)
+
+    assert "/" not in segment and unquote(segment) == value
+
+
+@pytest.mark.parametrize("value", REFUSED_IDS.values(), ids=REFUSED_IDS.keys())
+def test_an_id_outside_graph_s_alphabet_is_refused_naming_only_the_template(value: str):
+    with pytest.raises(IntegrationRefusedError, match="not a Graph id") as raised:
+        id_segment(value, EVENT_TEMPLATE)
+
+    assert type(raised.value) is IntegrationRefusedError and EVENT_TEMPLATE in str(raised.value)
+    # A traceback holds dots and paths of its own: an id of one or two characters is looked for in the message.
+    texts = exception_texts(raised.value) if len(value) > 2 else [str(raised.value), repr(raised.value)]
+    assert not value or all(value not in text for text in texts)
+
+
 def target_of(request: httpx.Request) -> bytes:
     """The raw path's last segment, after the row mailbox's events collection - asserting that it is that."""
     raw = request.url.raw_path.split(b"?")[0]
@@ -492,46 +486,31 @@ def target_of(request: httpx.Request) -> bytes:
     return raw.removeprefix(collection)
 
 
-@pytest.mark.parametrize("event_id", ALLOWED_IDS.values(), ids=ALLOWED_IDS.keys())
-async def test_an_event_id_is_one_segment_of_the_events_collection(live, fake_graph: FakeGraph, event_id: str):
-    fake_graph.on("PATCH", f"{EVENTS_PATH}/{event_id}", httpx.Response(200, json={}))
+async def test_an_event_id_is_one_segment_of_the_events_collection(live, fake_graph: FakeGraph):
+    fake_graph.on("PATCH", f"{EVENTS_PATH}/a/b", httpx.Response(200, json={}))
 
     async with connect(live, fake_graph) as client:
-        await client.get_event(event_id)
-        await client.set_categories(event_id, ["Teams"])
+        await client.get_event("a/b")
+        await client.set_categories("a/b", ["Teams"])
+    planned = await write_categories(live.model_copy(update={"mode": IntegrationMode.DRY_RUN}), FakeGraph(), "a/b")
 
     read, write = fake_graph.requests[2:]
     assert (read.method, write.method) == ("GET", "PATCH")
-    for request in (read, write):
-        assert target_of(request) == quote(event_id, safe="").encode()
+    assert target_of(read) == target_of(write) == b"a%2Fb"
     assert read.url.params["$select"] == ",".join(TAGGING_FIELDS) and len(read.url.params) == 1
     assert write.url.query == b""
+    assert isinstance(planned, PlannedRequest) and planned.url == f"https://{GRAPH_HOST}{EVENTS_PATH}/a%2Fb"
 
 
-@pytest.mark.parametrize("event_id", ALLOWED_IDS.values(), ids=ALLOWED_IDS.keys())
-async def test_a_planned_write_names_the_same_one_segment(settings, fake_graph: FakeGraph, event_id: str):
-    planned = await write_categories(settings, fake_graph, event_id)
-
-    assert isinstance(planned, PlannedRequest)
-    assert planned.url == f"https://{GRAPH_HOST}{EVENTS_PATH}/{quote(event_id, safe='')}"
-
-
-@pytest.mark.parametrize("event_id", REFUSED_IDS.values(), ids=REFUSED_IDS.keys())
 @pytest.mark.parametrize("mode", [IntegrationMode.DRY_RUN, IntegrationMode.LIVE])
-async def test_an_id_outside_the_alphabet_sends_nothing(settings, fake_graph: FakeGraph, event_id: str, mode):
+async def test_an_event_id_outside_the_alphabet_sends_nothing(settings, fake_graph: FakeGraph, mode):
     async with connect(settings.model_copy(update={"mode": mode}), fake_graph) as client:
-        with pytest.raises(IntegrationRefusedError, match="not a Graph id") as read:
-            await client.get_event(event_id, with_exceptions=True)
-        with pytest.raises(IntegrationRefusedError, match="not a Graph id") as write:
-            await client.set_categories(event_id, ["Teams"])
+        with pytest.raises(IntegrationRefusedError, match="not a Graph id"):
+            await client.get_event(REFUSED_IDS["another-mailbox"], with_exceptions=True)
+        with pytest.raises(IntegrationRefusedError, match="not a Graph id"):
+            await client.set_categories(REFUSED_IDS["another-mailbox"], ["Teams"])
 
     assert fake_graph.sent() == [TOKEN, IDENTITY]
-    for error in (read.value, write.value):
-        assert type(error) is IntegrationRefusedError and EVENT_TEMPLATE in str(error)
-        # A traceback holds dots and paths of its own: an id of one or two characters is looked for in the message.
-        texts = exception_texts(error) if len(event_id) > 2 else [str(error), repr(error)]
-        for text in texts:
-            assert not event_id or event_id not in text
 
 
 # --- what a log line, an error and a repr name ---

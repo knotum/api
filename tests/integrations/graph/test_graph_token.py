@@ -69,6 +69,8 @@ def token_requests(fake: FakeGraph) -> list[httpx.Request]:
 async def test_the_token_request_is_the_documented_form_with_a_signed_assertion(
     settings, fake_graph: FakeGraph, tokens, credential: Credential
 ):
+    assert settings.mode is IntegrationMode.DRY_RUN, "the token request is a read: it goes out in dry_run"
+
     await connect_and_read(settings, fake_graph, tokens)
 
     (request,) = token_requests(fake_graph)
@@ -113,14 +115,6 @@ async def test_the_token_is_sent_as_bearer_and_cached_until_shortly_before_it_ex
     assert len(token_requests(fake_graph)) == 2
     reads = [request for request in fake_graph.requests if request.url.host != LOGIN_HOST]
     assert {request.headers["Authorization"] for request in reads} == {f"Bearer {ACCESS_TOKEN}"}
-
-
-async def test_the_token_request_goes_out_in_dry_run_as_a_read(settings, fake_graph: FakeGraph, tokens):
-    assert settings.mode is IntegrationMode.DRY_RUN
-
-    await connect_and_read(settings, fake_graph, tokens)
-
-    assert len(token_requests(fake_graph)) == 1
 
 
 LIVE_REFUSED = "live mode under pytest is allowed for a trial account only"

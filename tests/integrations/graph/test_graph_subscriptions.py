@@ -1,24 +1,19 @@
 """A lesson mailbox's subscription: listed to the last page, created with both URLs and a secret ``clientState``,
-renewed and deleted - each write sent once, planned in ``dry_run``, its id one path segment (calendar-categories,
-P0-8)."""
+renewed and deleted, a ``404`` meaning gone, its id one path segment (calendar-categories, P0-8); every write's
+request and outcomes are in ``test_graph_writes.py``."""
 
 import json
 from datetime import UTC, datetime, timedelta, timezone
-from urllib.parse import quote
 
 import httpx
 import pytest
-from knotum_core.logging.redaction import REDACTED
 from pydantic import SecretStr
 
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
 from app.integrations.config import IntegrationMode
 from app.integrations.errors import (
-    IdentityCheckError,
     IntegrationError,
     IntegrationRefusedError,
-    IntegrationRejectedError,
-    OutcomeUnknownError,
     UnexpectedResponseError,
 )
 from app.integrations.graph.client import (
@@ -52,7 +47,6 @@ TOKEN = f"POST {LOGIN_HOST}{TOKEN_REQUEST['path']}"
 IDENTITY = f"GET {GRAPH_HOST}{DEFAULT_CALENDAR_PATH}"
 SUBSCRIPTION_PATH = f"{SUBSCRIPTIONS_PATH}/{SUBSCRIPTION_ID}"
 LIST = f"GET {GRAPH_HOST}{SUBSCRIPTIONS_PATH}"
-CREATE = f"POST {GRAPH_HOST}{SUBSCRIPTIONS_PATH}"
 RENEW = f"PATCH {GRAPH_HOST}{SUBSCRIPTION_PATH}"
 DELETE = f"DELETE {GRAPH_HOST}{SUBSCRIPTION_PATH}"
 EXPIRES_AT = datetime(2026, 12, 6, 13, 0, tzinfo=timezone(timedelta(hours=1)))
@@ -111,43 +105,7 @@ EXPECTED = Subscription(
 )
 
 
-# --- only a client for a mailbox row ---
-
-
-async def test_billing_s_client_reaches_no_subscription(subscribing, fake_graph: FakeGraph):
-    async with connect(subscribing, fake_graph, mailbox=None) as client:
-        for call in (
-            client.list_subscriptions(),
-            client.create_subscription(SecretStr(CLIENT_STATE), EXPIRES_AT),
-            client.renew_subscription(SUBSCRIPTION_ID, EXPIRES_AT),
-            client.delete_subscription(SUBSCRIPTION_ID),
-        ):
-            with pytest.raises(IdentityCheckError, match="default calendar is not confirmed"):
-                await call
-
-    assert not any("/subscriptions" in line for line in fake_graph.sent())
-
-
 # --- create ---
-
-
-async def test_a_create_sends_one_post_with_exactly_the_documented_body(live, fake_graph: FakeGraph):
-    fake_graph.on("POST", SUBSCRIPTIONS_PATH, httpx.Response(201, json=graph_subscription()))
-
-    created = await create(live, fake_graph)
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY, CREATE]
-    post = fake_graph.requests[-1]
-    assert json.loads(post.content) == {
-        "changeType": "created,updated",
-        "notificationUrl": f"{NOTIFICATION_BASE_URL}/graph/notifications",
-        "lifecycleNotificationUrl": f"{NOTIFICATION_BASE_URL}/graph/lifecycle",
-        "resource": f"users/{ROW_MAILBOX}/events",
-        "expirationDateTime": "2026-12-06T12:00:00Z",
-        "clientState": CLIENT_STATE,
-    }
-    assert post.url.query == b"" and post.headers["Content-Type"] == "application/json"
-    assert created == EXPECTED
 
 
 async def test_a_create_returns_the_id_and_expiry_graph_answered_and_never_the_client_state(
@@ -164,18 +122,6 @@ async def test_a_create_returns_the_id_and_expiry_graph_answered_and_never_the_c
     assert set(Subscription.model_fields) == {"id", "resource", "notification_url", "expires_at"}
     assert CLIENT_STATE not in created.model_dump_json()
     assert_names_nothing([repr(created), str(created)])
-
-
-async def test_a_dry_run_create_sends_nothing_and_returns_no_client_state(subscribing, fake_graph: FakeGraph):
-    planned = await create(subscribing, fake_graph)
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY]
-    assert isinstance(planned, PlannedRequest)
-    assert (planned.method, planned.url) == ("POST", f"https://{GRAPH_HOST}{SUBSCRIPTIONS_PATH}")
-    assert isinstance(planned.body, dict) and planned.body["clientState"] == REDACTED
-    assert planned.body["resource"] == f"users/{ROW_MAILBOX}/events"
-    assert CLIENT_STATE not in json.dumps(planned.body)
-    assert_names_nothing([repr(planned), str(planned)])
 
 
 @pytest.mark.parametrize("mode", [IntegrationMode.DRY_RUN, IntegrationMode.LIVE])
@@ -223,64 +169,7 @@ async def test_a_naive_expiry_is_refused(live, fake_graph: FakeGraph):
     assert fake_graph.sent() == [TOKEN, IDENTITY]
 
 
-async def test_a_throttled_create_is_raised_with_its_retry_after_and_not_repeated(live, fake_graph: FakeGraph):
-    fake_graph.on("POST", SUBSCRIPTIONS_PATH, throttled("9"), httpx.Response(201, json=graph_subscription()))
-
-    with pytest.raises(IntegrationRejectedError) as raised:
-        await create(live, fake_graph)
-
-    assert (raised.value.status, raised.value.retry_after) == (429, "9")
-    assert fake_graph.sent() == [TOKEN, IDENTITY, CREATE] and fake_graph.sleeps == []
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        httpx.ReadTimeout("timed out"),
-        httpx.RemoteProtocolError("closed"),
-        httpx.Response(500),
-        httpx.Response(201, content=b"not json"),
-        httpx.Response(201, json={"id": SUBSCRIPTION_ID}),
-    ],
-    ids=["read-timeout", "protocol-error", "500", "answer-not-json", "answer-without-expiry"],
-)
-async def test_a_create_that_may_have_arrived_is_an_unknown_outcome_sent_once(live, fake_graph: FakeGraph, failure):
-    fake_graph.on("POST", SUBSCRIPTIONS_PATH, failure, httpx.Response(201, json=graph_subscription()))
-
-    with pytest.raises(OutcomeUnknownError) as raised:
-        await create(live, fake_graph)
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY, CREATE]
-    assert raised.value.status == (failure.status_code if isinstance(failure, httpx.Response) else None)
-    assert_names_nothing(exception_texts(raised.value))
-
-
-@pytest.mark.parametrize("status", [400, 403, 409])
-async def test_a_refused_create_raises_and_is_not_repeated(live, fake_graph: FakeGraph, status):
-    refusal = {"error": {"code": "Synthetic", "message": f"{SUBSCRIPTION_ID} {ROW_MAILBOX} {CLIENT_STATE}"}}
-    fake_graph.on("POST", SUBSCRIPTIONS_PATH, httpx.Response(status, json=refusal))
-
-    with pytest.raises(IntegrationRejectedError) as raised:
-        await create(live, fake_graph)
-
-    assert raised.value.status == status and raised.value.remote_message == "Synthetic"
-    assert fake_graph.sent() == [TOKEN, IDENTITY, CREATE]
-    assert_names_nothing(exception_texts(raised.value))
-
-
 # --- renew ---
-
-
-async def test_a_renewal_sends_one_patch_with_only_the_expiry(live, fake_graph: FakeGraph):
-    fake_graph.on("PATCH", SUBSCRIPTION_PATH, httpx.Response(200, json=graph_subscription()))
-
-    renewed = await renew(live, fake_graph)
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY, RENEW]
-    patch = fake_graph.requests[-1]
-    assert json.loads(patch.content) == {"expirationDateTime": "2026-12-06T12:00:00Z"}
-    assert patch.url.query == b"" and "If-Match" not in patch.headers
-    assert renewed == EXPECTED
 
 
 async def test_a_renewal_of_a_gone_subscription_is_none_and_not_an_error(live, fake_graph: FakeGraph):
@@ -290,79 +179,7 @@ async def test_a_renewal_of_a_gone_subscription_is_none_and_not_an_error(live, f
     assert fake_graph.sent() == [TOKEN, IDENTITY, RENEW]
 
 
-@pytest.mark.parametrize("status", [400, 403, 409, 410])
-async def test_any_other_refused_renewal_raises(live, fake_graph: FakeGraph, status):
-    """Only a ``404`` means the subscription is gone; a ``410`` is refused like any other ``4xx``."""
-    fake_graph.on("PATCH", SUBSCRIPTION_PATH, httpx.Response(status, json={"error": {"code": "Synthetic"}}))
-
-    with pytest.raises(IntegrationRejectedError) as raised:
-        await renew(live, fake_graph)
-
-    assert raised.value.status == status
-    assert fake_graph.sent() == [TOKEN, IDENTITY, RENEW]
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [
-        httpx.Response(200, content=b"not json"),
-        httpx.Response(200, json={"id": SUBSCRIPTION_ID}),
-        httpx.Response(200, json=graph_subscription(expirationDateTime="2026-12-06T12:00:00")),
-    ],
-    ids=["not-json", "without-expiry", "naive-expiry"],
-)
-async def test_a_renewal_whose_answer_cannot_be_read_is_an_unknown_outcome(live, fake_graph: FakeGraph, answer):
-    fake_graph.on("PATCH", SUBSCRIPTION_PATH, answer, httpx.Response(200, json=graph_subscription()))
-
-    with pytest.raises(OutcomeUnknownError) as raised:
-        await renew(live, fake_graph)
-
-    assert raised.value.status == 200
-    assert fake_graph.sent() == [TOKEN, IDENTITY, RENEW]
-    assert_names_nothing(exception_texts(raised.value))
-
-
-async def test_a_throttled_renewal_is_raised_with_its_retry_after_and_not_repeated(live, fake_graph: FakeGraph):
-    fake_graph.on("PATCH", SUBSCRIPTION_PATH, throttled("4"), httpx.Response(200, json=graph_subscription()))
-
-    with pytest.raises(IntegrationRejectedError) as raised:
-        await renew(live, fake_graph)
-
-    assert (raised.value.status, raised.value.retry_after) == (429, "4")
-    assert fake_graph.sent() == [TOKEN, IDENTITY, RENEW] and fake_graph.sleeps == []
-
-
-@pytest.mark.parametrize("failure", [httpx.ReadTimeout("timed out"), httpx.Response(503)], ids=["timeout", "503"])
-async def test_a_renewal_that_may_have_arrived_is_an_unknown_outcome(live, fake_graph: FakeGraph, failure):
-    fake_graph.on("PATCH", SUBSCRIPTION_PATH, failure, httpx.Response(200, json=graph_subscription()))
-
-    with pytest.raises(OutcomeUnknownError):
-        await renew(live, fake_graph)
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY, RENEW]
-
-
-async def test_a_dry_run_renewal_returns_the_planned_request_and_sends_nothing(subscribing, fake_graph: FakeGraph):
-    planned = await renew(subscribing, fake_graph)
-
-    assert planned == PlannedRequest(
-        "PATCH", f"https://{GRAPH_HOST}{SUBSCRIPTION_PATH}", {"expirationDateTime": "2026-12-06T12:00:00Z"}
-    )
-    assert fake_graph.sent() == [TOKEN, IDENTITY]
-    assert_names_nothing([repr(planned), str(planned)])
-
-
 # --- delete ---
-
-
-async def test_a_delete_sends_one_delete(live, fake_graph: FakeGraph):
-    fake_graph.on("DELETE", SUBSCRIPTION_PATH, httpx.Response(204))
-
-    assert await delete(live, fake_graph) is None
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY, DELETE]
-    request = fake_graph.requests[-1]
-    assert request.content == b"" and request.url.query == b""
 
 
 async def test_deleting_a_gone_subscription_is_success(live, fake_graph: FakeGraph):
@@ -370,33 +187,6 @@ async def test_deleting_a_gone_subscription_is_success(live, fake_graph: FakeGra
 
     assert await delete(live, fake_graph) is None
     assert fake_graph.sent() == [TOKEN, IDENTITY, DELETE]
-
-
-@pytest.mark.parametrize("status", [400, 401, 403, 409, 429])
-async def test_any_other_refused_delete_raises_and_is_not_repeated(live, fake_graph: FakeGraph, status):
-    fake_graph.on("DELETE", SUBSCRIPTION_PATH, httpx.Response(status, json={"error": {"code": "Synthetic"}}))
-
-    with pytest.raises(IntegrationRejectedError) as raised:
-        await delete(live, fake_graph)
-
-    assert raised.value.status == status
-    assert fake_graph.sent() == [TOKEN, IDENTITY, DELETE] and fake_graph.sleeps == []
-
-
-async def test_a_delete_that_may_have_arrived_is_an_unknown_outcome(live, fake_graph: FakeGraph):
-    fake_graph.on("DELETE", SUBSCRIPTION_PATH, httpx.Response(502))
-
-    with pytest.raises(OutcomeUnknownError):
-        await delete(live, fake_graph)
-
-    assert fake_graph.sent() == [TOKEN, IDENTITY, DELETE]
-
-
-async def test_a_dry_run_delete_returns_the_planned_request_and_sends_nothing(subscribing, fake_graph: FakeGraph):
-    planned = await delete(subscribing, fake_graph)
-
-    assert planned == PlannedRequest("DELETE", f"https://{GRAPH_HOST}{SUBSCRIPTION_PATH}")
-    assert fake_graph.sent() == [TOKEN, IDENTITY]
 
 
 # --- list ---
@@ -464,31 +254,7 @@ async def test_a_throttled_listing_is_a_read_repeated_as_asked(subscribing, fake
     assert fake_graph.sleeps == [1] and fake_graph.sent().count(LIST) == 2
 
 
-# --- hostile subscription ids ---
-
-ACCEPTED_IDS = ["a/b", "/", "AAMk+/=", "Zm9v_YmFy-", "0fc0d6db-0073-42e5-a186-853da75fb308", "x" * 512]
-"""Ids of Graph's alphabet: each goes into the path as exactly one percent-encoded segment."""
-REFUSED_IDS = [
-    "",
-    ".",
-    "..",
-    "a..b",
-    "..a",
-    "../x",
-    "x/..",
-    "./x",
-    "../users/other@example.org/events",
-    "a?b=c",
-    "a#b",
-    "50%",
-    "%2F",
-    "%2E%2E",
-    "a b",
-    "a\nb",
-    "Ünïcødé-€",
-    "x" * 513,
-]
-"""Ids outside Graph's alphabet - a dot, ``%``, a space, ``?``, ``#``, non-ASCII, too long: nothing is sent."""
+# --- hostile subscription ids: the alphabet's table is in test_graph_events.py ---
 
 
 def target_of(request: httpx.Request) -> bytes:
@@ -500,49 +266,35 @@ def target_of(request: httpx.Request) -> bytes:
     return raw.removeprefix(collection_path)
 
 
-@pytest.mark.parametrize("subscription_id", ACCEPTED_IDS)
-async def test_a_subscription_id_is_one_segment_of_the_subscriptions_collection(
-    live, fake_graph: FakeGraph, subscription_id: str
-):
-    fake_graph.on("PATCH", f"{SUBSCRIPTIONS_PATH}/{subscription_id}", httpx.Response(200, json=graph_subscription()))
-    fake_graph.on("DELETE", f"{SUBSCRIPTIONS_PATH}/{subscription_id}", httpx.Response(204))
+async def test_a_subscription_id_is_one_segment_of_the_subscriptions_collection(live, fake_graph: FakeGraph):
+    fake_graph.on("PATCH", f"{SUBSCRIPTIONS_PATH}/a/b", httpx.Response(200, json=graph_subscription()))
+    fake_graph.on("DELETE", f"{SUBSCRIPTIONS_PATH}/a/b", httpx.Response(204))
 
     async with connect(live, fake_graph) as client:
-        await client.renew_subscription(subscription_id, EXPIRES_AT)
-        await client.delete_subscription(subscription_id)
+        await client.renew_subscription("a/b", EXPIRES_AT)
+        await client.delete_subscription("a/b")
+    dry_run = live.model_copy(update={"mode": IntegrationMode.DRY_RUN})
+    planned = [await renew(dry_run, FakeGraph(), "a/b"), await delete(dry_run, FakeGraph(), "a/b")]
 
     patch, delete_request = fake_graph.requests[2:]
     assert (patch.method, delete_request.method) == ("PATCH", "DELETE")
     for request in (patch, delete_request):
-        assert target_of(request) == quote(subscription_id, safe="").encode()
-        assert request.url.query == b""
-
-
-@pytest.mark.parametrize("subscription_id", ACCEPTED_IDS)
-async def test_a_planned_subscription_write_names_the_same_one_segment(subscribing, subscription_id: str):
-    url = f"https://{GRAPH_HOST}{SUBSCRIPTIONS_PATH}/{quote(subscription_id, safe='')}"
-
-    planned = [
-        await renew(subscribing, FakeGraph(), subscription_id),
-        await delete(subscribing, FakeGraph(), subscription_id),
-    ]
-
+        assert target_of(request) == b"a%2Fb" and request.url.query == b""
+    url = f"https://{GRAPH_HOST}{SUBSCRIPTIONS_PATH}/a%2Fb"
     assert [request.url for request in planned if isinstance(request, PlannedRequest)] == [url, url]
 
 
-@pytest.mark.parametrize("subscription_id", REFUSED_IDS)
 @pytest.mark.parametrize("mode", [IntegrationMode.DRY_RUN, IntegrationMode.LIVE])
-async def test_an_id_outside_graph_s_alphabet_sends_nothing(subscribing, fake_graph, subscription_id, mode):
+async def test_a_subscription_id_outside_graph_s_alphabet_sends_nothing(subscribing, fake_graph, mode):
+    hostile = "../users/other@example.org/events"
+
     async with connect(subscribing.model_copy(update={"mode": mode}), fake_graph) as client:
-        with pytest.raises(IntegrationRefusedError) as renewal:
-            await client.renew_subscription(subscription_id, EXPIRES_AT)
-        with pytest.raises(IntegrationRefusedError) as deletion:
-            await client.delete_subscription(subscription_id)
+        with pytest.raises(IntegrationRefusedError, match="not a Graph id"):
+            await client.renew_subscription(hostile, EXPIRES_AT)
+        with pytest.raises(IntegrationRefusedError, match="not a Graph id"):
+            await client.delete_subscription(hostile)
 
     assert fake_graph.sent() == [TOKEN, IDENTITY]
-    if len(subscription_id) > 2:
-        for error in (renewal.value, deletion.value):
-            assert all(subscription_id not in text for text in exception_texts(error))
 
 
 # --- what a log line, an error and a repr name ---

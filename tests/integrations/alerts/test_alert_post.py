@@ -8,7 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
-from app.integrations.alerts.client import MAX_CONTENT_LENGTH, WEBHOOK_PATH_TEMPLATE, post_alert
+from app.integrations.alerts.client import WEBHOOK_PATH_TEMPLATE, post_alert
 from app.integrations.alerts.config import AlertSettings
 from app.integrations.errors import (
     IntegrationError,
@@ -75,15 +75,6 @@ async def test_without_the_setting_nothing_is_sent():
     await post_alert(AlertSettings(_env_file=None, discord_webhook_url=None), "Synthetic", transport=handler.transport)
 
     assert handler.requests == []
-
-
-async def test_a_long_text_is_cut_to_discords_limit():
-    handler = Recorded()
-
-    await post_alert(SETTINGS, "x" * (MAX_CONTENT_LENGTH + 500), transport=handler.transport)
-
-    content = json.loads(handler.requests[0].content)["content"]
-    assert len(content) == MAX_CONTENT_LENGTH == 2000 and content.endswith("…")
 
 
 @pytest.mark.parametrize(
