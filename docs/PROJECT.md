@@ -183,8 +183,9 @@ Coarse on purpose; the details live in the specs.
   held - or, for a late cancellation, after it was marked billable.
 - **Payer**: the party that receives a student's invoices - whoever pays for the student in the CRM,
   otherwise the student.
-- **Draft**: an invoice the knotum API created in sevDesk and did not send. Sending stays a human step
-  in sevDesk.
+- **Draft**: an invoice the knotum API created in sevDesk and did not send. While sending is off, the
+  maintainer sends it in sevDesk; once the maintainer turns sending on, the knotum API sends it on the
+  maintainer's request.
 - **Credit account**: a payer's prepaid money. Top-ups add to it, lessons are charged against it.
 
 ## How this sketch fits in
