@@ -330,6 +330,26 @@ def test_the_contact_link_lookup_covers_every_unique_key_of_its_table():
     assert unique_keys == {(key.key,) for key in payers.SEVDESK_CONTACT_KEYS}
 
 
+def test_the_payment_request_lookup_holds_no_float():
+    """BIL-16, money rule 1: the open amount is ``int`` cents from ``Money`` - no ``float``, no float literal and no
+    true division in the lookup."""
+    (source,) = _sources("app/services/billing/payment_requests.py")
+    tree = ast.parse(source.read_text())
+    found = _mentions(tree, {"float"})
+    found += [
+        f"a float literal at line {node.lineno}"
+        for node in ast.walk(tree)
+        if type(node) is ast.Constant and type(node.value) is float
+    ]
+    found += [
+        f"a true division at line {node.lineno}"
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, ast.Div)
+    ]
+
+    assert found == []
+
+
 SEVDESK_CONTACT_WRITER = "app/services/billing/payers.py"
 # The table named in SQL text: qualified by its schema, quoted or not, or right after a keyword that writes or reads.
 SEVDESK_CONTACT_IN_TEXT = re.compile(
