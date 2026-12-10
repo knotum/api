@@ -59,7 +59,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `sessions.py`, `accounts.py`, `users.py`, `action_tokens.py` (invitations, resets and Discord link codes),
   `discord_links.py` (the one writer of `ext.discord_account`), `discord_link_codes.py` (redeeming a link code),
   `housekeeping.py` (deletes expired sessions and one-time tokens), `roles.py` (`derive_roles`), `bootstrap.py`,
-  `audit.py`, `results.py`, `errors.py`. Never imports the API or another domain.
+  `audit.py`, `results.py`, `errors.py`. Imports only `app.core` and itself: never the API or another domain.
 - **`app/services/crm/`** - the CRM services (function modules, `session` first, no commits, no
   `app.api` imports): `parties.py` (`PARTY_GRAPH`, `load_party`, `saved`, list, delete), `persons.py`,
   `companies.py`, `roles.py`, `contact_infos.py`, `relations.py`, `subjects.py`, `payers.py` (`resolve_payer`, a
@@ -128,7 +128,7 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   URL and body out of `repr`. A `read` may carry headers of its own - a preference; a name that is no HTTP token,
   a credential's, `Authorization`, `Proxy-Authorization`, `Cookie` or `Host`, in any case, is refused unsent.
 - **Layering.** `app/integrations/` imports only `app.core` and itself, and `app/core/` imports no integration
-  (`tests/integrations/test_integrations_architecture.py`) - with one exception: `app/core/config.py` imports
+  (`tests/test_architecture.py`) - with one exception: `app/core/config.py` imports
   `app.integrations.sevdesk.config`, `app.integrations.graph.config` and `app.integrations.alerts.config`, so that
   `Settings` nests `SevdeskSettings`, `GraphSettings` and `AlertSettings`.
 - **sevDesk** (`sevdesk/`): settings `SEVDESK__*` (`SevdeskSettings`, all optional, an empty id means unset, an
@@ -384,7 +384,7 @@ writes `billing:write`.
 - **Calendar rules.** `calendar_rules.py` decides what an occurrence of the lesson calendar is - a `planned` or
   `cancelled` lesson of one student, or no lesson with its reason - by the spec's table, first match wins
   (`propose`). It is pure: it takes plain data (`Occurrence`, `Roster`), imports only an allowlist of the standard
-  library and reads no clock (architecture test in `tests/test_billing_calendar_rules.py`), and holds the match
+  library and reads no clock (architecture test in `tests/test_architecture.py`), and holds the match
   tokens (`mit`, `Kennenlern`, `Telefon`, `Abgesagt`). Durations are measured between instants, so a lesson across
   a clock change keeps its minutes; one longer than a day (`MAX_LESSON_DURATION`, the bound of the lesson routes) is
   `duration`. A location is a phone number when, stripped, it is an optional leading `+` followed only by digits,

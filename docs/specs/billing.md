@@ -3,6 +3,8 @@
 > Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-3c, SF2-1 to SF2-3, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the slices below name the files they had then.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
 > [`api-conventions.md`](api-conventions.md), [`crm-api.md`](crm-api.md) and
@@ -963,8 +965,8 @@ into a stack, with the reason in the PR. A slice without a _Tests that change_ l
 
 - [ ] No test, CI job or agent session reaches a live system: the suite passes without network. Only the two trial
       recipes reach the trial, and an agent runs them only after the maintainer's go in the session.
-- [ ] `tests/api/test_crm_architecture.py` passes unchanged: the CRM imports nothing of `app.services.billing`,
-      `app.api.v1.billing` or `app.integrations`.
+- [ ] The `crm-services` and `crm-api` rows of `tests/test_architecture.py` pass unchanged: the CRM imports
+      nothing of `app.services.billing`, `app.api.v1.billing` or `app.integrations`.
 - [ ] `app/services/billing/` imports `app.core`, `app.integrations`, `app.services.crm` and itself (architecture
       test, from SF2-2 on).
 - [ ] Every foreign key from `billing` into `core.party` has its row in `EXTERNAL_LINKS`: a test walks the

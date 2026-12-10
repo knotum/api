@@ -2,6 +2,8 @@
 
 > Status: In progress - P0-1 to P0-12 implemented; the probes SP-1 to SP-3 have not run, and decisions P, S, T and W
 > wait for them | Arc `calendar`
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the slices below name the files they had then.
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar

@@ -2,6 +2,8 @@
 
 > Status: Implemented - P0 and P1 on `main`, released as `v0.6.0` (2026-10); open: the link review before the
 > exchange grant | Arc `bot`
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the slices below name the files they had then.
 > Tracking: [#166](https://github.com/knotum/api/issues/166)
 > Builds on the [project sketch](../PROJECT.md), [ADR 0009](../decisions/0009-bot-owns-its-discord-workflows.md),
 > [ADR 0008](../decisions/0008-user-authentication-and-reach.md) with its spec's

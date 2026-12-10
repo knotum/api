@@ -101,7 +101,6 @@ pytest_add_cli_args_test_selection = [
     "-m",
     "not contract",
     "--ignore-glob=*architecture*",
-    "--deselect=tests/test_billing_calendar_rules.py::test_the_calendar_rules_are_pure",
     # Adds a model to `Base.metadata` for good; mutmut runs pytest several times in one process.
     "--deselect=tests/db/test_base.py::test_base_table_args_extending",
 ]

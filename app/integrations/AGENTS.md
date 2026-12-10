@@ -4,7 +4,7 @@ The rules for the only package that calls other systems; the repository's [`AGEN
 too. The layer is described in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md#integrations).
 
 - **One way out.** Every request goes through `IntegrationHttp` in `transport.py`, the only module in `app/` that
-  imports `httpx` (`tests/integrations/test_integrations_architecture.py`). A client brings its base URL and host
+  imports `httpx` (`tests/test_architecture.py`). A client brings its base URL and host
   allowlist and never builds its own HTTP client.
 - **`dry_run` is the default.** In `dry_run` reads go out and writes do not: `write` returns the `PlannedRequest`.
   Under pytest real network is refused, and so is `live` on any transport but an `httpx.MockTransport` (ADR 0011,
@@ -22,7 +22,7 @@ too. The layer is described in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.
   a path is named by its template (`path_template`), or by the caller's `template` where an object segment could
   pass for a route word (a mailbox, a webhook token).
 - **Imports.** This package imports only `app.core` and itself; `app/core/` imports nothing from it but the
-  settings `app/core/config.py` nests (`tests/integrations/test_integrations_architecture.py`).
+  settings `app/core/config.py` nests (`tests/test_architecture.py`).
 - **Ids are configuration.** Account-specific ids (contact person, units, custom fields) come from settings, never
   from literals in code.
 - **Fixtures only through the recorder.** `Recorder` in `recording.py` writes them under
@@ -37,4 +37,4 @@ too. The layer is described in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.
   the knotum API do: `GraphClient` treats the tenant as a `live` account, and on a real transport no test run, the
   contract run included, may use `live`. No test, CI job or agent session reaches Discord either: `post_alert`
   always sends, so tests run it on an `httpx.MockTransport` only. `read_form` (a POST sent as a read) is the Graph
-  token request's alone (`tests/integrations/test_integrations_read_form.py`).
+  token request's alone (`tests/test_architecture.py`).

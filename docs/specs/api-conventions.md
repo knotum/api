@@ -1,6 +1,8 @@
 # Spec: API conventions (shared vocabulary for all `/api/v1` domains)
 
 > Status: Implemented - P0-1 to P0-4 and P1 on `main` (2026-09); P0-5 superseded by [`crm-api.md`](crm-api.md) | Cross-domain arc (auth, bot, crm)
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the paths below name the new home.
 > Error contract decided in [ADR 0006](../decisions/0006-error-envelope.md) (Accepted). Written to be executed
 > by coding agents: every requirement names its symbols, files, and checkable acceptance criteria.
 
@@ -283,8 +285,8 @@ for all 21 CRM operations, not only for two.*
         no parameter named `_`.
   - [x] API tests cover: list paging, read hit, read miss (404 with `code == "party_not_found"`), 401, 403.
   - [x] Swagger shows for both GET operations: scope, 401/403, parameter docs, field descriptions.
-- *Proven by:* `test_the_crm_endpoints_carry_no_boilerplate` in
-  [`test_crm_architecture.py`](../../tests/api/test_crm_architecture.py) (an AST check over every CRM endpoint);
+- *Proven by:* `test_the_endpoints_neither_catch_errors_nor_raise_http_exceptions_and_type_every_parameter_by_an_alias` in
+  [`test_architecture.py`](../../tests/test_architecture.py) (an AST check over every CRM endpoint);
   [`test_crm_party_list_api.py`](../../tests/db/crm/test_crm_party_list_api.py) and
   [`test_crm_parties_api.py`](../../tests/db/crm/test_crm_parties_api.py) for paging, hit and miss;
   [`test_crm_auth.py`](../../tests/api/test_crm_auth.py) for 401 / 403 on every CRM operation; and
