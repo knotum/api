@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import BigInteger, ForeignKey, Index, true
+from sqlalchemy import BigInteger, ForeignKey, Index, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..shared import TimestampMixin
@@ -23,8 +23,8 @@ class DiscordAccount(TimestampMixin, ExtBase):
         nullable=False,
     )
 
-    is_primary: Mapped[bool] = mapped_column(nullable=False, default=False)
-    active: Mapped[bool] = mapped_column(nullable=False, default=True)
+    is_primary: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=false())
+    active: Mapped[bool] = mapped_column(nullable=False, default=True, server_default=true())
 
     __table_args__ = ExtBase.extend_table_args(
         Index("ix_discord_account_party_id_active", "party_id", "active"),
