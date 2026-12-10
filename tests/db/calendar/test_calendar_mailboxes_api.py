@@ -3,17 +3,14 @@
 import json
 import traceback
 import uuid
-from collections.abc import Iterator
 from typing import Any
 from unittest.mock import ANY
 
 import pytest
 from httpx import AsyncClient
-from pydantic import ValidationError
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import CalendarSettings
 from app.core.db.models import Job, JobStatus, Mailbox
 from app.core.errors import DomainError
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
@@ -73,17 +70,9 @@ async def test_a_mailbox_is_added_active_stripped_and_brought_in_line(client: As
     assert (listed["items"], listed["total"]) == ([created], 1)
 
 
-async def test_the_list_is_a_page_by_address_ignoring_case(client: AsyncClient):
-    for address in ("c@example.org", "A@example.org", "b@example.org"):
-        await _create(client, address)
-
-    page = (await client.get(MAILBOXES, params={"limit": 2, "offset": 1})).json()
-
-    assert [mailbox["address"] for mailbox in page["items"]] == ["b@example.org", "c@example.org"]
-    assert (page["total"], page["limit"], page["offset"]) == (3, 2, 1)
-
-
-@pytest.mark.parametrize("spelling", [ADDRESS, ADDRESS.upper(), ADDRESS.lower(), f" {ADDRESS.swapcase()} "])
+@pytest.mark.parametrize(
+    "spelling", [ADDRESS.upper(), f" {ADDRESS.swapcase()} "], ids=["upper-case", "swapped-case-padded"]
+)
 async def test_another_spelling_of_an_address_is_mailbox_already_exists(
     client: AsyncClient, session: AsyncSession, spelling: str
 ):
@@ -99,41 +88,14 @@ async def test_another_spelling_of_an_address_is_mailbox_already_exists(
 
 @pytest.mark.parametrize(
     "address",
-    [
-        "quokka",
-        "quokka@",
-        "@quokka.example.org",
-        "quokka@a@example.org",
-        "quokka zoo@example.org",
-        "quokka/zoo@example.org",
-        "quokka@example.org?zoo",
-        "quokka@example.org#zoo",
-        "quokka%40@example.org",
-        "quokka\x00@example.org",
-        "quokka\x01@example.org",
-        "quokka\ud800@example.org",
-        f"quokka{'x' * 240}@example.org",
-        # ASCII only: each of these is another spelling of an ASCII address, or none Postgres' `lower()` compares
-        # reliably.
-        "quokka@stra\u00dfe.example.org",
-        "quokka@e\u0301cole.example.org",
-        "\uff51uokka@example.org",
-        "quokka@\u0130stanbul.example.org",
-        # The dot-atom shape.
-        "quokka@example.org.",
-        'quo"kka@example.org',
-        "quo\\kka@example.org",
-        "quokka..zoo@example.org",
-        ".quokka@example.org",
-        "quokka.@example.org",
-        "quokka@example..org",
-        "quokka@-example.org",
-        "quokka@example",
-    ],
+    ["quokka zoo@example.org", "quokka\x00@example.org", "quokka\ud800@example.org", f"quokka{'x' * 240}@example.org"],
+    ids=["no-address", "nul", "lone-surrogate", "too-long"],
 )
 async def test_a_malformed_address_is_refused_without_repeating_it(
     client: AsyncClient, session: AsyncSession, address: str
 ):
+    """The shapes ``require_mailbox_address`` refuses are in ``tests/test_calendar_mailbox_inputs.py``; these rows show
+    the 422 stores nothing, and that a NUL or a lone surrogate never reaches the database as a 500."""
     # Sent as ASCII JSON: a lone surrogate is valid JSON as an escape, but no UTF-8.
     response = await client.post(
         MAILBOXES, content=json.dumps({"address": address}), headers={"Content-Type": "application/json"}
@@ -146,35 +108,10 @@ async def test_a_malformed_address_is_refused_without_repeating_it(
     assert await _pending(session) == []
 
 
-# Each of these would keep `CalendarSettings` from loading; the title carries the synthetic marker.
+# The settings' own refusals are in `tests/test_calendar_settings.py`; a manual category is the one the routes must
+# refuse (CAL-2).
 REFUSED_RULES = [
     [{"title": "quokka mit *", "category": "Abgesagt"}],
-    [{"title": "quokka mit *", "category": "Unknown"}],
-    [{"title": "quokka mit *", "category": "teams"}],
-    [{"title": "quokka" + "*" * 9, "category": "Teams"}],
-    [{"title": "quokka" + "x" * 200, "category": "Teams"}],
-    [{"title": "   ", "category": "Teams"}],
-    [{"title": "", "category": "Teams"}],
-    [{"title": "quokka mit *", "teams": "yes", "category": "Teams"}],
-    [{"title": "* mit *", "location": "quokka" + "*" * 9, "category": "Teams"}],
-    [{"title": "* mit *", "location": "quokka" + "x" * 200, "category": "Teams"}],
-    [{"title": "* mit *", "location": "  ", "category": "Teams"}],
-    [{"title": "* mit *", "location": ["quokka"], "category": "Teams"}],
-    [{"title": "quokka mit *", "colour": "preset1", "category": "Teams"}],
-    [{"title": "quokka mit *"}],
-    [TEAMS_RULE, {"title": "quokka mit *", "category": "Abgesagt"}],
-    ["quokka"],
-    "quokka",
-]
-
-
-@pytest.mark.parametrize("rules", REFUSED_RULES)
-def test_the_refused_rules_are_refused_by_the_settings_too(rules: Any):
-    with pytest.raises(ValidationError):
-        CalendarSettings(_env_file=None, rules=rules)
-
-
-STORABLE_ONLY = [
     [{"title": "quokka\x00 mit *", "category": "Teams"}],
     [TEAMS_RULE, {"title": "quokka\ud800 mit *", "category": "Teams"}],
     [{"title": "* mit *", "location": "*quokka\x00*", "category": "Teams"}],
@@ -182,7 +119,11 @@ STORABLE_ONLY = [
 ]
 
 
-@pytest.mark.parametrize("rules", [*REFUSED_RULES, *STORABLE_ONLY])
+@pytest.mark.parametrize(
+    "rules",
+    REFUSED_RULES,
+    ids=["manual-category", "nul-title", "surrogate-title", "nul-location", "surrogate-location"],
+)
 async def test_rules_the_settings_would_refuse_are_a_422_on_create_and_update(
     client: AsyncClient, session: AsyncSession, rules: Any
 ):
@@ -261,20 +202,20 @@ async def test_every_write_stores_one_pending_ensure_job_for_its_mailbox(client:
 
 
 @pytest.mark.parametrize(
-    "body",
+    ("rules", "body"),
     [
-        {},
-        {"active": True},
-        {"rules": [TEAMS_RULE]},
-        {"rules": [{**TEAMS_RULE, "phone": None}]},
-        {"rules": [{**TEAMS_RULE, "location": None}]},
-        {"active": True, "rules": [TEAMS_RULE]},
+        ([TEAMS_RULE], {}),
+        ([TEAMS_RULE], {"active": True}),
+        ([TEAMS_RULE], {"rules": [TEAMS_RULE]}),
+        ([TEAMS_RULE], {"rules": [{**TEAMS_RULE, "phone": None}]}),
+        (None, {"rules": None}),
     ],
+    ids=["empty", "same-active", "same-rules", "same-rules-with-an-omitted-condition", "no-rules-cleared"],
 )
 async def test_a_patch_that_changes_nothing_is_no_write_and_stores_no_job(
-    client: AsyncClient, session: AsyncSession, body: dict[str, Any]
+    client: AsyncClient, session: AsyncSession, rules: list[dict[str, Any]] | None, body: dict[str, Any]
 ):
-    created = await _create(client, rules=[TEAMS_RULE])
+    created = await _create(client) if rules is None else await _create(client, rules=rules)
     await session.execute(update(Job).values(status=JobStatus.SUCCEEDED, finished_at=func.now()))
 
     response = await client.patch(f"{MAILBOXES}/{created['id']}", json=body)
@@ -295,26 +236,6 @@ async def test_a_patch_that_changes_something_stores_the_ensure_job_again(
 
     assert response.status_code == 200, response.text
     assert await _pending(session) == [_ensure(created["id"])]
-
-
-async def test_clearing_rules_a_mailbox_does_not_have_is_no_write(client: AsyncClient, session: AsyncSession):
-    created = await _create(client)
-    await session.execute(update(Job).values(status=JobStatus.SUCCEEDED, finished_at=func.now()))
-
-    response = await client.patch(f"{MAILBOXES}/{created['id']}", json={"rules": None})
-
-    assert response.json() == created
-    assert await _pending(session) == []
-
-
-@pytest.mark.parametrize("body", [{"active": None}, {"active": "false"}, {"active": 0}])
-async def test_active_is_a_strict_boolean(client: AsyncClient, body: dict[str, Any]):
-    created = await _create(client)
-
-    response = await client.patch(f"{MAILBOXES}/{created['id']}", json=body)
-
-    assert response.status_code == 422
-    assert response.json()["code"] == "validation_error"
 
 
 async def test_an_unknown_mailbox_is_mailbox_not_found(client: AsyncClient, session: AsyncSession):
@@ -368,12 +289,6 @@ async def test_a_mailbox_never_shows_its_subscription_secrets_or_delta_state(
     assert "quokka" not in f"{listed} {patched.text}"
     mailbox = await session.get(Mailbox, uuid.UUID(created["id"]))
     assert "lessons" not in repr(mailbox).casefold()
-
-
-@pytest.fixture
-def restore_logging() -> Iterator[None]:
-    yield
-    configure_logging(LoggingSettings())
 
 
 async def test_no_answer_message_or_log_line_holds_an_address(

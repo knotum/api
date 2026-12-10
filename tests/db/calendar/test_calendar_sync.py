@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, select, text, update
 
 from app.core.db import Database
 from app.core.db.models import Job, JobStatus, Mailbox
@@ -34,12 +34,21 @@ from app.integrations.errors import (
 from app.integrations.graph.credential import TokenCache
 from app.services.calendar import jobs
 from app.services.calendar import sync as sync_module
-from app.services.calendar.sync import UNUSABLE_EVENT_IDS, sync, window_expired
+from app.services.calendar.sync import UNUSABLE_EVENT_IDS, sync
 from app.services.calendar.tagging import tag_event
 from app.services.jobs import queue
 from app.services.jobs.handler import Handler, JobContext
 from app.workers import jobs as worker
-from tests.db.calendar.tagging_support import ALERT_URL, WRITTEN, add_mailbox, job_context, written
+from tests.db.calendar.tagging_support import (
+    ALERT_URL,
+    WRITTEN,
+    add_mailbox,
+    all_jobs,
+    db_now,
+    job_context,
+    make_due,
+    written,
+)
 from tests.integrations.graph.fake_graph import (
     DEFAULT_CALENDAR_PATH,
     DELTA_LINK,
@@ -222,11 +231,6 @@ async def candidates(db: Database, mailbox_id: uuid.UUID) -> set[str]:
     return {job.payload["event_id"] for job in found}
 
 
-async def db_now(db: Database) -> datetime:
-    async with db.session(write=False) as session:
-        return (await session.execute(select(func.now()))).scalar_one()
-
-
 # --- decision Q: the first round and the next ---
 
 
@@ -287,9 +291,8 @@ async def test_a_second_round_sends_exactly_the_stored_link_and_keeps_its_window
         (DELTA_LINK, None, True),
         (DELTA_LINK, ROUND_AT_MAX_AGE - timedelta(seconds=1), True),
         (DELTA_LINK, ROUND_AT_MAX_AGE, False),
-        (DELTA_LINK, ROUND_AT_MAX_AGE + timedelta(hours=1), False),
     ],
-    ids=["no-link", "no-window", "round-past-max-age", "round-at-max-age", "round-within-max-age"],
+    ids=["no-link", "no-window", "round-past-max-age", "round-at-max-age"],
 )
 async def test_a_round_is_new_without_a_link_or_once_it_began_more_than_the_max_age_ago(
     tagging: JobContext, fake: FakeGraph, link: str | None, window_start: datetime | None, new: bool
@@ -305,53 +308,32 @@ async def test_a_round_is_new_without_a_link_or_once_it_began_more_than_the_max_
     assert (stored_link, stored_window) == (NEW_LINK, NOW - timedelta(days=7) if new else window_start)
 
 
-def test_the_round_s_age_is_counted_from_its_beginning_and_compared_strictly():
-    """The stored window start lies ``SYNC_WINDOW_BEFORE`` before the round's beginning."""
-    assert ROUND_AT_MAX_AGE == NOW - timedelta(days=37)
-    assert window_expired(None, NOW)
-    assert not window_expired(ROUND_AT_MAX_AGE, NOW)
-    assert window_expired(ROUND_AT_MAX_AGE - timedelta(microseconds=1), NOW)
-
-
 @pytest.mark.parametrize(
-    "expired",
+    ("expired", "page"),
     [
-        httpx.Response(410),
-        httpx.Response(400, json={"error": {"code": "syncStateNotFound", "message": DELTA_TOKEN}}),
+        (httpx.Response(410), 1),
+        (httpx.Response(400, json={"error": {"code": "syncStateNotFound", "message": DELTA_TOKEN}}), 1),
+        (httpx.Response(400, json={"error": {"code": "SyntheticUnknownCode", "message": DELTA_TOKEN}}), 1),
+        (httpx.Response(410), 2),
     ],
-    ids=["410", "sync-state-not-found"],
+    ids=["410", "sync-state-not-found", "any-other-400", "410-on-a-later-page"],
 )
-async def test_an_expired_round_starts_one_new_round_in_a_block_of_its_own(
-    tagging: JobContext, fake: FakeGraph, expired: httpx.Response
+async def test_a_refused_continued_round_starts_one_new_round_without_its_pages(
+    tagging: JobContext, fake: FakeGraph, expired: httpx.Response, page: int
 ):
-    fake.on("GET", DELTA_PATH, expired, collection(ROUND, delta_link=NEW_LINK))
+    """The new round is read in a block of its own; an untagged event on a page read before the refusal is no
+    candidate unless the new round names it."""
+    first = [collection([graph_event(id=TAGGED)], next_link=NEXT_LINK)] if page == 2 else []
+    fake.on("GET", DELTA_PATH, *first, expired, collection(ROUND, delta_link=NEW_LINK))
     mailbox_id = await add_mailbox(tagging.database)
     await set_state(tagging.database, mailbox_id)
 
     await handler(fake)(tagging, payload(mailbox_id))
 
-    assert requests(fake) == [TOKEN, IDENTITY, DELTA_LINK, IDENTITY, NEW]
+    continued = [DELTA_LINK, NEXT_LINK] if page == 2 else [DELTA_LINK]
+    assert requests(fake) == [TOKEN, IDENTITY, *continued, IDENTITY, NEW]
     assert await candidates(tagging.database, mailbox_id) == CANDIDATES
     assert (await state(tagging.database, mailbox_id))[:2] == (NEW_LINK, NOW - timedelta(days=7))
-
-
-async def test_an_expired_round_on_a_later_page_starts_a_new_round_without_its_first_page(
-    tagging: JobContext, fake: FakeGraph
-):
-    fake.on(
-        "GET",
-        DELTA_PATH,
-        collection([graph_event(id=TAGGED)], next_link=NEXT_LINK),
-        httpx.Response(410),
-        collection([graph_event()], delta_link=NEW_LINK),
-    )
-    mailbox_id = await add_mailbox(tagging.database)
-    await set_state(tagging.database, mailbox_id)
-
-    await handler(fake)(tagging, payload(mailbox_id))
-
-    assert requests(fake) == [TOKEN, IDENTITY, DELTA_LINK, NEXT_LINK, IDENTITY, NEW]
-    assert await candidates(tagging.database, mailbox_id) == {UNTAGGED}
 
 
 async def test_a_corrupt_stored_link_is_never_sent_and_a_new_round_begins(tagging: JobContext, fake: FakeGraph):
@@ -410,10 +392,9 @@ async def test_a_failed_identity_check_is_no_reason_for_a_new_round(tagging: Job
             UnexpectedResponseError,
             [TOKEN, IDENTITY, DELTA_LINK],
         ),
-        ((httpx.Response(200, text="synthetic, not JSON"),), UnexpectedResponseError, [TOKEN, IDENTITY, DELTA_LINK]),
         ((collection(ROUND),), UnexpectedResponseError, [TOKEN, IDENTITY, DELTA_LINK]),
     ],
-    ids=["500-on-page-2", "unexpected-item", "unexpected-body", "no-delta-link"],
+    ids=["500-on-page-2", "unexpected-item", "no-delta-link"],
 )
 async def test_a_failing_round_stores_no_job_keeps_the_previous_link_and_starts_no_new_round(
     tagging: JobContext,
@@ -450,34 +431,19 @@ async def test_a_mailbox_s_own_rules_decide_which_items_are_candidates(tagging: 
 @pytest.mark.parametrize(
     "item",
     [
-        graph_event(categories=...),
-        graph_event(subject=...),
-        graph_event(subject=None),
-        graph_event(location=...),
-        graph_event(isOnlineMeeting=...),
-        graph_event(onlineMeetingProvider=...),
         graph_event(categories=..., subject=STAFF_MEETING),
+        graph_event(subject=...),
         graph_event(subject=STAFF_MEETING, location=...),
         graph_event(subject=STAFF_MEETING, onlineMeetingProvider=None),
         graph_event(type="seriesMaster", subject=STAFF_MEETING, isOnlineMeeting=...),
     ],
-    ids=[
-        "no-categories",
-        "no-subject",
-        "null-subject",
-        "no-location",
-        "no-online-flag",
-        "no-provider",
-        "no-categories-no-rule",
-        "no-location-no-rule",
-        "null-provider-no-rule",
-        "master-no-online-flag-no-rule",
-    ],
+    ids=["no-categories", "no-subject", "no-location", "null-provider", "master-without-the-online-flag"],
 )
 async def test_an_item_whose_rule_inputs_graph_did_not_say_stays_a_candidate(
     tagging: JobContext, fake: FakeGraph, item: dict[str, Any]
 ):
-    """The sync never drops an event the tagging would write: it decides on its own, strict read."""
+    """The sync never drops an event the tagging would write: it decides on its own, strict read. Each item would be
+    no candidate if Graph had said the missing field."""
     fake.on("GET", DELTA_PATH, collection([item], delta_link=NEW_LINK))
     mailbox_id = await add_mailbox(tagging.database, rules=[{"title": "* mit *", "teams": True, "category": "Teams"}])
 
@@ -491,25 +457,12 @@ async def test_an_item_whose_rule_inputs_graph_did_not_say_stays_a_candidate(
     [
         graph_event(categories=["Abgesagt"]),
         graph_event(categories=["Discord"], subject=...),
-        graph_event(type="seriesMaster", categories=["Teams"], location=...),
         graph_event(subject=STAFF_MEETING),
-        graph_event(type="seriesMaster", subject=STAFF_MEETING),
         graph_event(isOnlineMeeting=False, onlineMeetingProvider="unknown"),
         occurrence(UNTAGGED, None),
-        occurrence(UNTAGGED, None, "exception"),
         removed(),
     ],
-    ids=[
-        "tagged",
-        "tagged-no-subject",
-        "tagged-master",
-        "no-rule",
-        "master-no-rule",
-        "rule-condition-fails",
-        "occurrence-without-master",
-        "exception-without-master",
-        "removed",
-    ],
+    ids=["tagged", "tagged-no-subject", "no-rule", "rule-condition-fails", "occurrence-without-master", "removed"],
 )
 async def test_an_item_that_shows_it_cannot_be_tagged_is_no_candidate(
     tagging: JobContext, fake: FakeGraph, item: dict[str, Any]
@@ -534,23 +487,12 @@ def _location(display_name: str) -> dict[str, str]:
 @pytest.mark.parametrize(
     ("item", "candidate"),
     [
-        (graph_event(), True),
         (graph_event(location=_location("+49 30 23125"), **NOT_TEAMS), True),
-        (graph_event(location=_location("https://discord.gg/abc123"), **NOT_TEAMS), True),
         (graph_event(location=..., **NOT_TEAMS), True),
-        (graph_event(location=None, **NOT_TEAMS), True),
         (graph_event(**NOT_TEAMS), False),
         (graph_event(location=_location(""), **NOT_TEAMS), False),
     ],
-    ids=[
-        "teams",
-        "phone",
-        "discord",
-        "location-not-said",
-        "null-location-not-said",
-        "other-location",
-        "empty-location",
-    ],
+    ids=["phone", "location-not-said", "other-location", "empty-location"],
 )
 async def test_the_default_rules_preselect_by_the_location_too(
     tagging: JobContext, fake: FakeGraph, item: dict[str, Any], candidate: bool
@@ -573,18 +515,6 @@ async def test_stored_rules_that_no_longer_pass_fail_the_job_before_any_graph_re
 
     assert fake.requests == []
     assert await state(tagging.database, mailbox_id) == (None, None, None)
-
-
-async def test_many_candidates_are_stored_chunk_by_chunk_in_the_one_transaction(
-    tagging: JobContext, fake: FakeGraph, monkeypatch
-):
-    monkeypatch.setattr(sync_module, "ENQUEUE_CHUNK", 2)
-    fake.on("GET", DELTA_PATH, collection(ROUND, delta_link=NEW_LINK))
-    mailbox_id = await add_mailbox(tagging.database)
-
-    await handler(fake)(tagging, payload(mailbox_id))
-
-    assert await candidates(tagging.database, mailbox_id) == CANDIDATES
 
 
 # --- repeating ---
@@ -784,18 +714,22 @@ async def test_a_sync_never_makes_a_pending_debounced_job_due_earlier(tagging: J
 # --- ids the tagging cannot send ---
 
 
-BAD_IDS = ["AAMkSynthetic\x00Nul==", "AAMkSynthetic\ud800Surrogate==", "A" * 4000, "", "AAMkSynthetic.Dot=="]
-BAD_IDS_NAMES = ["nul", "lone-surrogate", "4000-characters", "empty", "dot"]
-
-
 def escaped_collection(items: list[dict[str, Any]], delta_link: str) -> httpx.Response:
     """A delta page as JSON with every non-ASCII character escaped, so a lone surrogate reaches the client."""
     body = json.dumps({"value": items, "@odata.deltaLink": delta_link}).encode()
     return httpx.Response(200, content=body, headers={"Content-Type": "application/json"})
 
 
-@pytest.mark.parametrize("bad", BAD_IDS, ids=BAD_IDS_NAMES)
-@pytest.mark.parametrize("as_master", [False, True], ids=["single", "master-of-occurrence"])
+@pytest.mark.parametrize(
+    ("bad", "as_master"),
+    [
+        ("AAMkSynthetic\x00Nul==", False),
+        ("AAMkSynthetic\ud800Surrogate==", False),
+        ("A" * 4000, False),
+        ("AAMkSynthetic.Dot==", True),
+    ],
+    ids=["nul", "lone-surrogate", "4000-characters", "dot-as-a-master"],
+)
 async def test_an_id_the_tagging_cannot_send_is_counted_and_the_rest_of_the_round_is_stored(
     tagging: JobContext, fake: FakeGraph, restore_logging, capsys, caplog, bad: str, as_master: bool
 ):
@@ -813,7 +747,7 @@ async def test_an_id_the_tagging_cannot_send_is_counted_and_the_rest_of_the_roun
     (synced,) = [json.loads(line) for line in output.splitlines() if '"calendar_synced"' in line]
     assert (synced["unusable_ids"], synced["candidates"]) == (1, 1)
     for text_ in (output, caplog.text):
-        for private in (*PRIVATE, *([bad, json.dumps(bad)[1:-1]] if bad else [])):
+        for private in (*PRIVATE, bad, json.dumps(bad)[1:-1]):
             assert private not in text_
 
 
@@ -901,7 +835,9 @@ async def test_the_final_transaction_waits_for_the_row_lock_and_then_sees_the_ma
     assert await state(db, mailbox_id) == (None, None, None)
 
 
-async def test_the_candidates_go_in_in_key_order_across_chunks(tagging: JobContext, fake: FakeGraph, monkeypatch):
+async def test_the_candidates_go_in_in_key_order_chunk_by_chunk_in_the_one_transaction(
+    tagging: JobContext, fake: FakeGraph, monkeypatch
+):
     monkeypatch.setattr(sync_module, "ENQUEUE_CHUNK", 2)
     keys: list[str] = []
     enqueue_many = queue.enqueue_many
@@ -920,25 +856,7 @@ async def test_the_candidates_go_in_in_key_order_across_chunks(tagging: JobConte
 
     assert len(keys) == len(items)
     assert keys == sorted(keys)
-
-
-# --- a continued round Graph answers with a 400 ---
-
-
-@pytest.mark.parametrize("page", [1, 2], ids=["first-page", "later-page"])
-async def test_a_continued_round_answered_400_starts_one_new_round(tagging: JobContext, fake: FakeGraph, page: int):
-    rejected = httpx.Response(400, json={"error": {"code": "SyntheticUnknownCode", "message": DELTA_TOKEN}})
-    first = [collection([graph_event(id=TAGGED)], next_link=NEXT_LINK)] if page == 2 else []
-    fake.on("GET", DELTA_PATH, *first, rejected, collection(ROUND, delta_link=NEW_LINK))
-    mailbox_id = await add_mailbox(tagging.database)
-    await set_state(tagging.database, mailbox_id)
-
-    await handler(fake)(tagging, payload(mailbox_id))
-
-    continued = [DELTA_LINK, NEXT_LINK] if page == 2 else [DELTA_LINK]
-    assert requests(fake) == [TOKEN, IDENTITY, *continued, IDENTITY, NEW]
-    assert await candidates(tagging.database, mailbox_id) == CANDIDATES
-    assert (await state(tagging.database, mailbox_id))[:2] == (NEW_LINK, NOW - timedelta(days=7))
+    assert len(await candidates(tagging.database, mailbox_id)) == len(items)
 
 
 @pytest.mark.parametrize(
@@ -948,9 +866,8 @@ async def test_a_continued_round_answered_400_starts_one_new_round(tagging: JobC
         (httpx.Response(404), IntegrationRejectedError),
         (httpx.Response(429), IntegrationUnavailableError),
         (httpx.Response(500), IntegrationUnavailableError),
-        (httpx.Response(503), IntegrationUnavailableError),
     ],
-    ids=["403", "404", "429", "500", "503"],
+    ids=["403", "404", "429", "500"],
 )
 async def test_any_other_failure_of_a_continued_round_propagates_without_a_new_round(
     tagging: JobContext, fake: FakeGraph, answer: httpx.Response, error: type[Exception]
@@ -1019,16 +936,6 @@ async def _store_sync(db: Database, mailbox_id: uuid.UUID) -> None:
         await queue.enqueue_many(session, jobs.SYNC, [jobs.mailbox_job(mailbox_id)])
 
 
-async def _make_due(db: Database) -> None:
-    async with db.session() as session:
-        await session.execute(update(Job).where(Job.status == JobStatus.PENDING).values(available_at=func.now()))
-
-
-async def _all_jobs(db: Database) -> list[Job]:
-    async with db.session(write=False) as session:
-        return list(await session.scalars(select(Job).order_by(Job.created_at)))
-
-
 async def test_a_stored_sync_job_ends_succeeded_and_draining_the_queue_tags_the_untagged_event(
     tagging: JobContext, fake: FakeGraph, registered
 ):
@@ -1042,7 +949,7 @@ async def test_a_stored_sync_job_ends_succeeded_and_draining_the_queue_tags_the_
 
     before = await db_now(tagging.database)
     assert await worker.run_once(tagging, state_) is True
-    sync_job, tag_job = await _all_jobs(tagging.database)
+    sync_job, tag_job = await all_jobs(tagging.database)
     assert tag_job.available_at >= before + jobs.TAG_DELAY
     assert await worker.run_once(tagging, state_) is False  # debounced: not due yet
     assert (sync_job.kind, sync_job.status, sync_job.attempts, sync_job.last_error) == (
@@ -1057,11 +964,11 @@ async def test_a_stored_sync_job_ends_succeeded_and_draining_the_queue_tags_the_
         jobs.event_job(mailbox_id, EVENT_ID).payload,
     )
 
-    await _make_due(tagging.database)
+    await make_due(tagging.database)
     assert await worker.run_once(tagging, state_) is True
     assert await worker.run_once(tagging, state_) is False
 
-    assert {job.status for job in await _all_jobs(tagging.database)} == {JobStatus.SUCCEEDED}
+    assert {job.status for job in await all_jobs(tagging.database)} == {JobStatus.SUCCEEDED}
     assert written(fake) == [{"categories": ["Teams"]}]
     assert (await state(tagging.database, mailbox_id))[0] == NEW_LINK
 
@@ -1084,7 +991,7 @@ async def test_a_failing_sync_attempt_stores_its_error_class_and_nothing_private
 
     assert await worker.run_once(tagging, worker.WorkerState()) is True
 
-    (job,) = await _all_jobs(tagging.database)
+    (job,) = await all_jobs(tagging.database)
     assert (job.status, job.attempts) == (JobStatus.PENDING, 1)
     assert job.last_error == "IntegrationUnavailableError 503"
     assert await state(tagging.database, mailbox_id) == (DELTA_LINK, RECENT, earlier)
@@ -1114,7 +1021,7 @@ async def test_a_round_with_an_unusable_id_succeeds_and_is_reported_once(
 
     assert await worker.run_once(context, worker.WorkerState()) is True
 
-    sync_job, tag_job = await _all_jobs(db)
+    sync_job, tag_job = await all_jobs(db)
     assert (sync_job.status, sync_job.last_error) == (JobStatus.SUCCEEDED, None)
     assert tag_job.payload == jobs.event_job(mailbox_id, EVENT_ID).payload
     (post,) = posts

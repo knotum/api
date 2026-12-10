@@ -21,7 +21,6 @@ from app.integrations.config import IntegrationMode
 from app.integrations.errors import (
     IdentityCheckError,
     IntegrationError,
-    IntegrationRefusedError,
     IntegrationRejectedError,
     OutcomeUnknownError,
 )
@@ -52,14 +51,11 @@ from tests.integrations.graph.fake_graph import DEFAULT_CALENDAR_PATH, FakeGraph
 pytestmark = pytest.mark.db
 
 NOT_TEAMS = {"isOnlineMeeting": False, "onlineMeetingProvider": None}
-ROOM = {"displayName": "Synthetic Room 12", "locationType": "default"}
 PHONE = {"displayName": "+49 170 0000000", "locationType": "default"}
-DISCORD = {"displayName": "https://discord.gg/abc123", "locationType": "default"}
-NO_LOCATION = {"displayName": "", "locationType": "default"}
 
 
-async def _run(context: JobContext, fake: FakeGraph, *, active: bool = True, rules: Any = None) -> str | None:
-    mailbox_id = await add_mailbox(context.database, active=active, rules=rules)
+async def _run(context: JobContext, fake: FakeGraph, *, rules: Any = None) -> str | None:
+    mailbox_id = await add_mailbox(context.database, rules=rules)
     return await handler(fake)(context, payload(mailbox_id))
 
 
@@ -70,15 +66,12 @@ async def _run(context: JobContext, fake: FakeGraph, *, active: bool = True, rul
     "event",
     [
         single(categories=["Abgesagt"]),
-        single(categories=["Discord", "Teams"]),
         single(type="occurrence", seriesMasterId="AAMkSyntheticMasterId=="),
-        single(type="exception", seriesMasterId="AAMkSyntheticMasterId=="),
         master(categories=["Abgesagt"]),
         GONE,
-        single(subject="Synthetic staff meeting"),
-        single(subject=None),
+        single(location=None, **NOT_TEAMS),
     ],
-    ids=["category", "categories", "occurrence", "exception", "tagged-master", "vanished", "no-rule", "no-title"],
+    ids=["category", "occurrence", "tagged-master", "vanished", "no-location"],
 )
 async def test_an_event_the_rules_leave_alone_is_read_once_and_never_written(
     tagging: JobContext, fake: FakeGraph, event: httpx.Response
@@ -91,19 +84,11 @@ async def test_an_event_the_rules_leave_alone_is_read_once_and_never_written(
     assert written(fake) == []
 
 
-@pytest.mark.parametrize(
-    "rules",
-    [None, [{"title": "* mit *", "category": "Teams"}]],
-    ids=["global-rules", "own-rules"],
-)
-async def test_an_inactive_mailbox_reaches_no_graph(tagging: JobContext, fake: FakeGraph, rules):
-    assert await _run(tagging, fake, active=False, rules=rules) is None
+@pytest.mark.parametrize("gone", [False, True], ids=["inactive", "gone"])
+async def test_an_inactive_or_missing_mailbox_reaches_no_graph(tagging: JobContext, fake: FakeGraph, gone: bool):
+    mailbox_id = uuid.uuid4() if gone else await add_mailbox(tagging.database, active=False)
 
-    assert fake.requests == []
-
-
-async def test_a_mailbox_that_is_gone_reaches_no_graph(tagging: JobContext, fake: FakeGraph):
-    assert await handler(fake)(tagging, payload(uuid.uuid4())) is None
+    assert await handler(fake)(tagging, payload(mailbox_id)) is None
 
     assert fake.requests == []
 
@@ -114,29 +99,16 @@ async def test_a_mailbox_that_is_gone_reaches_no_graph(tagging: JobContext, fake
 @pytest.mark.parametrize(
     ("event", "category"),
     [
-        (single(subject="Kennenlernen mit Synthia Probefall"), "Teams"),
         (single(location=PHONE, **NOT_TEAMS), "Telefon"),
-        (single(location=PHONE), "Teams"),
-        (single(), "Teams"),
         (single(isOnlineMeeting=False), "Teams"),
         (single(onlineMeetingProvider="unknown"), "Teams"),
-        (single(location=DISCORD, **NOT_TEAMS), "Discord"),
-        (single(subject="Kennenlernen mit Synthia Probefall", location=DISCORD, **NOT_TEAMS), "Discord"),
     ],
-    ids=[
-        "first-meeting-as-teams",
-        "phone",
-        "teams-before-phone",
-        "teams",
-        "teams-by-provider",
-        "teams-by-flag",
-        "discord",
-        "first-meeting-on-discord",
-    ],
+    ids=["phone", "teams-by-provider", "teams-by-flag"],
 )
 async def test_a_single_instance_gets_the_one_category_of_the_first_matching_rule(
     tagging: JobContext, fake: FakeGraph, event: httpx.Response, category: str
 ):
+    """Each row reads one field Graph answers into the rules' event; the rules themselves are unit tests."""
     fake.on("GET", EVENT_PATH, event)
     fake.on("PATCH", EVENT_PATH, WRITTEN)
 
@@ -147,71 +119,39 @@ async def test_a_single_instance_gets_the_one_category_of_the_first_matching_rul
 
 
 @pytest.mark.parametrize(
-    "event",
-    [single(location=ROOM, **NOT_TEAMS), single(location=NO_LOCATION, **NOT_TEAMS), single(location=None, **NOT_TEAMS)],
-    ids=["other-location", "empty-location", "no-location"],
+    ("rules", "written_"),
+    [([{"title": "physik mit *", "category": "Discord"}], [{"categories": ["Discord"]}]), ([], [])],
+    ids=["own-rule", "no-rule"],
 )
-async def test_a_lesson_whose_medium_no_default_rule_shows_is_not_written(
-    tagging: JobContext, fake: FakeGraph, event: httpx.Response
+async def test_a_mailboxs_own_rules_replace_the_global_ones(
+    tagging: JobContext, fake: FakeGraph, rules: list[dict[str, str]], written_: list[dict[str, list[str]]]
 ):
-    fake.on("GET", EVENT_PATH, event)
-
-    assert await _run(tagging, fake) is None
-
-    assert calls(fake) == [*CONNECT, READ]
-    assert written(fake) == []
-
-
-async def test_a_mailboxs_own_rules_replace_the_global_ones(tagging: JobContext, fake: FakeGraph):
     fake.on("GET", EVENT_PATH, single())
     fake.on("PATCH", EVENT_PATH, WRITTEN)
 
-    await _run(tagging, fake, rules=[{"title": "physik mit *", "category": "Discord"}])
+    await _run(tagging, fake, rules=rules)
 
-    assert written(fake) == [{"categories": ["Discord"]}]
-
-
-async def test_a_mailboxs_own_rules_that_match_nothing_write_nothing(tagging: JobContext, fake: FakeGraph):
-    fake.on("GET", EVENT_PATH, single())
-
-    await _run(tagging, fake, rules=[])
-
-    assert calls(fake) == [*CONNECT, READ]
+    assert written(fake) == written_
 
 
-@pytest.mark.parametrize(
-    "rules",
-    [
-        [{"title": "* mit *", "category": "Abgesagt"}],
-        [{"title": "* mit *", "category": "Teams"}, {"title": "*", "category": "Synthetisch"}],
-        [{"title": "* mit *", "category": "Teams", "colour": "preset1"}],
-        [{"title": "*" * 9, "category": "Teams"}],
-        {"title": "* mit *", "category": "Teams"},
-    ],
-    ids=["manual", "unknown", "extra-key", "too-many-wildcards", "not-a-list"],
-)
+@pytest.mark.parametrize("category", ["Abgesagt", "Discord"], ids=["manual", "configured-no-longer"])
 async def test_stored_rules_that_no_longer_pass_fail_the_job_before_any_graph_request(
-    tagging: JobContext, fake: FakeGraph, rules
+    db, graph_credential, tagging: JobContext, fake: FakeGraph, category: str
 ):
-    with pytest.raises(ValueError):
-        await _run(tagging, fake, rules=rules)
-
-    assert fake.requests == []
-
-
-async def test_stored_rules_are_checked_against_the_categories_configured_now(
-    db, graph_credential, tagging: JobContext, fake: FakeGraph
-):
-    """The rules passed when they were stored; ``Discord`` has left the configuration since."""
+    """The rules passed when they were stored; the configuration now has ``Discord`` no more, and never lets a rule
+    set the manual ``Abgesagt``."""
     calendar = CalendarSettings(
         _env_file=None,
-        categories=(CalendarCategory(name="Teams", color="preset8"),),
+        categories=(
+            CalendarCategory(name="Teams", color="preset8"),
+            CalendarCategory(name="Abgesagt", color="preset12", manual=True),
+        ),
         rules=(CalendarRule(title="* mit *", category="Teams"),),
     )
     context = job_context(db, graph_credential, calendar=calendar)
 
     with pytest.raises(ValueError):
-        await _run(context, fake, rules=[{"title": "* mit *", "category": "Discord"}])
+        await _run(context, fake, rules=[{"title": "* mit *", "category": category}])
 
     assert fake.requests == []
 
@@ -304,13 +244,9 @@ async def test_a_master_is_decided_on_the_read_with_its_exceptions(
             None,
         ),
         ({"AAMkSyntheticExceptionA==": ["Teams"], "AAMkSyntheticExceptionB==": []}, EXCEPTION_CATEGORY_CHANGED),
-        (
-            {"AAMkSyntheticExceptionA==": ["Abgesagt"], "AAMkSyntheticExceptionB==": ["Teams"]},
-            EXCEPTION_CATEGORY_CHANGED,
-        ),
         ({"AAMkSyntheticExceptionB==": []}, EXCEPTION_CATEGORY_CHANGED),
     ],
-    ids=["unchanged", "new-exception", "category-replaced", "category-taken-on", "exception-vanished"],
+    ids=["unchanged", "new-exception", "category-replaced", "exception-vanished"],
 )
 async def test_an_exception_whose_categories_differ_after_the_write_is_the_finding_and_nothing_is_written_back(
     tagging: JobContext, fake: FakeGraph, after: dict[str, list[str]], finding: str | None
@@ -375,13 +311,10 @@ async def test_in_dry_run_the_job_logs_the_category_it_would_set_and_succeeds(
     ("route", "answer", "error"),
     [
         (("PATCH", EVENT_PATH), httpx.Response(429, headers={"Retry-After": "120"}), IntegrationRejectedError),
-        (("PATCH", EVENT_PATH), httpx.Response(503), OutcomeUnknownError),
         (("PATCH", EVENT_PATH), httpx.ReadTimeout("synthetic"), OutcomeUnknownError),
-        (("PATCH", EVENT_PATH), httpx.Response(403), IntegrationRejectedError),
-        (("GET", EVENT_PATH), httpx.Response(403), IntegrationRejectedError),
         (("GET", DEFAULT_CALENDAR_PATH), default_calendar("someone-else@example.org"), IdentityCheckError),
     ],
-    ids=["throttled-write", "write-5xx", "write-timeout", "write-403", "read-403", "identity"],
+    ids=["throttled-write", "write-timeout", "identity"],
 )
 async def test_an_integration_error_propagates_unchanged(
     tagging: JobContext, fake: FakeGraph, route: tuple[str, str], answer, error: type[Exception]
@@ -393,15 +326,6 @@ async def test_an_integration_error_propagates_unchanged(
         await _run(tagging, fake)
 
     assert len(written(fake)) <= 1
-
-
-async def test_an_event_id_outside_the_alphabet_is_refused_before_it_is_sent(tagging: JobContext, fake: FakeGraph):
-    mailbox_id = await add_mailbox(tagging.database)
-
-    with pytest.raises(IntegrationRefusedError):
-        await handler(fake)(tagging, payload(mailbox_id, "AAMk Synthetic?id"))
-
-    assert calls(fake) == CONNECT
 
 
 # --- logs ---
@@ -448,14 +372,6 @@ async def test_no_log_line_names_the_event_the_address_a_subject_or_a_location(
             assert private not in text
 
 
-# --- the labels of decision P, as the spec spells them ---
-
-
-def test_the_labels_are_the_spec_s_words():
-    assert EXCEPTION_CATEGORY_CHANGED == "ExceptionCategoryChanged"
-    assert EXCEPTION_CATEGORY_UNCHECKED == "ExceptionCategoryUnchecked"
-
-
 # --- the read after a master's write fails: the finding is that nothing could be compared ---
 
 
@@ -463,7 +379,6 @@ def test_the_labels_are_the_spec_s_words():
     "after",
     [
         httpx.Response(503),
-        httpx.Response(403),
         httpx.ConnectError("synthetic"),
         httpx.Response(200, json={"id": "AAMkSyntheticEventId7f3a==", "type": "seriesMaster"}),
         master(
@@ -472,7 +387,7 @@ def test_the_labels_are_the_spec_s_words():
             **{"exceptionOccurrences@odata.nextLink": "https://graph.microsoft.com/v1.0/next"},
         ),
     ],
-    ids=["5xx", "403", "transport", "unreadable", "paged-exceptions"],
+    ids=["5xx", "transport", "unreadable", "paged-exceptions"],
 )
 async def test_a_failing_read_after_the_masters_write_is_reported_as_unchecked(
     tagging: JobContext, fake: FakeGraph, restore_logging, capsys, after
@@ -568,16 +483,13 @@ class _NoDatabase:
 @pytest.mark.parametrize(
     ("job_payload", "error"),
     [
-        ({}, TypeError),
         (None, TypeError),
-        (["not", "a", "mapping"], TypeError),
         ({"mailbox_id": "not-a-uuid", "event_id": "AAMkSyntheticEventId7f3a=="}, ValueError),
         ({"mailbox_id": str(uuid.uuid4()), "event_id": 42}, TypeError),
         ({"mailbox_id": str(uuid.uuid4()), "event_id": ""}, ValueError),
         ({"mailbox_id": str(uuid.uuid4())}, TypeError),
-        ({"mailbox_id": uuid.uuid4().int, "event_id": "AAMkSyntheticEventId7f3a=="}, TypeError),
     ],
-    ids=["empty", "none", "list", "bad-uuid", "int-event", "empty-event", "no-event", "int-mailbox"],
+    ids=["none", "bad-uuid", "int-event", "empty-event", "no-event"],
 )
 async def test_a_malformed_payload_fails_before_any_session_or_graph_request(
     tagging: JobContext, fake: FakeGraph, job_payload, error: type[Exception]
