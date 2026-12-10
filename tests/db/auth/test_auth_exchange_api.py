@@ -293,9 +293,9 @@ async def test_the_token_carries_the_overlap_of_the_delegated_grants_the_roles_a
             id="account and auth",
         ),
         pytest.param(
-            [Scope.CRM_READ, Scope.BILLING_READ, Scope.BILLING_WRITE],
+            [Scope.CRM_READ, Scope.BILLING_READ, Scope.BILLING_WRITE, Scope.BILLING_PAYMENT_READ],
             "crm:read",
-            ["billing:read", "billing:write"],
+            ["billing:read", "billing:write", "billing:payment:read"],
             id="billing",
         ),
         pytest.param([Scope.CRM_READ, Scope.CALENDAR_MANAGE], "crm:read", ["calendar:manage"], id="calendar:manage"),

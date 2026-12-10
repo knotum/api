@@ -54,6 +54,7 @@ PATH_VALUES = {
     "dependency_name": "database",
     "discord_user_id": SNOWFLAKE,
     "event_id": ID,
+    "invoice_number": "RE-1000",
     "lesson_id": ID,
     "mailbox_id": ID,
     "mode": "application",
@@ -424,7 +425,7 @@ ROUTES: dict[tuple[str, str], Route] = {
             "Subject is still assigned to students or tutors",
         ),
     ),
-    # billing: reads need billing:read, writes billing:write, and neither stands in for the other
+    # billing: reads need billing:read, writes billing:write, and neither stands in for the other (BIL-1)
     ("GET", "/api/v1/billing/lessons"): Route(Scope.BILLING_READ),
     ("POST", "/api/v1/billing/lessons"): _billing(
         "lessons.create_lesson", UNKNOWN_STUDENT, NOT_QUARTER_HOUR, LESSON_EXISTS, json=LESSON
@@ -526,6 +527,19 @@ ROUTES: dict[tuple[str, str], Route] = {
         "calendar_aliases.delete_alias",
         (billing.CalendarAliasNotFoundError(INTERNAL), 404, "calendar_alias_not_found", "Calendar alias not found"),
     ),
+    # the payment-request lookup: its own scope, which no other billing scope stands in for (decision X)
+    ("GET", "/api/v1/billing/payment-requests/{invoice_number}"): _billing(
+        "payment_requests.look_up_payment_request",
+        (billing.InvoiceNotPayableError(INTERNAL), 404, "invoice_not_payable", "No payable invoice has this number"),
+        (billing.SevdeskUnavailableError(INTERNAL), 502, "sevdesk_unavailable", "sevDesk could not be read"),
+        (
+            billing.SevdeskRefusedError(INTERNAL),
+            502,
+            "sevdesk_refused",
+            "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed",
+        ),
+        scope=Scope.BILLING_PAYMENT_READ,
+    ),
     # calendar: every route needs calendar:manage, reads too
     ("GET", "/api/v1/calendar/mailboxes"): _mailboxes("list_mailboxes"),
     ("POST", "/api/v1/calendar/mailboxes"): _mailboxes(
@@ -550,8 +564,11 @@ SCOPE_BY_DOMAIN = {
     "/api/v1/billing/": (Scope.BILLING_READ, Scope.BILLING_WRITE),
     "/api/v1/calendar/": (Scope.CALENDAR_MANAGE, Scope.CALENDAR_MANAGE),
 }
-SCOPE_EXCEPTIONS: dict[tuple[str, str], Scope] = {}
-"""Routes of a domain that demand another scope than its rule, each on purpose: none today."""
+SCOPE_EXCEPTIONS: dict[tuple[str, str], Scope] = {
+    ("GET", "/api/v1/billing/payment-requests/{invoice_number}"): Scope.BILLING_PAYMENT_READ,
+}
+"""Routes of a domain that demand another scope than its rule, each on purpose: the payment-request lookup is knotum
+Site's application grant, which neither `billing:read` nor `billing:write` stands in for (billing spec, decision X)."""
 
 HIDDEN = {("POST", "/graph/notifications"), ("POST", "/graph/lifecycle")}
 """Microsoft Graph's webhooks: out of `openapi.json` on purpose (CAL-13, `test_graph_notifications.py`)."""
@@ -765,7 +782,7 @@ BILLING_SPEC_CATALOG = {
     "PrepaidAccountStartsBeforeLastCloseError", "PrepaidEntryAlreadyVoidedError",
     "UnknownStudentError", "RateNotQuarterHourError", "LessonNotBillableError", "CalendarEventNotAssignableError",
     "MixedPayersError", "InvoiceBlockedError", "PrepaidEntryNotVoidableError", "TopupAmountOutOfRangeError",
-    "SevdeskUnavailableError", "SevdeskRefusedError", "CalendarUnavailableError",
+    "SevdeskUnavailableError", "SevdeskRefusedError", "CalendarUnavailableError", "InvoiceNotPayableError",
 }  # fmt: skip
 
 
