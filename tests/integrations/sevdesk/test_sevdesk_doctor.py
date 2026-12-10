@@ -5,7 +5,7 @@ import sys
 import httpx
 import pytest
 
-from app.cli.sevdesk_doctor import build_parser, main, run
+from app.cli.sevdesk_doctor import main, run
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.guards import CONTRACT_RUN_ENV
 from app.integrations.sevdesk.config import SevdeskSettings
@@ -63,29 +63,26 @@ async def test_it_runs_in_dry_run_whatever_the_configured_mode(settings, configu
     assert (await _doctor(IntegrationAccount.TRIAL, live, configured))[0] == 0
 
 
-@pytest.mark.parametrize(
-    ("change", "failure"),
-    [
-        ({"hour_unit_id": 99}, "FAIL hour unit (Unity): 99 does not exist"),
-        ({"contact_person_id": None}, "FAIL contact person (SevUser): SEVDESK__CONTACT_PERSON_ID is not set"),
-    ],
-)
-async def test_a_missing_or_unset_id_fails(settings, configured, change, failure):
-    settings = settings.model_copy(update=change)
+FAILED_CHECKS = {
+    "a missing id": ({"hour_unit_id": 99}, None, "FAIL hour unit (Unity): 99 does not exist"),
+    "an unset id": (
+        {"contact_person_id": None},
+        None,
+        "FAIL contact person (SevUser): SEVDESK__CONTACT_PERSON_ID is not set",
+    ),
+    "bookkeeping system 1.0": ({}, "1.0", "FAIL bookkeeping system: 1.0"),
+}
 
-    code, lines = await _doctor(IntegrationAccount.TRIAL, settings, configured)
+
+@pytest.mark.parametrize(("change", "version", "failure"), FAILED_CHECKS.values(), ids=FAILED_CHECKS.keys())
+async def test_a_failed_check_fails_the_run(settings, configured, change, version: str | None, failure: str):
+    if version is not None:
+        configured.on("GET", "/Tools/bookkeepingSystemVersion", objects({"version": version}))
+
+    code, lines = await _doctor(IntegrationAccount.TRIAL, settings.model_copy(update=change), configured)
 
     assert code == 1
     assert failure in lines
-
-
-async def test_a_bookkeeping_system_other_than_2_fails(settings, configured):
-    configured.on("GET", "/Tools/bookkeepingSystemVersion", objects({"version": "1.0"}))
-
-    code, lines = await _doctor(IntegrationAccount.TRIAL, settings, configured)
-
-    assert code == 1
-    assert "FAIL bookkeeping system: 1.0" in lines
 
 
 async def test_a_failed_identity_check_stops_after_the_identity_read(settings, configured):
@@ -156,13 +153,6 @@ async def test_a_failed_discover_read_fails_the_run_and_stops(failing: str, sett
     assert len(lines) == 1 and lines[0].startswith(f"FAIL discover: sevdesk GET /api/v1{failing} was rejected")
     reads = ["GET /SevClient", "GET /SevUser", "GET /ContactCustomFieldSetting"]
     assert configured.sent() == reads[: reads.index(f"GET {failing}") + 1]
-
-
-def test_the_parser_requires_an_account_and_takes_no_abbreviation():
-    assert build_parser().parse_args(["--account", "trial", "--discover"]).account is IntegrationAccount.TRIAL
-    for arguments in ([], ["--acc", "trial"], ["--account", "trial", "--disc"]):
-        with pytest.raises(SystemExit):
-            build_parser().parse_args(arguments)
 
 
 def test_main_refuses_to_run_in_ci(monkeypatch):

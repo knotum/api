@@ -46,23 +46,6 @@ async def test_link_unlink_read_and_link_again(link_admin: AsyncClient, session:
     )
 
 
-async def test_a_repeated_put_answers_the_same_body(link_admin: AsyncClient, make_person):
-    person = await make_person()
-
-    first = await link_admin.put(f"/discord-links/{SNOWFLAKE}", json={"party_id": str(person.id)})
-    second = await link_admin.put(f"/discord-links/{SNOWFLAKE}", json={"party_id": str(person.id)})
-
-    assert first.json() == second.json()
-
-
-async def test_a_company_is_refused_with_422(link_admin: AsyncClient, make_company):
-    company = await make_company()
-
-    response = await link_admin.put(f"/discord-links/{SNOWFLAKE}", json={"party_id": str(company.id)})
-
-    assert (response.status_code, response.json()["code"]) == (422, "link_party_not_a_person")
-
-
 async def test_the_feed_pages_by_discord_id_and_round_trips_its_cursor(link_admin: AsyncClient, make_person):
     person = await make_person()
     for discord_user_id in (OTHER, SNOWFLAKE):

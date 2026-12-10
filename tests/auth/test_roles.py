@@ -1,17 +1,22 @@
+"""Role scopes: `admin` is stored and carries the operator scopes, the derived roles add none, and no role carries a
+client-only scope (AUTH-7, AUTH-8)."""
+
 import pytest
 
-from app.core.auth import Scope
-from app.core.auth.roles import BASE_USER_SCOPES, ROLE_SCOPES, STORED_ROLES, Role, scopes_for
+from app.core.auth.roles import ROLE_SCOPES, STORED_ROLES, Role, scopes_for
 from app.core.auth.scopes import CLIENT_ONLY_SCOPES
 from app.core.db.models import UserAccountRoleName
 
-
-def test_stored_roles_is_exactly_admin():
-    assert STORED_ROLES == {Role.ADMIN}
-
-
-def test_base_user_scopes_is_account_self_and_crm_read_own():
-    assert BASE_USER_SCOPES == {Scope.ACCOUNT_SELF, Scope.CRM_READ_OWN}
+ADMIN_SCOPES = {
+    "crm:read",
+    "crm:write",
+    "auth:users:manage",
+    "auth:clients:manage",
+    "auth:discord-links:read",
+    "billing:read",
+    "billing:write",
+    "calendar:manage",
+}
 
 
 def test_role_scopes_has_an_entry_for_every_role():
@@ -20,39 +25,23 @@ def test_role_scopes_has_an_entry_for_every_role():
     assert set(ROLE_SCOPES) == set(Role)
 
 
-@pytest.mark.parametrize("role", [Role.STUDENT, Role.TUTOR, Role.GUARDIAN])
-def test_derived_roles_carry_no_scopes_of_their_own(role: Role):
-    assert ROLE_SCOPES[role] == frozenset()
-
-
-def test_admin_role_holds_exactly_seven_scopes():
-    assert ROLE_SCOPES[Role.ADMIN] == {
-        Scope.CRM_READ,
-        Scope.CRM_WRITE,
-        Scope.AUTH_USERS_MANAGE,
-        Scope.AUTH_CLIENTS_MANAGE,
-        Scope.AUTH_DISCORD_LINKS_READ,
-        Scope.BILLING_READ,
-        Scope.BILLING_WRITE,
-    }
-
-
-def test_scopes_for_no_roles_is_the_base_user_scopes():
-    assert scopes_for([]) == BASE_USER_SCOPES
-
-
-def test_scopes_for_unites_the_base_with_every_roles_scopes():
-    assert scopes_for([Role.TUTOR, Role.ADMIN]) == BASE_USER_SCOPES | ROLE_SCOPES[Role.ADMIN]
+@pytest.mark.parametrize(
+    ("roles", "scopes"),
+    [
+        ([], {"account:self", "crm:read:own"}),
+        ([Role.STUDENT, Role.TUTOR, Role.GUARDIAN], {"account:self", "crm:read:own"}),
+        ([Role.TUTOR, Role.ADMIN], {"account:self", "crm:read:own"} | ADMIN_SCOPES),
+    ],
+    ids=["no-role", "derived-roles-add-none", "admin"],
+)
+def test_a_persons_role_scopes_are_the_base_and_every_roles_scopes(roles: list[Role], scopes: set[str]):
+    assert scopes_for(roles) == scopes
 
 
 def test_no_role_carries_client_only_scopes():
     """Client-only scopes never reach a person's token: they are neither in the scopes every user
     holds nor in any role's scopes."""
     assert not CLIENT_ONLY_SCOPES & scopes_for(Role)
-
-
-def test_reading_discord_links_is_grantable_in_both_modes():
-    assert Scope.AUTH_DISCORD_LINKS_READ not in CLIENT_ONLY_SCOPES
 
 
 def test_stored_roles_are_the_values_of_the_stored_role_enum():

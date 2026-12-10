@@ -4,7 +4,7 @@ version = "0.6.0"
 description = "The platform's hub for central data, identity, permissions and domain rules."
 authors = [{ name = "Leon Weimann", email = "coding@leonweimann.de" }]
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
@@ -22,11 +22,19 @@ dependencies = [
 Repository = "https://github.com/knotum/api"
 Issues     = "https://github.com/knotum/api/issues"
 
+[tool.uv]
+# Supply-chain protection: resolve no distribution uploaded in the last three days. Malicious releases are
+# usually found and yanked within days. It covers every resolution: Renovate's lock-file maintenance, `uv add`,
+# `uv lock --upgrade`. Git sources (knotum-core) are not covered.
+# An urgent fix may be taken early with `exclude-newer-package = { <package> = "<timestamp>" }` for that one
+# package, plus a comment with the reason; remove it once the release is three days old.
+exclude-newer = "3 days"
+
 [tool.uv.sources]
 knotum-core = { git = "https://github.com/knotum/core.git", tag = "v0.3.0" }
 
 [dependency-groups]
-dev = [{ include-group = "tests" }, "ruff>=0.17.6"]
+dev = [{ include-group = "tests" }, "mutmut>=3.9.0", "ruff>=0.17.6"]
 tests = [
     "ty>=0.0.107",
     "pytest>=9.2.0",
@@ -38,6 +46,9 @@ tests = [
 [tool.ruff]
 line-length = 120
 preview     = true
+# Placeholders an agent sandbox mounts unreadable into the checkout; exact paths only, tracked files stay checked.
+# Only .claude/loop.md needs it: ruff formats Markdown (*.md is in its default include).
+extend-exclude = [".claude/loop.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I", "UP"]
@@ -72,3 +83,39 @@ markers = [
 
 [tool.ty.terminal]
 error-on-warning = true
+
+# `just mutate` (docs/specs/test-budget.md, E-06 and decision B): the billing and auth code, with the suite minus the
+# contract tests and the checks that read the sources mutmut rewrites (the architecture and purity checks).
+[tool.mutmut]
+source_paths = ["app/"]
+only_mutate = [
+    "app/services/billing/*",
+    "app/api/v1/billing/*",
+    "app/integrations/sevdesk/*",
+    "app/services/auth/*",
+    "app/core/auth/*",
+    "app/api/v1/auth/*",
+]
+pytest_add_cli_args_test_selection = [
+    "tests/",
+    "-m",
+    "not contract",
+    "--ignore-glob=*architecture*",
+]
+# What the tests read besides `app/` and `tests/`.
+also_copy = [
+    "scripts/",
+    "migrations/",
+    "docs/",
+    "alembic.ini",
+    "justfile",
+    "dockerfile",
+    "compose.yml",
+    "openapi.json",
+    ".env.example",
+    ".python-version",
+    ".gitignore",
+    ".github/",
+    "release-please-config.json",
+    ".release-please-manifest.json",
+]

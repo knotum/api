@@ -85,13 +85,6 @@ def make_account(session: AsyncSession, make_person) -> Callable[..., Awaitable[
     return _make_account
 
 
-@pytest.fixture
-def restore_logging():
-    """Put the logging configuration back, so the turned-up level ends with the test."""
-    yield
-    configure_logging(LoggingSettings())
-
-
 async def _link(session: AsyncSession, party_id: UUID, discord_user_id: int = DISCORD_ID) -> None:
     await link_discord_account(session, discord_user_id=discord_user_id, party_id=party_id, actor=Operator.CLI)
 
@@ -202,20 +195,6 @@ async def test_two_active_links_of_one_person_both_exchange_for_that_person(
     assert {_person(auth_settings, r.json()).principal_id for r in responses} == {account.id}
 
 
-async def test_the_exchange_accepts_basic_and_form_client_authentication(
-    token_api: AsyncClient, bot: LoginClientCredentials, make_account
-):
-    await make_account(DISCORD_ID)
-    form = {"grant_type": DISCORD_USER_GRANT, "discord_user_id": str(DISCORD_ID)}
-
-    basic = await token_api.post("/token", auth=bot.basic, data=form)
-    in_form = await token_api.post("/token", data=form | bot.form)
-    wrong_secret = await token_api.post("/token", data=form | bot.form | {"client_secret": "wrong"})
-
-    assert [r.status_code for r in (basic, in_form, wrong_secret)] == [200, 200, 401]
-    assert wrong_secret.json()["code"] == "invalid_client"
-
-
 # --- Broken links --------------------------------------------------------------------------------
 
 
@@ -280,8 +259,6 @@ async def test_a_locked_account_exchanges_and_no_login_field_changes(
         (Role.GUARDIAN, [Scope.CRM_READ], "crm:read:own"),
         (Role.ADMIN, [Scope.CRM_READ], "crm:read"),
         (Role.STUDENT, [Scope.CRM_READ, Scope.CRM_WRITE], "crm:read:own"),
-        (Role.TUTOR, [Scope.CRM_READ, Scope.CRM_WRITE], "crm:read:own"),
-        (Role.GUARDIAN, [Scope.CRM_READ, Scope.CRM_WRITE], "crm:read:own"),
         (Role.ADMIN, [Scope.CRM_READ, Scope.CRM_WRITE], "crm:read crm:write"),
     ],
 )
@@ -306,41 +283,49 @@ async def test_the_token_carries_the_overlap_of_the_delegated_grants_the_roles_a
     assert _person(auth_settings, response.json()).roles == {role}
 
 
-async def test_a_client_delegating_account_or_auth_scopes_by_mistake_still_hands_out_vouched_scopes_only(
-    token_api: AsyncClient, make_client, make_account, audit_rows
+@pytest.mark.parametrize(
+    ("delegated", "everything", "forbidden"),
+    [
+        pytest.param(
+            scopes_for([Role.ADMIN]),
+            "crm:read crm:write",
+            ["account:self", "auth:users:manage", "auth:clients:manage", "crm:read account:self"],
+            id="account and auth",
+        ),
+        pytest.param(
+            [Scope.CRM_READ, Scope.BILLING_READ, Scope.BILLING_WRITE],
+            "crm:read",
+            ["billing:read", "billing:write"],
+            id="billing",
+        ),
+        pytest.param([Scope.CRM_READ, Scope.CALENDAR_MANAGE], "crm:read", ["calendar:manage"], id="calendar:manage"),
+    ],
+)
+async def test_an_admin_through_a_client_delegating_more_by_mistake_still_gets_vouched_scopes_only(
+    token_api: AsyncClient,
+    make_client,
+    make_account,
+    audit_rows,
+    delegated: Iterable[Scope],
+    everything: str,
+    forbidden: list[str],
 ):
-    """`VOUCHED_SCOPES` is a ceiling of its own: account and admin actions keep demanding a password login."""
-    overgranted = await make_client(delegated=scopes_for([Role.ADMIN]))
+    """`VOUCHED_SCOPES` is a ceiling of its own: account and admin actions, billing - it moves money (billing spec,
+    PD8) - and `calendar:manage` - it decides whose calendar the knotum API writes (calendar-categories spec,
+    decision K) - keep demanding a password login, even for an admin."""
+    overgranted = await make_client(delegated=delegated)
     account = await make_account(DISCORD_ID, roles=[UserAccountRoleName.ADMIN])
 
-    everything = await _exchange(token_api, overgranted)
-    asked = [
-        await _exchange(token_api, overgranted, scope=scope)
-        for scope in ("account:self", "auth:users:manage", "auth:clients:manage", "crm:read account:self")
-    ]
+    granted = await _exchange(token_api, overgranted)
+    asked = [await _exchange(token_api, overgranted, scope=scope) for scope in forbidden]
 
-    assert everything.json()["scope"] == "crm:read crm:write"
-    assert [r.json() for r in asked] == [INVALID_SCOPE] * 4
+    assert granted.status_code == 200, granted.text
+    assert granted.json()["scope"] == everything
+    assert [r.json() for r in asked] == [INVALID_SCOPE] * len(forbidden)
     denials = await audit_rows(AuditEventType.TOKEN_DENIED, PrincipalType.USER)
     assert [(row.principal_id, row.detail) for row in denials] == [
         (str(account.id), f"Discord user {DISCORD_ID}: Requested scopes exceed the ceiling")
-    ] * 4
-
-
-async def test_a_token_from_the_exchange_never_carries_a_billing_scope(
-    token_api: AsyncClient, make_client, make_account
-):
-    """Billing moves money and needs a password login (billing spec, PD8) - even for an admin, through a client that
-    delegates the billing scopes."""
-    billing_client = await make_client(delegated=[Scope.CRM_READ, Scope.BILLING_READ, Scope.BILLING_WRITE])
-    await make_account(DISCORD_ID, roles=[UserAccountRoleName.ADMIN])
-
-    everything = await _exchange(token_api, billing_client)
-    asked = [await _exchange(token_api, billing_client, scope=scope) for scope in ("billing:read", "billing:write")]
-
-    assert everything.status_code == 200, everything.text
-    assert everything.json()["scope"] == "crm:read"
-    assert [r.json() for r in asked] == [INVALID_SCOPE] * 2
+    ] * len(forbidden)
 
 
 async def test_a_scope_outside_the_grants_or_an_empty_overlap_is_invalid_scope(

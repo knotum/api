@@ -3,6 +3,11 @@
 > Status: Implemented - P0 and P1 on `main` (2026-09) | Domain arc `crm`
 > **Amended 2026-11-11:** decision K and `PartyInUseError` - a billing lesson or rate also guards a party's delete,
 > and the detail reads "Party is still in use" ([`billing.md`](billing.md), PD9, built in its SF2-1).
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the paths below name the new home.
+> Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
+> live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
+> `tests/api/test_auth_token_grants.py`; the paths below name the new home.
 > Builds on [`api-conventions.md`](api-conventions.md) (P0-1 to P0-4 and P1 merged) and on
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (Accepted). **Supersedes P0-5 of `api-conventions.md`.**
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
@@ -57,7 +62,7 @@ correcting mistakes. That shapes the API more than any future UI does.
 | **D - Children vs. associations** | Owned children with their own ID are nested CRUD (`/parties/{id}/contact-infos`). Associations are addressed by natural key with idempotent `PUT` / `DELETE` (roles, relations).                                                                                                                              | Mirrors the keys in the schema: `contact_info.id` vs. the composite key of `party_relation`.                                                                                                  |
 | **E - Responses**                 | Party writes return `PersonDetail` / `CompanyDetail`; child routes return the child; relation `PUT` returns `RelationResponse`; every `DELETE` is 204; `POST` is 201.                                                                                                                                         | The relation answer shows the other party's name: immediate feedback when pasting UUIDs.                                                                                                      |
 | **F - Detail shape**              | Discriminated union `PartyDetail = PersonDetail \| CompanyDetail` on `type`. It appears in exactly one operation, `GET /parties/{party_id}`.                                                                                                                                                                  | Illegal states (both, neither, a company with a student role) are unrepresentable; fields stay flat.                                                                                          |
-| **G - PATCH**                     | Update models use Pydantic's experimental `MISSING` sentinel.                                                                                                                                                                                                                                                 | Optional but not nullable in the schema, explicit `null` is rejected, unset fields vanish from `model_dump()`. Confined to a handful of classes; trivially replaceable by `model_fields_set`. |
+| **G - PATCH**                     | Update models use Pydantic's `MISSING` sentinel (experimental until 2.14).                                                                                                                                                                                                                                                 | Optional but not nullable in the schema, explicit `null` is rejected, unset fields vanish from `model_dump()`. Confined to a handful of classes; trivially replaceable by `model_fields_set`. |
 | **H - Aggregate root**            | `Party` is the aggregate root: every write inside the aggregate sets `party.updated_at`; the detail exposes only that timestamp. Relations touch both parties.                                                                                                                                                | One answer to "what changed since X" for later sync consumers.                                                                                                                                |
 | **I - Error rules**               | (1) Missing thing named in the **path** -> 404; missing thing referenced in the **body** -> 422. (2) What can be checked without the database lives in the Pydantic model (framework 422 with a field path). (3) A new `code` only if a client would branch on it; otherwise one class with `expose_message`. | Keeps the catalog at 15 classes; matches `CommandEnvValidationError` in the bot domain.                                                                                                       |
 | **J - Relation rules**            | Enforced on write only, see the table below. Inverse or cyclic `parent_of` is not checked; removing a role leaves relations in place. _Amended 2026-09 by [`bot-decoupling.md`](bot-decoupling.md), decision O (built in its P0-6): removing the tutor role removes the party's outgoing `tutor_of`, removing the student role its incoming `tutor_of`, and both sides move._ | Wrong pairs would poison delegation later; more strictness has no consumer.                                                                                                                   |
@@ -90,7 +95,7 @@ settings (`autoflush=False`, `expire_on_commit=False`). Agents can rely on these
 - **Alias style matters.** A PEP 695 alias (`type Name = Annotated[str, ...]`) becomes its own `$ref` schema; a
   plain assignment (`Name = Annotated[str, ...]`) inlines the constraints at the field. Use the plain form for
   scalars, the PEP 695 form for the union.
-- **`MISSING`.** `from pydantic.experimental.missing_sentinel import MISSING` imports without a warning.
+- **`MISSING`.** `from pydantic import MISSING` (stable since Pydantic 2.14; the old `pydantic.experimental.missing_sentinel` import warns as deprecated).
   `field: str | MISSING = MISSING` is optional and non-nullable in the JSON schema, rejects an explicit `null`
   (422), and is omitted by `model_dump()`; `str | None | MISSING` keeps `null` meaningful. Works end to end through
   a FastAPI PATCH body; `ty` accepts the `is not MISSING` narrowing.
@@ -360,11 +365,10 @@ criteria of P0-5 in `api-conventions.md`, which this spec supersedes.
       `params.py`; its path parameters carry a description and `examples=[...]`.
 - [x] Every property of every CRM schema and every CRM path and query parameter has a description in
       `openapi.json` (a test over `app.openapi()`).
-- _Proven by:_ `test_the_crm_endpoints_carry_no_boilerplate` in
-  [`test_crm_architecture.py`](../../tests/api/test_crm_architecture.py) (an AST check over all 21 endpoints, with a
-  probe that it catches each kind) and the description and `examples` tests in
-  [`test_crm_openapi.py`](../../tests/api/test_crm_openapi.py), which walk every schema reachable from a CRM
-  operation. "No inline `Annotated[...]`" is checked positively: every endpoint parameter is a bare name imported
+- _Proven by:_ `test_the_endpoints_neither_catch_errors_nor_raise_http_exceptions_and_type_every_parameter_by_an_alias` in
+  [`test_architecture.py`](../../tests/test_architecture.py) (an AST check over every CRM endpoint) and
+  `test_every_property_and_parameter_is_described` in [`test_openapi_contract.py`](../../tests/api/test_openapi_contract.py),
+  which checks every schema and every parameter of `app.openapi()`. "No inline `Annotated[...]`" is checked positively: every endpoint parameter is a bare name imported
   from `params.py`, `schemas.py` or `app.api.v1.common` (plus FastAPI's `Response`) and has no default - so an
   inline `= Path(...)` or a `Depends(get_db_session)` that bypasses `DBSession` (decision N) fails the check too.
 

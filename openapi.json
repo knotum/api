@@ -773,6 +773,68 @@
         "title": "CalendarImportResponse",
         "type": "object"
       },
+      "CalendarRule": {
+        "additionalProperties": false,
+        "description": "A rule that gives a calendar event its category. Rules are tried in order; the first whose title pattern and\nconditions all hold decides, and an event no rule matches keeps no category. An omitted condition does not\nconstrain.",
+        "properties": {
+          "category": {
+            "description": "The category the rule sets: a configured one that is not set by hand.",
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A pattern like `title`, matched against the whole location, stripped and ignoring case; `\"\"` matches only an\nevent without a location. At most 200 characters and 8 `*`; empty, but not blank.",
+            "title": "Location"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`true`: the event's location must be a phone number - an optional leading `+`, then only digits, spaces and\n`/ ( ) -`, with 5 to 15 digits; `false`: it must not be one.",
+            "title": "Phone"
+          },
+          "teams": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`true`: the event must be a Teams meeting - an online meeting, or one with Teams as its provider; `false`: it\nmust not be one.",
+            "title": "Teams"
+          },
+          "title": {
+            "description": "A pattern matched against the whole title, stripped and ignoring case: `*` stands for any run of characters,\nalso none, every other character for itself. 1 to 200 characters, at most 8 `*`, not blank.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "category"
+        ],
+        "title": "CalendarRule",
+        "type": "object"
+      },
       "CompanyCreateRequest": {
         "description": "Body of `POST /companies`.",
         "properties": {
@@ -1544,8 +1606,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/LessonStatus",
-            "description": "The new status; `held` is the tick.",
-            "title": "Status"
+            "description": "The new status; `held` is the tick."
           },
           "student_id": {
             "description": "ID of another party holding the student role.",
@@ -1565,6 +1626,152 @@
           }
         },
         "title": "LessonUpdateRequest",
+        "type": "object"
+      },
+      "Mailbox": {
+        "description": "A lesson mailbox: the events of its default calendar get their category by the rules.",
+        "properties": {
+          "active": {
+            "description": "Whether the mailbox's events get their category; a mailbox is switched off, never deleted.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "address": {
+            "description": "The mailbox's e-mail address, as it was added.",
+            "title": "Address",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When the mailbox was added.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID of the mailbox.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "rules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CalendarRule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mailbox's own rules, in order, replacing the global ones; `null`: the global rules (`CALENDAR__RULES`);\n`[]`: no rule, so nothing is ever set for this mailbox.",
+            "title": "Rules"
+          },
+          "subscription_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the Graph subscription for the mailbox's events ends; `null` while there is none.",
+            "title": "Subscription Expires At"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the last sync of the mailbox's calendar ended; `null` before the first.",
+            "title": "Synced At"
+          },
+          "updated_at": {
+            "description": "When the mailbox last changed.",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "active",
+          "rules",
+          "subscription_expires_at",
+          "synced_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "Mailbox",
+        "type": "object"
+      },
+      "MailboxCreateRequest": {
+        "description": "Body of `POST /mailboxes`: a lesson mailbox to add, active. Add only a mailbox that exists for lessons:\nthe knotum API reads its calendar and writes categories there.",
+        "properties": {
+          "address": {
+            "description": "The mailbox's e-mail address, in ASCII: a dot-atom local part and a domain of at least two labels. Surrounding\nwhitespace is stripped; it is stored as given otherwise and compared ignoring case.",
+            "examples": [
+              "lessons@example.org"
+            ],
+            "title": "Address",
+            "type": "string"
+          },
+          "rules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CalendarRule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rules that replace the global ones for this mailbox, in order; omit it for the global rules. A rule names a\nconfigured category that is not set by hand. `[]` is no rule: nothing is ever set for this mailbox.",
+            "title": "Rules"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "MailboxCreateRequest",
+        "type": "object"
+      },
+      "MailboxUpdateRequest": {
+        "description": "Body of `PATCH /mailboxes/{mailbox_id}`: only the fields that are sent change; an empty body changes nothing.",
+        "properties": {
+          "active": {
+            "description": "`false` switches the mailbox off, `true` on again.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "rules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CalendarRule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rules that replace the global ones, in order; `null` returns to the global rules, and `[]` is no rule: nothing\nis ever set for this mailbox.",
+            "title": "Rules"
+          }
+        },
+        "title": "MailboxUpdateRequest",
         "type": "object"
       },
       "ManualBillingPutRequest": {
@@ -1892,6 +2099,41 @@
           "offset"
         ],
         "title": "Page[LessonResponse]",
+        "type": "object"
+      },
+      "Page_Mailbox_": {
+        "properties": {
+          "items": {
+            "description": "The items of this page, in the order of the list.",
+            "items": {
+              "$ref": "#/components/schemas/Mailbox"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "The page size that was applied.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of items skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of items matching the request across all pages.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[Mailbox]",
         "type": "object"
       },
       "Page_PartyListItem_": {
@@ -3079,8 +3321,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/UserAccountStatus",
-            "description": "New status. `disabled` revokes every session of the account; `active` is always allowed.",
-            "title": "Status"
+            "description": "New status. `disabled` revokes every session of the account; `active` is always allowed."
           }
         },
         "title": "UserAccountUpdateRequest",
@@ -3104,7 +3345,8 @@
       },
       "WorkerName": {
         "enum": [
-          "housekeeping"
+          "housekeeping",
+          "jobs"
         ],
         "title": "WorkerName",
         "type": "string"
@@ -3146,6 +3388,7 @@
               "auth:users:manage": "Create, disable and reset user accounts; assign stored roles.",
               "billing:read": "Read lessons, rates, invoices and credit accounts.",
               "billing:write": "Record lessons and rates, and create invoice drafts and credit entries.",
+              "calendar:manage": "Read, add and switch off the lesson mailboxes whose calendar events get their category, set their rules and start a sync.",
               "crm:read": "Read parties, relations and subjects.",
               "crm:read:own": "Read parties within the caller's reach.",
               "crm:write": "Create, change and delete parties, relations and subjects."
@@ -3161,6 +3404,7 @@
               "auth:users:manage": "Create, disable and reset user accounts; assign stored roles.",
               "billing:read": "Read lessons, rates, invoices and credit accounts.",
               "billing:write": "Record lessons and rates, and create invoice drafts and credit entries.",
+              "calendar:manage": "Read, add and switch off the lesson mailboxes whose calendar events get their category, set their rules and start a sync.",
               "crm:read": "Read parties, relations and subjects.",
               "crm:read:own": "Read parties within the caller's reach.",
               "crm:write": "Create, change and delete parties, relations and subjects."
@@ -9674,6 +9918,515 @@
         ]
       }
     },
+    "/api/v1/calendar/mailboxes": {
+      "get": {
+        "description": "List the lesson mailboxes by address, ignoring case.",
+        "operationId": "calendar_list_mailboxes",
+        "parameters": [
+          {
+            "description": "Maximum number of items to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items to skip before the first returned item.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of items to skip before the first returned item.",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Mailbox_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: calendar:manage"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "calendar:manage"
+            ]
+          }
+        ],
+        "summary": "List Mailboxes",
+        "tags": [
+          "calendar"
+        ]
+      },
+      "post": {
+        "description": "Add a lesson mailbox, active, and store the job that brings its Graph subscription in line.\n\nAn address that equals a stored one but for case is `mailbox_already_exists`.",
+        "operationId": "calendar_create_mailbox",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailboxCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mailbox"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: calendar:manage"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "mailbox_already_exists": {
+                    "value": {
+                      "code": "mailbox_already_exists",
+                      "detail": "A mailbox with this address already exists"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A mailbox with this address already exists"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "calendar:manage"
+            ]
+          }
+        ],
+        "summary": "Create Mailbox",
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/v1/calendar/mailboxes/{mailbox_id}": {
+      "patch": {
+        "description": "Switch a mailbox off or on, or set its rules; a change stores the job that brings Graph in line.\n\nOnly the fields that are sent change; an empty body, or one that changes nothing, writes nothing.",
+        "operationId": "calendar_update_mailbox",
+        "parameters": [
+          {
+            "description": "ID of the mailbox.",
+            "in": "path",
+            "name": "mailbox_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the mailbox.",
+              "examples": [
+                "6f1d3b5a-7c9e-4a2b-8d4f-1e3a5c7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Mailbox Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailboxUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mailbox"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: calendar:manage"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "mailbox_not_found": {
+                    "value": {
+                      "code": "mailbox_not_found",
+                      "detail": "Mailbox not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Mailbox not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "calendar:manage"
+            ]
+          }
+        ],
+        "summary": "Update Mailbox",
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/v1/calendar/mailboxes/{mailbox_id}/sync": {
+      "post": {
+        "description": "Ask for a sync of an active mailbox's calendar: the job is stored, and the jobs worker runs it. For a mailbox\nthat is inactive at the time of the request nothing is stored. Answers without a body.",
+        "operationId": "calendar_sync_mailbox",
+        "parameters": [
+          {
+            "description": "ID of the mailbox.",
+            "in": "path",
+            "name": "mailbox_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the mailbox.",
+              "examples": [
+                "6f1d3b5a-7c9e-4a2b-8d4f-1e3a5c7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Mailbox Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: calendar:manage"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "mailbox_not_found": {
+                    "value": {
+                      "code": "mailbox_not_found",
+                      "detail": "Mailbox not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Mailbox not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "calendar:manage"
+            ]
+          }
+        ],
+        "summary": "Sync Mailbox",
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
     "/api/v1/crm/companies": {
       "post": {
         "description": "Create a company, optionally together with contact infos. The `Location` header points to the party.",
@@ -12978,6 +13731,10 @@
     {
       "description": "Billing: lessons and their life cycle, from planned to ticked.",
       "name": "billing"
+    },
+    {
+      "description": "Calendar categories: the lesson mailboxes whose events get their category by the rules.",
+      "name": "calendar"
     },
     {
       "description": "Customer relationship management: parties and the data attached to them.",

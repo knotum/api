@@ -2,8 +2,7 @@ from datetime import datetime
 from typing import Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
-from pydantic.experimental.missing_sentinel import MISSING
+from pydantic import MISSING, BaseModel, ConfigDict, Field
 
 from app.api.v1.common import ApiModel
 from app.core.auth.inputs import DiscordUserId, LoginEmail, StrictDiscordUserId

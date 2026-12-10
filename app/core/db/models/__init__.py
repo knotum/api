@@ -22,6 +22,7 @@ from .billing import (
     ManualPayer,
     Rate,
 )
+from .calendar import Mailbox
 from .core import (
     Company,
     ContactInfo,
@@ -47,6 +48,8 @@ from .ext import (
     SevdeskContact,
 )
 from .system import (
+    Job,
+    JobStatus,
     WorkerCycleStatus,
     WorkerHeartbeat,
 )
@@ -72,6 +75,7 @@ __all__ = [
     "LessonStatus",
     "ManualPayer",
     "Rate",
+    "Mailbox",
     "ClockodoCustomer",
     "ClockodoProject",
     "Company",
@@ -92,6 +96,8 @@ __all__ = [
     "Subject",
     "Tutor",
     "TutorSubject",
+    "Job",
+    "JobStatus",
     "WorkerCycleStatus",
     "WorkerHeartbeat",
 ]

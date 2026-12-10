@@ -4,19 +4,25 @@ The rules for the only package that calls other systems; the repository's [`AGEN
 too. The layer is described in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md#integrations).
 
 - **One way out.** Every request goes through `IntegrationHttp` in `transport.py`, the only module in `app/` that
-  imports `httpx` (`tests/integrations/test_integrations_architecture.py`). A client brings its base URL and host
+  imports `httpx` (`tests/test_architecture.py`). A client brings its base URL and host
   allowlist and never builds its own HTTP client.
 - **`dry_run` is the default.** In `dry_run` reads go out and writes do not: `write` returns the `PlannedRequest`.
-  Under pytest real network and `live` are refused, except in the contract run (`KNOTUM_API_CONTRACT_RUN=1`, set
-  only by `just contract-sevdesk`) against a `trial` account. Tests use `httpx.MockTransport` and synthetic data.
+  Under pytest real network is refused, and so is `live` on any transport but an `httpx.MockTransport` (ADR 0011,
+  point 8) - except in the contract run (`KNOTUM_API_CONTRACT_RUN=1`, set only by `just contract-sevdesk`) against a
+  `trial` account. Tests use `httpx.MockTransport` and synthetic data. The operations alert (`alerts/`) alone has
+  no `dry_run`: a planned report reports nothing (ADR 0011, point 7).
 - **Never retry a write.** A write that may have reached the remote system is an `OutcomeUnknownError`; the calling
-  service records it for a later reconcile. Calls run synchronously from services - no job queue - so a client that
-  repeats a read bounds it in attempts and in total time (Graph: `MAX_ATTEMPTS`, `READ_DEADLINE_SECONDS`).
+  service records it for a later reconcile - for a job's write that reads first and finds its own effect, the job is
+  that record and its retry the reconcile (ADR 0011, point 4). Calls run synchronously from services, from a job's
+  handler (the calendar's kinds: `tagging.py`, `sync.py` and `subscriptions.py` in `app/services/calendar/`) and
+  from the jobs worker's reports (`post_alert`), so a client that repeats a read bounds it in attempts and in total
+  time (Graph: `MAX_ATTEMPTS`, `READ_DEADLINE_SECONDS`).
 - **Errors stay internal.** Integration errors (`errors.py`) are no `DomainError`; the calling service decides what
   an API client sees. No message, log line or `repr` carries a credential, a header, a query, a body or an id:
-  a path is named by its template (`path_template`).
+  a path is named by its template (`path_template`), or by the caller's `template` where an object segment could
+  pass for a route word (a mailbox, a webhook token).
 - **Imports.** This package imports only `app.core` and itself; `app/core/` imports nothing from it but the
-  settings `app/core/config.py` nests (`tests/integrations/test_integrations_architecture.py`).
+  settings `app/core/config.py` nests (`tests/test_architecture.py`).
 - **Ids are configuration.** Account-specific ids (contact person, units, custom fields) come from settings, never
   from literals in code.
 - **Fixtures only through the recorder.** `Recorder` in `recording.py` writes them under
@@ -28,6 +34,7 @@ too. The layer is described in [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.
   skipped in every other run) and `just sevdesk-spike` (`scripts/sevdesk_spike.py`) reach sevDesk; an agent runs
   the trial recipes only after the maintainer's go in the session, and `just sevdesk-doctor live` never. No test,
   CI job or agent session reaches Microsoft Graph - only the maintainer's runs of `scripts/graph/` and the deployed
-  knotum API do: `GraphClient` treats the tenant as a `live` account, which no test run, the contract run included,
-  may reach. `read_form` (a POST sent as a read) is the Graph token request's alone
-  (`tests/integrations/test_integrations_read_form.py`).
+  the knotum API do: `GraphClient` treats the tenant as a `live` account, and on a real transport no test run, the
+  contract run included, may use `live`. No test, CI job or agent session reaches Discord either: `post_alert`
+  always sends, so tests run it on an `httpx.MockTransport` only. `read_form` (a POST sent as a read) is the Graph
+  token request's alone (`tests/test_architecture.py`).

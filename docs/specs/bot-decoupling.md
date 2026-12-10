@@ -2,6 +2,11 @@
 
 > Status: Implemented - P0 and P1 on `main`, released as `v0.6.0` (2026-10); open: the link review before the
 > exchange grant | Arc `bot`
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the slices below name the files they had then.
+> Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
+> live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
+> `tests/api/test_auth_token_grants.py`; the slices below name the files they had then.
 > Tracking: [#166](https://github.com/knotum/api/issues/166)
 > Builds on the [project sketch](../PROJECT.md), [ADR 0009](../decisions/0009-bot-owns-its-discord-workflows.md),
 > [ADR 0008](../decisions/0008-user-authentication-and-reach.md) with its spec's
@@ -203,10 +208,12 @@ kind name `discord_account` stays in the contract.
   session is gone 60 days after login at the latest; until then a replayed refresh token is still denied as one of
   an ended session, naming the account.
 - **Where.** `app/services/auth/housekeeping.py` holds the constant and `delete_expired_sessions(session, *, limit,
-now=None)` / `delete_expired_action_tokens(...)` over one private `_delete_expired`:
-  `DELETE ... WHERE id IN (SELECT id ... WHERE expires_at < :cutoff ORDER BY expires_at LIMIT :n FOR UPDATE SKIP
-LOCKED)`. Housekeeping never waits on a request, so it cannot deadlock with one. It writes no audit entry: the
-  history is in `auth_audit_log`, which has no foreign key to either table.
+now=None)` / `delete_expired_action_tokens(...)` over one private `_delete_expired`, whose statement
+  `_delete_oldest` builds: `WITH doomed AS MATERIALIZED (SELECT id ... WHERE expires_at < :cutoff ORDER BY expires_at
+  LIMIT :n FOR UPDATE SKIP LOCKED) DELETE ... WHERE id IN (SELECT id FROM doomed)` - as a plain subquery of the
+  `DELETE`, Postgres may run the batch once per row and delete more than `:n`. Housekeeping never waits on a request,
+  so it cannot deadlock with one. It writes no audit entry: the history is in `auth_audit_log`, which has no foreign
+  key to either table.
 - **Worker.** `git mv app/workers/reaper.py app/workers/housekeeping.py`; the loop, signals, backstop and heartbeat
   stay. `run_cycle` runs one batch (`DELETE_BATCH_LIMIT = 1000`) per pass and cycle, each in its own transaction,
   every 30 s, and logs one `housekeeping_cycle` line with `sessions_deleted`, `action_tokens_deleted` and

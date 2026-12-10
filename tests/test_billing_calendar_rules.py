@@ -1,8 +1,6 @@
-"""The calendar rules (billing spec, "Calendar import", SF4-2): what an occurrence is, how a name matches, and that
-the module stays pure. Every title and name is synthetic."""
+"""The calendar rules (billing spec, "Calendar import", SF4-2): what an occurrence is and how a name matches; that the
+module stays pure is `tests/test_architecture.py`'s. Every title and name is synthetic."""
 
-import ast
-import json
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -12,7 +10,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.api.v1.billing.schemas import MAX_LESSON_MINUTES
-from app.integrations.graph.models import CalendarEvent
 from app.services.billing.calendar_rules import (
     MAX_LESSON_DURATION,
     Ambiguous,
@@ -33,8 +30,6 @@ from app.services.billing.calendar_rules import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-RULES = REPO_ROOT / "app/services/billing/calendar_rules.py"
-GRAPH_FIXTURES = REPO_ROOT / "tests/fixtures/graph"
 
 START = datetime(2026, 11, 2, 15, tzinfo=UTC)
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -104,15 +99,11 @@ def test_row_2_a_phone_appointment_is_no_lesson(fields: dict):
     assert propose(_occurrence(**fields), ROSTER) == NoLesson(NoLessonReason.PHONE)
 
 
-@pytest.mark.parametrize("title", ["Kennenlernen mit Jonas Probe", "kennenlernen MIT Erika Mustermann"])
-def test_row_3_a_first_meeting_is_no_lesson_even_for_a_known_name(title: str):
-    """``Kennenlernen`` is never read as a subject: not even when the name is a student's."""
-    assert propose(_occurrence(title), ROSTER) == NoLesson(NoLessonReason.FIRST_MEETING)
-
-
 @pytest.mark.parametrize(
     "title",
     [
+        "Kennenlernen mit Jonas Probe",
+        "kennenlernen MIT Erika Mustermann",
         "Erstes Kennenlernen mit Jonas Probe",
         "Kennenlernen (kostenlos) mit Jonas Probe",
         "Kennenlernen: mit Jonas Probe",
@@ -314,6 +305,7 @@ def test_the_subject_is_the_text_before_the_first_mit_and_the_name_the_rest():
         (_occurrence("Kennenlernen mit Jonas Probe", all_day=True), NoLessonReason.ALL_DAY),
         (_occurrence("Kennenlernen mit Jonas Probe", location="030 23125"), NoLessonReason.PHONE),
         (_occurrence("Vorbereitung Klausur", categories=("Telefon",)), NoLessonReason.PHONE),
+        (_occurrence(categories=("Abgesagt", "Telefon")), NoLessonReason.PHONE),
         (_occurrence("Kennenlernen mit Jonas Probe", categories=("Abgesagt",)), NoLessonReason.FIRST_MEETING),
         (_occurrence("Kennenlernen mit Jonas Probe", minutes=50), NoLessonReason.FIRST_MEETING),
         (_occurrence("Vorbereitung Klausur", minutes=50), NoLessonReason.NO_TITLE_PATTERN),
@@ -328,6 +320,7 @@ def test_the_subject_is_the_text_before_the_first_mit_and_the_name_the_rest():
         "all-day-before-first-meeting",
         "phone-before-first-meeting",
         "phone-before-no-title-pattern",
+        "phone-before-late-cancellation",
         "first-meeting-before-cancellation",
         "first-meeting-before-duration",
         "no-title-pattern-before-duration",
@@ -348,10 +341,6 @@ def test_ambiguity_wins_over_a_late_cancellation():
     assert _reason(propose(occurrence, TWO_MAX)) == NoLessonReason.AMBIGUOUS
 
 
-def test_a_cancelled_phone_appointment_is_a_phone_appointment():
-    assert _reason(propose(_occurrence(categories=("Abgesagt", "Telefon")), ROSTER)) == NoLessonReason.PHONE
-
-
 def test_only_waiting_occurrences_carry_their_title():
     """Subject and name are handed on only where the occurrence waits for an assignment with a parsed title."""
     for occurrence in (
@@ -370,49 +359,6 @@ def test_no_proposal_and_no_input_shows_a_name_in_its_repr():
 
     for value in (occurrence, proposal, ROSTER, parse_title(LESSON)):
         assert "Jonas" not in repr(value) and "Erika" not in repr(value) and "23125" not in repr(value)
-
-
-# --- The recorded shapes: G3 and G4 ---
-
-
-def _occurrences(fixture: str) -> list[Occurrence]:
-    """Map a fixture's events onto ``Occurrence`` as the import will: through the Graph client's model."""
-    body = json.loads((GRAPH_FIXTURES / fixture).read_text())["response"]["body"]
-    events = [CalendarEvent.model_validate(raw) for raw in body["value"]]
-    return [
-        Occurrence(
-            title=event.subject,
-            starts_at=event.start,
-            ends_at=event.end,
-            all_day=event.is_all_day,
-            cancelled=event.is_cancelled,
-            categories=event.categories,
-            location=event.location,
-            online_meeting=event.is_online_meeting,
-        )
-        for event in events
-    ]
-
-
-def test_g3_late_cancellations_are_cancelled_lessons():
-    proposals = [propose(occurrence, ROSTER) for occurrence in _occurrences("g3-late-cancellation.json")]
-
-    assert proposals == [
-        _lesson(ProposedStatus.CANCELLED, student=PAULA, subject="Informatik"),
-        _lesson(ProposedStatus.CANCELLED, student=ERIKA, subject="Mathematik"),
-    ]
-
-
-def test_g4_keeps_the_teams_lesson_and_proposes_none_of_the_special_entries():
-    proposals = [propose(occurrence, ROSTER) for occurrence in _occurrences("g4-special-entries.json")]
-
-    assert proposals == [
-        _lesson(ProposedStatus.PLANNED, student=MAX, subject="Physik"),
-        NoLesson(NoLessonReason.PHONE),
-        NoLesson(NoLessonReason.ALL_DAY),
-        NoLesson(NoLessonReason.FIRST_MEETING),
-        NoLesson(NoLessonReason.NO_TITLE_PATTERN),
-    ]
 
 
 # --- Normalisation and matching ---
@@ -552,116 +498,3 @@ def test_an_alias_of_one_token_matches_and_is_proposed():
     roster = replace(ROSTER, aliases={"eri": PAULA})
 
     assert propose(_occurrence("Mathe mit Eri"), roster) == _lesson(ProposedStatus.PLANNED, student=PAULA)
-
-
-# --- Pure: no session, no integration, no clock (money rule 7) ---
-
-
-# Exactly what the module imports; a new import is a decision this list records.
-ALLOWED_IMPORTS = {
-    "re",
-    "unicodedata",
-    "collections.Counter",
-    "collections.abc.Mapping",
-    "dataclasses.dataclass",
-    "dataclasses.field",
-    "datetime.UTC",
-    "datetime.datetime",
-    "datetime.timedelta",
-    "enum.StrEnum",
-    "uuid.UUID",
-}
-# What reads a clock (`datetime.now`, `date.today`, `time.*`, `uuid1`, `os.times`, the event loop's `time()`) or
-# reaches out (a dynamic import, a file, the console), named as an attribute, a name or a string (`getattr`).
-FORBIDDEN_NAMES = {
-    "now", "today", "utcnow", "time", "time_ns", "monotonic", "perf_counter", "process_time", "localtime", "gmtime",
-    "uuid1", "times", "__import__", "import_module", "eval", "exec", "open", "print", "breakpoint", "input",
-}  # fmt: skip
-
-
-def _imports(source: str, *, package: str) -> set[str]:
-    """Every name a source imports: ``re`` for ``import re``, ``uuid.UUID`` for ``from uuid import UUID``; relative
-    imports resolved against ``package``."""
-    names: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            base = package.split(".")
-            prefix = ".".join(base[: len(base) - (node.level - 1)]) if node.level else ""
-            module = ".".join(part for part in (prefix, node.module or "") if part)
-            names.update(f"{module}.{alias.name}" for alias in node.names)
-    return names
-
-
-def _impurities(source: str, *, package: str = "app.services.billing") -> list[str]:
-    """Return what makes the module impure: an import outside ``ALLOWED_IMPORTS`` - SQLAlchemy, ``app.core.db``, an
-    integration, another billing module, ``socket``, ``logging``, ``time`` - and every ``FORBIDDEN_NAMES`` use.
-
-    A static check cannot see everything: what an allowed import does inside (``re`` and ``datetime`` are trusted),
-    a clock or a socket reached through an object handed in (a ``datetime`` subclass), or a name built at runtime
-    (``getattr(datetime, "n" + "ow")``). The allowlist keeps that surface to the standard library's plain types.
-    """
-    found = sorted(_imports(source, package=package) - ALLOWED_IMPORTS)
-    for node in ast.walk(ast.parse(source)):
-        match node:
-            case ast.Attribute(attr=name) | ast.Name(id=name) | ast.Constant(value=str(name)) if (
-                name in FORBIDDEN_NAMES
-            ):
-                found.append(f"{name} at line {node.lineno}")
-    return found
-
-
-def test_the_calendar_rules_are_pure():
-    assert _impurities(RULES.read_text()) == []
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "import sqlalchemy",
-        "from sqlalchemy import select",
-        "from sqlalchemy.ext.asyncio import AsyncSession",
-        "from app.core.db import Database",
-        "from app.core.db.models import Lesson",
-        "from app.integrations.graph.models import CalendarEvent",
-        "from app.integrations import graph",
-        "import app.integrations.graph",
-        "from .students import require_student",
-        "from . import lessons",
-        "from datetime import datetime\ndatetime.now()",
-        "import datetime\ndatetime.datetime.now(tz=datetime.UTC)",
-        "from datetime import datetime\nnow = datetime.now",
-        "from datetime import date\ndate.today()",
-        "from datetime import datetime\ndatetime.utcnow()",
-        "import time\ntime.time()",
-        "from time import monotonic",
-        "import time",
-        "import socket",
-        "import urllib.request",
-        "from http import client",
-        "import logging",
-        "from uuid import uuid1",
-        "import uuid\nuuid.uuid1()",
-        "import os\nos.times()",
-        "from datetime import datetime\ngetattr(datetime, 'now')()",
-        "__import__('socket')",
-        "from importlib import import_module",
-        "import asyncio\nasyncio.get_running_loop().time()",
-        "print('x')",
-        "open('x')",
-        "from datetime import date",
-    ],
-)
-def test_the_purity_check_catches_every_form(source: str):
-    assert _impurities(source)
-
-
-def test_the_purity_check_lets_the_modules_own_imports_pass():
-    allowed = (
-        "import re\nimport unicodedata\nfrom collections import Counter\nfrom collections.abc import Mapping\n"
-        "from dataclasses import dataclass, field\nfrom datetime import UTC, datetime, timedelta\n"
-        "from enum import StrEnum\nfrom uuid import UUID\ndatetime(2026, 1, 1, tzinfo=UTC) - timedelta(minutes=15)"
-    )
-
-    assert _impurities(allowed) == []

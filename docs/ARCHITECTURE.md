@@ -12,29 +12,35 @@ rules** ([project sketch](PROJECT.md), principle 1). Frontends - knotum Bot (the
 (knotum Site) - reach it through one channel, the **REST API** (`/api/v1`, OAuth2-protected), and keep their
 own state themselves. The knotum API **pushes nothing**: frontends pull what changed
 ([Change signals](#change-signals), [ADR 0009](decisions/0009-bot-owns-its-discord-workflows.md)). It never
-touches the Discord API.
+touches the Discord API the bot works with; its one post to Discord is the operations alert of a failed job, to a
+webhook ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 7).
 
 ## Layers
 
 ```
 HTTP -> app/api/system    liveness + health probes (dependencies, workers)
         app/api/v1        endpoints, request/response schemas, scope checks
+        app/api/graph     Microsoft Graph's notifications (no token, not in openapi.json)
         app/services/auth identity: accounts, clients and grants, tokens, sessions, Discord links
         app/services/crm  system of record: parties, roles, contact infos, relations, subjects
         app/services/billing  lessons and their life cycle, students' rates, payers, the calendar import
         app/services/system  health aggregation + worker heartbeats
+        app/services/jobs  the knotum API's own job queue (system.job)
+        app/services/calendar  the categories of the lesson calendars: the rules, the lesson mailboxes, their jobs
         app/integrations  the only way out to other systems (guarded HTTP transport)
         app/core          cross-cutting: auth, db, logging, config
-                          `-> Postgres (schemas: core/ext/auth/system/billing)
+                          `-> Postgres (schemas: core/ext/auth/system/billing/calendar)
 ```
 
 - **`app/main.py`** - FastAPI entry point. Mounts the top-level `app.api` router (which aggregates
-  the `system` and `v1` routers), registers request logging and the exception handlers, exposes
-  `GET /` (welcome), and finishes with `customize_openapi(app)`.
+  the `system` and `v1` routers and, outside the schema, the `graph` router), registers request logging and the
+  exception handlers, exposes `GET /` (welcome), and finishes with `customize_openapi(app)`.
+- **`app/api/graph/`** - the two routes Microsoft Graph calls, `POST /graph/notifications` and `POST /graph/lifecycle`
+  (`notifications.py`), with their request vocabulary and bounds in `params.py` (see [Calendar](#calendar)).
 - **`app/api/system/`** - `health.py`: `GET /health` (aggregate over all dependencies **and**
   workers; `200` healthy / `503` unhealthy / `500` on error), plus `/health/live`,
   `/health/dependencies[/{name}]`, and `/health/workers[/{name}]`.
-- **`app/api/v1/`** - `router.py` with prefix `/api/v1` aggregates three areas, which share the
+- **`app/api/v1/`** - `router.py` with prefix `/api/v1` aggregates four areas, which share the
   vocabulary in `common/` (see [API conventions](#api-conventions)):
   - `auth/` - `token.py` (OAuth2 token endpoint, four grants), `revoke.py` (logout), `password.py`
     (redeem a one-time token), `users.py` (accounts), `discord_links.py` (Discord links, their feed, redeeming
@@ -47,12 +53,13 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
     contact links, manual billing), `calendar.py` (the calendar import, its occurrences and the aliases),
     `params.py`, `schemas.py` (see
     [Billing](#billing)).
+  - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
 - **`app/services/auth/`** - the auth services, same shape as the CRM's: `clients.py`, `scopes.py` (grants
   per mode, `resolve_token_scopes`), `secrets.py` (client secrets), `tokens.py` (the four grants),
   `sessions.py`, `accounts.py`, `users.py`, `action_tokens.py` (invitations, resets and Discord link codes),
   `discord_links.py` (the one writer of `ext.discord_account`), `discord_link_codes.py` (redeeming a link code),
   `housekeeping.py` (deletes expired sessions and one-time tokens), `roles.py` (`derive_roles`), `bootstrap.py`,
-  `audit.py`, `results.py`, `errors.py`. Never imports the API or another domain.
+  `audit.py`, `results.py`, `errors.py`. Imports only `app.core` and itself: never the API or another domain.
 - **`app/services/crm/`** - the CRM services (function modules, `session` first, no commits, no
   `app.api` imports): `parties.py` (`PARTY_GRAPH`, `load_party`, `saved`, list, delete), `persons.py`,
   `companies.py`, `roles.py`, `contact_infos.py`, `relations.py`, `subjects.py`, `payers.py` (`resolve_payer`, a
@@ -65,6 +72,25 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services and itself.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
+- **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
+  `enqueue_kinds` - several kinds in one statement - `claim`, `succeed`, `fail`, `defer`; [calendar-categories spec](specs/calendar-categories.md),
+  [ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md)), `handler.py` (`JobContext` and the
+  `Handler` protocol) and `housekeeping.py` (`delete_finished_jobs`). Knows no domain: imports only `app.core`, and a
+  kind is a string to it. The [jobs worker](#jobs-worker) works it.
+- **`app/services/calendar/`** - the categories of the lesson calendars
+  ([calendar-categories spec](specs/calendar-categories.md)): `rules.py` (`classify`: which category an event gets,
+  or none; pure, in the manner of billing's `calendar_rules.py`). An occurrence, an exception and an event with any
+  category get none whatever the rules say; otherwise the first rule whose title pattern and `teams`, `phone` and
+  `location` conditions hold decides. A title or location pattern is a wildcard pattern (`matches`: `*` is any run of
+  characters, the rest literal, the whole text compared casefolded), matched without a regular expression, so no
+  pattern can backtrack and hold the jobs worker's loop. The categories and the rules are `CalendarSettings` (`CALENDAR__CATEGORIES`,
+  `CALENDAR__RULES`, JSON, the spec's rules by default) in `app/core/config.py`, which holds the rule's one
+  definition (`CalendarRule`) and its checks (`check_rules`); a configuration that breaks one does not load.
+  `tagging.py` (`tag_event`, the handler of `calendar.tag_event`: see [Calendar](#calendar)), `sync.py` (`sync`, the
+  handler of `calendar.sync`), `subscriptions.py` (`ensure_mailbox` and `renew_subscription`, the handlers of
+  `calendar.ensure_mailbox` and `calendar.renew_subscription`, and `ensure_every_mailbox` for the jobs worker's start),
+  `mailboxes.py` (the lesson mailboxes, in the CRM's shape), `notifications.py` (what Graph's notifications store),
+  `jobs.py` (the arc's job kinds, their keys and the debounce) and `errors.py` (the closed catalog). Imports only `app.core`, `app.integrations`, `app/services/jobs/` and itself.
 - **`app/core/`** - `auth/` (what validates a request: OAuth2 scheme, JWT, principals, scopes, roles, reach,
   guards; plus the secret, password and e-mail primitives),
   `db/` (async engine, sessions, models), `logging/` (structured logging via `knotum-core`), `errors.py`
@@ -73,8 +99,11 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 ## Integrations
 
 `app/integrations/` is the only place the knotum API calls another system; its rules for agents are in
-[`app/integrations/AGENTS.md`](../app/integrations/AGENTS.md). Services call it synchronously: write a pending
-row, commit, call, record the outcome - there is no job queue.
+[`app/integrations/AGENTS.md`](../app/integrations/AGENTS.md). Services call it synchronously - in a request:
+write a pending row, commit, call, record the outcome; or in a job's handler (the calendar's kinds), which holds no
+transaction across a call and repeats a write only after a read that would have found its effect
+([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 4). The one other caller is the jobs
+worker's reports (`post_alert`), which keep no row of their own: the job is their trace.
 
 - **One guarded transport.** `IntegrationHttp` in `transport.py` is the only module in `app/` that reaches for the
   network. Every request passes `_GuardedTransport`, which refuses a URL outside the base URL and the host allowlist
@@ -82,8 +111,10 @@ row, commit, call, record the outcome - there is no job queue.
   account (`guards.py`). Tests use `httpx.MockTransport`; a socket guard in `tests/conftest.py` backs that up.
   No retry (`NETWORK_RETRIES`), no redirect followed.
 - **Modes** (`IntegrationMode` in `config.py`): `dry_run`, the default, sends reads and returns a write as the
-  `PlannedRequest` it would have sent; `live` sends both. Under pytest `live` is refused except in the contract
-  run (`KNOTUM_API_CONTRACT_RUN=1`) against a `trial` account (`IntegrationAccount`).
+  `PlannedRequest` it would have sent; `live` sends both. Under pytest `live` on a real transport is refused except
+  in the contract run (`KNOTUM_API_CONTRACT_RUN=1`) against a `trial` account (`IntegrationAccount`); on an
+  `httpx.MockTransport`, which reaches no network, it is allowed
+  ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 8).
 - **No retry.** A failed read is `IntegrationUnavailableError` and may be repeated by its caller; a write that may
   have reached the remote system is `OutcomeUnknownError` and is never repeated - the service reconciles it. A
   4xx is `IntegrationRejectedError`; an error carries the response's `Retry-After` for a caller that repeats a
@@ -92,11 +123,14 @@ row, commit, call, record the outcome - there is no job queue.
   the httpx exception, which can carry the request and a header value. One `integration_request` log line per call
   names the integration, method, path template, status and duration - never a header, a query or a body; httpx's
   own request log is silenced. A log line or an error message names a path as its template (`path_template`:
-  `/Contact/{id}`), never an object's id.
+  `/Contact/{id}`), never an object's id; a caller whose object segments could pass for route words passes its own
+  `template` to `read`, `read_form` or `write`, and the guard's refusal names it too. A `PlannedRequest` keeps its
+  URL and body out of `repr`. A `read` may carry headers of its own - a preference; a name that is no HTTP token,
+  a credential's, `Authorization`, `Proxy-Authorization`, `Cookie` or `Host`, in any case, is refused unsent.
 - **Layering.** `app/integrations/` imports only `app.core` and itself, and `app/core/` imports no integration
-  (`tests/integrations/test_integrations_architecture.py`) - with one exception: `app/core/config.py` imports
-  `app.integrations.sevdesk.config` and `app.integrations.graph.config`, so that `Settings` nests
-  `SevdeskSettings` and `GraphSettings`.
+  (`tests/test_architecture.py`) - with one exception: `app/core/config.py` imports
+  `app.integrations.sevdesk.config`, `app.integrations.graph.config` and `app.integrations.alerts.config`, so that
+  `Settings` nests `SevdeskSettings`, `GraphSettings` and `AlertSettings`.
 - **sevDesk** (`sevdesk/`): settings `SEVDESK__*` (`SevdeskSettings`, all optional, an empty id means unset, an
   empty token is refused; account-specific ids are configuration). A `SevdeskClient` comes from `connect`, which
   first confirms the account (`verify_account` in `identity.py`): the `SevClient` the token belongs to must have
@@ -107,8 +141,11 @@ row, commit, call, record the outcome - there is no job queue.
   the knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11)
   with its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float;
   a position keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4).
-- **Microsoft Graph** (`graph/`): the read of the one lesson calendar. Settings `GRAPH__*` (`GraphSettings`, all
-  optional; the certificate and its key are PEM texts base64-encoded into one line, as secrets). The app token
+- **Microsoft Graph** (`graph/`): the read of billing's lesson calendar, and the events, subscription, category
+  list and delta of a lesson mailbox row. Settings `GRAPH__*` (`GraphSettings`, all optional; the certificate and its
+  key are PEM texts base64-encoded into one line, as secrets; `GRAPH__NOTIFICATION_BASE_URL` loads only as an https
+  origin without userinfo, path, query, fragment, empty label or trailing dot, port 1 to 65535, and is kept
+  canonical: the host lower-cased, `:443` and a trailing `/` dropped). The app token
   (`credential.py`) is a client-credentials grant with a client assertion signed PS256 by `pyjwt[crypto]`, sent
   through the guarded transport as a read (`read_form`) and cached in memory until shortly before it expires. A
   `GraphClient` comes from `connect`, which confirms the calendar first (`verify_calendar` in `identity.py`): the
@@ -117,12 +154,47 @@ row, commit, call, record the outcome - there is no job queue.
   included, is an `IdentityCheckError`. `calendar_view` reads `calendarView` in UTC with only the fields of
   fixture G1 (`EVENT_FIELDS`), following `@odata.nextLink` on the Graph host, and refuses a listing longer than
   `MAX_PAGES` instead of cutting it short; the client repeats a `429` as its `Retry-After` says, bounded
-  (`MAX_ATTEMPTS`, `MAX_RETRY_AFTER_SECONDS`), and nothing else. One read - a `connect` block with its token
-  request, identity check and pages - ends within `READ_DEADLINE_SECONDS` (120 s): no send starts and no wait is
-  taken without time left, a send still running is cut, and the read ends as `IntegrationUnavailableError` (inside
-  the identity check, as `IdentityCheckError`). Graph has no trial:
+  (`MAX_ATTEMPTS`, `MAX_RETRY_AFTER_SECONDS`), and nothing else. One `connect` block - its token request, identity
+  check, reads and writes - ends within `READ_DEADLINE_SECONDS` (120 s): no send starts and no wait is taken without
+  time left, a read still running is cut and ends as `IntegrationUnavailableError` (inside the identity check, as
+  `IdentityCheckError`), and a write cut at the deadline is an `OutcomeUnknownError`. Graph has no trial:
   the client treats its tenant as a `live` account, which no test run reaches. Log lines and errors name paths by
   their templates (`CALENDAR_VIEW_TEMPLATE`), never the mailbox or a calendar id.
+  `connect(settings, mailbox=...)` is the client for a `calendar.mailbox` row: it reads neither `GRAPH__MAILBOX` nor
+  `GRAPH__CALENDAR_NAME` and confirms that the mailbox's default calendar is owned by the row's address
+  (`verify_default_calendar`; calendar-categories decision T), and only such a client reaches an event.
+  `get_event` reads one event with only `TAGGING_FIELDS` - for a series master its `exceptionOccurrences` too, with
+  only `EXCEPTION_FIELDS`, refused if Graph pages them - and answers a `404` with `None`; `set_categories` replaces
+  the category list with a `PATCH` of only the categories, planned in `dry_run`, never repeated: a `429` reaches the
+  caller with its `Retry-After`, a write that may have arrived is an `OutcomeUnknownError`. An object id is sent
+  only inside the alphabet `GRAPH_ID`, as one percent-encoded path segment (`id_segment`; `EVENT_TEMPLATE` in logs
+  and errors); any other id is refused before anything is sent. Such a
+  client also keeps the mailbox's subscription and category list and reads its delta (calendar-categories, P0-8):
+  `list_subscriptions` reads the app's subscriptions to the last page and keeps id, resource, `notificationUrl` and
+  expiry; `create_subscription` posts `created,updated` on `users/{mailbox}/events` with both URLs built from
+  `GRAPH__NOTIFICATION_BASE_URL` (`notification_urls`; unset, nothing is sent) and a `clientState` taken as a
+  `SecretStr` and never returned - a planned create shows it redacted; `renew_subscription` patches only the expiry
+  and answers a `404` with `None`; `delete_subscription` counts a `404` as done. A subscription id goes
+  through `id_segment` as an event id does (`SUBSCRIPTION_TEMPLATE`). `master_categories` reads the list's names
+  and colours, `create_category` adds one. All four writes are planned in `dry_run` and never repeated.
+  `calendar_delta` reads `calendarView/delta` - a new round for a window, or the next from a stored delta link - with
+  `Prefer: odata.maxpagesize` (`DELTA_HEADERS`, a read's own headers), follows `@odata.nextLink` up to `MAX_PAGES`,
+  skips `@removed` items, keeps each item as a `DeltaEvent` with the tagging's fields only and returns a
+  `DeltaRound` with the `@odata.deltaLink`; a link - stored, followed or returned - must be printable ASCII of at
+  most `MAX_DELTA_LINK_LENGTH` characters, https on exactly the Graph host and name a user's `calendarView/delta`,
+  the user this mailbox wherever it is spelled as an address (`_delta_link`). A stored link that is not is
+  `IntegrationRefusedError`, one Graph named is `UnexpectedResponseError`. A `410` or `syncStateNotFound` of a round
+  continued from a stored link is `DeltaExpiredError`, the one error of the package outside `errors.py`; a new
+  round lets Graph's error through. No log line, error or `repr` holds a `clientState`, a subscription id or a delta
+  link; a `PlannedRequest` keeps its URL and body out of `repr`.
+- **Alerts** (`alerts/`): the operations alert of the jobs worker
+  ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 7). Settings `ALERTS__*`
+  (`AlertSettings`, optional): `ALERTS__DISCORD_WEBHOOK_URL`, a secret whose path carries the webhook's token, loads
+  only as `https://discord.com/api/webhooks/<id>/<token>`; its validation message repeats no input
+  (`ValidationError.errors()` would, and nothing in `app/` serialises it). `post_alert` posts one text, cut to
+  Discord's 2000 characters, with `allowed_mentions` empty so it pings no one; it always sends (`live`, no `dry_run`:
+  a planned report reports nothing), to the host `discord.com` only, and never repeats a post. Log lines and errors
+  name the path as `WEBHOOK_PATH_TEMPLATE`, never the URL or a segment of it.
 - **Tooling** for the maintainer, all calling sevDesk and none in CI: `just sevdesk-doctor trial|live`
   ([`app/cli/sevdesk_doctor.py`](../app/cli/sevdesk_doctor.py)) checks the configured ids read-only and, with
   `--discover` - the one read before the account is confirmed - prints the `sevClient` ids that `GET /SevClient`,
@@ -148,11 +220,74 @@ its own transaction:
   rotated, used or invalidated alike. Each pass deletes one `SKIP LOCKED` batch of at most
   `DELETE_BATCH_LIMIT` rows per cycle, oldest first, and writes no audit row: the history stays in
   `auth_audit_log`.
+- **Finished jobs** - `delete_finished_jobs` in
+  [`app/services/jobs/housekeeping.py`](../app/services/jobs/housekeeping.py) deletes `succeeded` jobs
+  `SUCCEEDED_RETENTION` (30 days) and `failed` jobs `FAILED_RETENTION` (90 days) after their `finished_at`, by the
+  database's clock, in the same kind of batch; a `pending` or `running` job is never touched
+  ([calendar-categories spec](specs/calendar-categories.md), decision H).
 
 Every cycle logs exactly one `housekeeping_cycle` line (`sessions_deleted`, `action_tokens_deleted`,
-`duration_ms`), then beats for `/health` under `WorkerName.HOUSEKEEPING`, which
-`GET /health/workers` reads; a failing pass marks the beat `DEGRADED` and leaves the other pass
+`jobs_deleted`, `duration_ms`), then beats for `/health` under `WorkerName.HOUSEKEEPING`, which
+`GET /health/workers` reads; a failing pass marks the beat `DEGRADED` and leaves the other passes
 alone. Design details: [`bot-decoupling.md`](specs/bot-decoupling.md#housekeeping-worker).
+
+## Jobs worker
+
+A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` service in `compose.yml`,
+`just worker-jobs` locally) works the knotum API's own job queue in `system.job`, one job at a time
+([calendar-categories spec](specs/calendar-categories.md), decisions F and G;
+[ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md)):
+
+- **The loop.** `run_once` claims one due job, runs the handler of its kind from `HANDLERS` under
+  `HANDLER_TIMEOUT` (8 min, below the 10 min `JOB_LEASE`) and records the outcome: `succeed`, or `fail` with the
+  exception's class and integer `status` as `last_error` and its `retry_after` in whole seconds - the worker's own
+  cut-off as `HandlerTimeout`, also when the handler swallows it. After a job it looks again at once; idle, every
+  `POLL_INTERVAL` (5 s). Each queue call commits in its own transaction under `QUEUE_CALL_TIMEOUT` (30 s), apart from
+  what the handler writes. `HANDLERS` holds `calendar.tag_event` (`tag_event`), `calendar.sync` (`sync`),
+  `calendar.ensure_mailbox` (`ensure_mailbox`) and `calendar.renew_subscription` (`renew_subscription`); a kind
+  without a handler waits. A handler never blocks the event loop, lets `CancelledError` propagate and is safe to
+  repeat (the `Handler` protocol in `app/services/jobs/handler.py`).
+- **Start.** Once its beat task runs and before its first claim, the worker stores `calendar.ensure_mailbox` for
+  every mailbox, active or not, in one transaction under `QUEUE_CALL_TIMEOUT` - one statement per `ENQUEUE_CHUNK`
+  (1000) mailboxes (`store_start_jobs`, `ensure_every_mailbox`): a subscription that ran out while the worker was down
+  is created again, and a slow database at the start never makes the first beat late. One pending job per mailbox
+  (decision C), so a restart while those jobs wait stores nothing new. A failing call is logged as
+  `jobs_start_jobs_failed` by its class, degrades no beat, and the loop starts all the same - the mailbox routes and
+  the lifecycle notifications store the job too.
+- **Unknown kind** (decision G): a job whose kind has no handler is deferred by `RETRY_CAP` (1 h), its attempt
+  taken back, and logged as `job_kind_unknown`.
+- **Failed for good.** A job that becomes `failed` - its last attempt failed, or a claim finished it after its
+  lease - goes to `report_failed`, which logs `job_failed` and, with `ALERTS__DISCORD_WEBHOOK_URL` set, posts the
+  job's kind, id, attempts and error label once through `post_alert`, within `ALERT_DEADLINE` (decision I). It
+  never raises: a failing post is logged as `job_report_failed` by its class and changes nothing about the job or
+  the beat.
+- **Reported findings.** A handler that succeeds with a finding returns its label instead of `None` (decision P:
+  `ExceptionCategoryChanged`, `ExceptionCategoryUnchecked`; the sync's `UnusableEventIds`). The worker records the
+  success first, then `report_finding` logs `job_reported` and posts `knotum API job reported: <kind> <id> (<label>)`
+  once, through the same guarded path and deadline as `report_failed` - also when another claim holds the job by then,
+  since that run finds the effect and reports nothing. A label must fully match `REPORT_LABEL` (one ASCII word, a
+  capital first, at most 64 letters); any other text is logged as `job_label_refused` - job id and kind, never the
+  text - and not posted, and the job still succeeds. The worker stays the one place that posts an alert, and an alert
+  carries a job's kind, id and a label, nothing of the calendar (ADR 0011, point 7). A report is at most once: a stop,
+  a crash, a `HandlerTimeout` or a `succeed` that fails between the handler's write and the report leaves it
+  unreported, and the job's next run finds the effect and reports nothing.
+- **Health.** A task of its own beats under `WorkerName.JOBS` every `BEAT_INTERVAL` (15 s), fresh for
+  `HEARTBEAT_FRESH_FOR` (45 s). It is independent of a handler that awaits, however long it runs, and relies on
+  handlers never blocking the loop. Only a failing claim, `succeed`, `fail` or `defer` - a hanging one included -
+  marks the beat `DEGRADED`; the next clean cycle clears it, and a failing handler never does. `/health` counts both
+  workers: without a fresh `jobs` beat - locally, whenever `just worker-jobs` does not run - it is unhealthy. A beat
+  task that ends on its own stops the worker (`jobs_beat_stopped`).
+- **Watchdog.** The loop stamps its progress at the start of every cycle, after the claim, once the outcome of a job
+  that is reported - failed, or succeeded with a label - is recorded, before its report, which `ALERT_DEADLINE`
+  (20 s, below `STALL_MARGIN`) bounds in total, and after every job. When no stamp came for longer than
+  `HANDLER_TIMEOUT` plus `STALL_MARGIN` (1 min) - a handler that ignores cancellation, say - the beat task logs `jobs_loop_stalled` and ends the process with `os._exit(1)`; compose starts it
+  again and the job is claimed again after its lease. A stall never degrades the beat: that would take the API down
+  with it.
+- **Logs.** A line names a job by its id and kind; a handler's message, its traceback and the payload are never
+  logged. While a handler runs, structlog's context variables carry the job's id (`job_id`) into its lines - bound in
+  the handler's own task, so it never reaches the worker's lines.
+- **Stop.** On SIGTERM or SIGINT the worker takes no new job, cancels the running handler and defers its job to be
+  due at once, the attempt taken back; then the beat ends and the database is disposed.
 
 ## CRM
 
@@ -188,7 +323,7 @@ CRM rules only, never against Discord state. The full design is in the [CRM API 
   would fail in the enclosing transaction.
 - **Errors.** A missing thing named in the path is a 404, one referenced in the body a 422; what
   needs no database is checked by the request model. The catalog is closed at 15 classes in
-  `app/services/crm/errors.py`, each pinned per route by `tests/api/test_crm_error_contract.py`.
+  `app/services/crm/errors.py`, each pinned per route by `tests/api/test_route_contract.py`.
 - **Personal data stays out of logs.** Validation and domain messages never repeat a name or a
   contact value, text Postgres cannot store is rejected by the request models
   (`require_storable_text`), and the engine runs with `hide_parameters=True`.
@@ -249,7 +384,7 @@ writes `billing:write`.
 - **Calendar rules.** `calendar_rules.py` decides what an occurrence of the lesson calendar is - a `planned` or
   `cancelled` lesson of one student, or no lesson with its reason - by the spec's table, first match wins
   (`propose`). It is pure: it takes plain data (`Occurrence`, `Roster`), imports only an allowlist of the standard
-  library and reads no clock (architecture test in `tests/test_billing_calendar_rules.py`), and holds the match
+  library and reads no clock (architecture test in `tests/test_architecture.py`), and holds the match
   tokens (`mit`, `Kennenlern`, `Telefon`, `Abgesagt`). Durations are measured between instants, so a lesson across
   a clock change keeps its minutes; one longer than a day (`MAX_LESSON_DURATION`, the bound of the lesson routes) is
   `duration`. A location is a phone number when, stripped, it is an optional leading `+` followed only by digits,
@@ -315,12 +450,159 @@ writes `billing:write`.
   before it connects, it prints the smallest and the largest rate of the file in euros per hour (`Mapping.lines`). The
   payer already stored on a lesson (PD1) is not touched.
 - **Errors.** The catalog is closed (the spec's "Error catalog"); its classes live in `app/services/billing/errors.py`
-  and are pinned per route by `tests/api/test_billing_error_contract.py`.
+  and are pinned per route by `tests/api/test_route_contract.py`.
+
+## Calendar
+
+The lesson mailboxes are data: one is added and switched off without a deploy. The design is in the
+[calendar-categories spec](specs/calendar-categories.md); the routes live under `/api/v1/calendar/mailboxes` (tag
+`calendar`), and every one - reads too - needs `calendar:manage`, which the admin role holds and the Discord exchange
+never hands out (decision K). A person's token carries it only when the login client holds it as a `delegated` grant
+and after a new password login - a refresh stays capped by the session's scope; its `auth.permission_scope` row is
+created by `seed_default_scopes`, which the client grant route and `just bootstrap-client` call.
+
+- **Mailboxes.** `GET` lists them by address, ignoring case; `POST` adds one, active; `PATCH .../{mailbox_id}` sets
+  `active` and `rules` under a row lock; there is no delete route (`mailboxes.py`). An address is one e-mail address in
+  ASCII dot-atom form (`require_mailbox_address`; narrower than `MAILBOX_ADDRESS` of the Graph settings, whose client
+  quotes it into the request path), stored as given, stripped, and unique ignoring case (`uq_mailbox_address_lower`; in
+  ASCII, `lower()` is casefolding whatever the database's ctype): one `INSERT ... ON CONFLICT DO NOTHING` decides, so
+  another spelling is `mailbox_already_exists`, racing requests included. A mailbox's `rules` replace `CALENDAR__RULES`
+  for it; they are `CalendarRule`s checked against the configured categories (`require_known_categories`,
+  `check_rules`), so rules the settings would refuse are a `422`, and they are stored as JSONB without their omitted
+  conditions. `null` clears them, an absent `rules` leaves them, and `[]` sets nothing for the mailbox. A `Mailbox`
+  never shows `client_state_digest`, `subscription_id` or `delta_link`.
+- **Jobs.** The arc's kinds and their `dedupe_key`s are in `jobs.py`. Every write of a mailbox stores
+  `calendar.ensure_mailbox` for it in its transaction - one pending job per mailbox, so quick writes fold into one - and
+  a request that changes nothing is no write and stores none. `POST .../{mailbox_id}/sync` (`202`, no body) stores
+  `calendar.sync` for a mailbox active at the time of the request and nothing for an inactive one. Every kind has its
+  handler in the jobs worker's `HANDLERS`, and the worker stores `calendar.ensure_mailbox` for every mailbox at its
+  start.
+- **Tagging.** `tag_event` (`tagging.py`) works a `calendar.tag_event` job; every doubt ends without a write and the
+  job succeeds, since a wrong category is never corrected by a later run (goal 2). It reads the mailbox row in a
+  session of its own, closed before the first Graph call; a row that is gone or inactive stops it. A mailbox's stored
+  `rules` replace the global ones and are validated again on every run (`CalendarRule`, `check_rules` against the
+  categories configured now): rules that no longer pass fail every attempt before any Graph request, and after
+  `DEFAULT_MAX_ATTEMPTS` the job is `failed` and reported. A payload of another shape than `event_job` builds fails
+  its attempt before any database or Graph call. Then it connects to
+  the mailbox (decision T) and reads the event (`get_event`): one that is gone, an occurrence or an exception, one
+  with any category and one no rule matches are left alone (`classify`, decision N). A single instance gets the
+  rule's category as its only one (`set_categories`). A series master is read again with its exceptions and decided
+  on that read - still a master, still without a category, the same rule result - written, and read once more: an
+  exception whose categories differ from before, or that vanished, is the finding `ExceptionCategoryChanged`, which
+  the worker reports while the job succeeds; nothing is written back (decision P). A read after the write that fails
+  with an `IntegrationError` - an unreadable or paged exception list included - is the finding
+  `ExceptionCategoryUnchecked` (logged as `calendar_exception_check_failed` with the error's class): raised, it would
+  be lost, since the retry reads a tagged master and compares nothing. In `dry_run` the reads go out,
+  the write is planned and logged as `calendar_tag_planned` with the mailbox's id, the category and the event's
+  type - the preview, counted by category (decision V); a write is logged as `calendar_event_tagged` with the same
+  fields. Integration errors propagate for the worker's retry: a `429` waits out its `Retry-After`, and the retry of
+  an `OutcomeUnknownError` reads first and finds its own category (ADR 0011, point 4). No line names an event id, a
+  title, a location, an address or an exception's categories.
+- **Sync.** `sync` (`sync.py`) works a `calendar.sync` job: it reads the mailbox's `calendarView/delta` and stores one
+  `calendar.tag_event` job per candidate; it writes nothing to Graph and decides nothing - every candidate is read
+  again and decided by `tag_event`. It reads the mailbox row as `tag_event` does - in a session of its own, closed
+  before the first Graph call; gone or inactive ends the job, stored `rules` are validated again (`validated_rules`
+  in `mailboxes.py`, which both handlers call).
+  A round continues from the stored `delta_link`; one without a link, or that began more than `SYNC_WINDOW_MAX_AGE`
+  (30 days) ago (`window_expired`: the stored `delta_window_start` lies `SYNC_WINDOW_BEFORE` before the round's
+  beginning), is a new round from `SYNC_WINDOW_BEFORE` (7 days) back to `SYNC_WINDOW_AFTER` (365 days) ahead
+  (`jobs.py`, decision Q). A continued round that Graph no longer knows (`DeltaExpiredError`), whose stored link the
+  client refuses, or that Graph answers with a `400` starts one new round in the same run, in a `connect` block of
+  its own - never a second; any other failure propagates. A candidate is the master of every occurrence and
+  exception that names one, and every single instance or series master the item does not rule out: only categories
+  that are known and not empty, or rule inputs that are all known and match no rule (`classify`), rule an item out;
+  a field Graph did not say keeps it a candidate. An id the tagging cannot send (`GRAPH_ID`) is counted and dropped,
+  the rest of the round is stored, and the job succeeds with the label `UnusableEventIds`, which the worker reports
+  once; an occurrence or exception that names no master is counted and dropped. Once the whole round was read, one
+  transaction locks the row, checks again that it is active, and stores the jobs - debounced as a notification's
+  (decision D), so a sync never makes a pending job due earlier, and one pending job per event (decision C). The
+  delta state - `delta_link` with its `delta_window_start`, and `synced_at` - is written as one pair, and only if the
+  row still holds the pair the run loaded: a run overtaken by another, or whose state was cleared meanwhile, stores
+  its jobs but no state. A round that fails anywhere stores nothing and keeps the previous link; errors propagate
+  for the worker's retry. In `dry_run` the jobs are stored - their runs log the preview - but no delta state
+  (decision V), so the first `live` run after a preview is a new round where no `live` run stored a link before. One
+  line per run, `calendar_synced`, names the mailbox by its id, whether and why a new round began, the counts of
+  items, candidates, unusable ids and occurrences without a master, and what became of the delta state; no line
+  names an event id, a title, a location, an address or any part of a delta link.
+- **Subscriptions.** `ensure_mailbox` and `renew_subscription` (`subscriptions.py`) bring Graph in line with a
+  mailbox row. Each reads the row in a session of its own, closed before the first Graph call; no transaction is open
+  during a Graph call, and every write locks the row and checks again what it rests on - still active or inactive, the
+  same subscription and digest. A row that changed meanwhile gets nothing of the run and the job succeeds; if it is
+  active, the same transaction stores `calendar.ensure_mailbox`, since another run of these jobs - a passed lease, a
+  second worker - stores none, and so a run that lost a race is followed by one that reads the final state.
+  - _Active, the subscription first._ Only with `GRAPH__NOTIFICATION_BASE_URL` set (unset: logged, and no subscription
+    request at all - but `renew_subscription` keeps renewing a subscription the row already names, whose
+    notifications the routes still accept), `ensure_mailbox` lists the app's subscriptions (decision S). The one the
+    row names - found by its id - is its own if its `notificationUrl` is exactly this deployment's
+    (`_this_deployment`) and is renewed to `SUBSCRIPTION_LIFETIME` (6 days) from now; under another URL - a base URL
+    that changed - it is deleted and replaced. Every other one on the mailbox's resource (`users/{address}/events`,
+    `_on_resource`, compared casefolded) with this deployment's URL is deleted; one with another URL is left and
+    counted in `calendar_subscriptions_left`. A missing own subscription, or one the renewal finds gone, is created
+    (decision L): a fresh `clientState` (`secrets.token_urlsafe(48)`, held only as a `SecretStr`) has its digest
+    committed, and the row's subscription cleared, before the create is sent; Graph's id and expiry are stored after,
+    so a notification in between is dropped as an unknown subscription and the sync finds what it named. A create
+    whose outcome is unknown fails the attempt, and the retry finds that subscription as this deployment's one the row
+    does not name, deletes it and creates anew.
+  - _Active, then the jobs and the categories._ With Graph's answer the next `calendar.renew_subscription` is stored,
+    due `RENEW_AHEAD` (3 days) before the expiry Graph answered - for an expiry nearer than that, once half of what
+    is left has passed (`_renewal_delay`); an earlier pending one keeps its time (decision C) - and `calendar.sync` when a subscription was created, no sync ran yet or the round is
+    older than `SYNC_WINDOW_MAX_AGE` (`window_expired`). The category list comes last: each configured category - the
+    `manual` one too - whose name the list lacks, compared casefolded, is created with its colour, and none is changed
+    (decision U); a list that cannot be written fails the attempt after the subscription and the sync are stored.
+  - _Inactive._ It deletes the row's subscription and every one of this deployment on its resource (a `404` is done),
+    then clears the digest, the subscription and the delta state. It reaches Graph only while the row names a
+    subscription, or holds a digest with the base URL set - the trace of a create with an unknown outcome - so a
+    cleared mailbox costs no request. A mailbox the app can no longer reach - Graph refuses its identity read with a
+    client error other than `408` and `429`, as when it left the Exchange scope - is logged as
+    `calendar_mailbox_unreachable` and cleared all the same: its subscription ends unrenewed within
+    `SUBSCRIPTION_LIFETIME`, and the routes drop its notifications. A throttled or failing read, a transport failure
+    and the deadline propagate for the retry.
+  - _Renewal._ `renew_subscription` sends nothing within an hour of a create or a renewal (`RENEW_GUARD`) and only
+    stores the next renewal; otherwise it renews to `SUBSCRIPTION_LIFETIME` from now and stores the expiry and the
+    next renewal. A row without a subscription, or a renewal answered `404`, stores `calendar.ensure_mailbox` and
+    clears nothing; a mailbox that is gone or inactive ends the job. A renewal that fails for good ends the chain: the
+    subscription is renewed again only by the next worker start, the next `calendar.ensure_mailbox` or a
+    `reauthorizationRequired` notification.
+  - _`dry_run`._ The reads go out and every write is planned and logged as `calendar_write_planned` (which write, the
+    mailbox's id, a category's name): no row changes and no renewal is stored, but `calendar.sync` is, by its rule
+    (decision V) - and since `dry_run` stores no delta state, every `ensure` (every worker start, every mailbox write)
+    stores a sync, a full delta round.
+  - _Logs._ A line names the mailbox by its id and counts - never an address, a subscription id, a `clientState`, a
+    digest or a URL.
+- **Notifications.** `POST /graph/notifications` and `POST /graph/lifecycle` (`app/api/graph/`) are the one inbound
+  webhook (ADR 0011, point 2): outside `/api/v1` and `openapi.json`, without a token, so anyone can call them. The path
+  of a request:
+  1. The body is bounded while it is read (`MAX_BODY_BYTES`, 1 MiB, FastAPI's `max_body_size`): a larger
+     `Content-Length` or a longer stream is a `413` before a row is read; more than `MAX_NOTIFICATIONS` (1000) is a
+     `422`.
+  2. A `validationToken` in the query is Graph's validation of a new subscription: it is answered `200`, `text/plain`,
+     `X-Content-Type-Options: nosniff`, with the decoded token, and reads no row; a token above 4096 characters or with
+     a control character is a `422`.
+  3. `accept_notifications` and `accept_lifecycle` (`app/services/calendar/notifications.py`) read only
+     `subscriptionId`, `clientState` and the event id or the `lifecycleEvent` of each notification. One query reads
+     every subscription a request names; a notification counts only if its subscription names an active mailbox whose
+     `client_state_digest` equals the SHA-256 digest of its `clientState` (`hmac.compare_digest`, decision L). The
+     mailbox comes from that row, never from `resource`. A notification that is malformed, unattributed or of an
+     unknown lifecycle event is dropped alone and counted by reason in one log line (`graph_notifications_dropped`).
+  4. One statement stores all jobs of the request: a change becomes `calendar.tag_event` for its mailbox and event,
+     due `TAG_DELAY` (10 s) after the last notification and at most `TAG_MAX_DELAY` (60 s) after the first (decision
+     D); `reauthorizationRequired` becomes `calendar.renew_subscription`, `subscriptionRemoved`
+     `calendar.ensure_mailbox` and `calendar.sync`, `missed` `calendar.sync`, each due at once: a pending job of its
+     kind that waits for a later time - the renewal `calendar.ensure_mailbox` leaves days ahead - is pulled forward,
+     one that waits out a backoff keeps its time (decision C). The rows go in in kind and key order, so overlapping
+     requests wait for each other instead of deadlocking.
+  5. The answer is `202` whatever was dropped, so no caller learns which subscription exists; a failing write is a
+     `500`, which Graph retries.
+- **Errors and logs.** The catalog is closed at `mailbox_not_found` and `mailbox_already_exists`
+  (`app/services/calendar/errors.py`, pinned per route by `tests/api/test_route_contract.py`). An address
+  is a tutor's personal data: no answer to a refused request, error message, `repr` or log line holds it, and an
+  error names a mailbox by its id. No answer or log line of the Graph routes holds a `clientState`, an event id or a
+  subscription id either.
 
 ## Database
 
-One Postgres DB, five schemas by domain - details in
-[`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md). In prod it is SkillDB: Postgres 17 as a Dokploy database service on the
+One Postgres DB, six schemas by domain - details in
+[`DATABASE_SCHEMA.md`](DATABASE_SCHEMA.md). In prod it is KnotumDB: Postgres 17 as a Dokploy database service on the
 VPS, reachable over the internal Docker network `dokploy-network`, which every service in
 [`compose.yml`](../compose.yml) joins; admin access only over the tailnet.
 
@@ -329,14 +611,15 @@ VPS, reachable over the internal Docker network `dokploy-network`, which every s
 | `core` | Central business domain: party/person/company, students, tutors, subjects |
 | `ext`  | Links from external system ids (Discord, sevDesk, Clockodo, Microsoft) to a `core.party` |
 | `auth` | OAuth2 clients, secrets, scope grants, user accounts, roles, sessions, one-time tokens, audit |
-| `system` | Runtime/operational state: background-worker liveness heartbeats |
+| `system` | Runtime/operational state: background-worker liveness heartbeats, the job queue |
 | `billing` | Lessons, students' rates, payers billed by hand, calendar aliases and occurrences ([billing spec](specs/billing.md)) |
+| `calendar` | The lesson mailboxes whose events get their category ([calendar-categories spec](specs/calendar-categories.md)) |
 
 - **Async SQLAlchemy 2** over `asyncpg`; models under `app/core/db/models/<schema>/`, one
   `*Base` class per schema with `{"schema": ...}`.
 - **Migrations** via Alembic (`migrations/`). Behind a transaction pooler the app uses the pooled
   connection, migrations the direct one (`DB__MIGRATION_URL`) - see
-  [ADR 0002](decisions/0002-pooled-vs-migration-url.md); SkillDB has no pooler, so both use `DB__URL`. Schema/baseline
+  [ADR 0002](decisions/0002-pooled-vs-migration-url.md); KnotumDB has no pooler, so both use `DB__URL`. Schema/baseline
   convention: [ADR 0005](decisions/0005-multi-schema-db.md), amended by
   [ADR 0009](decisions/0009-bot-owns-its-discord-workflows.md): a schema only history knows (`bot`) is created
   and dropped by revisions, not by `migrations/env.py`.
@@ -372,7 +655,7 @@ read nor written.
   `∩` the session's scope, on the exchange also `∩ VOUCHED_SCOPES`). Purposes live on `Scope`;
   `CLIENT_ONLY_SCOPES` are application-only. A token obtained without a password carries only `VOUCHED_SCOPES`
   (`crm:read`, `crm:read:own`, `crm:write`), checked at issuance and at validation: `account:self`, every
-  `auth:*` and every `billing:*` scope need a password login.
+  `auth:*` and every `billing:*` scope and `calendar:manage` need a password login.
 - **Roles** (`roles.py`) only produce scopes: `BASE_USER_SCOPES` for everyone, `ROLE_SCOPES` per role;
   `admin` is stored, the others are derived from the CRM.
 - **Reach:** `x:own` limits `x` to the caller's reach (`reach.py`); `require_access(...)` hands a route

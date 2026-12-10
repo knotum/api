@@ -1,9 +1,11 @@
 """The one way out of the knotum API: an HTTP client bound to one integration's base URL, host allowlist and mode.
 
-The only module in ``app/`` that imports httpx (``tests/integrations/test_integrations_architecture.py``).
+The only module in ``app/`` that imports httpx (``tests/test_architecture.py``).
 Every request passes ``_GuardedTransport``, which refuses a URL outside the base URL and the host allowlist and,
-under pytest, any real network. ``write`` sends nothing in ``dry_run`` and returns the ``PlannedRequest`` instead;
-a form POST that changes nothing - a token request - is a read (``read_form``) and goes out in every mode.
+under pytest, any real network; ``live`` mode under pytest needs an ``httpx.MockTransport`` or the contract run
+against a ``trial`` account. ``write`` sends nothing in ``dry_run`` and returns the ``PlannedRequest`` instead; a form
+POST that changes nothing - a token request - is a read (``read_form``) and goes out in every mode. A path whose
+object segments a route word could pass for is named by its caller's ``template``.
 Nothing is retried and no redirect is followed: a failed read may be repeated by its caller, a write never is - a
 write that may have reached the remote system is an ``OutcomeUnknownError`` for a later reconcile.
 """
@@ -36,12 +38,16 @@ from .guards import ensure_live_allowed, ensure_network_allowed
 
 type InnerTransport = httpx.AsyncBaseTransport
 type Params = Mapping[str, str | int | bool]
-type WriteMethod = Literal["POST", "PUT", "DELETE"]
+type WriteMethod = Literal["POST", "PUT", "PATCH", "DELETE"]
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
 NETWORK_RETRIES = 0
 """httpx retries a failed connect this many times; never, so a write cannot go out twice."""
 _COOKIE_HEADERS = frozenset({"cookie", "set-cookie"})
+_RESERVED_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "host"})
+"""Headers a read's own ``headers`` never replace, besides the client's ``credentials``."""
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+"""An HTTP header name: a token (RFC 9110, section 5.6.2)."""
 _ROUTE_WORD = re.compile(r"[A-Za-z_-]*|v[0-9]+")
 """A path segment that names a route, not an object: letters only, or an API version such as ``v1``."""
 
@@ -55,11 +61,12 @@ for _library in ("httpx", "httpcore"):
 
 @dataclass(frozen=True, slots=True)
 class PlannedRequest:
-    """A write that ``dry_run`` did not send: what would have gone out, headers left out."""
+    """A write that ``dry_run`` did not send: what would have gone out, headers left out. Its URL and body stay out of
+    ``repr``: they may name an id or an address, or carry a secret such as a subscription's ``clientState``."""
 
     method: str
-    url: str
-    body: object = None
+    url: str = field(repr=False)
+    body: object = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +120,12 @@ type Observer = Callable[[Exchange], None]
 type ErrorMessage = Callable[[Reply], str | None]
 
 
+def _is_mock(transport: InnerTransport | None) -> bool:
+    """Whether ``transport`` is an ``httpx.MockTransport`` itself, which reaches no network - not a subclass of it,
+    which could forward a request to one."""
+    return type(transport) is httpx.MockTransport
+
+
 def network_transport() -> httpx.AsyncHTTPTransport:
     """The transport to the network: no retries."""
     return httpx.AsyncHTTPTransport(retries=NETWORK_RETRIES)
@@ -129,17 +142,18 @@ class _GuardedTransport(httpx.AsyncBaseTransport):
         self._allowed_hosts = allowed_hosts
         self._account = account
 
-    def check(self, request: httpx.Request) -> None:
+    def check(self, request: httpx.Request, *, path: str | None = None) -> None:
+        """Refuse a URL outside the base URL or the allowlist; ``path`` names the request's path in the refusal."""
         url = request.url
         if url.scheme != "https" or url.host not in self._allowed_hosts or url.port is not None or url.userinfo:
             raise IntegrationRefusedError(f"host {url.host!r} is not on the allowlist")
         segments = url.path.split("/")
         if not url.path.startswith(self._base_path) or "." in segments or ".." in segments:
-            raise IntegrationRefusedError(f"path {path_template(url.path)!r} lies outside the base URL")
+            raise IntegrationRefusedError(f"path {path or path_template(url.path)!r} lies outside the base URL")
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         self.check(request)
-        if not isinstance(self._inner, httpx.MockTransport):
+        if not _is_mock(self._inner):
             ensure_network_allowed(self._account)
         return await self._inner.handle_async_request(request)
 
@@ -152,7 +166,8 @@ class IntegrationHttp:
 
     ``credentials`` are headers such as ``Authorization``: they go into no log, no error, no ``repr`` and no
     ``Exchange``. ``error_message`` extracts the remote system's error text from an error response. ``transport``
-    is for tests (``httpx.MockTransport``); without it the request goes to the network.
+    is for tests (``httpx.MockTransport``, the one transport ``live`` mode may use under pytest outside the contract
+    run); without it the request goes to the network.
     """
 
     def __init__(
@@ -171,12 +186,13 @@ class IntegrationHttp:
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
         if mode is IntegrationMode.LIVE:
-            ensure_live_allowed(account)
+            ensure_live_allowed(account, mock_transport=_is_mock(transport))
         self._name = name
         self._mode = mode
         self._base_url = httpx.URL(base_url)
         self._headers = {**(headers or {}), **(credentials or {})}
         self._redacted = _COOKIE_HEADERS | {header.lower() for header in credentials or {}}
+        self._reserved = _RESERVED_HEADERS | {header.lower() for header in credentials or {}}
         self._error_message = error_message
         self._observer = observer
         self._guard = _GuardedTransport(
@@ -214,14 +230,34 @@ class IntegrationHttp:
             raise RuntimeError(f"{self!r} is used outside its `async with` block")
         return self._opened
 
-    async def read(self, path: str, *, params: Params | None = None, template: str | None = None) -> Reply:
+    async def read(
+        self,
+        path: str,
+        *,
+        params: Params | None = None,
+        template: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> Reply:
         """Send a GET; it goes out in every mode.
 
         ``template`` names the path in the log line and in errors instead of ``path_template``, for a path whose
-        object segments a route word could pass for (a mailbox, a calendar id).
+        object segments a route word could pass for (a mailbox, a calendar id). ``headers`` replace the client's
+        headers of the same name for this read only - a preference such as Graph's page size; a name that is no HTTP
+        token, a credential, a cookie or the host is refused before anything is sent (``IntegrationRefusedError``).
         """
-        request = self._client.build_request("GET", path, params=params)
+        if headers:
+            self._check_own_headers(headers)
+        request = self._client.build_request("GET", path, params=params, headers=headers)
         return await self._send(request, body=None, write=False, template=template)
+
+    def _check_own_headers(self, headers: Mapping[str, str]) -> None:
+        """Refuse, before anything is sent, a read's own header whose name is no HTTP token, or that would replace a
+        credential, a cookie or the host - compared ignoring case, nothing stripped. The refusal names no header."""
+        for name in headers:
+            if not _HEADER_NAME.fullmatch(name) or name.lower() in self._reserved:
+                raise IntegrationRefusedError(
+                    f"{self._name}: a read's own headers are preferences - never a credential, a cookie or the host"
+                )
 
     async def read_form(self, path: str, *, form: Mapping[str, str], template: str | None = None) -> Reply:
         """Send a form POST that changes nothing - a token request: a read, so it goes out in every mode.
@@ -232,15 +268,25 @@ class IntegrationHttp:
         return await self._send(request, body=None, write=False, template=template, observe=False)
 
     async def write(
-        self, method: WriteMethod, path: str, *, params: Params | None = None, json: object = None
+        self,
+        method: WriteMethod,
+        path: str,
+        *,
+        params: Params | None = None,
+        json: object = None,
+        template: str | None = None,
     ) -> Reply | PlannedRequest:
-        """Send a write in ``live`` mode; in ``dry_run`` return what would have been sent."""
+        """Send a write in ``live`` mode; in ``dry_run`` return what would have been sent.
+
+        ``template`` names the path as it does for ``read``; the ``PlannedRequest`` still holds the full URL.
+        """
         request = self._client.build_request(method, path, params=params, json=json)
         if self._mode is IntegrationMode.DRY_RUN:
-            self._guard.check(request)
-            self._log(request, outcome="planned")
+            named = template or path_template(request.url.path)
+            self._guard.check(request, path=named)
+            self._log(request, outcome="planned", path=named)
             return PlannedRequest(method, str(request.url), json)
-        return await self._send(request, body=json, write=True)
+        return await self._send(request, body=json, write=True, template=template)
 
     async def _send(
         self, request: httpx.Request, *, body: object, write: bool, template: str | None = None, observe: bool = True
@@ -248,6 +294,8 @@ class IntegrationHttp:
         started = perf_counter()
         path = template or path_template(request.url.path)
         where = f"{self._name} {request.method} {path}"
+        # Checked here first, so a refusal names the path as the log does; the transport checks again on sending.
+        self._guard.check(request, path=path)
         # Every error is raised after its `except` block, never inside it: an error raised there would keep the httpx
         # exception as its (suppressed) context - and with it the request, its headers and the form it sent.
         failure: IntegrationError | None = None

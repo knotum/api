@@ -9,9 +9,11 @@ under `app/core/db/models/` - keep it in sync when models change.
 - `core` - central business domain (party/person/company, students, tutors, subjects)
 - `ext` - links from external system identifiers to a `core.party`
 - `auth` - OAuth2 application clients, secrets, scope grants per mode, user accounts (stored roles, sessions, one-time tokens), and the auth audit trail
-- `system` - internal runtime state (background-worker liveness heartbeats)
+- `system` - internal runtime state (background-worker liveness heartbeats, the knotum API's own job queue)
 - `billing` - lessons, students' rates, payers billed by hand, calendar aliases and the lesson calendar's
   occurrences ([billing spec](specs/billing.md))
+- `calendar` - the lesson mailboxes whose events get their category
+  ([calendar-categories spec](specs/calendar-categories.md))
 
 ## Shared Columns
 
@@ -275,20 +277,39 @@ INDEX (expires_at)  -- ix_user_action_token_expires_at
 
 ## System Schema
 
-Internal runtime state for background workers - not a business domain. Currently just worker
-liveness, consumed by the `/health/workers` endpoints (see the housekeeping worker in
-`app/workers/housekeeping.py`).
+Internal runtime state for background workers - not a business domain: worker liveness, consumed by the
+`/health/workers` endpoints (see the workers in `app/workers/`), and the knotum API's own job queue, written and
+claimed only through `app/services/jobs/queue.py` and expired by `app/services/jobs/housekeeping.py`
+([calendar-categories spec](specs/calendar-categories.md), [ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md)).
 
 ```sql
 system.worker_cycle_status = ('ok', 'degraded')
+system.job_status = ('pending', 'running', 'succeeded', 'failed')
 
--- system.worker_heartbeat  (one row per worker, upserted at the end of every cycle; current state, not history)
+-- system.worker_heartbeat  (one row per worker, upserted on every beat; current state, not history)
 worker_name TEXT PRIMARY KEY
 last_beat_at TIMESTAMPTZ NOT NULL
 expires_at TIMESTAMPTZ NOT NULL           -- beat carries its own freshness window; now() >= expires_at => stale
 last_status worker_cycle_status NOT NULL  -- clean cycle vs. degraded
 detail JSONB NULL                         -- optional per-cycle context (counters, last error)
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+
+-- system.job  (one unit of background work; the kind is a string to the queue)
+id UUID PRIMARY KEY DEFAULT uuid4
+kind TEXT NOT NULL
+payload JSONB NOT NULL DEFAULT '{}'
+status job_status NOT NULL DEFAULT 'pending'
+attempts INTEGER NOT NULL DEFAULT 0       -- counted by the claim; succeed/fail match it, so a stale holder changes nothing
+max_attempts INTEGER NOT NULL             -- ck_job_attempts: 0 <= attempts <= max_attempts, max_attempts >= 1
+available_at TIMESTAMPTZ NOT NULL DEFAULT now()  -- when a pending job is due
+locked_until TIMESTAMPTZ NULL             -- the lease; ck_job_lease: set exactly when running; once passed, a claim takes it again
+dedupe_key TEXT NULL                      -- with the kind, determines the payload
+last_error TEXT NULL                      -- an error class and a status, never payload content
+finished_at TIMESTAMPTZ NULL              -- ck_job_finished: set exactly when succeeded or failed
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+INDEX (available_at) WHERE status = 'pending'                 -- ix_job_claimable: the claim's due pending jobs
+INDEX (locked_until) WHERE status = 'running'                 -- ix_job_lease: the claim's running jobs past their lease
+UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_dedupe; a NULL key never conflicts
 ```
 
 ## Billing Schema
@@ -360,3 +381,32 @@ INDEX (starts_at)                         -- ix_calendar_event_starts_at
 
 `lesson.payer_party_id` is the CRM's payer at the moment the lesson became billable, so a later change of `pays_for`
 leaves it as it was; it is empty while the lesson is not billable and when the student had several payers then.
+
+## Calendar Schema
+
+The lesson mailboxes whose default calendar's events get their category by medium
+([calendar-categories spec](specs/calendar-categories.md), decision J). An address is a tutor's personal data: no log
+line, error or `repr` holds it. The routes under `/api/v1/calendar/mailboxes` write `address`, `active` and `rules`;
+the subscription and delta columns are written only by the jobs that bring Graph in line - `calendar.ensure_mailbox`
+and `calendar.renew_subscription` the subscription's, `calendar.sync` the delta's - and no route shows
+`client_state_digest`, `subscription_id` or `delta_link`. For an inactive mailbox `calendar.ensure_mailbox` clears
+them all; with `GRAPH__MODE=dry_run` no job writes them.
+
+```sql
+-- calendar.mailbox  (one lesson mailbox; switched off, never deleted)
+id UUID PRIMARY KEY DEFAULT uuid4
+address TEXT NOT NULL                     -- ASCII, as given, stripped
+active BOOLEAN NOT NULL DEFAULT true
+rules JSONB NULL                          -- CalendarRule dumps replacing CALENDAR__RULES; NULL: the global rules;
+                                          -- validated again on every job run (validated_rules)
+client_state_digest BYTEA NULL            -- SHA-256 of the subscription's clientState (decision L), never the value;
+                                          -- committed before a create is sent, so without subscription_id it is the
+                                          -- trace of a create whose outcome is unknown
+subscription_id TEXT NULL UNIQUE          -- Graph's id of the mailbox's subscription; mailbox_subscription_id_key
+subscription_expires_at TIMESTAMPTZ NULL  -- the expiry Graph answered; the renewal is due RENEW_AHEAD before it
+delta_link TEXT NULL                      -- the @odata.deltaLink the next sync round continues from (decision Q)
+delta_window_start TIMESTAMPTZ NULL       -- the start of the window the delta link encodes (decision Q)
+synced_at TIMESTAMPTZ NULL                -- when a sync round last stored the delta state; NULL: none did yet
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+UNIQUE INDEX (lower(address))             -- uq_mailbox_address_lower: one mailbox per address, whatever its case
+```

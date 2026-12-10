@@ -1,7 +1,10 @@
 """A synthetic Microsoft Graph and login endpoint behind ``httpx.MockTransport``, answering from fixtures G1 to G7.
 
 Every request is remembered; an answer can be a response, an exception, a callable or a queue of them, of which
-the last one stays. The fixtures are synthetic (``tests/fixtures/graph/README.md``).
+the last one stays. The fixtures are synthetic (``tests/fixtures/graph/README.md``). The default calendar, the events,
+the subscription, the category list and the delta of a lesson mailbox row (``ROW_MAILBOX``) have no fixture: they are
+built here, from synthetic values that are easy to find in a log line or an error (``EVENT_ID``, ``SUBJECT``,
+``LOCATION``, ``SUBSCRIPTION_ID``, ``CLIENT_STATE``, ``DELTA_TOKEN``).
 """
 
 import base64
@@ -55,6 +58,91 @@ VIEW = fixture("g1-calendar-view-page-1")["request"]
 VIEW_PATH = VIEW["path"]
 WINDOW = tuple(dt.datetime.fromisoformat(VIEW["params"][key]) for key in ("startDateTime", "endDateTime"))
 
+ROW_MAILBOX = "synthetic-lessons-row@example.org"
+"""The address of a synthetic ``calendar.mailbox`` row - never ``GRAPH__MAILBOX``."""
+DEFAULT_CALENDAR_PATH = f"/v1.0/users/{ROW_MAILBOX}/calendar"
+EVENTS_PATH = f"/v1.0/users/{ROW_MAILBOX}/events"
+EVENT_ID = "AAMkSyntheticEventId7f3a=="
+SUBJECT = "Physik mit Synthia Probefall"
+LOCATION = "Synthetic Room 4711"
+
+
+def default_calendar(owner: object = ROW_MAILBOX) -> httpx.Response:
+    """The row mailbox's default calendar; ``owner`` is its address, or a whole ``owner`` value if not a string."""
+    owned = {"name": "Synthetic Owner", "address": owner} if isinstance(owner, str) else owner
+    body = {"id": "AAMkSyntheticDefaultCalendar==", "name": "Kalender", "owner": owned}
+    return httpx.Response(200, json={key: value for key, value in body.items() if value is not ...})
+
+
+def graph_event(**changes: object) -> dict[str, Any]:
+    """A single instance as Graph returns it, with more than the tagging asks for; a change of ``...`` drops a key."""
+    event: dict[str, Any] = {
+        "@odata.etag": 'W/"SyntheticEtag=="',
+        "id": EVENT_ID,
+        "type": "singleInstance",
+        "subject": SUBJECT,
+        "categories": [],
+        "isOnlineMeeting": True,
+        "onlineMeetingProvider": "teamsForBusiness",
+        "location": {"displayName": LOCATION, "locationType": "default"},
+        "seriesMasterId": None,
+        "bodyPreview": f"Synthetic body of {SUBJECT}",
+        "attendees": [{"emailAddress": {"name": "Synthia Probefall", "address": "synthia@example.org"}}],
+        "organizer": {"emailAddress": {"name": "Synthetic Owner", "address": ROW_MAILBOX}},
+    }
+    event.update(changes)
+    return {key: value for key, value in event.items() if value is not ...}
+
+
+SUBSCRIPTIONS_PATH = "/v1.0/subscriptions"
+SUBSCRIPTION_ID = "synthetic-subscription-5c1d"
+CLIENT_STATE = "SyntheticClientState-0123456789-abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOP"
+"""A synthetic ``clientState``: 75 characters of the alphabet ``secrets.token_urlsafe`` uses, within Graph's 128."""
+NOTIFICATION_BASE_URL = "https://knotum.example.org"
+EXPIRES = "2026-12-06T12:00:00.0000000Z"
+MASTER_CATEGORIES_PATH = f"/v1.0/users/{ROW_MAILBOX}/outlook/masterCategories"
+DELTA_PATH = f"/v1.0/users/{ROW_MAILBOX}/calendarView/delta"
+SKIP_TOKEN = "SyntheticSkipTokenQ7"
+DELTA_TOKEN = "SyntheticDeltaTokenZ3"
+NEXT_LINK = f"https://{GRAPH_HOST}{DELTA_PATH}?$skiptoken={SKIP_TOKEN}"
+DELTA_LINK = f"https://{GRAPH_HOST}{DELTA_PATH}?$deltatoken={DELTA_TOKEN}"
+
+
+def graph_subscription(**changes: object) -> dict[str, Any]:
+    """A subscription as Graph answers a create or a renewal - ``clientState`` included, as the documentation's
+    example of a create shows it; a change of ``...`` drops a key."""
+    subscription: dict[str, Any] = {
+        "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#subscriptions/$entity",
+        "id": SUBSCRIPTION_ID,
+        "resource": f"users/{ROW_MAILBOX}/events",
+        "applicationId": "00000000-0000-4000-8000-000000000001",
+        "changeType": "created,updated",
+        "clientState": CLIENT_STATE,
+        "notificationUrl": f"{NOTIFICATION_BASE_URL}/graph/notifications",
+        "lifecycleNotificationUrl": f"{NOTIFICATION_BASE_URL}/graph/lifecycle",
+        "expirationDateTime": EXPIRES,
+        "creatorId": "00000000-0000-4000-8000-000000000002",
+        "latestSupportedTlsVersion": "v1_2",
+        "notificationContentType": "application/json",
+    }
+    subscription.update(changes)
+    return {key: value for key, value in subscription.items() if value is not ...}
+
+
+def collection(items: list[Any], *, next_link: str | None = None, delta_link: str | None = None) -> httpx.Response:
+    """One page of a Graph collection; a delta page carries one of the two links."""
+    body: dict[str, Any] = {"value": items}
+    if next_link is not None:
+        body["@odata.nextLink"] = next_link
+    if delta_link is not None:
+        body["@odata.deltaLink"] = delta_link
+    return httpx.Response(200, json=body)
+
+
+def removed(event_id: str = EVENT_ID) -> dict[str, Any]:
+    """A delta item for an event that left the window or was deleted: an id and ``@removed``, nothing else."""
+    return {"@odata.type": "#microsoft.graph.event", "id": event_id, "@removed": {"reason": "deleted"}}
+
 
 def calendar_view(request: httpx.Request) -> httpx.Response:
     """G1's two pages: the second is the one ``@odata.nextLink`` of the first names."""
@@ -76,6 +164,8 @@ class FakeGraph:
         self.on("POST", TOKEN_REQUEST["path"], answer("g7-token-response"))
         self.on("GET", CALENDARS["request"]["path"], answer("g1-calendars"))
         self.on("GET", VIEW_PATH, calendar_view)
+        self.on("GET", DEFAULT_CALENDAR_PATH, default_calendar())
+        self.on("GET", f"{EVENTS_PATH}/{EVENT_ID}", httpx.Response(200, json=graph_event()))
 
     def on(self, method: str, path: str, *answers: Answer) -> None:
         self.routes[(method, path)] = list(answers)

@@ -44,8 +44,21 @@ from tests.integrations.graph.fake_graph import (
 TOKEN_URL = f"https://{LOGIN_HOST}{TOKEN_REQUEST['path']}"
 
 
-async def connect_and_read(settings: GraphSettings, fake: FakeGraph, tokens: TokenCache) -> None:
-    async with GraphClient.connect(settings, transport=fake.transport, tokens=tokens, sleep=fake.sleep) as client:
+class RealTransport(httpx.AsyncBaseTransport):
+    """No ``httpx.MockTransport``, as the network's is not - but it hands every request to the fake, never a socket."""
+
+    def __init__(self, fake: FakeGraph) -> None:
+        self._fake = fake
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return self._fake(request)
+
+
+async def connect_and_read(
+    settings: GraphSettings, fake: FakeGraph, tokens: TokenCache, transport: httpx.AsyncBaseTransport | None = None
+) -> None:
+    transport = transport or fake.transport
+    async with GraphClient.connect(settings, transport=transport, tokens=tokens, sleep=fake.sleep) as client:
         await client.calendar_view(*WINDOW)
 
 
@@ -56,6 +69,8 @@ def token_requests(fake: FakeGraph) -> list[httpx.Request]:
 async def test_the_token_request_is_the_documented_form_with_a_signed_assertion(
     settings, fake_graph: FakeGraph, tokens, credential: Credential
 ):
+    assert settings.mode is IntegrationMode.DRY_RUN, "the token request is a read: it goes out in dry_run"
+
     await connect_and_read(settings, fake_graph, tokens)
 
     (request,) = token_requests(fake_graph)
@@ -102,27 +117,27 @@ async def test_the_token_is_sent_as_bearer_and_cached_until_shortly_before_it_ex
     assert {request.headers["Authorization"] for request in reads} == {f"Bearer {ACCESS_TOKEN}"}
 
 
-async def test_the_token_request_goes_out_in_dry_run_as_a_read(settings, fake_graph: FakeGraph, tokens):
-    assert settings.mode is IntegrationMode.DRY_RUN
+LIVE_REFUSED = "live mode under pytest is allowed for a trial account only"
 
-    await connect_and_read(settings, fake_graph, tokens)
 
+async def test_live_mode_on_a_real_transport_is_refused_under_pytest_even_in_the_contract_run(
+    settings, fake_graph: FakeGraph, tokens, monkeypatch
+):
+    """Graph has no trial: its tenant is a live account, which no test run may reach (ADR 0011, point 8)."""
+    monkeypatch.setenv(CONTRACT_RUN_ENV, "1")
+    live = settings.model_copy(update={"mode": IntegrationMode.LIVE})
+
+    with pytest.raises(IntegrationRefusedError, match=LIVE_REFUSED):
+        await connect_and_read(live, fake_graph, tokens, RealTransport(fake_graph))
+    assert fake_graph.requests == []
+
+    await connect_and_read(live, fake_graph, tokens)
     assert len(token_requests(fake_graph)) == 1
 
 
-async def test_live_mode_is_refused_under_pytest_even_in_the_contract_run(
-    settings, fake_graph: FakeGraph, tokens, monkeypatch
-):
-    monkeypatch.setenv(CONTRACT_RUN_ENV, "1")
-
-    with pytest.raises(IntegrationRefusedError, match="trial account only"):
-        await connect_and_read(settings.model_copy(update={"mode": IntegrationMode.LIVE}), fake_graph, tokens)
-
-    assert fake_graph.requests == []
-
-
 async def test_the_graph_reads_count_as_a_live_account_too(settings, fake_graph: FakeGraph, monkeypatch):
-    """With the token already cached no login client is built: the read client itself must refuse ``live``."""
+    """With the token already cached no login client is built: the read client itself must refuse ``live`` on a real
+    transport - and allow it on a mock one."""
     monkeypatch.setenv(CONTRACT_RUN_ENV, "1")
     tokens = TokenCache()
     assert settings.certificate_pem is not None and settings.private_key_pem is not None
@@ -133,11 +148,14 @@ async def test_the_graph_reads_count_as_a_live_account_too(settings, fake_graph:
         private_key_pem=settings.private_key_pem,
     )
     tokens.put(credential, SecretStr(ACCESS_TOKEN), 3599)
+    live = settings.model_copy(update={"mode": IntegrationMode.LIVE})
 
-    with pytest.raises(IntegrationRefusedError, match="trial account only"):
-        await connect_and_read(settings.model_copy(update={"mode": IntegrationMode.LIVE}), fake_graph, tokens)
-
+    with pytest.raises(IntegrationRefusedError, match=LIVE_REFUSED):
+        await connect_and_read(live, fake_graph, tokens, RealTransport(fake_graph))
     assert fake_graph.requests == []
+
+    await connect_and_read(live, fake_graph, tokens)
+    assert fake_graph.requests and token_requests(fake_graph) == []
 
 
 async def test_a_refused_assertion_is_rejected_and_nothing_else_is_sent(settings, fake_graph: FakeGraph, tokens):

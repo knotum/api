@@ -3,6 +3,11 @@
 > Status: Implemented (2026-09) | Domain arc `auth`
 > Code moved on 2026-09-25: the auth services went from `app/core/auth/services/` to `app/services/auth/` and the
 > operator commands from `app/core/auth/bootstrap.py` to `app/cli/bootstrap.py`; the paths below name the new home.
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the slices below name the tests they had then.
+> Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
+> live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
+> `tests/api/test_auth_token_grants.py`; the slices below name the tests they had then.
 > Tracking: [#85](https://github.com/knotum/api/issues/85)
 > The bot parts are superseded by [`bot-decoupling.md`](bot-decoupling.md) (2026-09): the bot schema, the grant
 > engine and `bot:*` leave the knotum API; the token exchange and Discord links are built there, tutor reach in its own arc.
@@ -166,16 +171,17 @@ only widens (a client granted `crm:read` may now request `crm:read:own`).
 `Role` (`StrEnum`), `STORED_ROLES`, `BASE_USER_SCOPES`, `ROLE_SCOPES` and `scopes_for(roles)` live in
 `app/core/auth/roles.py`; the derivation that reads the CRM tables lives in `app/services/auth/roles.py`.
 
-| Role           | Source                                                       | Scopes                                                                                                                          |
-| -------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| _(every user)_ | -                                                            | `account:self`, `crm:read:own`                                                                                                  |
-| `student`      | the party's person has a `Student` row                       | -                                                                                                                               |
-| `tutor`        | the party's person has a `Tutor` row                         | -                                                                                                                               |
-| `guardian`     | the party has an outgoing `PARENT_OF` or `PAYS_FOR` relation | -                                                                                                                               |
-| `admin`        | row in `auth.user_account_role`                              | `crm:read`, `crm:write`, `auth:users:manage`, `auth:clients:manage`, `auth:discord-links:read`, `billing:read`, `billing:write` |
+| Role           | Source                                                       | Scopes                                                                                                                                             |
+| -------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| _(every user)_ | -                                                            | `account:self`, `crm:read:own`                                                                                                                     |
+| `student`      | the party's person has a `Student` row                       | -                                                                                                                                                  |
+| `tutor`        | the party's person has a `Tutor` row                         | -                                                                                                                                                  |
+| `guardian`     | the party has an outgoing `PARENT_OF` or `PAYS_FOR` relation | -                                                                                                                                                  |
+| `admin`        | row in `auth.user_account_role`                              | `crm:read`, `crm:write`, `auth:users:manage`, `auth:clients:manage`, `auth:discord-links:read`, `billing:read`, `billing:write`, `calendar:manage` |
 
 `bot:read` left the `admin` row with P0-5 of [`bot-decoupling.md`](bot-decoupling.md), bot-decoupling's P0-2 added
-`auth:discord-links:read`, and SF2-1 of [`billing.md`](billing.md) added `billing:read` and `billing:write`.
+`auth:discord-links:read`, SF2-1 of [`billing.md`](billing.md) added `billing:read` and `billing:write`, and P0-5 of
+[`calendar-categories.md`](calendar-categories.md) added `calendar:manage`.
 
 The derived roles carry no scopes of their own yet; they tell `/auth/me` and the token's `roles` claim which views
 to offer. **The knotum API authorizes by scope only; it never branches on a role.**
@@ -517,7 +523,7 @@ What the knotum API expects from the portal's backend-for-frontend; implemented 
 
    ```
    just bootstrap-client operator --application "auth:users:login crm:write" \
-     --delegated "account:self crm:read crm:write auth:users:manage auth:clients:manage auth:discord-links:read billing:read billing:write"
+     --delegated "account:self crm:read crm:write auth:users:manage auth:clients:manage auth:discord-links:read billing:read billing:write calendar:manage"
    ```
 
    The `delegated` set is `BASE_USER_SCOPES` plus `ROLE_SCOPES[admin]`; `crm:write` in `application` mode exists
@@ -570,7 +576,8 @@ exchange, Discord links, the retirement of the grant engine and the change signa
       output, as the archived `test_auth_users_logging.py` does).
 - [x] Every property of every new schema, every new property of a changed schema and every new path and query
       parameter has a description in `openapi.json`; an auth schema a slice changes derives from `ApiModel`; the
-      operation IDs of the auth routes match `^auth_[a-z_]+$`.
+      operation IDs of the auth routes match `^auth_[a-z_]+$`. _Proven by_ `test_every_property_and_parameter_is_described`
+      and the operation ID test in [`test_openapi_contract.py`](../../tests/api/test_openapi_contract.py).
 - [x] `just check-all` is green; `openapi.json` is regenerated with `just openapi`, never edited.
 - [x] **knotum Bot keeps working.** `client_credentials`, the claims of an application token and every `/bot` route
       behave exactly as before for an application principal: the `client_credentials` response body keeps exactly

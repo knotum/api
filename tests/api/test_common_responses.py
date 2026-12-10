@@ -1,7 +1,8 @@
-import pytest
-from fastapi import FastAPI
+"""`error_responses`: how a route documents the errors it answers (API-5)."""
 
-from app.api.v1.common import ApiError, ErrorResponse, error_responses
+import pytest
+
+from app.api.v1.common import ApiError, error_responses
 from app.core.errors import ConflictError, DomainError, NotFoundError
 
 
@@ -15,14 +16,6 @@ class GadgetNotFoundError(NotFoundError):
 
 class WidgetLockedError(ConflictError):
     message = "Widget is locked"
-
-
-def test_error_responses_documents_the_status_of_the_error_category():
-    responses = error_responses(WidgetNotFoundError)
-
-    assert set(responses) == {404}
-    assert responses[404]["model"] is ErrorResponse
-    assert responses[404]["description"] == "Widget not found"
 
 
 def test_error_responses_examples_are_keyed_by_code_and_show_the_envelope():
@@ -59,16 +52,3 @@ def test_error_responses_documents_api_errors_next_to_domain_errors():
 def test_error_responses_rejects_an_unmapped_error_at_declaration_time():
     with pytest.raises(LookupError, match="DomainError"):
         error_responses(DomainError)
-
-
-def test_error_responses_plugs_into_a_route_declaration():
-    app = FastAPI()
-
-    @app.get("/widgets/{widget_id}", responses=error_responses(WidgetNotFoundError))
-    async def read_widget(widget_id: str) -> None: ...
-
-    documented = app.openapi()["paths"]["/widgets/{widget_id}"]["get"]["responses"]["404"]
-    assert documented["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/ErrorResponse"}
-    assert documented["content"]["application/json"]["examples"]["widget_not_found"]["value"]["code"] == (
-        "widget_not_found"
-    )

@@ -103,25 +103,12 @@ async def test_tutor_of_does_not_extend_reach(client: AsyncClient, family: dict[
     assert _ids(page) == {family["tutor"]["id"]}
 
 
-async def test_an_application_token_with_crm_read_reads_everything_without_resolving_a_reach(
-    client: AsyncClient, family: dict[str, dict], statements: list[str]
+@pytest.mark.parametrize("holder", ["application", "person"])
+async def test_crm_read_reads_everything_without_resolving_a_reach(
+    client: AsyncClient, family: dict[str, dict], person_headers, statements: list[str], holder: str
 ):
-    statements.clear()
-
-    page = (await client.get("/parties")).json()
-    stranger = await client.get(f"/parties/{family['stranger']['id']}")
-
-    assert page["total"] == 5
-    assert stranger.status_code == 200
-    assert statements
-    assert not [statement for statement in statements if "party_relation" in statement]
-
-
-async def test_a_person_with_crm_read_reads_everything_without_resolving_a_reach(
-    client: AsyncClient, family: dict[str, dict], person_headers, statements: list[str]
-):
-    """An admin holds the unqualified scope: no reach applies to them."""
-    headers = person_headers(uuid.UUID(family["mother"]["id"]), Scope.CRM_READ)
+    """The unqualified scope - an application's, or an admin's - has no reach to apply."""
+    headers = person_headers(uuid.UUID(family["mother"]["id"]), Scope.CRM_READ) if holder == "person" else None
     statements.clear()
 
     page = (await client.get("/parties", headers=headers)).json()

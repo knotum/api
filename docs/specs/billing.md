@@ -11,6 +11,11 @@
 > invoice's payment state under the new scope `billing:payment:read`
 > ([Payment-request lookup](#payment-request-lookup)), for `RE` invoices only, built on SP-SD's fixtures and checked
 > against the real account by the maintainer's read-only doctor run (Q19) before its release.
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the slices below name the files they had then.
+> Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
+> live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
+> `tests/api/test_auth_token_grants.py`; the slices below name the files they had then.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
 > [`api-conventions.md`](api-conventions.md), [`crm-api.md`](crm-api.md) and
@@ -875,7 +880,7 @@ repository.
 | `SEVDESK__CONTACT_PERSON_ID` | SF1-2 | The contact person on invoices. |
 | `SEVDESK__HOUR_UNIT_ID` | SF1-2 | The unit `Std`. |
 | `SEVDESK__PART_IDS` | SF5-4 | Subject label to sevDesk part id (PD4). |
-| `GRAPH__MODE` | SF4-1 | As for sevDesk. The calendar client has no write - its token request is declared a read - so both values behave alike today. |
+| `GRAPH__MODE` | SF4-1 | As for sevDesk. The calendar client has no write - its token request is declared a read - so both values behave alike today. _Amended 2026-12-04 by the calendar-categories arc: the calendar client now writes - an event's categories, a subscription, the category list - and in `dry_run` only plans those writes; billing's reads behave alike in both modes._ |
 | `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID` | SF4-1 | The Entra app `knotum-api`. |
 | `GRAPH__CERTIFICATE_PEM`, `GRAPH__PRIVATE_KEY_PEM` | SF4-1 | This location's credential in secret settings: the PEM text, base64-encoded into one line. No file is mounted. |
 | `GRAPH__MAILBOX`, `GRAPH__CALENDAR_NAME` | SF4-1 | The one lesson calendar. |
@@ -1008,8 +1013,8 @@ into a stack, with the reason in the PR. A slice without a _Tests that change_ l
 
 - [ ] No test, CI job or agent session reaches a live system: the suite passes without network. Only the two trial
       recipes reach the trial, and an agent runs them only after the maintainer's go in the session.
-- [ ] `tests/api/test_crm_architecture.py` passes unchanged: the CRM imports nothing of `app.services.billing`,
-      `app.api.v1.billing` or `app.integrations`.
+- [ ] The `crm-services` and `crm-api` rows of `tests/test_architecture.py` pass unchanged: the CRM imports
+      nothing of `app.services.billing`, `app.api.v1.billing` or `app.integrations`.
 - [ ] `app/services/billing/` imports `app.core`, `app.integrations`, `app.services.crm` and itself (architecture
       test, from SF2-2 on).
 - [ ] Every foreign key from `billing` into `core.party` has its row in `EXTERNAL_LINKS`: a test walks the

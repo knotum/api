@@ -38,7 +38,7 @@ class IntegrationRejectedError(IntegrationError):
 
 
 class IntegrationUnavailableError(IntegrationError):
-    """A read failed (transport error or 5xx); it changed nothing and may be repeated."""
+    """A read failed (transport error or 5xx), or a write was not sent; it changed nothing and may be repeated."""
 
 
 class UnexpectedResponseError(IntegrationError):

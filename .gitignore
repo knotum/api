@@ -34,3 +34,7 @@ htmlcov/
 
 # Calendar spike fixture: maintainer-run output, reviewed before it is committed anywhere
 calendar-fixture.json
+
+# Mutation run's working copy and its listings (`just mutate`)
+mutants/
+mutmut-results*.txt

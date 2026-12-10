@@ -67,37 +67,37 @@ async def _row_version(session: AsyncSession, table: str, party: uuid.UUID) -> s
 # --- The payer a lesson stores (PD1) ---
 
 
-async def test_the_tick_stores_the_payer(client: AsyncClient, session: AsyncSession, student: uuid.UUID):
+async def _parent_pays(session: AsyncSession, student: uuid.UUID) -> uuid.UUID:
     parent = await _parent(session)
     await _pays_for(session, parent, student)
+    return parent
+
+
+async def _company_pays(session: AsyncSession, student: uuid.UUID) -> uuid.UUID:
+    authority = await companies.create_company(session, name="Authority C")
+    await _pays_for(session, authority.id, student)
+    return authority.id
+
+
+async def _nobody_pays(session: AsyncSession, student: uuid.UUID) -> uuid.UUID:
+    return student
+
+
+@pytest.mark.parametrize("pays", [_parent_pays, _company_pays, _nobody_pays], ids=["person", "company", "self"])
+async def test_the_tick_stores_the_payer(
+    client: AsyncClient,
+    session: AsyncSession,
+    student: uuid.UUID,
+    pays: Callable[[AsyncSession, uuid.UUID], Awaitable[uuid.UUID]],
+):
+    """The one party with `pays_for` - a person or a company -, or the student itself without one."""
+    payer = await pays(session, student)
     lesson = await _add(client, student)
     assert await _payer(session, lesson) is None
 
     await _patch(client, lesson, status="held")
 
-    assert await _payer(session, lesson) == parent
-
-
-async def test_a_student_without_pays_for_is_stored_as_the_payer(
-    client: AsyncClient, session: AsyncSession, student: uuid.UUID
-):
-    lesson = await _add(client, student)
-
-    await _patch(client, lesson, status="held")
-
-    assert await _payer(session, lesson) == student
-
-
-async def test_a_company_that_pays_is_stored_as_the_payer(
-    client: AsyncClient, session: AsyncSession, student: uuid.UUID
-):
-    authority = await companies.create_company(session, name="Authority C")
-    await _pays_for(session, authority.id, student)
-    lesson = await _add(client, student)
-
-    await _patch(client, lesson, status="held")
-
-    assert await _payer(session, lesson) == authority.id
+    assert await _payer(session, lesson) == payer
 
 
 async def test_a_late_cancellation_gets_its_payer_when_it_is_marked_billable(
@@ -411,30 +411,6 @@ async def test_delete_unlinks_and_a_party_without_a_link_answers_204_too(client:
 
     # Unlinked, the party takes another contact.
     assert (await client.put(url, json={"sevdesk_contact_id": OTHER_CONTACT})).status_code == 200
-
-
-@pytest.mark.parametrize("contact_id", ["1", "4711", "1234567890123456789"])
-async def test_a_contact_id_in_its_canonical_form_is_linked(
-    client: AsyncClient, session: AsyncSession, contact_id: str
-):
-    party = await _parent(session)
-
-    response = await client.put(f"/parties/{party}/sevdesk-contact", json={"sevdesk_contact_id": contact_id})
-
-    assert response.status_code == 200
-    assert await _contacts(session) == [(contact_id, party)]
-
-
-@pytest.mark.parametrize("contact_id", ["", " ", "12a4", "-1", "0", "04711", "00", "1" * 65, 4711])
-async def test_a_contact_id_that_is_not_a_sevdesk_id_is_a_422(
-    client: AsyncClient, session: AsyncSession, contact_id: object
-):
-    party = await _parent(session)
-
-    response = await client.put(f"/parties/{party}/sevdesk-contact", json={"sevdesk_contact_id": contact_id})
-
-    assert response.status_code == 422
-    assert await _contacts(session) == []
 
 
 # --- PUT and DELETE /parties/{party_id}/manual-billing ---

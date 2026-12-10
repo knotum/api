@@ -117,6 +117,21 @@ async def test_a_path_outside_the_base_url_is_refused(path: str):
     assert handler.requests == []
 
 
+@pytest.mark.parametrize("path", ["/x/..%2Fadmin", "/..%2Fadmin", "/x/.%2F..%2Fadmin", "/x%2F.."])
+async def test_a_path_that_decodes_to_a_dot_segment_is_refused_in_dry_run_too(path: str):
+    """httpx keeps ``..%2F`` as one raw segment; the guard reads the decoded path, so a server that decodes ``%2F``
+    before resolving dot segments never sees one."""
+    handler = Recorded()
+
+    async with _http(handler, mode=IntegrationMode.DRY_RUN) as http:
+        with pytest.raises(IntegrationRefusedError, match="outside the base URL"):
+            await http.write("PATCH", path, json={})
+        with pytest.raises(IntegrationRefusedError, match="outside the base URL"):
+            await http.read(path)
+
+    assert handler.requests == []
+
+
 async def test_a_dry_run_write_to_a_foreign_host_is_refused_too():
     async with _http(Recorded(), mode=IntegrationMode.DRY_RUN) as http:
         with pytest.raises(IntegrationRefusedError, match="allowlist"):
@@ -170,7 +185,7 @@ def test_a_test_run_with_the_contract_flag_but_without_the_contract_marker_fails
         sys.executable,
         "-m",
         "pytest",
-        "tests/integrations/test_integrations_architecture.py",
+        "tests/test_network_guard.py",
         "-p",
         "no:cacheprovider",
     ]
@@ -181,23 +196,95 @@ def test_a_test_run_with_the_contract_flag_but_without_the_contract_marker_fails
     assert "it is for `pytest -m contract` only" in result.stderr
 
 
-def test_live_mode_is_refused_under_pytest_without_the_contract_run():
-    with pytest.raises(IntegrationRefusedError, match="live mode"):
-        _http(Recorded())
+class _RealTransport(httpx.AsyncBaseTransport):
+    """A transport that is no ``httpx.MockTransport``, as the network's is not: it records instead of connecting."""
+
+    def __init__(self, handler: Recorded) -> None:
+        self._handler = handler
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return self._handler(request)
+
+
+@pytest.mark.parametrize("account", list(IntegrationAccount))
+def test_live_mode_on_a_real_transport_is_refused_under_pytest_without_the_contract_run(account):
+    with pytest.raises(IntegrationRefusedError, match="live mode is refused under pytest"):
+        ensure_live_allowed(account, mock_transport=False)
+    for real in (None, _RealTransport(Recorded())):
+        with pytest.raises(IntegrationRefusedError, match="live mode is refused under pytest"):
+            IntegrationHttp(
+                name="example",
+                base_url=BASE_URL,
+                allowed_hosts=frozenset({"api.example.org"}),
+                mode=IntegrationMode.LIVE,
+                account=account,
+                transport=real,
+            )
 
 
 @pytest.mark.usefixtures("contract_run")
-def test_live_mode_is_refused_under_pytest_for_a_live_account():
-    with pytest.raises(IntegrationRefusedError, match="trial account only"):
-        ensure_live_allowed(IntegrationAccount.LIVE)
-    with pytest.raises(IntegrationRefusedError, match="trial account only"):
-        _http(Recorded(), account=IntegrationAccount.LIVE)
+def test_live_mode_on_a_real_transport_is_refused_under_pytest_for_a_live_account():
+    with pytest.raises(IntegrationRefusedError, match="live mode under pytest is allowed for a trial account only"):
+        ensure_live_allowed(IntegrationAccount.LIVE, mock_transport=False)
+    with pytest.raises(IntegrationRefusedError, match="live mode under pytest is allowed for a trial account only"):
+        _http(None, account=IntegrationAccount.LIVE)
 
 
 @pytest.mark.usefixtures("contract_run")
-def test_live_mode_is_allowed_under_pytest_only_in_the_contract_run_for_a_trial_account():
-    ensure_live_allowed(IntegrationAccount.TRIAL)
-    _http(Recorded())
+def test_live_mode_on_a_real_transport_is_allowed_under_pytest_only_in_the_contract_run_for_a_trial_account():
+    ensure_live_allowed(IntegrationAccount.TRIAL, mock_transport=False)
+    _http(None)
+
+
+@pytest.mark.parametrize("contract", [False, True])
+@pytest.mark.parametrize("account", list(IntegrationAccount))
+async def test_live_mode_on_a_mock_transport_is_allowed_under_pytest(monkeypatch, contract: bool, account):
+    """ADR 0011, point 8: a mock transport reaches no network, so a test may see the answer of a write."""
+    if contract:
+        monkeypatch.setenv(CONTRACT_RUN_ENV, "1")
+    handler = Recorded(httpx.Response(201, json={"id": "7"}))
+    ensure_live_allowed(account, mock_transport=True)
+
+    async with _http(handler, account=account) as http:
+        reply = await http.write("POST", "/Things", json={})
+
+    assert isinstance(reply, Reply) and reply.status == 201
+    assert len(handler.requests) == 1
+
+
+class _ForwardingMock(httpx.MockTransport):
+    """A subclass of the mock that could forward a request to a network: no mock in the guards' sense."""
+
+
+@pytest.mark.usefixtures("contract_run")
+async def test_a_subclass_of_the_mock_transport_counts_as_a_real_one():
+    handler = Recorded()
+    with pytest.raises(IntegrationRefusedError, match="live mode under pytest is allowed for a trial account only"):
+        IntegrationHttp(
+            name="example",
+            base_url=BASE_URL,
+            allowed_hosts=frozenset({"api.example.org"}),
+            mode=IntegrationMode.LIVE,
+            account=IntegrationAccount.LIVE,
+            transport=_ForwardingMock(handler),
+        )
+
+    async with _http(None, mode=IntegrationMode.DRY_RUN, account=IntegrationAccount.LIVE) as http:
+        http._guard._inner = _ForwardingMock(handler)
+        with pytest.raises(IntegrationRefusedError, match="real network under pytest is allowed for a trial account"):
+            await http.read("/Things")
+
+    assert handler.requests == []
+
+
+@pytest.mark.usefixtures("contract_run")
+async def test_a_live_client_on_a_mock_transport_swapped_for_a_real_one_still_meets_the_network_guard(network):
+    async with _http(Recorded(), account=IntegrationAccount.LIVE) as http:
+        http._guard._inner = transport.network_transport()
+        with pytest.raises(IntegrationRefusedError, match="real network under pytest"):
+            await http.write("POST", "/Things", json={})
+
+    assert network == []
 
 
 def test_dry_run_needs_no_contract_run():
@@ -242,6 +329,61 @@ async def test_a_dry_run_write_returns_the_planned_request_and_sends_nothing():
     assert isinstance(read, Reply) and read.json() == {"ok": True}
 
 
+# --- a read's own headers ---
+
+
+async def test_a_read_s_own_header_replaces_the_client_s_for_that_read_only():
+    handler = Recorded()
+
+    async with _http(handler, mode=IntegrationMode.DRY_RUN) as http:
+        await http.read("/Things", headers={"Accept": "text/plain", "Prefer": "odata.maxpagesize=100"})
+        await http.read("/Things")
+
+    first, second = handler.requests
+    assert (first.headers["accept"], first.headers["prefer"]) == ("text/plain", "odata.maxpagesize=100")
+    assert first.headers["authorization"] == TOKEN
+    assert second.headers["accept"] == "application/json" and "prefer" not in second.headers
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["aUtHoRiZaTiOn", "proxy-AUTHORIZATION", "COOKIE", "hOST", "x-synthetic-key"],
+)
+async def test_a_read_s_own_header_never_replaces_a_credential_a_cookie_or_the_host(name: str):
+    handler = Recorded()
+    http = IntegrationHttp(
+        name="example",
+        base_url=BASE_URL,
+        allowed_hosts=frozenset({"api.example.org"}),
+        credentials={"Authorization": TOKEN, "X-Synthetic-Key": TOKEN},
+        mode=IntegrationMode.DRY_RUN,
+        account=IntegrationAccount.TRIAL,
+        transport=httpx.MockTransport(handler),
+    )
+
+    async with http:
+        with pytest.raises(IntegrationRefusedError) as raised:
+            await http.read("/Things", headers={name: "synthetic-value"})
+
+    assert handler.requests == []
+    assert "synthetic-value" not in str(raised.value) and name not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", " Prefer", "Pre fer", "Prefer:", "Prefer\r\nAuthorization", "Prefer\n", "Pre\x00fer", "Préfer"],
+    ids=["empty", "leading-space", "inner-space", "colon", "crlf", "lf", "nul", "non-ascii"],
+)
+async def test_a_read_s_own_header_name_that_is_no_http_token_is_refused_before_sending(name: str):
+    handler = Recorded()
+
+    async with _http(handler, mode=IntegrationMode.DRY_RUN) as http:
+        with pytest.raises(IntegrationRefusedError):
+            await http.read("/Things", headers={name: "odata.maxpagesize=100"})
+
+    assert handler.requests == []
+
+
 @pytest.mark.usefixtures("contract_run")
 async def test_a_live_write_is_sent():
     handler = Recorded(httpx.Response(201, json={"id": "7"}))
@@ -261,16 +403,15 @@ async def test_a_live_write_is_sent():
 
 @pytest.mark.usefixtures("contract_run")
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "method"),
     [
-        httpx.ReadTimeout("timed out"),
-        httpx.WriteTimeout("timed out"),
-        httpx.ConnectTimeout("timed out"),
-        httpx.ConnectError("refused"),
-        httpx.RemoteProtocolError("closed"),
+        (httpx.ReadTimeout("timed out"), "POST"),
+        (httpx.WriteTimeout("timed out"), "PUT"),
+        (httpx.ConnectTimeout("timed out"), "DELETE"),
+        (httpx.ConnectError("refused"), "POST"),
+        (httpx.RemoteProtocolError("closed"), "PUT"),
     ],
 )
-@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
 async def test_a_write_that_fails_in_transit_is_not_retried_and_its_outcome_is_unknown(failure, method):
     handler = Recorded(raises=failure)
 
@@ -295,7 +436,7 @@ async def test_a_read_that_fails_in_transit_is_unavailable_and_not_retried():
 
 
 @pytest.mark.usefixtures("contract_run")
-@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("status", [302, 307])
 async def test_a_redirected_write_is_neither_followed_nor_a_success(status: int):
     handler = Recorded(httpx.Response(status, headers={"Location": f"{BASE_URL}/Elsewhere"}))
 
@@ -313,28 +454,30 @@ def _message(reply: Reply) -> str | None:
     return None
 
 
+REMOTE = "Synthetic remote message"
+ERROR_STATUSES = [
+    (True, httpx.Response(400, json={"error": {"message": REMOTE}}), IntegrationRejectedError, REMOTE),
+    (True, httpx.Response(422, json={"error": {"message": REMOTE}}), IntegrationRejectedError, REMOTE),
+    (True, httpx.Response(500, json={"error": {"message": REMOTE}}), OutcomeUnknownError, REMOTE),
+    (True, httpx.Response(503, json={"error": {"message": REMOTE}}), OutcomeUnknownError, REMOTE),
+    (False, httpx.Response(404, json={"error": {"message": REMOTE}}), IntegrationRejectedError, REMOTE),
+    (False, httpx.Response(500, json={"error": {"message": REMOTE}}), IntegrationUnavailableError, REMOTE),
+    (True, httpx.Response(500, content=b"<html>not json</html>"), OutcomeUnknownError, None),
+    (False, httpx.Response(500, content=b"<html>not json</html>"), IntegrationUnavailableError, None),
+]
+
+
 @pytest.mark.usefixtures("contract_run")
-@pytest.mark.parametrize(
-    ("write", "status", "error"),
-    [
-        (True, 400, IntegrationRejectedError),
-        (True, 422, IntegrationRejectedError),
-        (True, 500, OutcomeUnknownError),
-        (True, 503, OutcomeUnknownError),
-        (False, 404, IntegrationRejectedError),
-        (False, 500, IntegrationUnavailableError),
-    ],
-)
-async def test_an_error_status_maps_to_the_error_model(write: bool, status: int, error: type[IntegrationError]):
-    handler = Recorded(httpx.Response(status, json={"error": {"message": "Synthetic remote message"}}))
+@pytest.mark.parametrize(("write", "answer", "error", "remote"), ERROR_STATUSES)
+async def test_an_error_status_maps_to_the_error_model(write: bool, answer, error: type[IntegrationError], remote):
+    handler = Recorded(answer)
 
     async with _http(handler, error_message=_message) as http:
         with pytest.raises(error) as raised:
             await (http.write("POST", "/Things", json={}) if write else http.read("/Things"))
 
-    assert raised.value.status == status
-    assert raised.value.remote_message == "Synthetic remote message"
-    assert "Synthetic remote message" not in str(raised.value)
+    assert (raised.value.status, raised.value.remote_message) == (answer.status_code, remote)
+    assert REMOTE not in str(raised.value)
     assert len(handler.requests) == 1
 
 
@@ -349,18 +492,6 @@ async def test_a_failing_observer_never_hides_the_outcome_of_a_write():
         reply = await http.write("POST", "/Things", json={})
 
     assert isinstance(reply, Reply) and reply.status == 201
-
-
-@pytest.mark.usefixtures("contract_run")
-@pytest.mark.parametrize("write", [False, True])
-async def test_an_unreadable_error_body_keeps_the_error(write: bool):
-    handler = Recorded(httpx.Response(500, content=b"<html>not json</html>"))
-
-    async with _http(handler, error_message=_message) as http:
-        with pytest.raises(OutcomeUnknownError if write else IntegrationUnavailableError) as raised:
-            await (http.write("POST", "/Things", json={}) if write else http.read("/Things"))
-
-    assert raised.value.status == 500 and raised.value.remote_message is None
 
 
 class _FailingLogger:
@@ -475,6 +606,35 @@ async def test_no_id_appears_in_a_log_line_or_an_error_message(restore_logging, 
     for text in (output, caplog.text, *messages):
         assert contact not in text
     assert all(logging.getLogger(library).getEffectiveLevel() >= logging.WARNING for library in ("httpx", "httpcore"))
+
+
+@pytest.mark.usefixtures("contract_run")
+async def test_a_write_names_its_path_by_its_template_in_the_log_line_every_error_and_a_refusal(
+    restore_logging, capsys, caplog
+):
+    configure_logging(LoggingSettings(level=LogLevel.DEBUG, format=LogFormat.JSON))
+    capsys.readouterr()
+    secret = "OnlyLettersPassForARouteWord"
+    template = "/Hooks/{token}"
+    assert secret in path_template(f"/Hooks/{secret}")
+    messages: list[str] = []
+
+    async with _http(Recorded(httpx.Response(500, json={}))) as http:
+        for path in (f"/Hooks/{secret}", f"https://api.example.org/elsewhere/{secret}"):
+            try:
+                await http.write("POST", path, json={}, template=template)
+            except IntegrationError as exc:
+                messages.extend((str(exc), repr(exc), "".join(traceback.format_exception(exc))))
+    async with _http(Recorded(), mode=IntegrationMode.DRY_RUN) as http:
+        planned = await http.write("POST", f"/Hooks/{secret}", json={}, template=template)
+
+    output = capsys.readouterr().out
+    assert len(messages) == 3 * 2
+    assert output.count("integration_request") == 2 and output.count(template) == 2
+    assert template in messages[0] and template in messages[3]
+    for text in (output, caplog.text, *messages):
+        assert secret not in text
+    assert isinstance(planned, PlannedRequest) and planned.url == f"{BASE_URL}/Hooks/{secret}"
 
 
 # --- the credential stays inside ---

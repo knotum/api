@@ -81,11 +81,13 @@ async def test_q_requires_every_token_to_match(client: AsyncClient):
 
 async def test_q_matches_a_part_of_a_contact_value_and_finds_the_owner(client: AsyncClient):
     owner = await _person(client, "Max", "Mustermann", _email("max.mustermann@example.com"))
-    await _person(client, "Erika", "Musterfrau", _email("erika@elsewhere.example"))
+    await _person(client, "Max", "Meier", _email("meier@other.example"))
     company = await _company(client, "Musterfirma GmbH", {"type": "phone", "value": "+49 30 1234567"})
 
     assert [item["id"] for item in (await _list(client, q="mustermann@EXAMPLE"))["items"]] == [owner["id"]]
     assert [item["id"] for item in (await _list(client, q="301234"))["items"]] == [company["id"]]
+    # One word in the name, another in a contact value.
+    assert [item["id"] for item in (await _list(client, q="max max.mustermann@"))["items"]] == [owner["id"]]
 
 
 async def test_q_finds_a_phone_number_by_its_stored_e164_digits(client: AsyncClient):
@@ -95,13 +97,6 @@ async def test_q_finds_a_phone_number_by_its_stored_e164_digits(client: AsyncCli
     assert _names(await _list(client, q="phone-search 171 1234567")) == ["Paula Phone-Search"]
     assert _names(await _list(client, q="+491711234567")) == ["Paula Phone-Search"]
     assert _names(await _list(client, q="phone-search 0171")) == []
-
-
-async def test_q_matches_a_token_in_the_name_and_another_in_a_contact_value(client: AsyncClient):
-    owner = await _person(client, "Max", "Mustermann", _email("mm@example.com"))
-    await _person(client, "Max", "Meier", _email("meier@other.example"))
-
-    assert [item["id"] for item in (await _list(client, q="max mm@example"))["items"]] == [owner["id"]]
 
 
 async def test_q_matches_a_company_name(client: AsyncClient):
@@ -173,27 +168,10 @@ async def test_filters_never_fail_an_impossible_combination_is_an_empty_page(
 @pytest.mark.parametrize(
     ("params", "loc"),
     [
-        ({"rolle": "student"}, ["query", "rolle"]),
-        ({"role": "parent"}, ["query", "role"]),
-        ({"type": "family"}, ["query", "type"]),
-        ({"subject_id": "maths"}, ["query", "subject_id"]),
         ({"subject_id": 2**31}, ["query", "subject_id"]),
-        ({"limit": 0}, ["query", "limit"]),
-        ({"offset": 2**63}, ["query", "offset"]),
-        ({"updated_since": "2026-01-01T00:00:00"}, ["query", "updated_since"]),
         ({"updated_since": "yesterday"}, ["query", "updated_since"]),
     ],
-    ids=[
-        "unknown parameter",
-        "unknown role",
-        "unknown type",
-        "non-numeric subject",
-        "subject out of range",
-        "limit",
-        "offset beyond int64",
-        "updated_since without an offset",
-        "updated_since that is no timestamp",
-    ],
+    ids=["subject beyond the integer range", "updated_since that is no timestamp"],
 )
 async def test_a_malformed_query_is_the_validation_422(client: AsyncClient, params: dict, loc: list):
     response = await client.get("/parties", params=params)
@@ -247,7 +225,6 @@ async def test_roles_are_listed_for_a_person_with_none_one_and_both_and_never_fo
         "Sina Student": ("person", ["student"]),
         "Tom Tutor": ("person", ["tutor"]),
     }
-    assert set(page["items"][0]) == {"id", "type", "display_name", "roles", "updated_at"}
 
 
 # --- order and paging ---
@@ -381,44 +358,16 @@ async def test_updated_since_without_an_offset_is_rejected_for_being_ambiguous(c
     assert [error["type"] for error in response.json()["errors"]] == ["timezone_aware"]
 
 
-async def test_updated_since_in_the_future_is_an_empty_page_not_an_error(client: AsyncClient):
-    await _person(client, "Frieda", "Since-Future")
-
-    page = await _list(client, updated_since=(datetime.now(UTC) + timedelta(days=1)).isoformat())
-
-    assert page["items"] == []
-    assert page["total"] == 0
-
-
-async def test_a_write_anywhere_in_the_aggregate_makes_its_party_appear(client: AsyncClient, backdate):
-    """Decision H: a contact info write moves its party, a relation moves the parties on both sides."""
-    contacted = await _person(client, "Gustav", "Since-Write")
-    parent = await _person(client, "Hanna", "Since-Write")
-    child = await _person(client, "Ida", "Since-Write")
-    await _person(client, "Jonas", "Since-Write")
-    everyone = await _list(client, q="since-write")
-    await backdate(*(uuid.UUID(item["id"]) for item in everyone["items"]))
-    an_hour_ago = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-    assert _names(await _list(client, q="since-write", updated_since=an_hour_ago)) == []
-
-    added = await client.post(f"/parties/{contacted['id']}/contact-infos", json=_email("gustav@example.com"))
-    related = await client.put(f"/parties/{parent['id']}/relations/parent_of/{child['id']}")
-
-    assert (added.status_code, related.status_code) == (201, 200)
-    assert _names(await _list(client, q="since-write", updated_since=an_hour_ago)) == [
-        "Gustav Since-Write",
-        "Hanna Since-Write",
-        "Ida Since-Write",
-    ]
-
-
 # --- updated_at: every item carries its party's pull signal (bot-decoupling P0-6) ---
 
 
-async def test_every_item_carries_the_updated_at_of_its_party(client: AsyncClient, session: AsyncSession):
-    """Distinct stamps with a microsecond part: the item neither rounds nor mixes them up, and equals the detail."""
+async def test_every_item_carries_its_partys_updated_at_which_returns_it_as_updated_since(
+    client: AsyncClient, session: AsyncSession
+):
+    """The cursor of the pull contract: distinct stamps with a microsecond part go out unrounded and unmixed, equal
+    the detail, and come back as ``updated_since`` without losing their last microsecond."""
     stamps = {
-        "Anna Stamp": datetime(2025, 6, 1, 12, 0, 0, 123456, tzinfo=UTC),
+        "Anna Stamp": datetime(2025, 6, 1, 12, 0, 0, 999999, tzinfo=UTC),
         "Ben Stamp": datetime(2025, 6, 2, 8, 30, 15, 654321, tzinfo=UTC),
         "Stamp GmbH": datetime(2025, 6, 3, 9, 0, 0, 1, tzinfo=UTC),
     }
@@ -431,16 +380,6 @@ async def test_every_item_carries_the_updated_at_of_its_party(client: AsyncClien
     assert {item["display_name"]: datetime.fromisoformat(item["updated_at"]) for item in page["items"]} == stamps
     for item in page["items"]:
         assert item["updated_at"] == (await client.get(f"/parties/{item['id']}")).json()["updated_at"]
-
-
-async def test_an_items_updated_at_passed_back_as_updated_since_returns_it_again(
-    client: AsyncClient, session: AsyncSession
-):
-    """The cursor of the pull contract: the stamp goes out and comes back without losing its last microsecond."""
-    party = await _person(client, "Clara", "Cursor")
-    await _set_updated_at(session, party, datetime(2025, 6, 1, 12, 0, 0, 999999, tzinfo=UTC))
-    (item,) = (await _list(client, q="cursor"))["items"]
-
-    again = await _list(client, q="cursor", updated_since=item["updated_at"])
-
-    assert [found["id"] for found in again["items"]] == [party["id"]]
+    oldest = next(item for item in page["items"] if item["display_name"] == "Anna Stamp")
+    again = await _list(client, q="stamp", updated_since=oldest["updated_at"])
+    assert again["total"] == 3

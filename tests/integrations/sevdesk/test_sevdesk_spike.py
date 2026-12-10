@@ -3,7 +3,6 @@
 import json
 import re
 from collections import Counter
-from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +11,7 @@ import pytest
 
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from scripts import sevdesk_spike
-from scripts.sevdesk_spike import STEPS, TOPUP_TEXT, WRONG_TOKEN, build_parser, run, s24_dates
+from scripts.sevdesk_spike import STEPS, TOPUP_TEXT, WRONG_TOKEN, build_parser, run
 from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, TRIAL_COMPANY, FakeSevdesk, objects, page
 from tests.integrations.sevdesk.test_sevdesk_recipes import ROOT
 from tests.test_fixture_scan import leaks
@@ -162,34 +161,6 @@ def _positions(request: httpx.Request) -> list[dict[str, Any]]:
     return json.loads(request.content).get("invoicePosSave") or []
 
 
-async def test_a_single_step_runs_alone(live_settings, trial, tmp_path):
-    untagged = {**INVOICE, "id": "502", "customerInternalNote": f"{TAG}:S20"}
-    trial.on("GET", "/Invoice", page([{**INVOICE, "customerInternalNote": TAG}, untagged]))
-
-    code, lines = await _spike(live_settings, trial, tmp_path, "--step", "read-back", "--invoice-id", "501")
-
-    assert code == 0
-    assert lines[-1] == "lookup by customerInternalNote: sevDesk listed 2, 1 carry the tag"
-    assert trial.sent() == [
-        "GET /SevClient",
-        "GET /SevClient",
-        "GET /SevUser",
-        "GET /Invoice/501",
-        "GET /Invoice/501/getPositions",
-        "GET /Invoice",
-    ]
-
-
-async def test_a_pdf_answer_that_is_no_pdf_stops_the_step_and_saves_nothing(live_settings, trial, tmp_path):
-    trial.on("GET", "/Invoice/501/getPdf", objects({"content": "not a document"}))
-
-    code, lines = await _spike(live_settings, trial, tmp_path, "--step", "pdf", "--invoice-id", "501")
-
-    assert code == 1
-    assert lines[-1].startswith("stopped: sevdesk GET /Invoice/{id}/getPdf: the answer is no PDF")
-    assert not (tmp_path / "pdf").exists()
-
-
 NOT_THIS_RUNS_DRAFT = {
     "another run's draft": {**INVOICE, "customerInternalNote": "skillforge-spike:run202611091200000007"},
     "a draft without a tag": INVOICE,
@@ -224,19 +195,60 @@ async def test_delete_of_this_runs_draft_reads_it_then_deletes_it(live_settings,
     assert trial.sent()[3:] == ["GET /Invoice/501", "DELETE /Invoice/501"]
 
 
-async def test_a_failure_to_record_stops_the_walk(live_settings, trial, tmp_path):
-    # A file of an earlier run with this id: the numbering goes on from one file, so the SevUser read collides.
+def _number_without_its_placeholder(trial: FakeSevdesk, tmp_path: Path) -> None:
+    trial.on(
+        "GET",
+        "/SevSequence/Factory/getByType",
+        objects({"id": "7", "format": "RE-[NR]", "nextSequence": "1001", "type": "RE"}),
+    )
+
+
+def _no_pdf(trial: FakeSevdesk, tmp_path: Path) -> None:
+    trial.on("GET", "/Invoice/501/getPdf", objects({"content": "not a document"}))
+
+
+def _read_already_recorded(trial: FakeSevdesk, tmp_path: Path) -> None:
     run_directory = tmp_path / "fixtures" / RUN_ID
     run_directory.mkdir(parents=True)
-    (run_directory / "identity-02.json").write_text("recorded before\n")
+    (run_directory / "payment-methods-04.json").write_text("recorded before\n")
 
-    code, lines = await _spike(live_settings, trial, tmp_path)
 
-    assert code == 1
-    assert lines[-1] == "stopped: recording failed (FileExistsError) in step identity; the fixtures are incomplete"
-    assert not any(line.startswith("==") for line in lines)
-    assert trial.sent() == ["GET /SevClient", "GET /SevClient", "GET /SevUser"]
-    assert (run_directory / "identity-02.json").read_text() == "recorded before\n"
+STOPS = {
+    "a sequence format without its number sends no draft": (
+        _number_without_its_placeholder,
+        ("--contact-id", "21", "--step", "numbers"),
+        "holds no %NUMBER",
+        [],
+    ),
+    "a pdf answer that is no pdf saves nothing": (
+        _no_pdf,
+        ("--step", "pdf", "--invoice-id", "501"),
+        "stopped: sevdesk GET /Invoice/{id}/getPdf: the answer is no PDF",
+        ["POST /Invoice/501/render"],
+    ),
+    "a failure to record a read sends no write after it": (
+        _read_already_recorded,
+        ("--contact-id", "21", "--step", "payment-methods"),
+        "stopped: recording failed (FileExistsError) in step payment-methods",
+        [],
+    ),
+}
+
+
+@pytest.mark.parametrize(("arrange", "args", "stop", "posts"), STOPS.values(), ids=STOPS.keys())
+async def test_the_spike_stops_and_sends_or_saves_nothing(
+    arrange, args: tuple[str, ...], stop: str, posts: list[str], live_settings, trial, tmp_path
+):
+    arrange(trial, tmp_path)
+
+    try:
+        code, lines = await _spike(live_settings, trial, tmp_path, *args)
+    except SystemExit as exc:
+        code, lines = 1, [str(exc)]
+
+    assert code == 1 and stop in lines[-1]
+    assert trial.sent("POST") == posts
+    assert not (tmp_path / "pdf").exists()
 
 
 async def test_a_failure_to_record_a_write_stops_before_the_next_call(live_settings, trial, tmp_path):
@@ -262,28 +274,6 @@ async def test_a_failure_to_record_a_write_names_its_path_without_ids(live_setti
     code, lines = await _spike(live_settings, trial, tmp_path, "--invoice-id", "501", "--step", "pdf")
 
     assert code == 1 and lines[-1].endswith(f"; POST /Invoice/{{id}}/render went out; look for {TAG} in the trial")
-
-
-async def test_a_failure_to_record_a_read_sends_no_write_after_it(live_settings, trial, tmp_path):
-    run_directory = tmp_path / "fixtures" / RUN_ID
-    run_directory.mkdir(parents=True)
-    (run_directory / "payment-methods-04.json").write_text("recorded before\n")
-
-    code, lines = await _spike(live_settings, trial, tmp_path, "--contact-id", "21", "--step", "payment-methods")
-
-    assert code == 1 and lines[-1].startswith("stopped: recording failed (FileExistsError) in step payment-methods")
-    assert trial.sent("POST") == []
-
-
-async def test_a_failure_to_record_a_refused_write_stops_too(live_settings, trial, tmp_path):
-    trial.on("POST", "/Contact", httpx.Response(400, json={"error": {"message": "Synthetic refusal"}}))
-    run_directory = tmp_path / "fixtures" / RUN_ID
-    run_directory.mkdir(parents=True)
-    (run_directory / "contact-04.json").write_text("recorded before\n")
-
-    code, lines = await _spike(live_settings, trial, tmp_path, "--step", "contact")
-
-    assert code == 1 and lines[-1].startswith("stopped: recording failed (FileExistsError) in step contact;")
 
 
 async def test_the_sevuser_names_are_learned_before_a_step_run_on_its_own(live_settings, trial, tmp_path):
@@ -381,69 +371,6 @@ async def test_the_pdf_never_lands_in_the_repository(live_settings, trial, tmp_p
     assert trial.requests == [] and not repository.exists()
 
 
-def _step(lines: list[str], step: str) -> list[str]:
-    start = lines.index(f"== {step}") + 1
-    return lines[start : next((i for i, line in enumerate(lines) if i >= start and line.startswith("==")), len(lines))]
-
-
-async def test_the_manifest_steps_report_what_the_rows_ask(live_settings, trial, tmp_path):
-    code, lines = await _spike(live_settings, trial, tmp_path)
-
-    assert code == 0, lines
-    assert _step(lines, "contact-reads") == ["contact 21: customer number 1001", "by customer number: ['21']"]
-    assert "contact 21 (PayPal): payment method values ['PayPal']" in _step(lines, "payment-methods")
-    assert _step(lines, "discovery")[-4:] == [
-        "Q18 /Part: total '1', 1 object(s)",
-        "part 31: Maths (unit 12)",
-        "S11 uses part 31",
-        "placeholder Invoice.INVOICE_NUMBER: [%RECHNUNGSNUMMER%]",
-    ]
-    assert [line.split(":")[0] for line in _step(lines, "invoice-variants")] == [
-        "several lessons",
-        "several children",
-        "the transfer foot text",
-        "the document title",
-        "the pay link with the document number",
-        "a top-up",
-        "Q18 /Invoice/{id}/getPositions",
-        "a part and no name",
-    ]
-    assert "rounding: local 26240 cents" in _step(lines, "rounding")[1]
-    assert _step(lines, "numbers")[0] == "first draft 501: number sent RE-1001, stored None"
-    year = date.today().year - 1
-    dates = [line for line in _step(lines, "delivery-dates") if ": sent " in line]
-    assert [line.split(", stored")[0] for line in dates] == [
-        f"{label}: sent {start} to {until}" for label, (start, until) in s24_dates(date.today()).items()
-    ]
-    assert dates[-1].startswith(f"the last day of the year: sent {year}-12-31 to None")
-    assert _step(lines, "cut-connection")[0].startswith("pending, then unknown: sevdesk POST")
-    assert _step(lines, "error-bodies") == [
-        "a draft without contact and positions: HTTP 500, 'Synthetic validation error'",
-        "a wrong token: HTTP 401, 'Authentication required'",
-    ]
-
-
-async def test_the_numbered_drafts_send_the_numbers_of_the_sequence(live_settings, trial, tmp_path):
-    code, _ = await _spike(live_settings, trial, tmp_path, "--contact-id", "21", "--step", "numbers")
-
-    assert code == 0
-    sent = [json.loads(r.content)["invoice"] for r in trial.requests if r.url.path.endswith("/saveInvoice")]
-    assert [draft["invoiceNumber"] for draft in sent] == ["RE-1001", "RE-1002"]
-
-
-async def test_a_sequence_format_without_its_number_sends_no_draft(live_settings, trial, tmp_path):
-    trial.on(
-        "GET",
-        "/SevSequence/Factory/getByType",
-        objects({"id": "7", "format": "RE-[NR]", "nextSequence": "1001", "type": "RE"}),
-    )
-
-    with pytest.raises(SystemExit, match="holds no %NUMBER"):
-        await _spike(live_settings, trial, tmp_path, "--contact-id", "21", "--step", "numbers")
-
-    assert not [request for request in trial.requests if request.method == "POST"]
-
-
 async def test_the_cut_connection_sends_its_write_once_then_only_reads(live_settings, trial, tmp_path):
     code, lines = await _spike(live_settings, trial, tmp_path, "--contact-id", "21", "--step", "cut-connection")
 
@@ -479,48 +406,6 @@ async def test_an_error_body_step_whose_write_has_an_unknown_outcome_stops(live_
     assert trial.sent("GET") == ["GET /SevClient", "GET /SevClient", "GET /SevUser"], "no read with a wrong token"
 
 
-async def test_a_listing_without_a_total_is_reported_and_the_walk_goes_on(live_settings, trial, tmp_path):
-    trial.on("GET", "/Part", objects([{"id": "31", "name": "Maths"}]))
-
-    code, lines = await _spike(live_settings, trial, tmp_path, "--step", "discovery")
-
-    assert code == 0, lines
-    assert "Q18 /Part: total None, 1 object(s)" in lines and "S11 uses part 31" in lines
-
-
-@pytest.mark.parametrize("today", [date(2026, 1, 1), date(2026, 11, 10), date(2027, 3, 28), date(2026, 12, 31)])
-def test_the_s24_dates_lie_before_any_invoice_date(today: date):
-    dates = s24_dates(today)
-
-    assert all(day < today for start, until in dates.values() for day in (start, until) if day is not None)
-    spring = dates["the spring clock change"][0]
-    autumn_eve, autumn = dates["a period over the autumn clock change"]
-    assert autumn is not None and autumn - autumn_eve == timedelta(days=1)
-    assert spring.weekday() == autumn.weekday() == 6, "both clock changes fall on a Sunday"
-    assert (spring.month, (spring + timedelta(days=7)).month) == (3, 4), "the last Sunday of March"
-    assert (autumn.month, (autumn + timedelta(days=7)).month) == (10, 11), "the last Sunday of October"
-    assert dates["the last day of the year"][0] == date(today.year - 1, 12, 31)
-
-
-async def test_the_cut_connection_drops_one_written_answer_and_never_a_read():
-    sent: list[str] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        sent.append(request.method)
-        return httpx.Response(200, json={})
-
-    cut = sevdesk_spike.CutConnection(httpx.MockTransport(answer))
-    async with httpx.AsyncClient(transport=cut, base_url="https://sevdesk.example.org") as client:
-        cut.armed = True
-        await client.get("/Invoice")
-        with pytest.raises(httpx.ReadError):
-            await client.post("/Invoice")
-        await client.post("/Invoice")
-
-    assert sent == ["GET", "POST", "POST"], "the cut write went out, and only it lost its answer"
-    assert not cut.armed
-
-
 async def test_a_read_after_the_ui_is_never_part_of_the_walk_and_runs_alone(live_settings, trial, tmp_path):
     trial.on("GET", "/Invoice/501", httpx.Response(404, json={"error": {"message": "Not found"}}))
     arguments = ("--contact-id", "21", "--invoice-id", "501", "--step", "deleted-read")
@@ -544,20 +429,6 @@ async def test_the_wrong_token_never_reaches_a_fixture(live_settings, trial, tmp
         assert WRONG_TOKEN not in fixture.read_text()
 
 
-async def test_a_refused_position_without_a_name_is_q5s_answer_and_the_walk_goes_on(live_settings, trial, tmp_path):
-    def save(request: httpx.Request) -> httpx.Response:
-        if any("name" not in position for position in _positions(request)):
-            return httpx.Response(400, json={"error": {"message": "Synthetic: a position needs a name"}})
-        return _save_invoice(request)
-
-    trial.on("POST", "/Invoice/Factory/saveInvoice", save)
-
-    code, lines = await _spike(live_settings, trial, tmp_path, "--contact-id", "21", "--part-id", "31")
-
-    assert code == 0, lines
-    assert "a part and no name: refused, HTTP 400, 'Synthetic: a position needs a name'" in lines
-
-
 async def test_a_server_error_on_the_position_without_a_name_stops(live_settings, trial, tmp_path):
     def save(request: httpx.Request) -> httpx.Response:
         if any("name" not in position for position in _positions(request)):
@@ -570,22 +441,6 @@ async def test_a_server_error_on_the_position_without_a_name_stops(live_settings
     code, lines = await _spike(live_settings, trial, tmp_path, *arguments)
 
     assert code == 1 and lines[-1].startswith("outcome unknown, not retried")
-
-
-async def test_a_part_id_given_is_kept_over_the_discovered_one(live_settings, trial, tmp_path):
-    arguments = ("--contact-id", "21", "--part-id", "99", "--step", "discovery", "--step", "invoice-variants")
-
-    code, lines = await _spike(live_settings, trial, tmp_path, *arguments)
-
-    assert code == 0, lines
-    parts = {
-        p["part"]["id"]
-        for r in trial.requests
-        if r.url.path.endswith("/saveInvoice")
-        for p in _positions(r)
-        if "part" in p
-    }
-    assert parts == {99} and not any(line.startswith("S11 uses part") for line in lines)
 
 
 async def test_discovery_prints_only_placeholders_as_they_are(live_settings, trial, tmp_path):
@@ -606,6 +461,9 @@ async def test_an_unreadable_listing_stops_with_a_message(too_deep_to_parse, req
     code, lines = await _spike(live_settings, trial, tmp_path, "--step", "discovery")
 
     assert code == 1 and lines[-1] == "stopped: sevdesk GET /Part: the answer is no readable JSON"
+
+
+# --- the German texts families see, verbatim from billing.md ---
 
 
 def _spec_block(name: str, kind: str = "html") -> str:

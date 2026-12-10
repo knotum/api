@@ -44,25 +44,25 @@ generate-clients: generate-python-client
 
 # Generate only the Python client.
 generate-python-client:
-    @mkdir -p "{{ python_client_dir }}"
+    @mkdir -p {{ quote(python_client_dir) }}
     uvx \
         --from "openapi-python-client==0.29.0" \
         --with "ruff==0.16.2" \
         openapi-python-client generate \
         --path openapi.json \
-        --config "{{ python_client_config }}" \
-        --custom-template-path "{{ python_client_templates }}" \
+        --config {{ quote(python_client_config) }} \
+        --custom-template-path {{ quote(python_client_templates) }} \
         --meta uv \
         --fail-on-warning \
         --overwrite \
-        --output-path "{{ python_client_dir }}"
+        --output-path {{ quote(python_client_dir) }}
 
 # Build the clients from the generated source code.
 build-clients: build-python-client
 
 # Build only the Python client.
 build-python-client: generate-python-client
-    uv build "{{ python_client_dir }}" --no-sources --clear --out-dir dist/python
+    uv build {{ quote(python_client_dir) }} --no-sources --clear --out-dir dist/python
 
 # Build and smoke-test the generated clients as installable distributions.
 test-clients: test-python-client
@@ -83,7 +83,7 @@ dev:
 
 dev-local-core:
     @echo "Starting the knotum API server with editable knotum-core..."
-    @uv run --with-editable {{ knotum_core }} fastapi dev --reload-dir app --reload-dir {{ knotum_core }}/src
+    @uv run --with-editable {{ quote(knotum_core) }} fastapi dev --reload-dir app --reload-dir {{ quote(knotum_core / "src") }}
 
 # --- Testing ---
 
@@ -107,16 +107,53 @@ test-guard:
     node --test .claude/hooks/
 
 test-file file:
-    uv run pytest {{ file }}
+    uv run pytest {{ quote(file) }}
 
 test-one test:
-    uv run pytest -k {{ test }}
+    uv run pytest -k {{ quote(test) }}
+
+# Mutation run over the billing and auth code (docs/specs/test-budget.md): one throwaway Postgres for the run, a
+# database per mutant process, a fresh `mutants/` each time; prints the score per directory. Slow, not in `check`.
+mutate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    container=$(docker run --detach --rm --env POSTGRES_PASSWORD=mutmut --publish 127.0.0.1::5432 postgres:17)
+    trap 'docker rm --force "$container" >/dev/null' EXIT
+    port=$(docker port "$container" 5432/tcp | head -n 1 | cut -d : -f 2)
+    for _ in $(seq 60); do
+        docker exec "$container" pg_isready --host 127.0.0.1 --username postgres --quiet && break
+        sleep 1
+    done
+    docker exec "$container" pg_isready --host 127.0.0.1 --username postgres --quiet
+    if [ -f mutmut-results.txt ]; then mv mutmut-results.txt mutmut-results.before.txt; fi
+    rm -rf mutants
+    start=$SECONDS
+    TEST_DB__URL="postgresql+asyncpg://postgres:mutmut@127.0.0.1:${port}/postgres" uv run mutmut run
+    printf 'runtime: %d min\n' $(( (SECONDS - start) / 60 ))
+    uv run mutmut results --all true > mutmut-results.txt
+    printf "%-26s %7s %8s %9s %9s %6s %6s\n" directory killed timeout survived "no tests" other score
+    awk -F ': ' '
+        { sub(/^ +/, "", $1); split($1, part, "."); dir = part[1] "/" part[2] "/" part[3] }
+        { if (part[2] == "api") dir = dir "/" part[4] }
+        { status = ($2 ~ /^(killed|timeout|survived|no tests)$/) ? $2 : "other"; count[dir, status]++; dirs[dir] = 1 }
+        END {
+            for (dir in dirs) {
+                caught = count[dir, "killed"] + count[dir, "timeout"]
+                missed = count[dir, "survived"] + count[dir, "no tests"] + count[dir, "other"]
+                printf "%-26s %7d %8d %9d %9d %6d %5.1f%%\n", dir, count[dir, "killed"], count[dir, "timeout"], \
+                    count[dir, "survived"], count[dir, "no tests"], count[dir, "other"], 100 * caught / (caught + missed)
+            }
+        }' mutmut-results.txt | sort
 
 # --- Workers ---
 
-# Run the housekeeping worker loop locally (deletes auth sessions and one-time tokens 30 days past expiry; beats for /health).
+# Run the housekeeping worker loop locally (deletes auth sessions and one-time tokens 30 days past expiry and finished jobs; beats for /health).
 worker-housekeeping:
     uv run python -m app.workers.housekeeping
+
+# Run the jobs worker loop locally (works the job queue in system.job one job at a time; beats for /health).
+worker-jobs:
+    uv run python -m app.workers.jobs
 
 # --- Auth ---
 
@@ -156,7 +193,7 @@ contract-sevdesk:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n "${CI:-}" ]; then echo "contract-sevdesk never runs in CI" >&2; exit 1; fi
-    source "{{justfile_directory()}}/scripts/sevdesk_trial_env.sh" "{{justfile_directory()}}"
+    source {{ quote(justfile_directory() / "scripts/sevdesk_trial_env.sh") }} {{ quote(justfile_directory()) }}
     if [ ! -f "$env_file" ]; then echo "no trial configured: $env_file does not exist"; exit 0; fi
     KNOTUM_API_CONTRACT_RUN=1 uv run --env-file "$env_file" pytest -m contract
 
@@ -174,7 +211,7 @@ sevdesk-doctor account *args:
     esac
     case "$account" in
         trial)
-            source "{{justfile_directory()}}/scripts/sevdesk_trial_env.sh" "{{justfile_directory()}}"
+            source {{ quote(justfile_directory() / "scripts/sevdesk_trial_env.sh") }} {{ quote(justfile_directory()) }}
             if [ ! -f "$env_file" ]; then echo "no trial configured: $env_file does not exist" >&2; exit 1; fi
             exec uv run --env-file "$env_file" python -m app.cli.sevdesk_doctor --account trial "$@" ;;
         live)
@@ -189,7 +226,7 @@ sevdesk-spike *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n "${CI:-}" ]; then echo "sevdesk-spike never runs in CI" >&2; exit 1; fi
-    source "{{justfile_directory()}}/scripts/sevdesk_trial_env.sh" "{{justfile_directory()}}"
+    source {{ quote(justfile_directory() / "scripts/sevdesk_trial_env.sh") }} {{ quote(justfile_directory()) }}
     if [ ! -f "$env_file" ]; then echo "no trial configured: $env_file does not exist" >&2; exit 1; fi
     exec uv run --env-file "$env_file" python -m scripts.sevdesk_spike "$@"
 
@@ -198,41 +235,7 @@ sevdesk-spike *args:
 docker-build image="knotum-api:local":
     @test -n "${KNOTUM_READ_TOKEN:-}" || (echo 'Set KNOTUM_READ_TOKEN, for example: export KNOTUM_READ_TOKEN=$(gh auth token)' >&2; exit 1)
     docker build --secret id=github_token,env=KNOTUM_READ_TOKEN -f dockerfile -t ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) .
-    docker tag ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) {{ image }}
+    docker tag ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) {{ quote(image) }}
 
 docker-run image="knotum-api:local":
-    docker run --rm --env-file .env -p 8000:8000 {{ image }}
-
-# --- Local Postgres ---
-
-postgres := "../infra/postgres/justfile"
-
-pg-up:
-    just --justfile {{ postgres }} up
-
-pg-down:
-    just --justfile {{ postgres }} down
-
-pg-restart:
-    just --justfile {{ postgres }} restart
-
-pg-logs:
-    just --justfile {{ postgres }} logs
-
-pg-psql:
-    just --justfile {{ postgres }} psql
-
-pg-bash:
-    just --justfile {{ postgres }} bash
-
-pg-reset:
-    just --justfile {{ postgres }} reset
-
-pg-ps:
-    just --justfile {{ postgres }} ps
-
-pg-create-db name:
-    just --justfile {{ postgres }} create-db {{ name }}
-
-pg-drop-db name:
-    just --justfile {{ postgres }} drop-db {{ name }}
+    docker run --rm --env-file .env -p 8000:8000 {{ quote(image) }}

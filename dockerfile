@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
+FROM ghcr.io/astral-sh/uv:python3.15-trixie-slim AS builder
 
 ENV GIT_TERMINAL_PROMPT=0 \
     UV_COMPILE_BYTECODE=1 \
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY app ./app
 
-FROM python:3.15-slim-bookworm AS runtime
+FROM python:3.15-slim-trixie AS runtime
 
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONPATH="/app" \

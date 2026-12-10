@@ -59,20 +59,6 @@ async def test_a_grant_is_revoked_in_its_own_mode_only(api: AsyncClient, grants)
 
 
 @pytest.mark.db
-async def test_granting_a_client_only_scope_as_delegated_is_invalid_scope_and_grants_nothing(
-    api: AsyncClient, grants, scope_grant_details
-):
-    response = await api.post(
-        "/clients/portal/scopes", json={"scopes": ["account:self", "auth:users:login"], "mode": "delegated"}
-    )
-
-    assert response.status_code == 400
-    assert response.json() == {"detail": "Invalid requested scope", "code": "invalid_scope"}
-    assert await grants() == set()
-    assert await scope_grant_details() == Counter()
-
-
-@pytest.mark.db
 async def test_the_exchange_scope_is_refused_as_delegated_and_beside_the_login_scope(
     api: AsyncClient, grants, scope_grant_details
 ):

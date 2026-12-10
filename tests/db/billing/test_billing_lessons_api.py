@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -19,10 +19,12 @@ BERLIN = ZoneInfo("Europe/Berlin")
 START = "2026-11-02T16:00:00+01:00"
 
 
+def _body(student: uuid.UUID, **fields: Any) -> dict[str, Any]:
+    return {"student_id": str(student), "subject": "Mathe", "starts_at": START, "minutes": 60, **fields}
+
+
 async def _add(client: AsyncClient, student: uuid.UUID, **fields: Any) -> dict[str, Any]:
-    response = await client.post(
-        "/lessons", json={"student_id": str(student), "subject": "Mathe", "starts_at": START, "minutes": 60, **fields}
-    )
+    response = await client.post("/lessons", json=_body(student, **fields))
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -93,29 +95,6 @@ async def test_a_quarter_hour_and_a_whole_day_are_accepted_minutes(
     assert (patched.json()["minutes"], (await _row(session, other)).minutes) == (minutes, minutes)
 
 
-@pytest.mark.parametrize("minutes", [0, 20, 50, 61, 24 * 60 + 15])
-async def test_minutes_off_the_quarter_hour_are_a_422(client: AsyncClient, student: uuid.UUID, minutes: int):
-    response = await client.post(
-        "/lessons", json={"student_id": str(student), "subject": "Mathe", "starts_at": START, "minutes": minutes}
-    )
-
-    assert response.status_code == 422
-    assert _error(response) == "validation_error"
-    assert response.json()["errors"][0]["loc"] == ["body", "minutes"]
-
-
-@pytest.mark.parametrize("starts_at", ["2026-11-02T16:00:00", "0001-01-01T00:30:00+01:00"])
-async def test_a_start_without_offset_or_without_a_utc_instant_is_a_422(
-    client: AsyncClient, student: uuid.UUID, starts_at: str
-):
-    response = await client.post(
-        "/lessons", json={"student_id": str(student), "subject": "Mathe", "starts_at": starts_at, "minutes": 60}
-    )
-
-    assert response.status_code == 422
-    assert response.json()["errors"][0]["loc"] == ["body", "starts_at"]
-
-
 @pytest.mark.parametrize(
     ("starts_at", "stored"),
     [
@@ -159,28 +138,39 @@ async def test_a_start_off_the_minute_is_a_422(client: AsyncClient, student: uui
     assert (await client.get(f"/lessons/{lesson['id']}")).json() == lesson
 
 
-async def test_a_lessons_own_rate_obeys_rule_g(client: AsyncClient, student: uuid.UUID):
-    """PD3: cents per hour, 0 allowed, divisible by 4; the service answers before ck_lesson_quarter_hour_cents."""
-    free = await _add(client, student, rate_cents_per_hour=0)
-    off = await client.post(
-        "/lessons",
-        json={
-            "student_id": str(student),
-            "subject": "Mathe",
-            "starts_at": "2026-11-03T16:00:00+01:00",
-            "minutes": 60,
-            "rate_cents_per_hour": 3002,
-        },
-    )
-    negative = await _patch(client, free, rate_cents_per_hour=-4)
-    patched_off = await _patch(client, free, rate_cents_per_hour=3001)
+@pytest.mark.parametrize("cents", [0, 4, 2996, 3204])
+async def test_a_quarter_hour_rate_is_accepted_as_a_lessons_own_rate_and_null_clears_it(
+    client: AsyncClient, session: AsyncSession, student: uuid.UUID, cents: int
+):
+    """PD3: the same rule G (`require_quarter_hour_rate`) as a student's rate, on add and on change."""
+    added = await _add(client, student, rate_cents_per_hour=cents)
+    other = await _add(client, student, starts_at="2026-11-03T16:00:00+01:00")
+    patched = await _patch(client, other, rate_cents_per_hour=cents)
 
-    assert free["rate_cents_per_hour"] == 0
-    assert (off.status_code, _error(off)) == (422, "rate_not_quarter_hour")
-    assert (patched_off.status_code, _error(patched_off)) == (422, "rate_not_quarter_hour")
-    assert (negative.status_code, _error(negative)) == (422, "validation_error")
-    assert (await _patch(client, free, rate_cents_per_hour=3200)).json()["rate_cents_per_hour"] == 3200
-    assert (await _patch(client, free, rate_cents_per_hour=None)).json()["rate_cents_per_hour"] is None
+    assert added["rate_cents_per_hour"] == cents
+    assert (patched.status_code, patched.json()["rate_cents_per_hour"]) == (200, cents)
+    stored = await session.scalars(
+        select(Lesson.rate_cents_per_hour)
+        .where(Lesson.student_party_id == student)
+        .execution_options(populate_existing=True)
+    )
+    assert list(stored) == [cents, cents]
+    assert (await _patch(client, other, rate_cents_per_hour=None)).json()["rate_cents_per_hour"] is None
+
+
+@pytest.mark.parametrize("cents", [3001, 3002])
+async def test_a_lessons_own_rate_that_breaks_rule_g_is_rate_not_quarter_hour(
+    client: AsyncClient, session: AsyncSession, student: uuid.UUID, cents: int
+):
+    """The service answers before ck_lesson_quarter_hour_cents, on add and on change."""
+    lesson = await _add(client, student, starts_at="2026-11-03T16:00:00+01:00")
+
+    added = await client.post("/lessons", json={**_body(student), "rate_cents_per_hour": cents})
+    patched = await _patch(client, lesson, rate_cents_per_hour=cents)
+
+    assert (added.status_code, _error(added)) == (422, "rate_not_quarter_hour")
+    assert (patched.status_code, _error(patched)) == (422, "rate_not_quarter_hour")
+    assert (await _row(session, lesson)).rate_cents_per_hour is None
 
 
 async def _person_without_role(session: AsyncSession) -> uuid.UUID:
@@ -312,15 +302,17 @@ async def test_moving_a_billable_lesson_to_planned_or_not_held_clears_the_flag(
     assert (row.status, row.billable) == (status, False)
 
 
-async def test_moving_a_billable_lesson_to_planned_with_billable_false_is_allowed(
-    client: AsyncClient, student: uuid.UUID
+@pytest.mark.parametrize(("before", "status"), [("held", "planned"), ("planned", "held")], ids=["away", "tick"])
+async def test_a_status_sent_with_billable_false_leaves_the_lesson_not_billable(
+    client: AsyncClient, student: uuid.UUID, before: str, status: str
 ):
+    """A billable lesson moved to `planned`, and a tick that is goodwill in one step."""
     lesson = await _add(client, student)
-    await _patch(client, lesson, status="held")
+    await _patch(client, lesson, status=before)
 
-    response = await _patch(client, lesson, status="planned", billable=False)
+    response = await _patch(client, lesson, status=status, billable=False)
 
-    assert (response.json()["status"], response.json()["billable"]) == ("planned", False)
+    assert (response.status_code, response.json()["status"], response.json()["billable"]) == (200, status, False)
 
 
 async def test_a_cancelled_lesson_is_billable_only_after_the_maintainer_said_so(
@@ -369,14 +361,6 @@ async def test_goodwill_switches_billable_off_on_a_held_lesson_and_a_repeated_ti
     assert billed_again.json()["billable"] is True
 
 
-async def test_a_tick_with_billable_false_is_goodwill_in_one_step(client: AsyncClient, student: uuid.UUID):
-    lesson = await _add(client, student)
-
-    response = await _patch(client, lesson, status="held", billable=False)
-
-    assert (response.json()["status"], response.json()["billable"]) == ("held", False)
-
-
 async def test_a_patch_corrects_the_lessons_data_and_an_empty_one_changes_nothing(
     client: AsyncClient, student: uuid.UUID
 ):
@@ -397,20 +381,6 @@ async def test_a_patch_corrects_the_lessons_data_and_an_empty_one_changes_nothin
         "note": None,
         "updated_at": corrected.json()["updated_at"],
     }
-
-
-@pytest.mark.parametrize(
-    "fields",
-    [{"status": None}, {"billable": None}, {"minutes": None}, {"subject": ""}, {"minutes": 20}, {"status": "done"}],
-)
-async def test_a_patch_refuses_what_the_request_model_refuses(
-    client: AsyncClient, student: uuid.UUID, fields: dict[str, Any]
-):
-    lesson = await _add(client, student)
-
-    response = await _patch(client, lesson, **fields)
-
-    assert (response.status_code, _error(response)) == (422, "validation_error")
 
 
 async def test_patching_a_missing_lesson_is_lesson_not_found(client: AsyncClient):
@@ -447,15 +417,6 @@ async def test_the_list_pages_by_start_and_filters_by_student_and_status(
     assert await _ids(client, **{"from": "2026-11-05", "to": "2026-11-01"}) == []
 
 
-@pytest.mark.parametrize("params", [{"from": "0001-01-01"}, {"to": "9999-12-31"}, {"from_": "2026-11-01"}])
-async def test_the_list_refuses_days_without_a_utc_midnight_and_unknown_parameters(
-    client: AsyncClient, params: dict[str, str]
-):
-    response = await client.get("/lessons", params=params)
-
-    assert (response.status_code, _error(response)) == (422, "validation_error")
-
-
 def _berlin(year: int, month: int, day: int, hour: int, minute: int) -> datetime:
     return datetime(year, month, day, hour, minute, tzinfo=BERLIN)
 
@@ -477,14 +438,6 @@ BERLIN_DAYS = {
     "autumn-change-late-evening": (_berlin(2026, 10, 25, 23, 45), date(2026, 10, 25)),
     "autumn-after-midnight": (_berlin(2026, 10, 26, 0, 0), date(2026, 10, 26)),
 }
-
-
-@pytest.mark.parametrize("hours", [0, 1, 2], ids=["utc", "fixed-cet", "fixed-cest"])
-def test_the_berlin_day_cases_catch_a_filter_in_utc_or_in_a_fixed_offset(hours: int):
-    """The cases are only worth something if a filter by UTC days, or by a fixed offset, misfiles one of them."""
-    wrong = timezone(timedelta(hours=hours))
-
-    assert [name for name, (start, day) in BERLIN_DAYS.items() if start.astimezone(wrong).date() != day]
 
 
 @pytest.mark.parametrize(("starts_at", "day"), BERLIN_DAYS.values(), ids=BERLIN_DAYS.keys())

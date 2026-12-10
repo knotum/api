@@ -1,6 +1,11 @@
 # Spec: API conventions (shared vocabulary for all `/api/v1` domains)
 
 > Status: Implemented - P0-1 to P0-4 and P1 on `main` (2026-09); P0-5 superseded by [`crm-api.md`](crm-api.md) | Cross-domain arc (auth, bot, crm)
+> Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
+> `tests/test_architecture.py`, one table row per boundary; the paths below name the new home.
+> Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
+> live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
+> `tests/api/test_auth_token_grants.py`; the paths below name the new home.
 > Error contract decided in [ADR 0006](../decisions/0006-error-envelope.md) (Accepted). Written to be executed
 > by coding agents: every requirement names its symbols, files, and checkable acceptance criteria.
 
@@ -190,9 +195,8 @@ Domain-specific vocabulary (`PartyId`, `PartyListParams`) lives in the domain pa
 - *Technique:* `require_scopes(*scopes)` in [`dependencies.py`](../../app/core/auth/dependencies.py) returns
   `Security(get_current_principal, scopes=[...])` instead of a closure. All call sites change in the same PR:
   the aliases `BotRead`, `BotWrite`, `CrmRead`, `CrmWrite`, `ManageAuthClients` become
-  `Annotated[Principal, require_scopes(...)]` (no `Depends(...)` wrapper, no `object`), as do the local aliases
-  in [`test_dependencies.py`](../../tests/auth/test_dependencies.py) and
-  [`test_logging.py`](../../tests/test_logging.py). Existing `_: BotRead` parameters keep working.
+  `Annotated[Principal, require_scopes(...)]` (no `Depends(...)` wrapper, no `object`), as did the local aliases
+  in `test_dependencies.py` (deleted since) and [`test_logging.py`](../../tests/test_logging.py). Existing `_: BotRead` parameters keep working.
 - *Convention for new endpoints:* guard only -> `dependencies=[require_scopes(Scope.X)]` on the decorator;
   principal needed (audit, `/users/me`) -> a parameter named `principal` typed with the alias. Never `_`.
 - *Technique:* `customize_openapi(app)` in `app/api/v1/common/openapi.py` wraps `app.openapi` (respecting the
@@ -283,12 +287,13 @@ for all 21 CRM operations, not only for two.*
         no parameter named `_`.
   - [x] API tests cover: list paging, read hit, read miss (404 with `code == "party_not_found"`), 401, 403.
   - [x] Swagger shows for both GET operations: scope, 401/403, parameter docs, field descriptions.
-- *Proven by:* `test_the_crm_endpoints_carry_no_boilerplate` in
-  [`test_crm_architecture.py`](../../tests/api/test_crm_architecture.py) (an AST check over every CRM endpoint);
+- *Proven by:* `test_the_endpoints_neither_catch_errors_nor_raise_http_exceptions_and_type_every_parameter_by_an_alias` in
+  [`test_architecture.py`](../../tests/test_architecture.py) (an AST check over every CRM endpoint);
   [`test_crm_party_list_api.py`](../../tests/db/crm/test_crm_party_list_api.py) and
   [`test_crm_parties_api.py`](../../tests/db/crm/test_crm_parties_api.py) for paging, hit and miss;
-  [`test_crm_auth.py`](../../tests/api/test_crm_auth.py) for 401 / 403 on every CRM operation; and
-  [`test_crm_openapi.py`](../../tests/api/test_crm_openapi.py) for scopes and descriptions in the contract.
+  [`test_route_contract.py`](../../tests/api/test_route_contract.py) for 401 / 403 on every CRM operation and the scope
+  each one demands; and [`test_openapi_contract.py`](../../tests/api/test_openapi_contract.py) for the documented
+  errors in the contract.
 
 ### Nice-to-have (P1)
 
@@ -339,7 +344,7 @@ PR: unknown query parameters become 422.
 **P1-5 - Migrate the `auth` client routes.** Re-parent the `ApplicationClient*` errors; `InvalidClientScopeError`
 keeps a local 400 mapping (non-goal: changing status codes).
 - [x] Done; status and `detail` of every route are pinned by
-      [`test_auth_clients_error_contract.py`](../../tests/api/test_auth_clients_error_contract.py) (these routes had
+      [`test_route_contract.py`](../../tests/api/test_route_contract.py) (these routes had
       no API tests before). The routes now *document* their 404/409/400, which were undocumented. The local 400 is
       the shared `INVALID_SCOPE` declaration (`code="invalid_scope"`); it is raised, not returned, so scopes granted
       before the invalid one roll back.
