@@ -678,6 +678,12 @@ taken place without anyone seeing it.
 A lesson's read carries its calendar state - `none` (added by hand), `in_calendar`, `changed`, `vanished` - so a
 row in any screen can show it (SF2-4).
 
+`vanish_effects` in `app/services/billing/calendar.py` answers, for pairs of a student and a start, what this table
+would do if that appointment vanished now - `none` (no lesson at that start), `removes`, `marks` or `flags` - finding
+a lesson by its own start or by the last-seen start of the `billing.calendar_event` it is linked to;
+[`calendar-series.md`](calendar-series.md) removes an occurrence or a single appointment it created only when the
+answer is not `flags` (its CS-1, billing code). _Added 2026-12-10._
+
 ### `Abgesagt` in the calendar
 
 _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the lesson calendar.
@@ -1586,7 +1592,7 @@ repository.
 | `SEVDESK__CONTACT_PERSON_ID` | SF1-2 | The contact person on invoices. |
 | `SEVDESK__HOUR_UNIT_ID` | SF1-2 | The unit `Std`. |
 | `SEVDESK__PART_IDS` | SF5-4 | Subject label to sevDesk part id (PD4). |
-| `GRAPH__MODE` | SF4-1 | As for sevDesk. Billing's import only reads, so both values behave alike for it; from SF2-7 the `Abgesagt` write leaves only in `live`. The Graph client's writes are the calendar categories arc's (`set_categories` and the subscription calls), SF2-7's, and the lesson-calendar event writes of `calendar-week.md` (CW-3). _Amended 2026-12-04 by the calendar-categories arc: the calendar client now writes - an event's categories, a subscription, the category list - and in `dry_run` only plans those writes; billing's reads behave alike in both modes._ _Amended 2026-12-09: said "The calendar client has no write - its token request is declared a read"._ |
+| `GRAPH__MODE` | SF4-1 | As for sevDesk. Billing's import only reads, so both values behave alike for it; from SF2-7 the `Abgesagt` write leaves only in `live`. The Graph client's writes are the calendar categories arc's (`set_categories` and the subscription calls), SF2-7's, and the lesson-calendar event writes of `calendar-week.md` (CW-3) and `calendar-series.md` (CS-2). _Amended 2026-12-04 by the calendar-categories arc: the calendar client now writes - an event's categories, a subscription, the category list - and in `dry_run` only plans those writes; billing's reads behave alike in both modes._ _Amended 2026-12-09: said "The calendar client has no write - its token request is declared a read"._ |
 | `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID` | SF4-1 | The Entra app `knotum-api`. |
 | `GRAPH__CERTIFICATE_PEM`, `GRAPH__PRIVATE_KEY_PEM` | SF4-1 | This location's credential in secret settings: the PEM text, base64-encoded into one line. No file is mounted. |
 | `GRAPH__MAILBOX`, `GRAPH__CALENDAR_NAME` | SF4-1 | The one lesson calendar. |
