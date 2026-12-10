@@ -1,5 +1,5 @@
-"""The building blocks of the login: password verification with upgrade and off the event loop, the login
-settings, and how a presented refresh token relates to its session."""
+"""The building blocks of the login: password verification with upgrade and off the event loop, and how a presented
+refresh token relates to its session (AUTH-9, AUTH-11)."""
 
 import asyncio
 import threading
@@ -8,12 +8,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pwdlib.hashers.argon2 import Argon2Hasher
-from pydantic import ValidationError
 
-from app.core.auth import AuthSettings, passwords, secrets
+from app.core.auth import passwords, secrets
 from app.core.auth.secrets import digest, hash_secret, verify_and_update, verify_secret
 from app.core.db.models import UserSession
-from app.services.auth.sessions import REFRESH_REUSE_GRACE, RefreshTokenState, refresh_token_state
+from app.services.auth.sessions import RefreshTokenState, refresh_token_state
 
 NOW = datetime(2026, 9, 24, 12, 0, tzinfo=UTC)
 
@@ -37,22 +36,6 @@ def test_verify_and_update_refuses_a_wrong_password_or_a_hash_it_cannot_read(sec
     assert verify_and_update("correct horse", secret_hash) == (False, None)
 
 
-def test_the_login_settings_default_to_the_spec():
-    settings = AuthSettings.model_validate({"secret_key": "test-signing-secret-with-at-least-32-bytes"})
-
-    assert settings.refresh_token_expire_days == 30
-    assert settings.login_lockout_threshold == 5
-    assert settings.login_lockout_max_minutes == 15
-
-
-@pytest.mark.parametrize(
-    "setting", ["refresh_token_expire_days", "login_lockout_threshold", "login_lockout_max_minutes"]
-)
-def test_a_login_setting_must_be_positive(setting: str):
-    with pytest.raises(ValidationError):
-        AuthSettings.model_validate({"secret_key": "test-signing-secret-with-at-least-32-bytes", setting: 0})
-
-
 def _session(**fields: object) -> UserSession:
     return UserSession(
         refresh_token_hash=digest("current"),
@@ -67,8 +50,8 @@ def _session(**fields: object) -> UserSession:
     ("token", "now", "state"),
     [
         ("current", NOW, RefreshTokenState.CURRENT),
-        ("previous", NOW + REFRESH_REUSE_GRACE, RefreshTokenState.RACED),
-        ("previous", NOW + REFRESH_REUSE_GRACE + timedelta(microseconds=1), RefreshTokenState.REUSED),
+        ("previous", NOW + timedelta(seconds=10), RefreshTokenState.RACED),
+        ("previous", NOW + timedelta(seconds=10, microseconds=1), RefreshTokenState.REUSED),
         ("current", NOW + timedelta(days=30), RefreshTokenState.ENDED),
     ],
 )
@@ -83,10 +66,6 @@ def test_any_token_of_a_revoked_session_is_ended():
 
     assert refresh_token_state(revoked, digest("current"), now=NOW) is RefreshTokenState.ENDED
     assert refresh_token_state(revoked, digest("previous"), now=NOW) is RefreshTokenState.ENDED
-
-
-def test_the_reuse_grace_is_ten_seconds():
-    assert timedelta(seconds=10) == REFRESH_REUSE_GRACE
 
 
 @pytest.mark.parametrize(

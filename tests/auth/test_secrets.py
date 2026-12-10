@@ -1,3 +1,6 @@
+"""Client secrets and one-time tokens: generated with a prefix, stored as a hash or digest only (AUTH-5, AUTH-14,
+AUTH-19)."""
+
 import hashlib
 
 import pytest
@@ -20,10 +23,6 @@ def test_generate_secret_uses_prefix_and_is_unique():
     assert first != second
 
 
-def test_generate_secret_takes_any_prefix():
-    assert generate_secret("sf_ua_").startswith("sf_ua_")
-
-
 def test_hash_secret_does_not_contain_plaintext():
     plaintext = "sf_live_plaintext-secret"
 
@@ -40,18 +39,17 @@ def test_verify_secret_accepts_matching_secret():
     assert verify_secret(plaintext, secret_hash)
 
 
-def test_verify_secret_rejects_wrong_secret():
-    secret_hash = hash_secret("sf_live_correct-secret")
-
-    assert not verify_secret("sf_live_wrong-secret", secret_hash)
-
-
-def test_verify_secret_rejects_malformed_hash():
-    assert not verify_secret("sf_live_secret", "not-a-valid-hash")
-
-
-def test_verify_secret_rejects_invalid_hash_parts():
-    assert not verify_secret("sf_live_secret", "$argon2id$not-valid")
+@pytest.mark.parametrize(
+    ("plaintext", "secret_hash"),
+    [
+        ("sf_live_wrong-secret", hash_secret("sf_live_correct-secret")),
+        ("sf_live_secret", "not-a-valid-hash"),
+        ("sf_live_secret", "$argon2id$not-valid"),
+    ],
+    ids=["wrong-secret", "malformed-hash", "invalid-hash-parts"],
+)
+def test_verify_secret_rejects_a_wrong_secret_and_a_broken_hash_without_raising(plaintext: str, secret_hash: str):
+    assert not verify_secret(plaintext, secret_hash)
 
 
 @pytest.mark.parametrize("nbytes", [0, -1])

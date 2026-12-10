@@ -1,4 +1,4 @@
-"""Guards the error taxonomy across all domains: every service error is mapped and uniquely coded."""
+"""Guards the error taxonomy across all domains: every service error is mapped and uniquely coded (API-3)."""
 
 import importlib
 import pkgutil
@@ -6,19 +6,7 @@ import pkgutil
 import app
 from app.api.v1.common import status_for
 from app.core import errors as taxonomy
-from app.core.errors import ConflictError, DomainError, NotFoundError
-
-
-class UnmappedProbeError(DomainError):
-    pass
-
-
-class FirstProbeError(NotFoundError):
-    code = "probe_clash"
-
-
-class SecondProbeError(ConflictError):
-    code = "probe_clash"
+from app.core.errors import DomainError
 
 
 def test_every_service_error_is_mapped_and_has_a_unique_code():
@@ -27,16 +15,6 @@ def test_every_service_error_is_mapped_and_has_a_unique_code():
 
     assert {"app.services.auth.errors", "app.services.crm.errors"} <= set(error_modules)
     assert _violations(service_errors) == []
-
-
-def test_violations_reports_an_unmapped_error():
-    assert _violations([UnmappedProbeError]) == ["UnmappedProbeError is not mapped to a status code"]
-
-
-def test_violations_reports_a_code_used_twice():
-    assert _violations([FirstProbeError, SecondProbeError]) == [
-        "code 'probe_clash' is used by FirstProbeError and SecondProbeError"
-    ]
 
 
 def _import_error_modules() -> list[str]:

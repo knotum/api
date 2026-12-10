@@ -1,3 +1,5 @@
+"""`PageParams` and `Page`: the window every list takes and answers (API-4)."""
+
 from typing import Annotated, Any
 
 import httpx
@@ -21,31 +23,6 @@ class WidgetListParams(PageParams):
 
 
 type WidgetListQuery = Annotated[WidgetListParams, Query()]
-
-
-def test_page_parameters_are_documented_with_defaults_and_bounds():
-    parameters = _parameters("/widgets")
-
-    assert parameters["limit"]["schema"] == {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 100,
-        "default": 50,
-        "title": "Limit",
-        "description": parameters["limit"]["description"],
-    }
-    assert parameters["offset"]["schema"] == {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 2**31 - 1,
-        "default": 0,
-        "title": "Offset",
-        "description": parameters["offset"]["description"],
-    }
-    assert parameters["limit"]["description"]
-    assert parameters["offset"]["description"]
-    assert not parameters["limit"]["required"]
-    assert not parameters["offset"]["required"]
 
 
 async def test_page_parameters_default_to_the_first_fifty_items():
@@ -83,44 +60,10 @@ async def test_out_of_bounds_and_unknown_parameters_are_rejected_in_the_envelope
     assert [error["loc"] for error in body["errors"]] == [["query", offending]]
 
 
-def test_filter_subclass_documents_the_filter_next_to_the_page_parameters():
-    parameters = _parameters("/filtered-widgets")
-
-    assert set(parameters) == {"limit", "offset", "kind"}
-    assert parameters["kind"]["description"] == "Only widgets of this kind."
-    assert parameters["limit"]["schema"]["maximum"] == 100
-
-
 async def test_filter_subclass_parses_the_filter_and_the_page_parameters():
     body = (await _get("/filtered-widgets", params={"kind": "red", "limit": 2, "offset": 1})).json()
 
     assert body == {"items": [{"name": "red-2"}, {"name": "red-4"}], "total": 4, "limit": 2, "offset": 1}
-
-
-async def test_filter_subclass_still_rejects_unknown_parameters():
-    response = await _get("/filtered-widgets", params={"knd": "x"})
-
-    assert response.status_code == 422
-
-
-def test_page_schema_describes_the_envelope_and_its_item_type():
-    schemas = _app().openapi()["components"]["schemas"]
-    page = schemas["Page_WidgetResponse_"]
-
-    assert page["required"] == ["items", "total", "limit", "offset"]
-    assert page["properties"]["items"]["items"] == {"$ref": "#/components/schemas/WidgetResponse"}
-    for name in ("items", "total", "limit", "offset"):
-        assert page["properties"][name]["description"]
-
-
-def test_page_of_takes_the_window_from_the_params():
-    page = Page.of([WidgetResponse(name="a")], total=9, params=PageParams(limit=1, offset=4))
-
-    assert page.model_dump() == {"items": [{"name": "a"}], "total": 9, "limit": 1, "offset": 4}
-
-
-def _parameters(path: str) -> dict[str, dict[str, Any]]:
-    return {parameter["name"]: parameter for parameter in _app().openapi()["paths"][path]["get"]["parameters"]}
 
 
 async def _get(path: str, **kwargs: Any) -> httpx.Response:

@@ -1,3 +1,5 @@
+"""The health endpoints the deploy gates on (OPS-3)."""
+
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
@@ -27,48 +29,32 @@ async def test_liveness_is_always_ok():
 # --- dependencies -----------------------------------------------------------
 
 
-async def test_dependency_database_healthy():
-    database = _FakeDatabase(healthy=True)
+@pytest.mark.parametrize(
+    ("path", "database", "status", "body"),
+    [
+        ("/health/dependencies/database", {"healthy": True}, 200, {"status": "ok", "dependency_name": "database"}),
+        (
+            "/health/dependencies/database",
+            {"healthy": False},
+            503,
+            {"status": "unhealthy", "dependency_name": "database"},
+        ),
+        ("/health/dependencies/database", {"error": True}, 500, {"status": "error", "dependency_name": "database"}),
+        ("/health/dependencies", {"healthy": True}, 200, {"status": "ok", "checks": {"database": "ok"}}),
+        ("/health/dependencies", {"healthy": False}, 503, {"status": "unhealthy", "checks": {"database": "unhealthy"}}),
+    ],
+)
+async def test_a_dependency_check_answers_its_status_and_never_disposes_the_shared_engine(
+    path: str, database: dict[str, bool], status: int, body: dict[str, object]
+):
+    fake = _FakeDatabase(**database)
 
-    async with _client(database) as client:
-        response = await client.get("/health/dependencies/database")
+    async with _client(fake) as client:
+        response = await client.get(path)
 
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok", "dependency_name": "database"}
+    assert (response.status_code, response.json()) == (status, body)
     # Health shares the app-lifespan engine and must never dispose it (#57).
-    assert database.disposed is False
-
-
-async def test_dependency_database_unhealthy():
-    async with _client(_FakeDatabase(healthy=False)) as client:
-        response = await client.get("/health/dependencies/database")
-
-    assert response.status_code == 503
-    assert response.json() == {"status": "unhealthy", "dependency_name": "database"}
-
-
-async def test_dependency_check_error_maps_to_500():
-    async with _client(_FakeDatabase(error=True)) as client:
-        response = await client.get("/health/dependencies/database")
-
-    assert response.status_code == 500
-    assert response.json() == {"status": "error", "dependency_name": "database"}
-
-
-async def test_dependencies_aggregate_healthy():
-    async with _client(_FakeDatabase(healthy=True)) as client:
-        response = await client.get("/health/dependencies")
-
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok", "checks": {"database": "ok"}}
-
-
-async def test_dependencies_aggregate_unhealthy():
-    async with _client(_FakeDatabase(healthy=False)) as client:
-        response = await client.get("/health/dependencies")
-
-    assert response.status_code == 503
-    assert response.json()["checks"]["database"] == "unhealthy"
+    assert fake.disposed is False
 
 
 # --- workers ----------------------------------------------------------------
@@ -122,25 +108,15 @@ async def test_system_health_503_when_one_worker_is_unhealthy(monkeypatch):
     assert response.json()["workers"]["checks"] == {"housekeeping": "ok", "jobs": "unhealthy"}
 
 
-async def test_system_health_503_when_dependency_down(monkeypatch):
+async def test_system_health_is_503_when_the_database_is_down_and_still_reports_the_version(monkeypatch):
     _force_workers_healthy(monkeypatch)
 
     async with _client(_FakeDatabase(healthy=False)) as client:
         response = await client.get("/health")
 
+    # The deploy job compares the version against the released one; it must not depend on the status.
     assert response.status_code == 503
-    assert response.json()["status"] == "unhealthy"
-
-
-async def test_system_health_reports_the_version_while_degraded(monkeypatch):
-    _force_workers_healthy(monkeypatch)
-
-    async with _client(_FakeDatabase(healthy=False)) as client:
-        response = await client.get("/health")
-
-    # The deploy job compares this against the released version; it must not depend on the status.
-    assert response.status_code == 503
-    assert response.json()["version"] == app.version
+    assert (response.json()["status"], response.json()["version"]) == ("unhealthy", app.version)
 
 
 # --- service units ----------------------------------------------------------
@@ -153,27 +129,25 @@ def test_aggregate_health_status_picks_worst():
     assert _aggregate_health_status(HealthStatus.UNHEALTHY, HealthStatus.ERROR) is HealthStatus.ERROR
 
 
-def test_worker_status_unhealthy_without_heartbeat():
-    now = datetime(2026, 6, 7, 12, 0, 0, tzinfo=UTC)
-    assert _worker_status_from_heartbeat(None, now) is HealthStatus.UNHEALTHY
+NOW = datetime(2026, 6, 7, 12, 0, 0, tzinfo=UTC)
 
 
-def test_worker_status_healthy_when_fresh_and_ok():
-    now = datetime(2026, 6, 7, 12, 0, 0, tzinfo=UTC)
-    heartbeat = _heartbeat(now + timedelta(seconds=10), WorkerCycleStatus.OK)
-    assert _worker_status_from_heartbeat(heartbeat, now) is HealthStatus.HEALTHY
+@pytest.mark.parametrize(
+    ("expires_at", "last_status", "expected"),
+    [
+        (None, None, HealthStatus.UNHEALTHY),
+        (NOW + timedelta(seconds=10), WorkerCycleStatus.OK, HealthStatus.HEALTHY),
+        (NOW + timedelta(seconds=10), WorkerCycleStatus.DEGRADED, HealthStatus.UNHEALTHY),
+        (NOW - timedelta(seconds=1), WorkerCycleStatus.OK, HealthStatus.UNHEALTHY),
+    ],
+    ids=["no-heartbeat", "fresh-and-ok", "fresh-but-degraded", "expired"],
+)
+def test_a_worker_is_healthy_only_with_a_fresh_ok_heartbeat(
+    expires_at: datetime | None, last_status: WorkerCycleStatus | None, expected: HealthStatus
+):
+    heartbeat = None if expires_at is None or last_status is None else _heartbeat(expires_at, last_status)
 
-
-def test_worker_status_unhealthy_when_fresh_but_degraded():
-    now = datetime(2026, 6, 7, 12, 0, 0, tzinfo=UTC)
-    heartbeat = _heartbeat(now + timedelta(seconds=10), WorkerCycleStatus.DEGRADED)
-    assert _worker_status_from_heartbeat(heartbeat, now) is HealthStatus.UNHEALTHY
-
-
-def test_worker_status_unhealthy_when_heartbeat_expired():
-    now = datetime(2026, 6, 7, 12, 0, 0, tzinfo=UTC)
-    heartbeat = _heartbeat(now - timedelta(seconds=1), WorkerCycleStatus.OK)
-    assert _worker_status_from_heartbeat(heartbeat, now) is HealthStatus.UNHEALTHY
+    assert _worker_status_from_heartbeat(heartbeat, NOW) is expected
 
 
 # --- helpers ----------------------------------------------------------------

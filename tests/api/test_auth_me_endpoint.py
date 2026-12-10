@@ -1,21 +1,17 @@
-"""`GET /auth/me`: what the calling token says about its bearer - without asking the database."""
+"""`GET /auth/me`: what the calling token says about its bearer - without asking the database (AUTH-1, AUTH-2).
+A broken token's refusals are `tests/auth/test_tokens.py`'s; its scope row is in `test_route_contract.py`."""
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any
 from uuid import UUID
 
 import jwt
-import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
-from app.api.v1.auth.me import get_me
-from app.api.v1.common import ErrorResponse
 from app.core.auth import (
     AuthSettings,
     PasswordLogin,
@@ -83,38 +79,6 @@ async def test_me_answers_both_principal_types_without_a_database_session():
     assert opened == []
 
 
-async def test_me_accepts_the_person_token_the_broken_ones_are_made_from():
-    """Each broken token below changes this one in one claim, so that change is what the 401 answers."""
-    async with _client() as client:
-        response = await client.get(ME, headers=_hand_signed_person_auth_headers())
-
-    assert response.status_code == 200
-    assert response.json()["user_id"] == str(USER_ID)
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        pytest.param({"without": "party_id"}, id="without-party_id"),
-        pytest.param({"without": "sid"}, id="pwd-without-sid"),
-        pytest.param({"sid": None}, id="pwd-with-null-sid"),
-        pytest.param({"without": "amr"}, id="without-amr"),
-        pytest.param({"roles": ["pope"]}, id="unknown-role"),
-        pytest.param({"amr": ["otp"]}, id="unknown-method"),
-        pytest.param({"amr": ["discord", "pwd"]}, id="mixed-methods"),
-        pytest.param({"amr": ["discord"], "scope": "crm:read:own"}, id="discord-with-sid"),
-        pytest.param({"amr": ["discord"], "without": "sid"}, id="discord-with-account-self"),
-        pytest.param({"sub": "user:someone-else"}, id="sub-not-the-principal"),
-    ],
-)
-async def test_me_with_a_broken_person_token_is_the_401_envelope(changes: dict[str, Any]):
-    async with _client() as client:
-        response = await client.get(ME, headers=_hand_signed_person_auth_headers(**changes))
-
-    assert response.status_code == 401
-    assert response.json() == {"detail": "Invalid authentication credentials", "code": "unauthorized"}
-
-
 async def test_me_accepts_a_discord_token_without_a_session():
     headers = _hand_signed_person_auth_headers(amr=["discord"], scope="crm:read:own", without="sid")
 
@@ -125,40 +89,13 @@ async def test_me_accepts_a_discord_token_without_a_session():
     assert (response.json()["user_id"], response.json()["scopes"]) == (str(USER_ID), ["crm:read:own"])
 
 
-async def test_me_without_a_token_is_the_401_envelope():
-    async with _client() as client:
-        response = await client.get(ME)
-
-    assert response.status_code == 401
-    assert ErrorResponse.model_validate(response.json()).code == "unauthorized"
-    assert response.headers["www-authenticate"] == "Bearer"
-
-
 async def test_me_with_an_invalid_token_is_the_401_envelope():
     async with _client() as client:
         response = await client.get(ME, headers={"Authorization": "Bearer not-a-token"})
 
     assert response.status_code == 401
     assert response.json() == {"detail": "Invalid authentication credentials", "code": "unauthorized"}
-
-
-def test_me_is_documented_as_a_guarded_operation_that_needs_no_scope():
-    schema = app.openapi()
-    operation = schema["paths"][ME]["get"]
-
-    assert operation["operationId"] == "auth_get_me"
-    assert [scopes for requirement in operation["security"] for scopes in requirement.values()] == [[]]
-    # Any valid token passes, so the derived 401 is documented and a 403 is not.
-    assert set(operation["responses"]) == {"200", "401"}
-
-    properties = schema["components"]["schemas"]["MeResponse"]["properties"]
-    assert set(properties) == {"principal_type", "client_id", "scopes", "user_id", "party_id", "roles"}
-    assert all(prop.get("description") for prop in properties.values())
-
-
-def test_me_depends_on_the_principal_only():
-    """The route answers from the token alone: no session, no settings of its own."""
-    assert list(inspect.signature(get_me).parameters) == ["principal"]
+    assert response.headers["www-authenticate"] == "Bearer"
 
 
 @asynccontextmanager

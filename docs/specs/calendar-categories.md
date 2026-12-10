@@ -4,6 +4,9 @@
 > wait for them | Arc `calendar`
 > Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
 > `tests/test_architecture.py`, one table row per boundary; the slices below name the files they had then.
+> Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
+> live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
+> `tests/api/test_auth_token_grants.py`; the slices below name the files they had then.
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -326,7 +329,7 @@ Standing criteria, for every slice:
   - [x] Two spellings of one address are `mailbox_already_exists`, racing requests included.
   - [x] A `rules` value that `CalendarSettings` would refuse is a `422`.
   - [x] A token from the Discord exchange never carries `calendar:manage`.
-  - [x] Each route is pinned to its errors (`tests/api/test_calendar_error_contract.py`).
+  - [x] Each route is pinned to its errors (`tests/api/test_route_contract.py`).
   - [x] `just test-clients` is green.
 
 **P0-6 - Notification routes.**

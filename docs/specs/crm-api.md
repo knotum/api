@@ -5,6 +5,9 @@
 > and the detail reads "Party is still in use" ([`billing.md`](billing.md), PD9, built in its SF2-1).
 > Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
 > `tests/test_architecture.py`, one table row per boundary; the paths below name the new home.
+> Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
+> live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
+> `tests/api/test_auth_token_grants.py`; the paths below name the new home.
 > Builds on [`api-conventions.md`](api-conventions.md) (P0-1 to P0-4 and P1 merged) and on
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (Accepted). **Supersedes P0-5 of `api-conventions.md`.**
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
@@ -363,9 +366,9 @@ criteria of P0-5 in `api-conventions.md`, which this spec supersedes.
 - [x] Every property of every CRM schema and every CRM path and query parameter has a description in
       `openapi.json` (a test over `app.openapi()`).
 - _Proven by:_ `test_the_endpoints_neither_catch_errors_nor_raise_http_exceptions_and_type_every_parameter_by_an_alias` in
-  [`test_architecture.py`](../../tests/test_architecture.py) (an AST check over every CRM endpoint) and the description and `examples` tests in
-  [`test_crm_openapi.py`](../../tests/api/test_crm_openapi.py), which walk every schema reachable from a CRM
-  operation. "No inline `Annotated[...]`" is checked positively: every endpoint parameter is a bare name imported
+  [`test_architecture.py`](../../tests/test_architecture.py) (an AST check over every CRM endpoint) and
+  `test_every_property_and_parameter_is_described` in [`test_openapi_contract.py`](../../tests/api/test_openapi_contract.py),
+  which checks every schema and every parameter of `app.openapi()`. "No inline `Annotated[...]`" is checked positively: every endpoint parameter is a bare name imported
   from `params.py`, `schemas.py` or `app.api.v1.common` (plus FastAPI's `Response`) and has no default - so an
   inline `= Path(...)` or a `Depends(get_db_session)` that bypasses `DBSession` (decision N) fails the check too.
 

@@ -1,23 +1,21 @@
-"""Every non-2xx response of the real app carries the error envelope (ADR 0006)."""
+"""Every non-2xx response of the real app carries the error envelope (API-1, API-2, API-6; ADR 0006)."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
-from pydantic import SecretStr
 
 from app.api.v1.common import ErrorResponse
-from app.core.auth import AuthSettings, Scope, create_application_access_token
-from app.core.auth.dependencies import get_auth_settings
+from app.core.auth import Scope
 from app.core.db.dependencies import get_db_session
+from app.core.db.models import Subject
 from app.core.errors import NotFoundError
 from app.main import app
 from app.services.auth import users as users_service
+from tests.api.stubbed_app import application_headers, stubbed_client
 
 USERS = "/api/v1/auth/users"
 
@@ -68,8 +66,8 @@ async def test_error_body_is_the_envelope(case: Case, monkeypatch):
     if case.raises is not None:
         monkeypatch.setattr(users_service, "load_user_account", _raises(case.raises))
 
-    async with _client() as client:
-        response = await client.get(case.path, params=case.params, headers=_auth_headers(case.scopes))
+    async with stubbed_client() as client:
+        response = await client.get(case.path, params=case.params, headers=_headers(case.scopes))
 
     assert response.status_code == case.status
     envelope = ErrorResponse.model_validate(response.json())
@@ -82,23 +80,37 @@ async def test_error_body_is_the_envelope(case: Case, monkeypatch):
         assert "errors" not in response.json()
 
 
-async def test_missing_token_keeps_the_www_authenticate_challenge():
-    async with _client() as client:
-        response = await client.get(USERS)
-
-    assert response.status_code == 401
-    assert response.headers["www-authenticate"] == 'Bearer scope="auth:users:manage"'
-
-
 async def test_unexpected_exception_is_a_500_envelope_without_internals(monkeypatch):
     monkeypatch.setattr(users_service, "load_user_account", _raises(RuntimeError("connection string leaked: 7f3a")))
 
-    async with _client(raise_app_exceptions=False) as client:
-        response = await client.get(f"{USERS}/{uuid4()}", headers=_auth_headers((Scope.AUTH_USERS_MANAGE,)))
+    async with stubbed_client(raise_app_exceptions=False) as client:
+        response = await client.get(f"{USERS}/{uuid4()}", headers=_headers((Scope.AUTH_USERS_MANAGE,)))
 
     assert response.status_code == 500
     assert response.json() == {"detail": "Internal server error", "code": "internal_error"}
     assert response.headers["x-request-id"]
+
+
+async def test_a_failing_commit_behind_a_write_is_the_500_envelope_not_a_2xx(monkeypatch):
+    """Decision N of the CRM API spec: with ``scope="function"`` the session ends before the response is sent."""
+
+    async def create_subject(session, *, title):
+        return Subject(id=1, title=title)
+
+    async def failing_session() -> AsyncIterator[object]:
+        yield object()
+        raise RuntimeError("commit failed: connection 7f3a is gone")
+
+    monkeypatch.setattr("app.services.crm.subjects.create_subject", create_subject)
+
+    async with stubbed_client(raise_app_exceptions=False) as client:
+        app.dependency_overrides[get_db_session] = failing_session
+        response = await client.post(
+            "/api/v1/crm/subjects", json={"title": "Mathematics"}, headers=application_headers(Scope.CRM_WRITE)
+        )
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error", "code": "internal_error"}
 
 
 @pytest.mark.parametrize("failure", ["missing_token", "invalid_token", "missing_scope"])
@@ -106,10 +118,10 @@ async def test_documented_auth_error_examples_are_the_bodies_the_api_returns(fai
     headers = {
         "missing_token": {},
         "invalid_token": {"Authorization": "Bearer not-a-token"},
-        "missing_scope": _auth_headers((Scope.AUTH_CLIENTS_MANAGE,)),
+        "missing_scope": _headers((Scope.AUTH_CLIENTS_MANAGE,)),
     }[failure]
 
-    async with _client() as client:
+    async with stubbed_client() as client:
         response = await client.get(USERS, headers=headers)
 
     assert response.json() == _documented_auth_example(USERS, failure)
@@ -130,35 +142,6 @@ def _raises(error: Exception):
     return _inner
 
 
-async def _override_db_session() -> AsyncIterator[object]:
-    yield object()
-
-
-@asynccontextmanager
-async def _client(*, raise_app_exceptions: bool = True) -> AsyncGenerator[AsyncClient]:
-    app.dependency_overrides[get_db_session] = _override_db_session
-    app.dependency_overrides[get_auth_settings] = lambda: _auth_settings()
-    transport = ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions)
-    try:
-        async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-            yield client
-    finally:
-        app.dependency_overrides.clear()
-
-
-def _auth_headers(scopes: tuple[Scope, ...] | None) -> dict[str, str]:
-    if scopes is None:
-        return {}
-
+def _headers(scopes: tuple[Scope, ...] | None) -> dict[str, str]:
     # An operator tool, not knotum Bot: the bot's client never holds `auth:*` (bot-decoupling, "Security rules").
-    token = create_application_access_token(
-        _auth_settings(),
-        principal_id=UUID("00000000-0000-0000-0000-000000000001"),
-        client_id="operator",
-        scopes=[str(scope) for scope in scopes],
-    )
-    return {"Authorization": f"Bearer {token.access_token}"}
-
-
-def _auth_settings() -> AuthSettings:
-    return AuthSettings(secret_key=SecretStr("test-signing-secret-with-at-least-32-bytes"))
+    return {} if scopes is None else application_headers(*scopes)
