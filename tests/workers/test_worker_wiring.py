@@ -1,4 +1,6 @@
-"""compose's workers run modules that exist: a rename of a worker cannot leave its service pointing nowhere."""
+"""compose's workers run modules that exist and switch off the image's HTTP healthcheck. A config test that stays
+(AGENTS.md, _Test budget_): nothing else shows either break before production, where a worker pointing nowhere or
+marked unhealthy for a port it never serves fails only after the deploy."""
 
 import importlib.util
 import json

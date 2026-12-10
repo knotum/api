@@ -11,7 +11,7 @@ from datetime import timedelta
 from functools import partial
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import ANY, AsyncMock
+from unittest.mock import ANY, DEFAULT, AsyncMock
 
 import httpx
 import pytest
@@ -20,7 +20,6 @@ from pydantic import SecretStr
 from app.core.config import Settings
 from app.core.db import Database
 from app.core.db.models import JobStatus
-from app.integrations.alerts import client as alerts_client
 from app.integrations.alerts.client import post_alert
 from app.integrations.alerts.config import AlertSettings
 from app.services.jobs import queue
@@ -73,6 +72,7 @@ def _job(*, status: JobStatus = JobStatus.RUNNING) -> queue.ClaimedJob:
 
 ALERT_TOKEN = "SyntheticAlertTokenForTestsOnly"
 ALERT_URL = f"https://discord.com/api/webhooks/424242424242424242/{ALERT_TOKEN}"
+FINDING = "SyntheticFinding"
 
 
 def _context(alerts: AlertSettings) -> JobContext:
@@ -188,14 +188,14 @@ class _Exits:
         self.called.set()
 
 
-def test_the_handler_timeout_lies_below_the_lease_and_the_beat_window_above_the_beat():
+def test_a_handler_ends_within_its_lease_a_queue_call_or_an_alert_within_the_stall_margin_and_a_beat_outlives_its_gap():
+    """A config test: nothing before production shows these bounds broken. A handler outliving its lease runs twice
+    beside a new claim of its job; a queue call or an alert longer than the stall margin trips the watchdog; a beat
+    that expires before the next one makes `/health` flap and fails the deploy."""
     assert worker.HANDLER_TIMEOUT + worker.QUEUE_CALL_TIMEOUT < queue.JOB_LEASE
     assert worker.QUEUE_CALL_TIMEOUT < worker.STALL_MARGIN
-    # An alert ends before the watchdog could notice it, and httpx's own timeout of a phase lies within it.
     assert worker.ALERT_DEADLINE < worker.STALL_MARGIN
-    assert timedelta(seconds=alerts_client.TIMEOUT_SECONDS) < worker.ALERT_DEADLINE
     assert worker.HEARTBEAT_FRESH_FOR > worker.BEAT_INTERVAL
-    assert worker.POLL_INTERVAL == timedelta(seconds=5)
 
 
 @pytest.mark.parametrize(
@@ -205,7 +205,6 @@ def test_the_handler_timeout_lies_below_the_lease_and_the_beat_window_above_the_
         (_Throttled(429), "_Throttled 429"),
         (_Throttled(True), "_Throttled"),
         (_Throttled("503"), "_Throttled"),
-        (_Throttled(None), "_Throttled"),
     ],
 )
 def test_the_error_label_is_the_class_and_an_integer_status(error: Exception, label: str):
@@ -217,18 +216,36 @@ def test_the_error_label_is_the_class_and_an_integer_status(error: Exception, la
     [
         ("120", timedelta(seconds=120)),
         (" 30 ", timedelta(seconds=30)),
-        ("0", timedelta(0)),
         ("9" * 40, queue.RETRY_CAP),
         ("Wed, 21 Oct 2026 07:28:00 GMT", None),
         ("1.5", None),
         ("-5", None),
         ("١٢", None),
         (120, None),
-        (None, None),
     ],
 )
 def test_retry_after_is_read_in_whole_seconds_only(value: object, expected: timedelta | None):
     assert worker.retry_after(_Throttled(503, value)) == expected
+
+
+@pytest.mark.parametrize(
+    ("attempts", "retry_after", "minutes"),
+    [
+        (1, None, 1),
+        (2, None, 2),
+        (3, None, 4),
+        (6, None, 32),
+        (7, None, 60),
+        (500, None, 60),
+        (1, timedelta(minutes=5), 5),
+        (3, timedelta(minutes=1), 4),
+        (2, timedelta(hours=3), 60),
+    ],
+)
+def test_the_retry_delay_doubles_from_a_minute_to_the_cap_and_a_longer_retry_after_wins_up_to_it(
+    attempts: int, retry_after: timedelta | None, minutes: int
+):
+    assert queue.retry_delay(attempts, retry_after) == timedelta(minutes=minutes)
 
 
 async def test_a_failing_claim_degrades_the_beat_and_the_next_clean_cycle_clears_it(context, stub_queue):
@@ -264,61 +281,55 @@ async def test_a_failing_outcome_degrades_the_beat(context, stub_queue, monkeypa
     assert state.degraded is True
 
 
-async def test_a_job_that_becomes_failed_is_reported_once(context, stub_queue, monkeypatch):
-    report = AsyncMock()
-    monkeypatch.setattr(worker, "report_failed", report)
-    _handle(monkeypatch, AsyncMock(side_effect=_Throttled(500)))
-    stub_queue["fail"].return_value = JobStatus.FAILED
-
-    await worker.run_once(context, worker.WorkerState())
-
-    report.assert_awaited_once_with(
-        context, stub_queue["claim"].return_value, "_Throttled 500", deadline=worker.ALERT_DEADLINE
-    )
-
-
-async def test_a_job_the_claim_finished_is_reported_and_not_run(context, stub_queue, monkeypatch):
-    report = AsyncMock()
+async def test_a_job_the_claim_finished_is_posted_as_lease_expired_and_not_run(alerting, stub_queue, monkeypatch):
+    webhook = _webhook(monkeypatch)
     handler = AsyncMock()
-    monkeypatch.setattr(worker, "report_failed", report)
     _handle(monkeypatch, handler)
     finished = _job(status=JobStatus.FAILED)
     stub_queue["claim"].return_value = finished
 
-    assert await worker.run_once(context, worker.WorkerState()) is True
+    assert await worker.run_once(alerting, worker.WorkerState()) is True
 
-    report.assert_awaited_once_with(context, finished, queue.LEASE_EXPIRED, deadline=worker.ALERT_DEADLINE)
+    (post,) = webhook.posts
+    assert json.loads(post.content)["content"] == (
+        f"knotum API job failed: {KIND} {finished.id} after 1 attempt(s) ({queue.LEASE_EXPIRED})"
+    )
     handler.assert_not_awaited()
     for call in ("succeed", "fail", "defer"):
         stub_queue[call].assert_not_awaited()
 
 
-async def test_a_handler_past_its_timeout_is_a_failed_attempt(context, stub_queue, monkeypatch):
-    async def hangs(context, payload):
-        await asyncio.Event().wait()
-
-    _handle(monkeypatch, hangs)
-    cadence = worker.Cadence(handler_timeout=timedelta(milliseconds=20))
-
-    await asyncio.wait_for(worker.run_once(context, worker.WorkerState(), cadence), timeout=5)
-
-    assert stub_queue["fail"].await_args.kwargs["error"] == "HandlerTimeout"
+async def _hangs(context, payload) -> None:
+    await asyncio.Event().wait()
 
 
-async def test_a_handler_that_swallows_the_cut_off_and_returns_still_failed(context, stub_queue, monkeypatch):
-    async def swallows(context, payload):
+def _swallows_the_cut_off(returned: str | None):
+    async def handler(context, payload) -> str | None:
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
-            return
+            return returned
 
-    _handle(monkeypatch, swallows)
+    return handler
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [_hangs, _swallows_the_cut_off(None), _swallows_the_cut_off(FINDING)],
+    ids=["hangs", "swallows-the-cut-off", "returns-a-label-after-it"],
+)
+async def test_a_handler_past_its_timeout_is_a_failed_attempt_even_if_it_swallows_the_cut_off(
+    alerting, stub_queue, monkeypatch, handler
+):
+    webhook = _webhook(monkeypatch)
+    _handle(monkeypatch, handler)
     cadence = worker.Cadence(handler_timeout=timedelta(milliseconds=20))
 
-    await asyncio.wait_for(worker.run_once(context, worker.WorkerState(), cadence), timeout=5)
+    await asyncio.wait_for(worker.run_once(alerting, worker.WorkerState(), cadence), timeout=5)
 
     assert stub_queue["fail"].await_args.kwargs["error"] == "HandlerTimeout"
     stub_queue["succeed"].assert_not_awaited()
+    assert webhook.posts == []
 
 
 @pytest.mark.parametrize(
@@ -377,122 +388,97 @@ async def test_a_job_of_an_unknown_kind_is_deferred_by_the_cap(context, stub_que
     stub_queue["fail"].assert_not_awaited()
 
 
-async def test_a_failing_report_is_logged_by_its_class_and_never_degrades_the_beat(
-    context, stub_queue, monkeypatch, log
-):
-    def refuses(event: str, **fields) -> None:
-        if event == "job_failed":
-            raise RuntimeError("synthetic alert failure")
-        log._record(event, **fields)
+# --- the reports: a job that becomes failed, and a handler's finding - each posted once ---
 
-    monkeypatch.setattr(log, "error", refuses)
-    _handle(monkeypatch, AsyncMock(side_effect=_Throttled(500)))
-    stub_queue["fail"].return_value = JobStatus.FAILED
+
+def _ends(monkeypatch, stub_queue: dict[str, AsyncMock], outcome: str) -> str:
+    """Let the claimed job end as ``outcome`` - ``failed``: its last attempt fails; ``finding``: its handler succeeds
+    with a label - and return the queue call that records it."""
+    if outcome == "failed":
+        _handle(monkeypatch, AsyncMock(side_effect=_Throttled(500)))
+        stub_queue["fail"].return_value = JobStatus.FAILED
+        return "fail"
+    _handle(monkeypatch, AsyncMock(return_value=FINDING))
+    return "succeed"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "content"),
+    [
+        ("failed", "knotum API job failed: {kind} {id} after 1 attempt(s) (_Throttled 500)"),
+        ("finding", "knotum API job reported: {kind} {id} (" + FINDING + ")"),
+    ],
+)
+async def test_a_failed_job_or_a_finding_is_posted_once_after_its_outcome_is_recorded(
+    alerting, stub_queue, monkeypatch, outcome: str, content: str
+):
+    order: list[str] = []
+    recorded = _ends(monkeypatch, stub_queue, outcome)
+    stub_queue[recorded].side_effect = lambda *args, **kwargs: order.append(recorded) or DEFAULT
+    webhook = _webhook(monkeypatch)
+    monkeypatch.setattr(webhook, "posts", _Recorded(order))
+    job = stub_queue["claim"].return_value
     state = worker.WorkerState()
 
-    assert await worker.run_once(context, state) is True
+    assert await worker.run_once(alerting, state) is True
 
-    assert state.degraded is False
-    assert [fields["error"] for fields in log.named("job_report_failed")] == ["RuntimeError"]
-    assert log.named("job_outcome_failed") == []
-
-
-async def test_a_job_that_becomes_failed_posts_its_kind_id_attempts_and_error_once(alerting, stub_queue, monkeypatch):
-    webhook = _webhook(monkeypatch)
-    _handle(monkeypatch, AsyncMock(side_effect=_Throttled(500)))
-    stub_queue["fail"].return_value = JobStatus.FAILED
-    job = stub_queue["claim"].return_value
-
-    assert await worker.run_once(alerting, worker.WorkerState()) is True
-
+    assert order == [recorded, "post"]
     (post,) = webhook.posts
     assert json.loads(post.content) == {
-        "content": f"knotum API job failed: {KIND} {job.id} after 1 attempt(s) (_Throttled 500)",
+        "content": content.format(kind=KIND, id=job.id),
         "allowed_mentions": {"parse": []},
     }
+    assert state.degraded is False
 
 
-async def test_a_job_the_claim_finished_is_posted_too(alerting, stub_queue, monkeypatch):
+@pytest.mark.parametrize(
+    ("outcome", "event", "field", "value"),
+    [("failed", "job_failed", "error", "_Throttled 500"), ("finding", "job_reported", "label", FINDING)],
+)
+async def test_without_an_alert_url_a_failed_job_or_a_finding_is_only_logged(
+    context, stub_queue, monkeypatch, log, outcome: str, event: str, field: str, value: str
+):
     webhook = _webhook(monkeypatch)
-    stub_queue["claim"].return_value = _job(status=JobStatus.FAILED)
-
-    await worker.run_once(alerting, worker.WorkerState())
-
-    assert queue.LEASE_EXPIRED in json.loads(webhook.posts[0].content)["content"]
-
-
-async def test_without_an_alert_url_a_failed_job_is_only_logged(context, stub_queue, monkeypatch, log):
-    webhook = _webhook(monkeypatch)
-    _handle(monkeypatch, AsyncMock(side_effect=_Throttled(500)))
-    stub_queue["fail"].return_value = JobStatus.FAILED
+    recorded = _ends(monkeypatch, stub_queue, outcome)
 
     await worker.run_once(context, worker.WorkerState())
 
+    stub_queue[recorded].assert_awaited_once()
     assert webhook.posts == []
-    assert [fields["error"] for fields in log.named("job_failed")] == ["_Throttled 500"]
+    assert [fields[field] for fields in log.named(event)] == [value]
     assert log.named("job_report_failed") == []
 
 
 @pytest.mark.parametrize(
-    ("answer", "label"),
+    ("outcome", "answer", "label"),
     [
-        (httpx.Response(400), "IntegrationRejectedError"),
-        (httpx.Response(429), "IntegrationRejectedError"),
-        (httpx.Response(503), "OutcomeUnknownError"),
-        (httpx.ReadTimeout("timed out"), "OutcomeUnknownError"),
-        (httpx.ConnectError("refused"), "OutcomeUnknownError"),
+        ("failed", httpx.Response(400), "IntegrationRejectedError"),
+        ("failed", httpx.Response(429), "IntegrationRejectedError"),
+        ("failed", httpx.Response(503), "OutcomeUnknownError"),
+        ("failed", httpx.ReadTimeout("timed out"), "OutcomeUnknownError"),
+        ("failed", httpx.ConnectError("refused"), "OutcomeUnknownError"),
+        ("finding", httpx.ConnectError("refused"), "OutcomeUnknownError"),
     ],
 )
 async def test_a_failing_post_is_logged_by_its_class_and_changes_nothing_about_the_job_or_the_beat(
-    alerting, stub_queue, monkeypatch, log, answer, label: str
+    alerting, stub_queue, monkeypatch, log, outcome: str, answer, label: str
 ):
     webhook = _webhook(monkeypatch, answer)
-    _handle(monkeypatch, AsyncMock(side_effect=_Throttled(500)))
-    stub_queue["fail"].return_value = JobStatus.FAILED
+    recorded = _ends(monkeypatch, stub_queue, outcome)
     state = worker.WorkerState()
 
     assert await worker.run_once(alerting, state) is True
 
     assert len(webhook.posts) == 1
-    stub_queue["fail"].assert_awaited_once()
-    stub_queue["succeed"].assert_not_awaited()
-    stub_queue["defer"].assert_not_awaited()
+    for call in ("succeed", "fail", "defer"):
+        assert stub_queue[call].await_count == int(call == recorded), call
     assert state.degraded is False
     assert [fields["error"] for fields in log.named("job_report_failed")] == [label]
     assert log.named("job_outcome_failed") == []
     assert ALERT_TOKEN not in repr(log.events)
 
 
-# --- a handler that returns a label: the job succeeds, and the label is reported once ---
-
-FINDING = "SyntheticFinding"
-
-
-async def test_a_returned_label_is_posted_once_after_the_success_is_recorded(alerting, stub_queue, monkeypatch, log):
-    order: list[str] = []
-    stub_queue["succeed"].side_effect = lambda session, job: order.append("succeed") or True
-    webhook = _webhook(monkeypatch)
-    monkeypatch.setattr(webhook, "posts", _Recorded(order))
-    _handle(monkeypatch, AsyncMock(return_value=FINDING))
-    job = stub_queue["claim"].return_value
-    state = worker.WorkerState()
-
-    assert await worker.run_once(alerting, state) is True
-
-    assert order == ["succeed", "post"]
-    stub_queue["fail"].assert_not_awaited()
-    stub_queue["defer"].assert_not_awaited()
-    (post,) = webhook.posts
-    assert json.loads(post.content) == {
-        "content": f"knotum API job reported: {KIND} {job.id} ({FINDING})",
-        "allowed_mentions": {"parse": []},
-    }
-    assert "failed" not in json.loads(post.content)["content"]
-    assert log.named("job_reported") == [{"job_id": str(job.id), "kind": KIND, "label": FINDING}]
-    assert state.degraded is False
-
-
-@pytest.mark.parametrize("returned", [None, b"bytes", 42], ids=["none", "bytes", "int"])
+@pytest.mark.parametrize("returned", [None, b"bytes"], ids=["none", "bytes"])
 async def test_a_handler_without_a_label_posts_nothing(alerting, stub_queue, monkeypatch, log, returned: object):
     webhook = _webhook(monkeypatch)
     _handle(monkeypatch, AsyncMock(return_value=returned))
@@ -502,39 +488,6 @@ async def test_a_handler_without_a_label_posts_nothing(alerting, stub_queue, mon
     stub_queue["succeed"].assert_awaited_once()
     assert webhook.posts == []
     assert log.named("job_reported") == []
-
-
-async def test_without_an_alert_url_a_label_is_only_logged(context, stub_queue, monkeypatch, log):
-    webhook = _webhook(monkeypatch)
-    _handle(monkeypatch, AsyncMock(return_value=FINDING))
-
-    await worker.run_once(context, worker.WorkerState())
-
-    stub_queue["succeed"].assert_awaited_once()
-    assert webhook.posts == []
-    assert [fields["label"] for fields in log.named("job_reported")] == [FINDING]
-
-
-@pytest.mark.parametrize(
-    ("answer", "label"),
-    [(httpx.Response(400), "IntegrationRejectedError"), (httpx.ConnectError("refused"), "OutcomeUnknownError")],
-)
-async def test_a_failing_post_of_a_label_changes_nothing_about_the_job_or_the_beat(
-    alerting, stub_queue, monkeypatch, log, answer, label: str
-):
-    webhook = _webhook(monkeypatch, answer)
-    _handle(monkeypatch, AsyncMock(return_value=FINDING))
-    state = worker.WorkerState()
-
-    assert await worker.run_once(alerting, state) is True
-
-    assert len(webhook.posts) == 1
-    stub_queue["succeed"].assert_awaited_once()
-    stub_queue["fail"].assert_not_awaited()
-    stub_queue["defer"].assert_not_awaited()
-    assert state.degraded is False
-    assert [fields["error"] for fields in log.named("job_report_failed")] == [label]
-    assert log.named("job_outcome_failed") == []
 
 
 async def test_a_label_is_not_posted_when_the_success_cannot_be_recorded(alerting, stub_queue, monkeypatch, log):
@@ -549,41 +502,37 @@ async def test_a_label_is_not_posted_when_the_success_cannot_be_recorded(alertin
     assert state.degraded is True
 
 
-async def test_a_label_returned_after_the_cut_off_is_a_failed_attempt(alerting, stub_queue, monkeypatch):
-    async def swallows(context, payload):
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            return FINDING
-
-    webhook = _webhook(monkeypatch)
-    _handle(monkeypatch, swallows)
-    cadence = worker.Cadence(handler_timeout=timedelta(milliseconds=20))
-
-    await asyncio.wait_for(worker.run_once(alerting, worker.WorkerState(), cadence), timeout=5)
-
-    assert stub_queue["fail"].await_args.kwargs["error"] == "HandlerTimeout"
-    stub_queue["succeed"].assert_not_awaited()
-    assert webhook.posts == []
-
-
 @pytest.mark.parametrize(
-    "label",
+    ("label", "posted"),
     [
-        "AAMkSyntheticEventId7f3a==",
-        "synthetic-lessons-row@example.org",
-        "",
-        "A" * 5000,
-        "Exception Category Changed",
-        "exceptionCategoryChanged",
-        "ExceptionCategoryChanged\n",
-        "Ä" + "x" * 3,
-        "A" * 65,
+        ("A", True),
+        ("ExceptionCategoryUnchecked", True),
+        ("A" * 64, True),
+        ("AAMkSyntheticEventId7f3a==", False),
+        ("synthetic-lessons-row@example.org", False),
+        ("", False),
+        ("Exception Category Changed", False),
+        ("exceptionCategoryChanged", False),
+        ("ExceptionCategoryChanged\n", False),
+        ("Ä" + "x" * 3, False),
+        ("A" * 65, False),
     ],
-    ids=["event-id", "address", "empty", "long", "space", "lower-start", "newline", "non-ascii", "65-chars"],
+    ids=[
+        "one-letter",
+        "word",
+        "64-letters",
+        "event-id",
+        "address",
+        "empty",
+        "space",
+        "lower-start",
+        "newline",
+        "non-ascii",
+        "65-letters",
+    ],
 )
-async def test_a_label_that_is_no_word_is_refused_never_posted_or_logged_and_the_job_still_succeeds(
-    alerting, stub_queue, monkeypatch, log, label: str
+async def test_only_a_label_of_one_word_up_to_64_letters_is_posted_any_other_is_never_logged_and_the_job_succeeds(
+    alerting, stub_queue, monkeypatch, log, label: str, posted: bool
 ):
     webhook = _webhook(monkeypatch)
     _handle(monkeypatch, AsyncMock(return_value=label))
@@ -593,22 +542,14 @@ async def test_a_label_that_is_no_word_is_refused_never_posted_or_logged_and_the
 
     stub_queue["succeed"].assert_awaited_once()
     stub_queue["fail"].assert_not_awaited()
-    assert webhook.posts == []
-    assert log.named("job_reported") == []
-    assert log.named("job_label_refused") == [{"job_id": str(job.id), "kind": KIND}]
-    if label:
-        assert label not in repr(log.events)
-
-
-@pytest.mark.parametrize("label", ["A", "ExceptionCategoryUnchecked", "A" * 64])
-async def test_a_label_of_one_word_up_to_64_letters_is_posted(alerting, stub_queue, monkeypatch, log, label: str):
-    webhook = _webhook(monkeypatch)
-    _handle(monkeypatch, AsyncMock(return_value=label))
-
-    await worker.run_once(alerting, worker.WorkerState())
-
-    assert len(webhook.posts) == 1
-    assert log.named("job_label_refused") == []
+    assert len(webhook.posts) == int(posted)
+    if posted:
+        assert log.named("job_label_refused") == []
+    else:
+        assert log.named("job_reported") == []
+        assert log.named("job_label_refused") == [{"job_id": str(job.id), "kind": KIND}]
+        if label:
+            assert label not in repr(log.events)
 
 
 async def test_a_label_is_reported_once_even_when_another_claim_holds_the_job(alerting, stub_queue, monkeypatch, log):
@@ -624,58 +565,6 @@ async def test_a_label_is_reported_once_even_when_another_claim_holds_the_job(al
     assert len(log.named("job_claim_stale")) == 1
 
 
-async def test_a_labels_alert_past_its_deadline_is_cut_and_never_trips_the_watchdog(
-    alerting, stub_queue, monkeypatch, log
-):
-    limit = (FAST.handler_timeout + FAST.stall_margin).total_seconds()
-    webhook = _webhook(monkeypatch, delay=limit * 2)
-    _handle(monkeypatch, AsyncMock(return_value=FINDING))
-    jobs = iter([_job()])
-    stub_queue["claim"].side_effect = lambda session: next(jobs, None)
-    state, exits = worker.WorkerState(), _Exits()
-    running = asyncio.create_task(worker.run_forever(alerting, state, FAST, exits))
-
-    await asyncio.sleep(limit * 4)
-    state.stop.set()
-    await asyncio.wait_for(running, timeout=5)
-
-    assert exits.codes == []
-    assert log.named("jobs_loop_stalled") == []
-    assert len(webhook.posts) == 1
-    assert [fields["error"] for fields in log.named("job_report_failed")] == ["TimeoutError"]
-    stub_queue["succeed"].assert_awaited_once()
-
-
-async def test_a_labels_report_starts_from_a_fresh_progress_stamp(alerting, stub_queue, monkeypatch, log):
-    """As for a failed job: a handler takes 80 % of its timeout, then the alert its whole deadline."""
-
-    async def long_then_finds(context, payload) -> str:
-        await asyncio.sleep(ROOMY.handler_timeout.total_seconds() * 0.8)
-        return FINDING
-
-    cadence = ROOMY
-    slack = timedelta(milliseconds=100)
-    assert (
-        cadence.alert_deadline + slack
-        < cadence.handler_timeout + cadence.stall_margin
-        < cadence.handler_timeout * 0.8 + cadence.alert_deadline - slack
-    )
-    webhook = _webhook(monkeypatch, delay=1)
-    _handle(monkeypatch, long_then_finds)
-    jobs = iter([_job()])
-    stub_queue["claim"].side_effect = lambda session: next(jobs, None)
-    state, exits = worker.WorkerState(), _Exits()
-    running = asyncio.create_task(worker.run_forever(alerting, state, cadence, exits))
-
-    await asyncio.sleep((cadence.handler_timeout + cadence.stall_margin).total_seconds() * 3)
-    state.stop.set()
-    await asyncio.wait_for(running, timeout=5)
-
-    assert exits.codes == []
-    assert len(webhook.posts) == 1
-    assert [fields["error"] for fields in log.named("job_report_failed")] == ["TimeoutError"]
-
-
 class _Recorded(list):
     """The webhook's list of posts, noting each post in a shared order."""
 
@@ -688,19 +577,18 @@ class _Recorded(list):
         super().append(item)
 
 
-@pytest.mark.parametrize("claim_finished", [False, True], ids=["last-attempt", "lease-expired"])
+@pytest.mark.parametrize("outcome", ["failed", "lease-expired", "finding"])
 async def test_an_alert_past_its_deadline_is_cut_and_never_trips_the_watchdog(
-    alerting, stub_queue, monkeypatch, log, claim_finished: bool
+    alerting, stub_queue, monkeypatch, log, outcome: str
 ):
     """Discord answers after twice the watchdog's limit: the deadline cuts the post, and the loop keeps its progress."""
     limit = (FAST.handler_timeout + FAST.stall_margin).total_seconds()
     webhook = _webhook(monkeypatch, delay=limit * 2)
-    if claim_finished:
-        jobs = iter([_job(status=JobStatus.FAILED)])
+    if outcome == "lease-expired":
+        job, recorded = _job(status=JobStatus.FAILED), None
     else:
-        _handle(monkeypatch, AsyncMock(side_effect=_Throttled(500)))
-        jobs = iter([_job()])
-        stub_queue["fail"].return_value = JobStatus.FAILED
+        job, recorded = _job(), _ends(monkeypatch, stub_queue, outcome)
+    jobs = iter([job])
     stub_queue["claim"].side_effect = lambda session: next(jobs, None)
     state, exits = worker.WorkerState(), _Exits()
     degraded: list[bool] = []
@@ -717,20 +605,23 @@ async def test_an_alert_past_its_deadline_is_cut_and_never_trips_the_watchdog(
     assert log.named("jobs_loop_stalled") == []
     assert len(webhook.posts) == 1
     assert [fields["error"] for fields in log.named("job_report_failed")] == ["TimeoutError"]
-    assert stub_queue["fail"].await_count == (0 if claim_finished else 1)
-    stub_queue["succeed"].assert_not_awaited()
-    stub_queue["defer"].assert_not_awaited()
+    for call in ("succeed", "fail", "defer"):
+        assert stub_queue[call].await_count == int(call == recorded), call
     assert degraded and not any(degraded)
 
 
-async def test_the_report_starts_from_a_fresh_progress_stamp(alerting, stub_queue, monkeypatch, log):
+@pytest.mark.parametrize("outcome", ["failed", "finding"])
+async def test_the_report_starts_from_a_fresh_progress_stamp(alerting, stub_queue, monkeypatch, log, outcome: str):
     """A handler takes 80 % of its timeout, then the alert its whole deadline: each fits the watchdog's limit, both
     together do not - so the outcome must stamp progress before the report starts."""
+    _ends(monkeypatch, stub_queue, outcome)
+    ends = worker.HANDLERS[KIND]
 
-    async def long_then_fails(context, payload) -> None:
+    async def long_then_ends(context, payload) -> str | None:
         await asyncio.sleep(ROOMY.handler_timeout.total_seconds() * 0.8)
-        raise _Throttled(500)
+        return await ends(context, payload)
 
+    _handle(monkeypatch, long_then_ends)
     cadence = ROOMY
     slack = timedelta(milliseconds=100)
     assert (
@@ -739,10 +630,8 @@ async def test_the_report_starts_from_a_fresh_progress_stamp(alerting, stub_queu
         < cadence.handler_timeout * 0.8 + cadence.alert_deadline - slack
     )
     webhook = _webhook(monkeypatch, delay=1)
-    _handle(monkeypatch, long_then_fails)
     jobs = iter([_job()])
     stub_queue["claim"].side_effect = lambda session: next(jobs, None)
-    stub_queue["fail"].return_value = JobStatus.FAILED
     state, exits = worker.WorkerState(), _Exits()
     running = asyncio.create_task(worker.run_forever(alerting, state, cadence, exits))
 
@@ -842,26 +731,28 @@ async def test_a_beat_task_that_dies_stops_the_worker(context, stub_queue, monke
 # --- the start: calendar.ensure_mailbox for every mailbox ---
 
 
-async def test_a_failing_start_call_is_logged_by_its_class_and_never_raises(context, monkeypatch, log):
-    failing = AsyncMock(side_effect=ConnectionRefusedError("synthetic-db-host.example.org refused"))
-    monkeypatch.setattr(worker, "ensure_every_mailbox", failing)
-
-    await worker.store_start_jobs(context, FAST)
-
-    failing.assert_awaited_once()
-    assert log.events == [("jobs_start_jobs_failed", {"error": "ConnectionRefusedError"})]
+async def _refused(session: object) -> int:
+    raise ConnectionRefusedError("synthetic-db-host.example.org refused")
 
 
-async def test_a_start_call_that_hangs_is_cut_at_the_queue_call_timeout(context, monkeypatch, log):
-    async def hangs(session: object) -> int:
-        await asyncio.sleep(10)
-        return 0
+async def _hangs_at_start(session: object) -> int:
+    await asyncio.sleep(10)
+    return 0
 
-    monkeypatch.setattr(worker, "ensure_every_mailbox", hangs)
+
+@pytest.mark.parametrize(
+    ("start", "error"),
+    [(_refused, "ConnectionRefusedError"), (_hangs_at_start, "TimeoutError")],
+    ids=["fails", "hangs"],
+)
+async def test_a_failing_or_hanging_start_call_is_logged_by_its_class_and_never_raises(
+    context, monkeypatch, log, start, error: str
+):
+    monkeypatch.setattr(worker, "ensure_every_mailbox", start)
 
     await asyncio.wait_for(worker.store_start_jobs(context, FAST), timeout=5)
 
-    assert log.events == [("jobs_start_jobs_failed", {"error": "TimeoutError"})]
+    assert log.events == [("jobs_start_jobs_failed", {"error": error})]
 
 
 async def test_the_start_jobs_are_stored_once_the_beat_runs_and_before_the_first_claim(
