@@ -160,7 +160,7 @@ Coarse on purpose; the details live in the specs.
    for the knotum API's own integration work.
 5. **Reach arc.** Tutors reach their students, with rules for what a tutor may see - who pays for a student is none
    of the tutor's business - and people see and edit their own relations and subjects (#160, #161).
-6. **Portal arc** in knotum Site: its backend and the first views; its first area is the admin helper for billing.
+6. **Portal arc** in knotum Site: its backend and the first views; its first area is the admin app for billing.
    Can run alongside the bot arc.
 7. **Later:** sending e-mail (invitations, password resets), self-service for people, a family's view of its
    lessons and credit.

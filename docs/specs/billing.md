@@ -75,6 +75,12 @@
 > test row BIL-44, BIL-37 widened. The same day, after review: SF6-9 finds a recorded invoice by its sevDesk id and
 > translates the race on `uq_invoice_sevdesk_invoice_id`; the first sentence of SF6-9 names the statuses its
 > technique accepts.
+> **Amended 2026-12-10:** knotum Site's asks A-B27 and A-B28 and the rest of A-B25
+> ([knotum Site's asks](#knotum-sites-asks)): the credit account read lists the account's `students`
+> (`students_paid_by`, SFP-1a), so a first top-up has its children, and a child outside them is `mixed_payers`; an
+> issued top-up's refresh sets no `drift`, and `sevdesk_amount_differs` takes its place (SFP-2b), so SFP-2a is
+> released only with SFP-2b; the Portal arc of [`PROJECT.md`](../PROJECT.md)'s roadmap names the admin app instead
+> of "the admin helper". BIL-42 and BIL-43 say so.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -420,7 +426,8 @@ sevdesk_invoice_id TEXT NULL UNIQUE                      -- uq_invoice_sevdesk_i
 sevdesk_number TEXT NULL                                 -- final once issued
 sevdesk_status INTEGER NULL
 sevdesk_total_cents INTEGER NULL                         -- as last read back
-drift BOOLEAN NOT NULL DEFAULT false                     -- kind manual: the sum only (SF6-9, pending M19)
+drift BOOLEAN NOT NULL DEFAULT false                     -- kind manual: the sum only (SF6-9, pending M19);
+                                                         -- an issued top-up: never (SFP-2b)
 refreshed_at TIMESTAMPTZ NULL
 principal_type TEXT NOT NULL                             -- who created it
 principal_id TEXT NOT NULL
@@ -906,7 +913,11 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   snapshot, and it changes no charge (PD7). An invoice of kind `manual` (SF6-9, **pending approval**, M19) is the
   exception: sevDesk holds the maintainer's aggregated position while billing holds one charge per lesson, so its
   refresh reads no positions and sets `drift` only when sevDesk's `sumNet` differs from `total_cents` to the cent.
-  _Added 2026-12-10 (knotum Site's ask A-B26)._
+  _Added 2026-12-10 (knotum Site's ask A-B26)._ From SFP-2b an issued top-up is the other exception: what counts is
+  its credit, not its positions, so its refresh sets `drift` to false, a draft's mark included, and
+  `sevdesk_amount_differs` - its active credit against the sum read ([Credit accounts](#credit-accounts)), which
+  `accept-sevdesk-amount` clears - takes the place of `drift`; `sevdesk_missing` and `needs_check` count as for any
+  invoice. A top-up draft keeps `drift` as any draft. _Added 2026-12-10 (knotum Site's ask A-B28)._
 - **`discard` and `mark-cancelled` read first.** After the identity check, `discard` reads the draft and proceeds
   only if sevDesk answers `404` (Q17). `mark-cancelled` reads the frozen contact's invoices whole and proceeds only
   if one of type `SR` names the invoice as its `origin` and its `sumNet` is exactly the original's `sumNet`, as
@@ -994,8 +1005,10 @@ _Added 2026-12-09 (roadmap deviation 3; knotum Site's asks A-B11 and A-B12)._
   `cancelled` (`cancelled`, `discarded`), `attention` - what waits for a person: the display states `pending`,
   `unknown` and `needs_check`, and an invoice in state `created` or `issued` with `drift` or `sevdesk_missing`, or
   a draft whose `send_state` is `pending`, `unknown` or `failed` (from SF6-8). From SFP-2b an issued top-up
-  counts through `sevdesk_amount_differs` instead of `drift`: its positions keep differing once
-  `accept-sevdesk-amount` rebooked the sum read, and nothing then waits for a person. A final invoice - `failed`,
+  counts through `sevdesk_amount_differs` instead of `drift` - its refresh sets no `drift`
+  ([Invoice states](#invoice-states)) - and through `needs_check` and `sevdesk_missing` as any invoice, so once
+  `accept-sevdesk-amount` rebooked the sum read, its positions keep nothing waiting for a person (_amended
+  2026-12-10, knotum Site's ask A-B28_). A final invoice - `failed`,
   `cancelled`, `discarded` - needs nothing more and shows only under `all`, whatever its flags (knotum Site's ask
   A-B24; _amended 2026-12-10: `attention` held `failed` and every `drift` or `sevdesk_missing`_); `q` - words that
   match the sevDesk number, or the payer's name by the CRM's search rule; `payer_id`; `kind`. An item: id,
@@ -1092,11 +1105,13 @@ billing services translate them; no endpoint catches one.
   `closed_on`.
 - **The account read.** `GET /prepaid-accounts` - a `Page`, newest `opened_on` first, then `id` - and
   `GET /prepaid-accounts/{account_id}` answer `id`, `payer_id`, `payer_name` (decision AI), `opened_on`,
-  `closed_on`, `default_topup_cents`, `note` and `balance_cents` (the balance below: its entries from SFP-1a, its
-  charges from SFP-1b); from SFP-2b also `topup_pending` (a top-up of the account in state `pending`, `created` or
+  `closed_on`, `default_topup_cents`, `note`, `balance_cents` (the balance below: its entries from SFP-1a, its
+  charges from SFP-1b) and `students` - `id` and `name` of every student for whom `resolve_payer` answers the
+  account's payer now, ordered by name, then `id`: the children a top-up of the account accepts (knotum Site's ask
+  A-B27); from SFP-2b also `topup_pending` (a top-up of the account in state `pending`, `created` or
   `unknown`: it carries no credit yet) and `low_credit` (the hint below, `false` on a closed account). Filters:
   `payer_id`, and from SFP-2b `low_credit`; the item and the filter select one expression, so they cannot disagree,
-  at a fixed number of statements per page. _Added 2026-12-10 (knotum Site's ask A-B21)._
+  at a fixed number of statements per page. _Added 2026-12-10 (knotum Site's asks A-B21 and A-B27)._
 - **Routing.** A lesson is prepaid when its payer has an account whose window contains the lesson's Berlin day.
 - **Charging at the tick.** Every lesson write service ends with `settle_prepaid(session, lesson)`, as every CRM
   write ends with `saved(...)`. It inserts the charge with `ON CONFLICT DO NOTHING` on `uq_lesson_charge_active`,
@@ -1116,18 +1131,18 @@ billing services translate them; no endpoint catches one.
   minutes), no date. The preview proposes the composition of the last top-up and shows the family's
   `default_topup_cents` beside the sum; the maintainer changes it freely. The draft is created on the invoice path
   above and carries **no credit**.
-- **The top-up request.** The preview and the create take `positions`, one per child and subject (a pair twice is
-  a `422` of the request model): `student_id`, `subject` - a label of `GET /subjects` - and `minutes`: whole hours
-  (a multiple of 60; 60 is "1 x"), quarter hours only in a remainder top-up (M6), whose total equals the account's
-  minus exactly. Minutes, not a count: `topup_position` stores minutes, M6's remainder needs quarter hours, and the
-  wire's quantity is minutes / 60 as for a lesson. Without `positions` the preview answers as its proposal the
-  `positions` of the last top-up's `topup_position` rows, priced at today's rates; before an account's first top-up
-  it answers no positions and a total of 0, without an error. The create always needs `positions`. Off the hour
-  outside a remainder top-up, or a total below 1 cent, is `topup_amount_out_of_range`; an upper bound on the total
-  is **pending approval** (M28). A child the account's payer does not pay for is `mixed_payers`; a subject without
-  a part is the blocker `subject_without_part`. The create takes the positions and the preview's fingerprint (PD2).
-  _Added 2026-12-10 (knotum Site's ask A-B22); `topup_position.subject` stores the subject, since a part's name
-  cannot be mapped back to its label._
+- **The top-up request.** The preview and the create take `positions`, one per child and subject (a pair twice is a
+  `422` of the request model): `student_id`, `subject` - a label of `GET /subjects` - and `minutes`: whole hours (a
+  multiple of 60; 60 is "1 x"), quarter hours only in a remainder top-up (M6), whose total equals the account's minus
+  exactly. Minutes, not a count: `topup_position` stores minutes, M6's remainder needs quarter hours, and the wire's
+  quantity is minutes / 60 as for a lesson. Without `positions` the preview answers as its proposal the `positions` of
+  the last top-up's `topup_position` rows, priced at today's rates; before an account's first top-up it answers no
+  positions and a total of 0, without an error. The create always needs `positions`. Off the hour outside a remainder
+  top-up, or a total below 1 cent, is `topup_amount_out_of_range`; an upper bound on the total is **pending approval**
+  (M28). A child outside the account read's `students` (`students_paid_by`) is `mixed_payers`; a subject without a
+  part is the blocker `subject_without_part`. The create takes the positions and the preview's fingerprint (PD2).
+  _Added 2026-12-10 (knotum Site's ask A-B22); `topup_position.subject` stores the subject, since a part's name cannot
+  be mapped back to its label._
 - **Credit at issue.** A refresh that sees status >= 200 on a top-up posts one `topup` entry in the same
   transaction - the scheduled refresh's too, **pending approval** (M23; _amended 2026-12-09_): the amount is sevDesk's gross sum, parsed with `Decimal` into cents, and `effective_on` is the
   invoice date. A draft shows as "top-up pending". A sum that does not parse posts nothing and warns.
@@ -1245,8 +1260,10 @@ part.
 | A-B22 The top-up request | Adapted: `positions` per child and subject with `minutes` instead of a count - whole hours (60 is "1 x"), quarter hours only in M6's remainder top-up; `subject` is a label of `GET /subjects`, stored on `topup_position`; without `positions` the preview proposes the last top-up's positions, before the first top-up none and a total of 0; a total below 1 cent is refused, an upper bound is pending M28 (SFP-2a). _Added 2026-12-10._ |
 | A-B23 A top-up whose sevDesk amount changed | Adopted: `sevdesk_amount_differs` on the invoice (SFP-2b). `accept-sevdesk-amount` reads sevDesk first (money rule 13) and rebooks with the sum read, locking the row only after the read; it only reads - up to three requests, each bounded by the transport's per-phase `DEFAULT_TIMEOUT_SECONDS` - and a failure is `502 sevdesk_unavailable` or `sevdesk_refused` with nothing changed ([Credit accounts](#credit-accounts)). _Added 2026-12-10._ |
 | A-B24 The `attention` view | Adopted: `pending`, `unknown`, `needs_check`; `drift` and `sevdesk_missing` on a `created` or `issued` invoice; a draft whose `send_state` is `pending`, `unknown` or `failed` (SF6-8); from SFP-2b an issued top-up through `sevdesk_amount_differs` instead of `drift`; a final invoice only under `all` ([The invoice list](#the-invoice-list); SF6-4, SF6-5, SF6-8, SFP-2b). _Added 2026-12-10._ |
-| A-B25 "Helper" and the sketch's draft | Adopted: M6 and M11 say the admin app; `PROJECT.md`'s "Draft" follows decision B in this amendment's PR. _Added 2026-12-10._ |
+| A-B25 "Helper" and the sketch's draft | Adopted: M6 and M11 say the admin app; `PROJECT.md`'s "Draft" follows decision B, and its roadmap's Portal arc names the admin app, in this amendment's PR. _Added 2026-12-10; the Portal arc added the same day._ |
 | A-B26 A hand-written BuT invoice in the refresh | Adopted, inside SF6-9 and so **pending approval** (M19): the refresh of an invoice of kind `manual` reads no positions and sets `drift` only when sevDesk's `sumNet` differs from `total_cents`; the record itself refuses a differing sum (A-B9), so a drift mark means sevDesk's sum changed afterwards ([Invoice states](#invoice-states); SF6-9). _Added 2026-12-10._ |
+| A-B27 The children of a first top-up | Adopted: the credit account read carries `students` (`id`, `name`) - every student for whom `resolve_payer` answers the account's payer now, the children a top-up accepts - through `students_paid_by` in `app/services/crm/payers.py` (SFP-1a). Declined: the preview's alternative of listing them with 0 minutes, a proposal the create would refuse (`topup_amount_out_of_range`) ([Credit accounts](#credit-accounts)). _Added 2026-12-10._ |
+| A-B28 Drift on an issued top-up | Adopted: from SFP-2b an issued top-up's refresh sets `drift` to false; `sevdesk_amount_differs` takes the place of `drift`, and `accept-sevdesk-amount` clears it; `needs_check` and `sevdesk_missing` count as for any invoice. A top-up draft keeps `drift` as any draft ([Invoice states](#invoice-states), [The invoice list](#the-invoice-list); SFP-2b). _Added 2026-12-10._ |
 | A-R12 The invoice e-mail as recipient (billing's part) | Adopted into M13's proposal, which stays **pending approval**: the recipient is the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient. The label is the one `registration.md`'s take-over gives `payer.invoice_email`. Without a recipient a send is `409 no_invoice_recipient`, and while sending is on the preview warns `no_invoice_recipient` ([Sending](#sending); SF6-8). _Added 2026-12-10._ |
 
 ## Family-visible texts
@@ -2351,15 +2368,23 @@ for `payer_name` (knotum Site's ask A-B21)._
   `registration.md`'s RG-7 calls it; the windows `route_lesson` reads come from `prepaid_windows(session,
   payer_party_ids)` in the same module, which `calendar-week.md`'s `prepaid` marker reads too._ The account read's
   fields and its filter `payer_id` ([Credit accounts](#credit-accounts)), names through `display_names`; if SF5-6
-  landed first, its blocks gain `prepaid_account_id` here (_added 2026-12-10_).
+  landed first, its blocks gain `prepaid_account_id` here (_added 2026-12-10_). The account's `students` come from
+  `students_paid_by(session, payer_party_ids)` in `app/services/crm/payers.py`, beside `resolve_payer`: the same
+  rule for a page of payers in one query - the students among the targets of a payer's `pays_for` that no other
+  party pays for, and the payer itself when it is a student no party pays for (_added 2026-12-10, knotum Site's
+  ask A-B27_).
 - _Tests that change:_ the preview and `GET /billable-lessons` tests of SF5-3 and SF5-4 gain the route `prepaid`;
-  `LINKS` in `tests/db/crm/test_crm_party_delete_api.py` gains `prepaid_account`; if SF5-6 landed first, its block
-  tests gain `prepaid_account_id`.
+  `NOT_AGGREGATE_WRITES` in `tests/db/crm/test_crm_write_services.py` gains `students_paid_by`, a read for billing
+  like `resolve_payer`; `LINKS` in `tests/db/crm/test_crm_party_delete_api.py` gains `prepaid_account`; if SF5-6
+  landed first, its block tests gain `prepaid_account_id`.
 - _Tests:_ BIL-42.
 - _Acceptance criteria:_
   - [ ] One open account per payer; a new one starts on or after the last close.
   - [ ] The account read carries exactly the SFP-1a fields of [Credit accounts](#credit-accounts); `balance_cents`
         equals a recomputation over its active entries; a page of 50 costs a fixed number of statements.
+  - [ ] `students` lists exactly the students `resolve_payer` answers the account's payer for: a child with a
+        second `pays_for`, and a child of another payer, are absent; the payer itself is listed when it is a student
+        no party pays for; `students_paid_by` agrees with `resolve_payer` on every synthetic case.
   - [ ] A lesson whose Berlin day lies in the window of its payer's account routes to `prepaid`; outside it, to
         the invoice.
   - [ ] A prepaid lesson is never in an invoice preview (`prepaid_payer`).
@@ -2402,8 +2427,8 @@ for `payer_name` (knotum Site's ask A-B21)._
 on a top-up's total is **pending approval** (M28); the slice ships without it._
 
 - _Technique:_ `invoice.kind` and `invoice.prepaid_account_id`; `billing.topup_position`, which freezes a top-up's
-  positions as sent - reconcile and drift compare them as they compare a lessons invoice's charges, and the next
-  top-up's proposal reads them (decided at the freeze), its subject from `topup_position.subject` (_added
+  positions as sent - reconcile and a draft's drift compare them as they compare a lessons invoice's charges, and
+  the next top-up's proposal reads them (decided at the freeze), its subject from `topup_position.subject` (_added
   2026-12-10_); `TopupPosition.student_party_id` joins `EXTERNAL_LINKS`;
   the top-up preview and create on the path of SF5-4 and SF6-1, with the request of
   [Credit accounts](#credit-accounts) (_amended 2026-12-10_); the top-up texts. The top-up scenarios land in their
@@ -2416,7 +2441,9 @@ on a top-up's total is **pending approval** (M28); the slice ships without it._
         proposal is the last top-up's composition, and its positions, sent back unchanged, preview the same
         composition at today's rates; before the first top-up it holds no positions and a total of 0.
   - [ ] `minutes` off the whole hour is `topup_amount_out_of_range` unless the top-up's total equals the account's
-        minus exactly; a total below 1 cent is too; a child of another payer is `mixed_payers`.
+        minus exactly; a total below 1 cent is too; a child outside the account read's `students` - another
+        payer's, one with a second `pays_for`, a person without the student role - is `mixed_payers`, and every
+        child in it passes that check.
   - [ ] Creating a top-up draft changes no balance.
   - [ ] The create is SF6-1's: pending row, one call, `unknown` and reconcile; the top-up's positions are in
         `topup_position` before the call, and reconcile and drift compare them (one test each).
@@ -2428,8 +2455,8 @@ on a top-up's total is **pending approval** (M28); the slice ships without it._
 - _Technique:_ the refresh of SF6-2 posts the credit for a top-up; `accept-sevdesk-amount`, which reads first and
   locks the row only after the read; `mark-cancelled` voids the credit; the payment badge, the unpaid-14-days flag,
   `topup_pending`, `low_credit` and its filter on the account read, `sevdesk_amount_differs` on the invoice, which
-  replaces `drift` for an issued top-up in `attention` ([Credit accounts](#credit-accounts),
-  [The invoice list](#the-invoice-list); _amended 2026-12-10_).
+  replaces `drift` for an issued top-up - its refresh sets `drift` to false ([Credit accounts](#credit-accounts),
+  [Invoice states](#invoice-states), [The invoice list](#the-invoice-list); _amended 2026-12-10_).
 - _Tests that change:_ the refresh tests of SF6-2 gain the top-up cases; the list tests of SF6-4 gain the top-up's
   `attention`.
 - _Tests:_ BIL-32, BIL-42, BIL-43.
@@ -2442,6 +2469,9 @@ on a top-up's total is **pending approval** (M28); the slice ships without it._
         with the sum its own read shows; the same sum changes nothing; a read that fails changes nothing and is
         `502`; two calls at once leave one active credit; after `accept-sevdesk-amount` the top-up leaves
         `attention`.
+  - [ ] The refresh of an issued top-up sets `drift` to false although its positions or its sum differ, a draft's
+        mark included; after `accept-sevdesk-amount` its list item carries neither `drift` nor
+        `sevdesk_amount_differs` (_added 2026-12-10_).
   - [ ] `mark-cancelled` on a top-up voids its credit.
   - [ ] Status 750 and 1000 show as a field; a top-up unpaid for more than 14 days is flagged; a balance of
         one hour or less at the highest rate valid today among the account's children is flagged unless a top-up
@@ -2981,8 +3011,8 @@ is wrong: its tests get a mutation probe.
 | BIL-36 $ | The dunning level is what sevDesk reports, or nothing. | Integrations, DB | SF6-6 |
 | BIL-37 $ | An invoice written by hand (pending M19) is recorded only after sevDesk shows it, issued, for the payer's contact with the sum of its lessons' charges, and charges its lessons once; its refresh compares the sum only. | Integrations, DB | SF6-9 |
 | BIL-41 | `hours_left` is the balance divided by the highest rate valid today among the account's children, rounded down to whole quarter hours; nothing stores hours. | Unit, DB | SFP-2c, pending M20 |
-| BIL-42 $ | A credit account's balance on its read equals its entries minus its charges; `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
-| BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, or the same sum, changes nothing. | Integrations, DB | SFP-2b |
+| BIL-42 $ | A credit account's balance on its read equals its entries minus its charges; its `students` are exactly the students for whom `resolve_payer` answers its payer; `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
+| BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, or the same sum, changes nothing; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
 | BIL-44 $ | The invoice mail goes to the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient; without a recipient the send is refused before its pending state, stores nothing and sends nothing, and the preview warns of it while sending is on. | DB | SF6-8, pending M13 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
@@ -3125,7 +3155,7 @@ No slice waits for a merge: dependent PRs form a stack ([`AGENTS.md`](../../AGEN
 | **SF-CLI** | SF7 | The maintainer can bill from here on; the admin screens follow. _Amended 2026-12-09: the admin app's screens read the slices added on 2026-12-09, which do not wait for SF7; whether SF-CLI is still wanted is M26 (proposal: defer it)._ |
 | **SF1-4**, **SF-PAY** | SF1-2; SF-PAY also SF1-4 | One stack, independent of SF5. The release that carries SF-PAY waits for Q19, the maintainer's doctor run on the real account. |
 | **SFP-1a**, **SFP-1b**, **SFP-1c** | SF5-4, PD12; each the one before; SFP-1a also SF2-4 | Their scenarios land in their own PRs first. _Re-timed 2026-12-09 (deviation 9): in parallel with SF6, stacked on SF5-4. Amended 2026-12-10: SF2-4 for the account read's names._ |
-| **SFP-2a**, **SFP-2b** | SFP-1c; SFP-2a also SF6-1, SFP-2b also SFP-2a and SF6-2 | _Re-timed 2026-12-09._ SFP-2a ships without an upper bound on a top-up's total until M28 is answered (_added 2026-12-10_). |
+| **SFP-2a**, **SFP-2b** | SFP-1c; SFP-2a also SF6-1, SFP-2b also SFP-2a and SF6-2 | _Re-timed 2026-12-09._ SFP-2a ships without an upper bound on a top-up's total until M28 is answered (_added 2026-12-10_). SFP-2a is released only together with SFP-2b: a top-up issued in between would carry no credit and a `drift` from its positions (_added 2026-12-10, knotum Site's ask A-B28_). |
 | **SFP-2c** | SFP-2b, M20 | _Added 2026-12-09._ |
 | **SF2-4**, **SF2-5** | SF2-2; each the one before | _Added 2026-12-09._ Can start at once. |
 | **SF2-6** | SF2-5, M12 | _Added 2026-12-09._ Pending approval (M12): neither built nor released before the answer. |
