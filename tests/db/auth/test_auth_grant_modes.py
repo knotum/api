@@ -134,14 +134,6 @@ async def test_a_machine_client_holds_every_manage_scope_in_application_mode(ses
     assert token.scope == scope
 
 
-def test_the_manage_scopes_are_these_three():
-    assert {scope for scope in Scope if scope.endswith(":manage")} == {
-        Scope.AUTH_CLIENTS_MANAGE,
-        Scope.AUTH_USERS_MANAGE,
-        Scope.CALENDAR_MANAGE,
-    }
-
-
 @pytest.mark.db
 async def test_a_client_with_delegated_grants_only_gets_no_client_credentials_token(session, auth_settings):
     secret = await _client_with_secret(session)

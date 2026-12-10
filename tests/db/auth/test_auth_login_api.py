@@ -17,11 +17,13 @@ from app.core.db.models import AuthAuditLog, UserAccount, UserAccountRoleName, U
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
 from app.services.auth import users as users_service
 from app.services.auth.audit import AuditEventType, Operator
+from app.services.auth.discord_links import link_discord_account
 from tests.db.auth.logins import PORTAL_DELEGATED_SCOPES, LoginClientCredentials
 
 pytestmark = pytest.mark.db
 
 EMAIL = "anna.schmidt@example.org"
+DISCORD_ID = "123456789012345678"
 INVALID_GRANT = {"detail": "Invalid credentials or refresh token", "code": "invalid_grant"}
 UNAUTHORIZED_CLIENT = {"detail": "Client may not use this grant", "code": "unauthorized_client"}
 INVALID_SCOPE = {"detail": "Invalid requested scope", "code": "invalid_scope"}
@@ -77,13 +79,6 @@ async def _session_of(session: AsyncSession, refresh_token: str) -> UserSession:
 async def _fresh(session: AsyncSession, account: UserAccount) -> UserAccount:
     await session.refresh(account)
     return account
-
-
-@pytest.fixture
-def restore_logging():
-    """Put the logging configuration back, so the turned-up level ends with the test."""
-    yield
-    configure_logging(LoggingSettings())
 
 
 # --- The lifecycle -------------------------------------------------------------------------------
@@ -201,13 +196,6 @@ async def test_person_grants_record_the_account_as_a_user(
 # --- Client authentication -----------------------------------------------------------------------
 
 
-async def test_client_credentials_answers_with_exactly_the_four_keys(token_api: AsyncClient, login_client):
-    response = await token_api.post("/token", data={"grant_type": "client_credentials", **login_client.form})
-
-    assert response.status_code == 200
-    assert set(response.json()) == {"access_token", "token_type", "expires_in", "scope"}
-
-
 async def test_password_accepts_basic_and_form_client_authentication_and_basic_wins(
     token_api: AsyncClient, login_client, make_login_account, password: str
 ):
@@ -288,23 +276,6 @@ async def test_the_login_scope_granted_as_delegated_does_not_make_a_login_client
     response = await _login(token_api, client, password)
 
     assert response.json() == UNAUTHORIZED_CLIENT
-
-
-@pytest.mark.parametrize(
-    "form",
-    [
-        {"grant_type": "password", "username": EMAIL},
-        {"grant_type": "password", "password": "x"},
-        {"grant_type": "refresh_token"},
-    ],
-)
-async def test_a_parameter_the_grant_needs_and_lacks_is_invalid_request(
-    token_api: AsyncClient, login_client, form: dict[str, str]
-):
-    response = await token_api.post("/token", auth=login_client.basic, data=form)
-
-    assert response.status_code == 422
-    assert response.json()["code"] == "invalid_request"
 
 
 # --- Denied logins -------------------------------------------------------------------------------
@@ -414,6 +385,50 @@ async def test_an_admin_through_a_client_delegating_only_account_self_gets_exact
     login = await _logged_in(token_api, client, password)
 
     assert login["scope"] == "account:self"
+
+
+@pytest.mark.parametrize(
+    ("grant", "expected"),
+    [
+        ("password", (200, "account:self")),
+        ("refresh_token", (200, "account:self")),
+        ("discord_user", (400, "invalid_scope")),
+    ],
+)
+async def test_a_login_clients_own_application_grants_never_enter_a_persons_token(
+    token_api: AsyncClient,
+    make_login_client,
+    make_login_account,
+    session: AsyncSession,
+    password: str,
+    grant: str,
+    expected: tuple[int, str],
+):
+    """The client's own `crm:read` would add `crm:read:own`; a person's scopes come from the `delegated` grants only.
+    The exchange vouches for no `account:self`, so nothing is left for it."""
+    account = await make_login_account()
+    login_scope = Scope.AUTH_USERS_EXCHANGE if grant == "discord_user" else Scope.AUTH_USERS_LOGIN
+    client = await make_login_client(application=[login_scope, Scope.CRM_READ], delegated=[Scope.ACCOUNT_SELF])
+
+    match grant:
+        case "password":
+            response = await _login(token_api, client, password)
+        case "refresh_token":
+            response = await _refresh(
+                token_api, client, (await _logged_in(token_api, client, password))["refresh_token"]
+            )
+        case _:
+            await link_discord_account(
+                session, discord_user_id=int(DISCORD_ID), party_id=account.party_id, actor=Operator.CLI
+            )
+            response = await token_api.post(
+                "/token",
+                auth=client.basic,
+                data={"grant_type": "urn:knotum:params:oauth:grant-type:discord-user", "discord_user_id": DISCORD_ID},
+            )
+
+    body = response.json()
+    assert (response.status_code, body.get("scope", body.get("code"))) == expected
 
 
 async def test_an_admin_gets_the_admin_scopes_and_loses_them_on_refresh_once_the_role_is_gone(

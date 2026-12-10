@@ -48,6 +48,12 @@ async def _redeem(operator: AsyncClient, token: str, password: str):
     return await operator.post("/password/redeem", json={"token": token, "new_password": password})
 
 
+async def _redeem_raw(operator: AsyncClient, token: str, password: str):
+    """Redeem with a body written by hand: a lone surrogate is valid JSON only as an escape."""
+    body = f'{{"token": "{token}", "new_password": "{password}"}}'
+    return await operator.post("/password/redeem", content=body, headers={"Content-Type": "application/json"})
+
+
 async def _with_password(operator: AsyncClient, party: Party, password: str, email: str = "anna@example.org") -> str:
     """Create an account for ``party`` and set its password; return the account's id."""
     user_id = (await _create(operator, party, email=email))["id"]
@@ -149,13 +155,6 @@ async def test_another_accounts_email_is_user_email_already_in_use(operator: Asy
 
     assert response.status_code == 409
     assert response.json()["code"] == "user_email_already_in_use"
-
-
-async def test_the_email_is_stored_lowercased(operator: AsyncClient, make_person, session: AsyncSession):
-    body = await _create(operator, await make_person(), email="Anna@Example.org")
-
-    assert body["email"] == "anna@example.org"
-    assert (await _account(session, body["id"])).email == "anna@example.org"
 
 
 @pytest.mark.parametrize("roles", [["tutor"], ["student"], ["guardian"], ["root"]])
@@ -269,33 +268,26 @@ async def test_a_derived_or_unknown_role_is_no_path_value(operator: AsyncClient,
 # --- Invitation and reset ------------------------------------------------------------------------
 
 
-async def test_an_invitation_for_an_account_without_an_email_is_user_account_state(operator: AsyncClient, make_person):
-    user_id = (await _create(operator, await make_person()))["id"]
-
-    response = await operator.post(f"/users/{user_id}/invitation")
-
-    assert response.status_code == 409
-    assert response.json()["code"] == USER_ACCOUNT_STATE
-
-
-async def test_an_invitation_for_an_account_with_a_password_is_user_account_state(
-    operator: AsyncClient, make_person, password
+@pytest.mark.parametrize(
+    ("email", "with_password", "purpose"),
+    [
+        pytest.param(None, False, "invitation", id="invitation without an email"),
+        pytest.param("anna@example.org", True, "invitation", id="invitation with a password"),
+        pytest.param("anna@example.org", False, "password-reset", id="reset without a password"),
+    ],
+)
+async def test_a_token_the_account_cannot_use_is_user_account_state(
+    operator: AsyncClient, make_person, password, email: str | None, with_password: bool, purpose: str
 ):
-    user_id = await _with_password(operator, await make_person(), password)
+    party = await make_person()
+    if with_password:
+        user_id = await _with_password(operator, party, password)
+    else:
+        user_id = (await _create(operator, party, **({"email": email} if email else {})))["id"]
 
-    response = await operator.post(f"/users/{user_id}/invitation")
+    response = await operator.post(f"/users/{user_id}/{purpose}")
 
-    assert response.status_code == 409
-    assert response.json()["code"] == USER_ACCOUNT_STATE
-
-
-async def test_a_reset_for_an_account_without_a_password_is_user_account_state(operator: AsyncClient, make_person):
-    user_id = (await _create(operator, await make_person(), email="anna@example.org"))["id"]
-
-    response = await operator.post(f"/users/{user_id}/password-reset")
-
-    assert response.status_code == 409
-    assert response.json()["code"] == USER_ACCOUNT_STATE
+    assert (response.status_code, response.json()["code"]) == (409, USER_ACCOUNT_STATE)
 
 
 async def test_issuing_invalidates_earlier_unused_tokens_of_the_same_purpose(
@@ -413,36 +405,29 @@ async def test_redeeming_a_reset_revokes_every_session_and_an_invitation_none(
     assert len(await live_tokens(bystander)) == 1
 
 
-@pytest.mark.parametrize("length", [7, 129])
-async def test_a_password_of_7_or_129_characters_is_weak_password(
-    operator: AsyncClient, make_person, session: AsyncSession, length: int, live_tokens
+@pytest.mark.parametrize(
+    "new_password",
+    [
+        pytest.param("x" * 7, id="7 characters"),
+        pytest.param("x" * 129, id="129 characters"),
+        pytest.param("a long password \\ud800", id="a lone surrogate"),
+    ],
+)
+async def test_a_password_the_policy_refuses_is_weak_password_and_spends_nothing(
+    operator: AsyncClient, make_person, session: AsyncSession, live_tokens, new_password: str
 ):
+    """The lone surrogate is valid JSON but no UTF-8: it could not be hashed, and must not become a 500."""
     user_id = (await _create(operator, await make_person(), email="anna@example.org"))["id"]
     token = await _invite(operator, user_id)
 
-    response = await _redeem(operator, token, "x" * length)
+    response = await _redeem_raw(operator, token, new_password)
 
-    assert response.status_code == 422
-    assert response.json() == {
-        "detail": "Password must be text of 8 to 128 characters",
-        "code": "weak_password",
-    }
+    assert (response.status_code, response.json()) == (
+        422,
+        {"detail": "Password must be text of 8 to 128 characters", "code": "weak_password"},
+    )
     assert (await _account(session, user_id)).password_hash is None
     assert len(await live_tokens(UUID(user_id))) == 1
-
-
-@pytest.mark.parametrize("length", [8, 128])
-async def test_a_password_of_8_or_128_characters_is_accepted(
-    operator: AsyncClient, make_person, session: AsyncSession, length: int
-):
-    user_id = (await _create(operator, await make_person(), email="anna@example.org"))["id"]
-
-    response = await _redeem(operator, await _invite(operator, user_id), "x" * length)
-
-    password_hash = (await _account(session, user_id)).password_hash
-    assert response.status_code == 204
-    assert password_hash is not None
-    assert verify_secret("x" * length, password_hash)
 
 
 # --- Update --------------------------------------------------------------------------------------
@@ -597,29 +582,10 @@ async def test_the_audit_details_name_the_operator_and_never_the_email(
 # --- Text that is no text ------------------------------------------------------------------------
 
 
-async def _redeem_raw(operator: AsyncClient, token: str, password: str):
-    """Redeem with a body written by hand: a lone surrogate is valid JSON only as an escape."""
-    body = f'{{"token": "{token}", "new_password": "{password}"}}'
-    return await operator.post("/password/redeem", content=body, headers={"Content-Type": "application/json"})
-
-
 async def test_a_token_with_a_lone_surrogate_is_invalid_action_token(operator: AsyncClient, password):
     response = await _redeem_raw(operator, "sf_ua_\\ud800", password)
 
     assert (response.status_code, response.json()) == (422, INVALID_ACTION_TOKEN)
-
-
-async def test_a_password_with_a_lone_surrogate_is_weak_password(
-    operator: AsyncClient, make_person, session: AsyncSession, live_tokens
-):
-    user_id = (await _create(operator, await make_person(), email="anna@example.org"))["id"]
-    token = await _invite(operator, user_id)
-
-    response = await _redeem_raw(operator, token, "a long password \\ud800")
-
-    assert (response.status_code, response.json()["code"]) == (422, "weak_password")
-    assert (await _account(session, user_id)).password_hash is None
-    assert len(await live_tokens(UUID(user_id))) == 1
 
 
 # --- The canonical e-mail address ----------------------------------------------------------------

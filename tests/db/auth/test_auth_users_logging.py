@@ -22,13 +22,6 @@ EMAIL = "anna.schmidt@example.org"
 SNOWFLAKE = "123456789012345678"
 
 
-@pytest.fixture
-def restore_logging():
-    """Put the logging configuration back, so the turned-up level ends with the test."""
-    yield
-    configure_logging(LoggingSettings())
-
-
 async def test_the_create_invite_redeem_flow_logs_neither_the_token_the_password_nor_the_email(
     operator: AsyncClient, make_person, session: AsyncSession, password: str, restore_logging, capsys
 ):
