@@ -1,6 +1,6 @@
 # Spec: Test budget (a written test contract, and fewer tests that guard it)
 
-> Status: In progress - A1 done; accepted 2026-12-05 | Arc `test-budget`
+> Status: In progress - A1 and A2 done; accepted 2026-12-05 | Arc `test-budget`
 > Decisions E-01 to E-08 are the maintainer's (2026-12-05) and closed. knotum Site runs the same arc in parallel:
 > the wording E-01 adds to `AGENTS.md` is shared and stays identical in both repositories, except for the table
 > idiom (`pytest.mark.parametrize` here, `test.each` there).
@@ -106,7 +106,32 @@ Every B slice states, before and after, in _How it was checked_:
 
 ### Baseline
 
-Recorded by A2.
+Recorded by A2 on its own branch (`main` plus A2) at the arc's start (2026-12-05 to 2026-12-07), on one machine
+and in one series with the measures of every B slice, so that before and after compare.
+
+| Measure | Value |
+|---|---|
+| Test files and lines | 183 files, 45,214 lines (`app/` and `scripts/`: 22,630 lines) |
+| Cases | 4,831 collected without the contract tests |
+| `just check` | 79.5 s wall clock, 3,366 tests (idle machine) |
+| `just check-all` | 485 s wall clock, 4,831 tests (idle machine) |
+| `just mutate` | 4,895 mutants in 280 min (idle machine) |
+
+| Scope directory | Killed | Timeout | Survived | No tests | Score |
+|---|---|---|---|---|---|
+| `app/api/v1/auth` | 188 | 0 | 43 | 5 | 79.7 % |
+| `app/api/v1/billing` | 120 | 0 | 16 | 0 | 88.2 % |
+| `app/core/auth` | 319 | 0 | 78 | 5 | 79.4 % |
+| `app/integrations/sevdesk` | 672 | 0 | 77 | 0 | 89.7 % |
+| `app/services/auth` | 1,829 | 7 | 300 | 0 | 86.0 % |
+| `app/services/billing` | 1,106 | 9 | 121 | 0 | 90.2 % |
+| All | 4,234 | 16 | 635 | 10 | 86.8 % |
+
+A first run beside other test suites had counted 89.2 % (44 timeouts, 4,324 killed): under load, mutants time out
+and tests fail that pass on an idle machine. A sample of the idle run's survivors, rerun one by one, survives
+again - among them `validate_access_token` accepting a token without `exp`, `iat` or `jti`, which no test sends.
+The idle run above is the baseline. Two mutants of `app/services/billing` that change an ordering by random `uuid4`
+ids are caught by chance from run to run; a slice names them, not counts them as a loss.
 
 ## Success metrics
 
@@ -148,8 +173,8 @@ Review levels: `deep` for B1, B3, B4, B5-2, B5-3, B5-7 and B6 (money, auth, migr
 - _Tests that change:_ `tests/db/conftest.py` (default C).
 - _Tests:_ none.
 - _Acceptance criteria:_
-  - [ ] `just mutate` runs from a clean checkout and prints the scores per scope directory.
-  - [ ] The [baseline](#baseline) holds the times of `just check` and `just check-all`, the counts and the scores,
+  - [x] `just mutate` runs from a clean checkout and prints the scores per scope directory.
+  - [x] The [baseline](#baseline) holds the times of `just check` and `just check-all`, the counts and the scores,
         with the mutation run's runtime.
 
 **B1 - Root config and logging tests.**

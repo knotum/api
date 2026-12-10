@@ -112,6 +112,39 @@ test-file file:
 test-one test:
     uv run pytest -k {{ quote(test) }}
 
+# Mutation run over the billing and auth code (docs/specs/test-budget.md): one throwaway Postgres for the run, a
+# database per mutant process, a fresh `mutants/` each time; prints the score per directory. Slow, not in `check`.
+mutate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    container=$(docker run --detach --rm --env POSTGRES_PASSWORD=mutmut --publish 127.0.0.1::5432 postgres:17)
+    trap 'docker rm --force "$container" >/dev/null' EXIT
+    port=$(docker port "$container" 5432/tcp | head -n 1 | cut -d : -f 2)
+    for _ in $(seq 60); do
+        docker exec "$container" pg_isready --host 127.0.0.1 --username postgres --quiet && break
+        sleep 1
+    done
+    docker exec "$container" pg_isready --host 127.0.0.1 --username postgres --quiet
+    if [ -f mutmut-results.txt ]; then mv mutmut-results.txt mutmut-results.before.txt; fi
+    rm -rf mutants
+    start=$SECONDS
+    TEST_DB__URL="postgresql+asyncpg://postgres:mutmut@127.0.0.1:${port}/postgres" uv run mutmut run
+    printf 'runtime: %d min\n' $(( (SECONDS - start) / 60 ))
+    uv run mutmut results --all true > mutmut-results.txt
+    printf "%-26s %7s %8s %9s %9s %6s %6s\n" directory killed timeout survived "no tests" other score
+    awk -F ': ' '
+        { sub(/^ +/, "", $1); split($1, part, "."); dir = part[1] "/" part[2] "/" part[3] }
+        { if (part[2] == "api") dir = dir "/" part[4] }
+        { status = ($2 ~ /^(killed|timeout|survived|no tests)$/) ? $2 : "other"; count[dir, status]++; dirs[dir] = 1 }
+        END {
+            for (dir in dirs) {
+                caught = count[dir, "killed"] + count[dir, "timeout"]
+                missed = count[dir, "survived"] + count[dir, "no tests"] + count[dir, "other"]
+                printf "%-26s %7d %8d %9d %9d %6d %5.1f%%\n", dir, count[dir, "killed"], count[dir, "timeout"], \
+                    count[dir, "survived"], count[dir, "no tests"], count[dir, "other"], 100 * caught / (caught + missed)
+            }
+        }' mutmut-results.txt | sort
+
 # --- Workers ---
 
 # Run the housekeeping worker loop locally (deletes auth sessions and one-time tokens 30 days past expiry and finished jobs; beats for /health).

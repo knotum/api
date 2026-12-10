@@ -218,6 +218,15 @@ From [`api-conventions.md`](specs/api-conventions.md), [ADR 0006](decisions/0006
 | OPS-4 $ | The import boundaries hold: the CRM imports only `app.core`, the shared API vocabulary and itself; each other domain imports what `ARCHITECTURE.md` names; the rule modules are pure; one writer per external link table. | Unit |
 | OPS-5 | The image runs on the Python `.python-version` names (`test_python_version`). | Unit |
 
+## Mutation run
+
+`just mutate` mutates the billing and auth code (`[tool.mutmut]` in `pyproject.toml`: `app/services/billing/`,
+`app/api/v1/billing/`, `app/integrations/sevdesk/`, `app/services/auth/`, `app/core/auth/`, `app/api/v1/auth/`) and runs
+the suite against every mutant, the DB tests included; it prints a score per directory: killed and timed-out mutants
+over all mutants. A PR that removes or rewrites tests of these rows states the scores before and after; they may not
+fall, except for a mutant the PR shows to be equivalent. The baseline is in
+[`specs/test-budget.md`](specs/test-budget.md).
+
 ## Out of scope
 
 - **Configuration for its own sake** (`AGENTS.md`, _Test budget_): workflows, the Dockerfile, release config, the

@@ -1,9 +1,11 @@
+import asyncio
 import os
 from collections.abc import AsyncGenerator, Iterator
 
+import asyncpg
 import pytest
 from docker.errors import DockerException
-from sqlalchemy import event, text
+from sqlalchemy import event, make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from testcontainers.community.postgres import PostgresContainer
 
@@ -16,8 +18,38 @@ _PREPARED_DB_URLS: set[str] = set()
 
 
 @pytest.fixture(scope="session")
-def test_db_url() -> str | None:
-    return os.getenv("TEST_DB__URL")
+def test_db_url() -> Iterator[str | None]:
+    url = os.getenv("TEST_DB__URL")
+    if url and os.getenv("MUTANT_UNDER_TEST"):
+        yield from _database_of_this_process(url)
+    else:
+        yield url
+
+
+def _database_of_this_process(url: str) -> Iterator[str]:
+    """Under ``just mutate`` mutants run in parallel processes, and each gets a database of its own.
+
+    The DB tests recreate the tables once per process and commit in their concurrency cases, so a shared database
+    would make a mutant's result depend on what runs beside it (``docs/specs/test-budget.md``, decision C).
+    """
+    server = make_url(url)
+    own = server.set(database=f"mutant_{os.getpid()}")
+    admin = server.set(drivername="postgresql").render_as_string(hide_password=False)
+
+    async def execute(statement: str) -> None:
+        connection = await asyncpg.connect(admin)
+        try:
+            await connection.execute(statement)
+        finally:
+            await connection.close()
+
+    asyncio.run(execute(f'CREATE DATABASE "{own.database}"'))
+    try:
+        yield own.render_as_string(hide_password=False)
+    finally:
+        asyncio.run(execute(f'DROP DATABASE "{own.database}" WITH (FORCE)'))
+        # mutmut runs pytest more than once in one process: the next run's database starts empty again.
+        _PREPARED_DB_URLS.discard(own.render_as_string(hide_password=False))
 
 
 @pytest.fixture(scope="session")

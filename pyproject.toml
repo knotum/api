@@ -34,7 +34,7 @@ exclude-newer = "3 days"
 knotum-core = { git = "https://github.com/knotum/core.git", tag = "v0.3.0" }
 
 [dependency-groups]
-dev = [{ include-group = "tests" }, "ruff>=0.17.6"]
+dev = [{ include-group = "tests" }, "mutmut>=3.9.0", "ruff>=0.17.6"]
 tests = [
     "ty>=0.0.107",
     "pytest>=9.2.0",
@@ -83,3 +83,42 @@ markers = [
 
 [tool.ty.terminal]
 error-on-warning = true
+
+# `just mutate` (docs/specs/test-budget.md, E-06 and decision B): the billing and auth code, with the suite minus the
+# contract tests and the checks that read the sources mutmut rewrites (the architecture and purity checks).
+[tool.mutmut]
+source_paths = ["app/"]
+only_mutate = [
+    "app/services/billing/*",
+    "app/api/v1/billing/*",
+    "app/integrations/sevdesk/*",
+    "app/services/auth/*",
+    "app/core/auth/*",
+    "app/api/v1/auth/*",
+]
+pytest_add_cli_args_test_selection = [
+    "tests/",
+    "-m",
+    "not contract",
+    "--ignore-glob=*architecture*",
+    "--deselect=tests/test_billing_calendar_rules.py::test_the_calendar_rules_are_pure",
+    # Adds a model to `Base.metadata` for good; mutmut runs pytest several times in one process.
+    "--deselect=tests/db/test_base.py::test_base_table_args_extending",
+]
+# What the tests read besides `app/` and `tests/`.
+also_copy = [
+    "scripts/",
+    "migrations/",
+    "docs/",
+    "alembic.ini",
+    "justfile",
+    "dockerfile",
+    "compose.yml",
+    "openapi.json",
+    ".env.example",
+    ".python-version",
+    ".gitignore",
+    ".github/",
+    "release-please-config.json",
+    ".release-please-manifest.json",
+]
