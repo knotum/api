@@ -86,6 +86,8 @@
 > `PUT /lessons/{lesson_id}/cancellation` and `LessonResponse.cancellation`, only with status `cancelled`, in a
 > slice of its own (SF2-5b) that stays **pending approval** (M21), so SF2-4 and SF2-5 ship without it; M21's
 > proposal follows the maintainer's answer knotum Site reports, not yet confirmed here; new test row BIL-45.
+> **Amended 2026-12-09:** following the roadmap's decision of 2026-12-09, a tentative appointment is no lesson
+> (`reason = tentative`, checked right after all-day); the slice is CW-1 of [`calendar-week.md`](calendar-week.md).
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -577,6 +579,7 @@ What happens to an occurrence, first match wins:
 | Occurrence | Result |
 |---|---|
 | All day | No lesson; `reason = all_day`. |
+| `showAs` is `tentative` - an offered slot of [`calendar-week.md`](calendar-week.md), or one made by hand | No lesson; `reason = tentative`. Once it is `busy`, the next import proposes its lesson like any other occurrence. |
 | Category "Telefon", or a location that is a phone number: stripped, an optional leading `+`, then only digits, spaces and `/ ( ) -`, with 5 to 15 digits | No lesson; `reason = phone`. |
 | Title `Kennenlernen mit <Name>`: a subject that contains `kennenlern` after normalisation, such as `Erstes Kennenlernen` or `Kennenlerngespräch` | No lesson; `reason = first_meeting`. `Kennenlernen` is never read as a subject. |
 | Title without ` mit ` | No lesson; `reason = no_title_pattern`. Shows as unassigned. |
@@ -1583,7 +1586,7 @@ repository.
 | `SEVDESK__CONTACT_PERSON_ID` | SF1-2 | The contact person on invoices. |
 | `SEVDESK__HOUR_UNIT_ID` | SF1-2 | The unit `Std`. |
 | `SEVDESK__PART_IDS` | SF5-4 | Subject label to sevDesk part id (PD4). |
-| `GRAPH__MODE` | SF4-1 | As for sevDesk. Billing's import only reads, so both values behave alike for it; from SF2-7 the `Abgesagt` write leaves only in `live`. The Graph client's writes are the calendar categories arc's (`set_categories` and the subscription calls) and SF2-7's. _Amended 2026-12-04 by the calendar-categories arc: the calendar client now writes - an event's categories, a subscription, the category list - and in `dry_run` only plans those writes; billing's reads behave alike in both modes._ _Amended 2026-12-09: said "The calendar client has no write - its token request is declared a read"._ |
+| `GRAPH__MODE` | SF4-1 | As for sevDesk. Billing's import only reads, so both values behave alike for it; from SF2-7 the `Abgesagt` write leaves only in `live`. The Graph client's writes are the calendar categories arc's (`set_categories` and the subscription calls), SF2-7's, and the lesson-calendar event writes of `calendar-week.md` (CW-3). _Amended 2026-12-04 by the calendar-categories arc: the calendar client now writes - an event's categories, a subscription, the category list - and in `dry_run` only plans those writes; billing's reads behave alike in both modes._ _Amended 2026-12-09: said "The calendar client has no write - its token request is declared a read"._ |
 | `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID` | SF4-1 | The Entra app `knotum-api`. |
 | `GRAPH__CERTIFICATE_PEM`, `GRAPH__PRIVATE_KEY_PEM` | SF4-1 | This location's credential in secret settings: the PEM text, base64-encoded into one line. No file is mounted. |
 | `GRAPH__MAILBOX`, `GRAPH__CALENDAR_NAME` | SF4-1 | The one lesson calendar. |
