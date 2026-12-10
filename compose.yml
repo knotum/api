@@ -3,7 +3,7 @@
 # it restores an earlier tag's whole compose.yml (README, "Rolling back").
 services:
   migrate:
-    image: ghcr.io/knotum/api:v0.6.0 # x-release-please-version
+    image: ghcr.io/knotum/api:v0.7.0 # x-release-please-version
     pull_policy: always
     restart: "no"
     env_file:
@@ -13,7 +13,7 @@ services:
       - dokploy-network
 
   app:
-    image: ghcr.io/knotum/api:v0.6.0 # x-release-please-version
+    image: ghcr.io/knotum/api:v0.7.0 # x-release-please-version
     pull_policy: always
     restart: unless-stopped
     env_file:
@@ -33,7 +33,7 @@ services:
   # image's HEALTHCHECK probes the API on :8000, which this container does not serve - /health reports
   # the worker through its heartbeat instead.
   worker:
-    image: ghcr.io/knotum/api:v0.6.0 # x-release-please-version
+    image: ghcr.io/knotum/api:v0.7.0 # x-release-please-version
     pull_policy: always
     restart: unless-stopped
     env_file:
@@ -51,7 +51,7 @@ services:
   # task of its own. Same image, its own entrypoint, the DB connection; SKIP LOCKED claims make several
   # replicas safe. Like `worker`, it serves no :8000, so the image's HEALTHCHECK is disabled.
   jobs:
-    image: ghcr.io/knotum/api:v0.6.0 # x-release-please-version
+    image: ghcr.io/knotum/api:v0.7.0 # x-release-please-version
     pull_policy: always
     restart: unless-stopped
     env_file:
