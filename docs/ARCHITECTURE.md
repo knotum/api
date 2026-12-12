@@ -428,8 +428,10 @@ writes `billing:write`.
   with two siblings at different rates, a student who pays for themselves, and lessons in every status, through the
   CRM and billing services. The lessons fall in the current Berlin month and the one before: a second run in the
   same month changes no row, a run in a later month adds that month's lessons. It checks the configured database URL
-  before it connects (`local_host_class`): only `postgresql+asyncpg` without query parameters, and only `localhost`,
-  a loopback address or a single-label host name (a compose service) pass.
+  before it connects (`local_host_class` in [`app/core/db/local_host.py`](../app/core/db/local_host.py)): only
+  `postgresql+asyncpg` without query parameters, and only `localhost` or a loopback address pass. In an agent
+  session (`CLAUDECODE=1`, `app/core/agent_session.py`) `Database.from_url` and the online migrations apply the same
+  check to every connection.
 - **Backfill.** `just billing-backfill <file> [--apply]`
   ([`app/cli/billing_backfill.py`](../app/cli/billing_backfill.py)) is the maintainer's data step: it applies a mapping
   CSV - `student_party_id`, `payer_party_id`, `sevdesk_contact_id`, `manual_billing`, `rate_cents_per_hour`,

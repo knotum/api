@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 import app.core.db.models  # noqa: F401  -- imported for its side effect of populating Base.metadata
 from app.core.db.config import DatabaseSettings
+from app.core.db.local_host import refuse_remote_database_in_agent_session
 from app.core.db.models.base import Base
 from app.core.db.models.schemata import get_schemata
 
@@ -55,8 +56,10 @@ def _do_run_migrations(connection) -> None:
 
 
 async def run_migrations_online() -> None:
+    url = _database_url()
+    refuse_remote_database_in_agent_session(url)
     configuration = config.get_section(config.config_ini_section, {})
-    configuration["sqlalchemy.url"] = _database_url()
+    configuration["sqlalchemy.url"] = url
     connectable = async_engine_from_config(
         configuration,
         prefix="sqlalchemy.",

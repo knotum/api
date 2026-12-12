@@ -111,6 +111,7 @@ From `AGENTS.md` (_Data and secrets_) and the specs' security rules.
 | DP-7 $ | Data that may carry names stays out of side channels: a refused setting repeats no input, a job's payload holds ids only. | Unit |
 | DP-8 $ | Only `app/integrations/transport.py` reaches the network, and only the Graph token request sends a form as a read, so `dry_run` and unknown outcomes cannot be bypassed. | Unit |
 | DP-9 $ | A probe against a live mailbox runs only by hand: it refuses CI and pytest without a mock transport, sends each write once, deletes what it created and names what it left behind, also after an interrupt. | Scripts |
+| DP-10 $ | An agent session (`CLAUDECODE=1`) reaches no live system through the code: `Database.from_url` and the online migrations refuse a host but `localhost` or a loopback address before an engine exists, and `sevdesk-doctor live` refuses to start. | Unit |
 
 ### Migrations
 
