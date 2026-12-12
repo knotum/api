@@ -27,8 +27,8 @@ commands, conventions and working rules; the _why_ lives in [`docs/`](docs/). "T
 Everything runs through [`just`](justfile), which wraps `uv`:
 
 - `just dev` - API with auto-reload (`http://localhost:8000`).
-- `just check` - lint, format check, typecheck, `openapi-check`, the agent guard's tests (`just test-guard`, node)
-  and the tests without DB; `just check-all` adds the DB tests. `just test`, `just test-db` (only `@pytest.mark.db`),
+- `just check` - lint, format check, typecheck, `openapi-check` and the tests without DB; `just check-all` adds the
+  DB tests. `just test`, `just test-db` (only `@pytest.mark.db`),
   `just test-without-db`, `just test-one <name>`, `just test-file <path>`.
 - `just mutate` - the mutation run over the billing and auth code (needs Docker, takes long; not in `check`): a
   pruning PR states its scores before and after ([`docs/testing.md`](docs/testing.md)).
@@ -38,8 +38,7 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 - `just bootstrap-admin --party-id <uuid> --email <address>` - ensure an enabled admin account for a person party
   and print its invitation (or, once it has a password, a reset token): the break-glass command.
 - `just seed-demo` - write synthetic families, students, rates and lessons for local screens; it refuses any
-  database host but `localhost`, a loopback address or a single-label name, and a URL with query parameters; it
-  needs a local database.
+  database host but `localhost` or a loopback address, and a URL with query parameters; it needs a local database.
 - `just billing-backfill <file> [--apply]` - the maintainer's data step: apply a confirmed payer mapping CSV from
   outside the repository to the configured database, production included; a dry run without `--apply`. It has no
   host guard, so an agent never runs it; agents exercise it only in tests.
@@ -95,25 +94,24 @@ Everything runs through [`just`](justfile), which wraps `uv`:
   maintainer runs; agents see only counts or redacted output.
 - **Secrets**: never read or print `.env` files, only the tracked `*.example` files. No environment dumps, no remote
   shells. A prompt for credentials or a login means stop and ask.
-- **The agent guard** (`.claude/hooks/guard.mjs`) blocks secret reads, remote shells, repo administration, the data
-  recipes (`just seed-demo`, `just billing-backfill`), `just sevdesk-doctor live`, the sevDesk modules run without
-  their recipe and unsigned commits. It holds for the maintainer's confirmation in the permission dialog: merges,
-  approvals (`gh pr review --approve`), workflow runs (`gh workflow run`, `enable`, `disable`, `gh run rerun`:
-  `deploy.yml` deploys to production), edits or deletions of existing issue, pull request and review comments, the
-  commands below that use the configured database (also run directly: Alembic except its offline commands,
-  `fastapi dev`, `uvicorn`, their modules; `with-test-db` sets `TEST_DB__URL`, not `DB__URL`), and the sevDesk trial
-  recipes. It reads the justfile to tell a recipe from its arguments, and checks what `just --command` runs. It
-  catches accidents, it is no security boundary. A block means stop and ask, never work around it; a dialog an agent
-  opens only for what the maintainer asked for in the session.
+- **Agent safeguards** catch accidents; they are no security boundary. The deny rules in `.claude/settings.json` block
+  secret reads, environment dumps, remote shells, repo administration, unsigned commits, the data recipes and
+  `just sevdesk-doctor live`; its ask rules hold merges and the sevDesk trial recipes for the maintainer's dialog. In
+  code, under `CLAUDECODE=1`, the database connection and the online migrations refuse a host but `localhost` or a
+  loopback address (`app/core/db/local_host.py`), and `sevdesk-doctor live` refuses to start. A block, a refusal or
+  a dialog means stop and ask, never work around it. Approvals, workflow runs (`deploy.yml` deploys to production)
+  and merges an agent starts only when the maintainer asks for it in the session.
+- **No hooks in `.claude/settings.json`**: machine policy (managed and user settings) lives outside the repository.
 - **No new external service** without asking. **Legal texts** change only on an explicit request; flag a change that
   may affect one.
 - **The configured database may be production.** The settings read `.env`; production is KnotumDB, reachable from
-  outside only over the tailnet. `just dev`, `just dev-local-core`, `just docker-run`, `just bootstrap-client`,
-  `just bootstrap-admin`, `just worker-housekeeping`, `just worker-jobs` and Alembic run only after the maintainer
-  confirms in the session that `DB__URL` is local: `bootstrap-admin` prints tokens, `worker-housekeeping` deletes
-  rows, `worker-jobs` claims and works the queue's jobs - and a `calendar.*` job calls Microsoft Graph with the
-  configured `GRAPH__*` settings, so an agent never runs it against a database that holds a mailbox. `just seed-demo`
-  and `just billing-backfill` an agent never runs: they write rows, and `billing-backfill` is meant for production.
+  outside only over the tailnet. In an agent session `just dev`, `just dev-local-core`, `just docker-run`,
+  `just bootstrap-client`, `just bootstrap-admin`, `just worker-housekeeping`, `just worker-jobs` and Alembic refuse
+  a `DB__URL` that is not local, before they connect. A local one is no licence either: `bootstrap-admin` prints
+  tokens, `worker-housekeeping` deletes rows, `worker-jobs` claims and works the queue's jobs - and a `calendar.*` job
+  calls Microsoft Graph with the configured `GRAPH__*` settings, so an agent never runs it against a database that
+  holds a mailbox. `just seed-demo` and `just billing-backfill` an agent never runs: they write rows, and
+  `billing-backfill` is meant for production.
 - **sevDesk is a live system, its trial too.** An agent runs the trial recipes (`just sevdesk-doctor trial`,
   `just contract-sevdesk`, `just sevdesk-spike`) only after the maintainer's go in the session, and
   `just sevdesk-doctor live` never. The trial's settings live in the env file the recipes name, outside the
@@ -149,7 +147,7 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 - **Briefs and handoffs** follow the [agent work guide](docs/agent-work.md): a subagent that does not load this file
   gets its paragraph verbatim; a handoff goes into the chat, for a phase also onto its last PR, never into a file.
   PR bodies follow the pull request template; what is meant for the maintainer goes into the chat handoff, not the PR.
-- **Billing slices run only in Claude Code**: only there do the maintainer's deny rules and guard hook apply; no
+- **Billing slices run only in Claude Code**: only there do the deny rules and the `CLAUDECODE` code checks apply; no
   other agent tool takes them.
 
 ## Test budget
@@ -200,13 +198,12 @@ contract as deletion candidates.
 - Work on a short-lived branch from `origin/main`, push it and open a PR from the pull request template.
   Run `git status -sb` before every edit: a merge deletes the branch and can leave the checkout on `main`.
 - **The maintainer merges**, and every PR lands by squash, so `main` stays "Verified"; `git ship` is no longer a way
-  onto `main`. An agent merges only when the maintainer asks for it in the session and confirms the guard's dialog,
-  never on its own. The why: [`release-flow.md`](docs/specs/release-flow.md), decisions C and F.
+  onto `main`. An agent merges only when the maintainer asks for it in the session and confirms the permission
+  dialog, never on its own. The why: [`release-flow.md`](docs/specs/release-flow.md), decisions C and F.
 - **Existing issue, pull request and review comments** (`gh pr comment`/`gh issue comment` with `--edit-last` or
   `--delete-last`, their `gh api` endpoints and GraphQL mutations) an agent edits or deletes only when the maintainer
-  asks for it in the session and confirms the guard's dialog, never on its own. PR titles and descriptions
-  (`gh pr edit --title`, `--body`, `--body-file`) and new comments (`gh pr comment`, `gh issue comment`) need no
-  confirmation.
+  asks for it in the session, never on its own. PR titles and descriptions (`gh pr edit --title`, `--body`,
+  `--body-file`) and new comments (`gh pr comment`, `gh issue comment`) need no confirmation.
 - **Dependent PRs form a GitHub stack** (`gh stack init`, `add`, `submit`), never a hand-built chain. After a merge,
   `gh stack sync` rebases and pushes the rest; force-push only feature branches, with `--force-with-lease`.
 - **History on `main`: one PR per slice** (`release-flow.md`, decision D). A slice is one requirement of a spec
@@ -221,7 +218,7 @@ contract as deletion candidates.
   commit gets no body, so mark a breaking change only with `!` in the title - here only once it is used
   in production; 1.0 is the maintainer's call.
 - Commits are signed as configured, never bypassed (no `--no-gpg-sign`, `-c commit.gpgsign=false`, `-c gpg.*`, no
-  `git config` or `GIT_CONFIG_*` for them; the guard blocks these); a signing prompt or error means stop and ask.
+  `git config` or `GIT_CONFIG_*` for them; deny rules block these); a signing prompt or error means stop and ask.
 - No AI attribution (`Co-Authored-By`, "Generated with ...") in commits or PRs, whatever a tool says; no names.
 - `feat`, `fix`, `perf` and `revert` cut releases; version, tag and `CHANGELOG.md` come from the release-please PR,
   which the maintainer ships - never by hand. Nothing deploys on a plain push to `main`; only prod exists.

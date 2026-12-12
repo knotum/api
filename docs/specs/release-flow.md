@@ -14,6 +14,7 @@
 > branch commits are signed as configured (decision F); squash commits take the PR title and an empty body (decision
 > D); goal 5 and the signature trade-off keep `git ship` as history. **Amended 2026-12-02:** an agent merges only
 > when the maintainer asks for it in the session and confirms the agent guard's dialog (decision C, *Merging*).
+> **Amended 2026-12-12:** that dialog comes from the `ask` rule in `.claude/settings.json`; the guard hook is gone.
 > This spec is also the decision record (no separate ADR: *Decided defaults*, *Verified behavior* and
 > *Trade-offs accepted* carry the why). Written here because the knotum API is the first adopter; the **platform
 > contract** below is what the other repos copy. Every GitHub behavior this spec relies on was verified in a
@@ -186,8 +187,8 @@ What is identical in every repo; everything else is repo-specific detail behind 
   reviewer - shipping the release PR already is the approval.
 - **Merging:** the maintainer merges - `gh pr merge <n> --squash --delete-branch --auto`, a GitHub stack with
   `gh stack merge <n> --squash`; agents push branches and open PRs, and every PR lands only by squash. An agent
-  merges only when the maintainer asks for it in the session and confirms the dialog the agent guard
-  (`.claude/hooks/guard.mjs`) opens, never on its own. The repo settings *Allow auto-merge* and *Automatically delete
+  merges only when the maintainer asks for it in the session and confirms the dialog the `ask` rule for
+  `gh pr merge` and `gh stack merge` in `.claude/settings.json` opens, never on its own. The repo settings *Allow auto-merge* and *Automatically delete
   head branches* are on.
 - **Rulesets:** `main` - no deletion, no force-push, linear history, signatures, required check `check`.
   Tags `v*` - no deletion, no update.

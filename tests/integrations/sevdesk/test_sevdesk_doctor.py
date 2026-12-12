@@ -5,6 +5,7 @@ import sys
 import httpx
 import pytest
 
+from app.cli import sevdesk_doctor
 from app.cli.sevdesk_doctor import main, run
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.guards import CONTRACT_RUN_ENV
@@ -155,9 +156,31 @@ async def test_a_failed_discover_read_fails_the_run_and_stops(failing: str, sett
     assert configured.sent() == reads[: reads.index(f"GET {failing}") + 1]
 
 
-def test_main_refuses_to_run_in_ci(monkeypatch):
-    monkeypatch.setenv("CI", "true")
-    monkeypatch.setattr(sys, "argv", ["sevdesk_doctor", "--account", "trial"])
+@pytest.mark.parametrize(
+    ("environment", "account", "exit_code"),
+    [
+        pytest.param({"CI": "true"}, "trial", "sevdesk-doctor never runs in CI", id="ci"),
+        pytest.param(
+            {"CLAUDECODE": "1"}, "live", "sevdesk-doctor live never runs in an agent session", id="agent-live"
+        ),
+        pytest.param({"CLAUDECODE": "1"}, "trial", 0, id="agent-trial"),
+        pytest.param({}, "live", 0, id="maintainer-live"),
+    ],
+)
+def test_main_refuses_ci_and_an_agent_on_the_live_account(monkeypatch, environment, account, exit_code):
+    for name in ("CI", "CLAUDECODE"):
+        if name in environment:
+            monkeypatch.setenv(name, environment[name])
+        else:
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sys, "argv", ["sevdesk_doctor", "--account", account])
 
-    with pytest.raises(SystemExit, match="never runs in CI"):
+    async def checked(*args, **kwargs) -> int:
+        return 0
+
+    monkeypatch.setattr(sevdesk_doctor, "run", checked)
+    monkeypatch.setattr(sevdesk_doctor, "configure_logging", lambda settings: None)
+
+    with pytest.raises(SystemExit) as exited:
         main()
+    assert exited.value.code == exit_code

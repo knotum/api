@@ -13,9 +13,9 @@ typecheck:
 
 static-checks: lint format-check typecheck openapi-check
 
-check: static-checks test-guard test-without-db
+check: static-checks test-without-db
 
-check-all: static-checks test-guard test
+check-all: static-checks test
 
 # --- Contract ---
 
@@ -102,10 +102,6 @@ test-without-db:
 test-v:
     uv run pytest -v
 
-# The agent guard hook (.claude/hooks/guard.mjs) needs only node.
-test-guard:
-    node --test .claude/hooks/
-
 test-file file:
     uv run pytest {{ quote(file) }}
 
@@ -170,8 +166,8 @@ bootstrap-admin *args:
 # --- Demo data ---
 
 # Write synthetic families, students, payers, rates and lessons for local screens; run again in the same month, it
-# changes nothing (a later month adds that month's lessons). It refuses any database host but localhost, a loopback
-# address or a single-label name (a compose service), any driver but postgresql+asyncpg and any query parameter.
+# changes nothing (a later month adds that month's lessons). It refuses any database host but localhost or a
+# loopback address, any driver but postgresql+asyncpg and any query parameter.
 seed-demo:
     uv run python -m app.cli.seed_demo
 
@@ -237,5 +233,6 @@ docker-build image="knotum-api:local":
     docker build --secret id=github_token,env=KNOTUM_READ_TOKEN -f dockerfile -t ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) .
     docker tag ghcr.io/knotum/api:sha-$(git rev-parse --short=12 HEAD) {{ quote(image) }}
 
+# CLAUDECODE passes through, so an agent session keeps its refusal of a database that is not local.
 docker-run image="knotum-api:local":
-    docker run --rm --env-file .env -p 8000:8000 {{ quote(image) }}
+    docker run --rm --env-file .env -e CLAUDECODE -p 8000:8000 {{ quote(image) }}

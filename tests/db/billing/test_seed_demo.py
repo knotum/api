@@ -104,7 +104,7 @@ async def test_the_demo_set_has_what_the_screens_need(session: AsyncSession):
 async def test_the_command_seeds_through_the_checked_url_and_prints_counts_only(
     session: AsyncSession, monkeypatch, capsys
 ):
-    url = "postgresql+asyncpg://demo:secret-pw-4711@db:5432/knotum_api"
+    url = "postgresql+asyncpg://demo:secret-pw-4711@localhost:5432/knotum_api"
     opened: list[str] = []
 
     class TestDatabase:
@@ -132,7 +132,7 @@ async def test_the_command_seeds_through_the_checked_url_and_prints_counts_only(
     assert opened == [url, url]
     first, second = capsys.readouterr().out.split("database host: ")[1:]
     assert first.splitlines() == [
-        "single-label host name",
+        "localhost",
         "persons: 4 created, 0 already there",
         "relations: 4 in place",
         "rates: 3 in place",

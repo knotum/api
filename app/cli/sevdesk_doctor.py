@@ -15,6 +15,7 @@ import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from app.core.agent_session import in_agent_session
 from app.core.logging import LoggingSettings, LogLevel, configure_logging
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.errors import IdentityCheckError, IntegrationError
@@ -127,6 +128,8 @@ def main() -> None:
     if os.environ.get("CI"):
         raise SystemExit("sevdesk-doctor never runs in CI")
     arguments = build_parser().parse_args()
+    if arguments.account is IntegrationAccount.LIVE and in_agent_session():
+        raise SystemExit("sevdesk-doctor live never runs in an agent session")
     configure_logging(LoggingSettings(level=LogLevel.WARNING))
     raise SystemExit(asyncio.run(run(arguments.account, discover_accounts=arguments.discover)))
 

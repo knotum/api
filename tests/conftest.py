@@ -3,6 +3,7 @@ import socket
 
 import pytest
 
+from app.core.agent_session import AGENT_SESSION_VARIABLE
 from app.integrations.guards import CONTRACT_RUN_ENV, contract_run_active
 from tests.network_guard import stays_local
 
@@ -26,6 +27,12 @@ def pytest_collection_modifyitems(config, items):
                 raise pytest.UsageError(f"{item.name} uses DB but is missing @pytest.mark.db")
         if item.get_closest_marker("contract") and not contract_run:
             item.add_marker(SKIP_CONTRACT)
+
+
+@pytest.fixture(autouse=True)
+def outside_an_agent_session(monkeypatch):
+    """The suite runs as in CI whoever starts it; a test of the agent session's refusals sets the variable itself."""
+    monkeypatch.delenv(AGENT_SESSION_VARIABLE, raising=False)
 
 
 @pytest.fixture(autouse=True)
