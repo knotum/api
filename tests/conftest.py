@@ -9,6 +9,9 @@ from tests.network_guard import stays_local
 
 os.environ.setdefault("AUTH__SECRET_KEY", "test-signing-secret-with-at-least-32-bytes")
 os.environ.setdefault("DB__URL", "postgresql+asyncpg://knotum_api:knotum_api@localhost:5432/knotum_api")
+# The suite runs as in CI whoever starts it, fixtures of every scope included; a test of an agent session's refusals
+# sets the variable itself.
+os.environ.pop(AGENT_SESSION_VARIABLE, None)
 
 SKIP_CONTRACT = pytest.mark.skip(reason=f"contract tests run only in a contract run ({CONTRACT_RUN_ENV}=1)")
 
@@ -27,12 +30,6 @@ def pytest_collection_modifyitems(config, items):
                 raise pytest.UsageError(f"{item.name} uses DB but is missing @pytest.mark.db")
         if item.get_closest_marker("contract") and not contract_run:
             item.add_marker(SKIP_CONTRACT)
-
-
-@pytest.fixture(autouse=True)
-def outside_an_agent_session(monkeypatch):
-    """The suite runs as in CI whoever starts it; a test of the agent session's refusals sets the variable itself."""
-    monkeypatch.delenv(AGENT_SESSION_VARIABLE, raising=False)
 
 
 @pytest.fixture(autouse=True)

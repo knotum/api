@@ -188,8 +188,8 @@ What is identical in every repo; everything else is repo-specific detail behind 
 - **Merging:** the maintainer merges - `gh pr merge <n> --squash --delete-branch --auto`, a GitHub stack with
   `gh stack merge <n> --squash`; agents push branches and open PRs, and every PR lands only by squash. An agent
   merges only when the maintainer asks for it in the session and confirms the dialog the `ask` rule for
-  `gh pr merge` and `gh stack merge` in `.claude/settings.json` opens, never on its own. The repo settings *Allow auto-merge* and *Automatically delete
-  head branches* are on.
+  `gh pr merge` and `gh stack merge` in `.claude/settings.json` opens, never on its own. The repo settings
+  *Allow auto-merge* and *Automatically delete head branches* are on.
 - **Rulesets:** `main` - no deletion, no force-push, linear history, signatures, required check `check`.
   Tags `v*` - no deletion, no update.
 - **Conventions:** conventional commits; all actions pinned by SHA and kept current by Dependabot (grouped).
@@ -369,7 +369,8 @@ platform contract): a new adopter copies the two callers from its README and `ci
   stayed allowed but needed a green tip; once the required check was live it failed in daily use, which settled it.
   _Amended 2026-11-03:_ only the maintainer merges, and every PR lands only by squash (a stack with
   `gh stack merge <n> --squash`); `git ship` is no longer a way onto `main`. _Amended 2026-12-02:_ an agent merges
-  only at the maintainer's request in the session, after confirming the agent guard's dialog.
+  only at the maintainer's request in the session, after confirming the agent guard's dialog. _Amended 2026-12-12:_
+  the dialog comes from the `ask` rule in `.claude/settings.json`; the guard hook is gone.
 - **No local hooks and no deploy notifications** - P1-2 and P1-3 were dropped on 2026-09-20; P1 is P1-1 and P1-4.
 - **knotum Bot's Dokploy target** (decided at adoption, 2026-09-21): a repo `compose.yml` with the pinned image and
   a Dokploy *compose* service on it - the uniform option. The deploy script did not have to learn

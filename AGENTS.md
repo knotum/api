@@ -107,11 +107,12 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 - **The configured database may be production.** The settings read `.env`; production is KnotumDB, reachable from
   outside only over the tailnet. In an agent session `just dev`, `just dev-local-core`, `just docker-run`,
   `just bootstrap-client`, `just bootstrap-admin`, `just worker-housekeeping`, `just worker-jobs` and Alembic refuse
-  a `DB__URL` that is not local, before they connect. A local one is no licence either: `bootstrap-admin` prints
-  tokens, `worker-housekeeping` deletes rows, `worker-jobs` claims and works the queue's jobs - and a `calendar.*` job
-  calls Microsoft Graph with the configured `GRAPH__*` settings, so an agent never runs it against a database that
-  holds a mailbox. `just seed-demo` and `just billing-backfill` an agent never runs: they write rows, and
-  `billing-backfill` is meant for production.
+  a database URL that is not local (Alembic checks the one it connects with), before they connect. A local one is no
+  licence either: `bootstrap-admin` prints tokens, `worker-housekeeping` deletes rows, `worker-jobs` claims and works
+  the queue's jobs - and a `calendar.*` job calls Microsoft Graph with the configured `GRAPH__*` settings, so an agent
+  never runs it against a database that holds a mailbox. `just seed-demo` and `just billing-backfill` an agent never
+  runs: they write rows, and `billing-backfill` is meant for production. The maintainer runs data steps against
+  production from a terminal outside Claude Code: a shell it starts carries `CLAUDECODE=1`.
 - **sevDesk is a live system, its trial too.** An agent runs the trial recipes (`just sevdesk-doctor trial`,
   `just contract-sevdesk`, `just sevdesk-spike`) only after the maintainer's go in the session, and
   `just sevdesk-doctor live` never. The trial's settings live in the env file the recipes name, outside the

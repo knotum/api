@@ -1231,7 +1231,8 @@ write (`invoices.py`)._
   synthetic families, students, payers, rates and lessons for local screens. It runs only against a local
   database: the host is `localhost` or a loopback address; any other name is refused. _(Amended 2026-12-12: a
   single-label name such as a compose service no longer passes - it may as well be a tailnet machine; the check
-  moved to `app/core/db/local_host.py`, where an agent session's database connections use it too.)_ `AGENTS.md` names the recipe among the commands that need a local database.
+  moved to `app/core/db/local_host.py`, where an agent session's database connections use it too.)_ `AGENTS.md`
+  names the recipe among the commands that need a local database.
 - _Tests that change:_ the registries of the billing route tests gain the rate routes: `PATH_VALUES` in
   `tests/api/test_billing_auth.py`; the endpoint list of `test_the_billing_endpoints_carry_no_boilerplate` in
   `tests/api/test_billing_architecture.py`; in `tests/api/test_billing_error_contract.py`, `ENDPOINTS`,

@@ -157,7 +157,7 @@ async def test_a_failed_discover_read_fails_the_run_and_stops(failing: str, sett
 
 
 @pytest.mark.parametrize(
-    ("environment", "account", "exit_code"),
+    ("environment", "account", "code"),
     [
         pytest.param({"CI": "true"}, "trial", "sevdesk-doctor never runs in CI", id="ci"),
         pytest.param(
@@ -167,7 +167,8 @@ async def test_a_failed_discover_read_fails_the_run_and_stops(failing: str, sett
         pytest.param({}, "live", 0, id="maintainer-live"),
     ],
 )
-def test_main_refuses_ci_and_an_agent_on_the_live_account(monkeypatch, environment, account, exit_code):
+def test_main_refuses_ci_and_an_agent_on_the_live_account(monkeypatch, environment, account, code):
+    """``code`` is what the process exits with: a refusal's message, or the run's status."""
     for name in ("CI", "CLAUDECODE"):
         if name in environment:
             monkeypatch.setenv(name, environment[name])
@@ -183,4 +184,4 @@ def test_main_refuses_ci_and_an_agent_on_the_live_account(monkeypatch, environme
 
     with pytest.raises(SystemExit) as exited:
         main()
-    assert exited.value.code == exit_code
+    assert exited.value.code == code
