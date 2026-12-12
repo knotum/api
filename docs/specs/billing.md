@@ -81,6 +81,11 @@
 > issued top-up's refresh sets no `drift`, and `sevdesk_amount_differs` takes its place (SFP-2b), so SFP-2a is
 > released only with SFP-2b; the Portal arc of [`PROJECT.md`](../PROJECT.md)'s roadmap names the admin app instead
 > of "the admin helper". BIL-42 and BIL-43 say so.
+> **Amended 2026-12-12:** knotum Site's ask A-B29 ([knotum Site's asks](#knotum-sites-asks)): a recorded
+> cancellation may carry a closed `reason` - `emergency`, `school` or `other`, no free text, no health value - on
+> `PUT /lessons/{lesson_id}/cancellation` and `LessonResponse.cancellation`, only with status `cancelled`, in a
+> slice of its own (SF2-5b) that stays **pending approval** (M21), so SF2-4 and SF2-5 ship without it; M21's
+> proposal follows the maintainer's answer knotum Site reports, not yet confirmed here; new test row BIL-45.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -194,7 +199,7 @@ it left to the spec, each with its reason; a row marked **pending approval** wai
 | **Z - Cut-over** | The time tracker ends in a hard cut-over on the first day of a month, after one month in parallel and a full export. No import, no write-back. | One month side by side shows every difference while the old way still works; after it, a lesson has one system of record. The export keeps the old records. |
 | **AA - Unconfirmed** | A lesson is **unconfirmed** while no person has decided its outcome: `confirmed_at` is NULL. Every person's write that sets a status other than `planned`, or sets `billable`, stamps it - `PATCH /lessons/{lesson_id}`, the cancellation route, `POST /lessons` with `status` `held`; setting `planned` clears it; the import never sets it. The stamp is the caller's, not the status's: the import sets `cancelled` through the same `update_lesson`, so only a call that says it is a person's decision stamps (SF2-4). "Not confirmed yet" is `ended=true&confirmed=false`: a past `planned` lesson, or a `cancelled` one the import created from `Abgesagt`. | `cancelled` and not billable meant two things - imported and undecided, or the maintainer's goodwill (knotum Site's ask A-B3). A stamp tells them apart without a new status, and both devices show the same list. _Added 2026-12-09._ |
 | **AB - Deferral per payer** | A payer can be deferred until a day (`billing.payer_deferral`). While the Berlin day is before `until`, the payer's block shows as deferred; on that day it is ready again by itself. A deferral groups and never blocks: the preview and the create ignore it, and a new open lesson of a deferred payer joins the deferred block. "Bill now" deletes the deferral. A block without a stored payer (`payer_missing`) has no party to defer: it stays `blocked` until `resolve-payer` stores its payer, and its lessons then join that payer's block. "Until the next lesson" sends the block's `until_next_lesson`. | Deferring waits for more lessons to combine, so it belongs to the payer, not to the lessons open today. It is billing's state of a payer, like `manual_payer`: the Mac and the iPad read it, and it outlives a session - not one screen's workflow ([`AGENTS.md`](../../AGENTS.md); knotum Site's ask A-B8). A deferral keyed by student would be a second key for one thing, and a block without a payer needs its payer before any invoice. _Added 2026-12-09 (roadmap deviation 1). Amended 2026-12-10 (knotum Site's ask A-B20): the block without a payer and `until_next_lesson`._ |
-| **AC - Cancellation details** | A cancelled lesson stores who cancelled (`cancellation_kind`: `family`, `maintainer`, `no_show`), when the cancellation reached the maintainer (`cancelled_at`: required for `maintainer`, optional for `family` - `null` is "time not recorded", the one-click "Absage < 24 h" of mockups A1 and A2) and through which channel (`cancellation_channel`: `whatsapp`, `phone`, `email`; optional). The kind fixes the status: `no_show` is `cancelled`, `maintainer` is `not_held` (decision M: it costs nothing), `family` is `cancelled` (late) or `not_held` (in time), as the maintainer records it. `billable` is what the maintainer sends (decision M). The goodwill reason is not stored (M21). | Roadmap deviation 4. Kind and time are what the roadmap names and what a 24-hour rule would read (M12); the channel is on mockup B4. A2's and A1's one click has no time input, and an invented time would be wrong data; for a family the status already says late or in time. `status` keeps its meaning, so nothing that reads it changes. _Added 2026-12-09._ |
+| **AC - Cancellation details** | A cancelled lesson stores who cancelled (`cancellation_kind`: `family`, `maintainer`, `no_show`), when the cancellation reached the maintainer (`cancelled_at`: required for `maintainer`, optional for `family` - `null` is "time not recorded", the one-click "Absage < 24 h" of mockups A1 and A2) and through which channel (`cancellation_channel`: `whatsapp`, `phone`, `email`; optional). The kind fixes the status: `no_show` is `cancelled`, `maintainer` is `not_held` (decision M: it costs nothing), `family` is `cancelled` (late) or `not_held` (in time), as the maintainer records it. `billable` is what the maintainer sends (decision M). The goodwill reason is a closed, optional `cancellation_reason` (`emergency`, `school`, `other`; no free text, no health value), only on a `cancelled` lesson - **pending approval** (M21, SF2-5b); until then it is not stored. | Roadmap deviation 4. Kind and time are what the roadmap names and what a 24-hour rule would read (M12); the channel is on mockup B4. A2's and A1's one click has no time input, and an invented time would be wrong data; for a family the status already says late or in time. `status` keeps its meaning, so nothing that reads it changes. _Added 2026-12-09. Amended 2026-12-12 (knotum Site's ask A-B29): the reason was "not stored (M21)"._ |
 | **AD - `Abgesagt` follows a `cancelled` lesson** | When a cancellation is recorded with status `cancelled` - a late family cancellation or a no-show - billing stores a job that adds `Abgesagt` to the lesson's appointment. Nothing else in billing writes the category, and nothing removes it. Billing never deletes an appointment: one cancelled in time, or by the maintainer, stays the maintainer's to delete in Outlook, as today - except an occurrence of a series of `calendar-series.md` that its skip or pause removes (its decisions J and L). | Q9: `Abgesagt` marks a late cancellation and a no-show, and the import reads it back as `cancelled`, so the write keeps calendar and lesson in agreement. A cancellation in time frees the slot, which a category would not (knotum Site's ask A-B15). _Added 2026-12-09 (roadmap goal 1)._ |
 | **AE - The import runs by itself** | A job `billing.import_calendar` imports a window of 92 Berlin days - 28 back, today, 63 ahead - and stores its successor `IMPORT_INTERVAL` (15 minutes) later; the worker's start stores it once. A failed read is recorded and reported, never the end of the chain. `POST /calendar/import` stays for any other range. | Roadmap deviation 5. The window is the route's own bound and covers late corrections; the interval matches the screens' "Abgeglichen". A job that stores its successor is ADR 0011's way of doing something later (`renew_subscription`). _Added 2026-12-09._ |
 | **AF - Deletions show** | An appointment that vanishes after its untouched `planned` lesson has started no longer takes the lesson with it: the lesson stays, its occurrence is flagged `vanished`, and it shows as unconfirmed. An appointment that vanishes before its lesson starts takes the lesson, as before. The vanished appointment of a `not_held` lesson needs no decision: it is marked `vanished`, not `changed`. | With the import unattended, a lesson that may have taken place must not disappear unseen; a future appointment that goes is a cancellation in time or a move. _Added 2026-12-09 (roadmap deviation 5)._ |
@@ -289,7 +294,7 @@ are in the design sections below.
 
 | Existing | Verdict | What and why |
 |---|---|---|
-| `Lesson` (`app/core/db/models/billing/lesson.py`), table `billing.lesson` | change | Gains `confirmed_at` (SF2-4) and the three cancellation columns with `ck_lesson_cancellation` (SF2-5). `LessonStatus` stays: a cancellation's kind is a column, not a status, so nothing that reads `status` changes. |
+| `Lesson` (`app/core/db/models/billing/lesson.py`), table `billing.lesson` | change | Gains `confirmed_at` (SF2-4) and the three cancellation columns with `ck_lesson_cancellation` (SF2-5); pending M21, `cancellation_reason` with `ck_lesson_cancellation_reason` (SF2-5b). `LessonStatus` stays: a cancellation's kind is a column, not a status, so nothing that reads `status` changes. |
 | `create_lesson`, `update_lesson`, `list_lessons`, `billable_after` (`app/services/billing/lessons.py`) | change | A keyword `decided` stamps and clears `confirmed_at`: the person routes pass it, the import's calls never do - `_propose` and `_check` in `calendar.py` call `update_lesson(..., status=LessonStatus.CANCELLED)`, so a stamp keyed on the status would confirm what the import cancels (SF2-4). A status change clears the cancellation details; new filters; `record_cancellation` joins this module, so SFP-1b's `WRITES` registry covers it. |
 | `LessonResponse`, `LessonCreateRequest`, `LessonUpdateRequest` (`app/api/v1/billing/schemas.py`), `LessonListParams` (`app/api/v1/billing/params.py`) | change | Payer, end, planned time, calendar state, names, prices and cancellation on the response; `status` on create; filters `ended`, `confirmed`, `payer_id`, `billable`. `payer_id` is the stored payer, which `_resolves_payer` drops from a lesson that is not billable, so it is `null` on every `planned` lesson. The lesson routes keep their paths. |
 | `import_calendar`, `assign_event`, `_take`, `_vanished`, `_check` (`app/services/billing/calendar.py`) | change | `_vanished` gains `now` and keeps a started lesson (decision AF). `_check` changes twice (SF2-7): a cancellation that appears on a `cancelled` lesson is no difference, and a touched `planned` or `held` lesson whose occurrence is cancelled is flagged until it agrees or is dismissed - today `_check` returns before comparing anything when the occurrence did not change (`differs`), so a cancellation taken back would never show. `import_calendar` keeps its signature: the job calls it as the route does. |
@@ -322,7 +327,7 @@ are in the design sections below.
 | [ADR 0010](../decisions/0010-outbound-integrations.md), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) | reuse | Sending and `Abgesagt` follow ADR 0010 points 2-3 and ADR 0011 point 4; the Exchange grant `Abgesagt` writes under is M27, which a new ADR records. ADR 0011 already amends ADR 0010 point 4 for the knotum API's own integration work as jobs, written for Microsoft Graph; whether that grant reaches scheduled sevDesk reads is M17, and a new ADR settles it. The PDF route against ADR 0010 point 1 is decision AM (M24). |
 | [`AGENTS.md`](../../AGENTS.md) ("Data and secrets", the `just worker-jobs` sentence) | change | It reasons that only a `calendar.*` job calls Microsoft Graph, so an agent never runs the worker against a database that holds a mailbox. From SF4-4 a `billing.*` job calls Graph whenever `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set, from SF6-5 sevDesk too; SF4-4 and SF6-5 amend the sentence. |
 | [`PROJECT.md`](../PROJECT.md) (roadmap item 3, the Billing target in "Where we are", "Draft" in "Words we use") | change | Item 3 says billing "creates invoice drafts" and names "the portal's admin area"; the Billing target says "creates invoice drafts in sevDesk"; "Draft" says "Sending stays a human step in sevDesk" (knotum Site's ask A-B25; _amended 2026-12-10_). The sketch changes first (`AGENTS.md`), in this amendment's PR: drafts, then sending; payment state read on a schedule; knotum Site's hosted admin app. The Portal item, "Later" and the "What the knotum API owns" row stay as they are (the maintainer's call). |
-| `docs/testing.md` (the test-budget stack, open PRs, e.g. `test/test-budget-db-billing`) | change | Rows BIL-22 to BIL-37 and BIL-41 to BIL-44 (BIL-38 to BIL-40 are `registration.md`'s); BIL-9 and BIL-20 change ([Test contract](#test-contract)). It exists only on that stack; each slice adds its rows once the stack is merged. |
+| `docs/testing.md` (the test-budget stack, open PRs, e.g. `test/test-budget-db-billing`) | change | Rows BIL-22 to BIL-37 and BIL-41 to BIL-45 (BIL-38 to BIL-40 are `registration.md`'s); BIL-9 and BIL-20 change ([Test contract](#test-contract)). It exists only on that stack; each slice adds its rows once the stack is merged. |
 
 ## Domain model
 
@@ -362,6 +367,7 @@ billing.invoice_kind = ('lessons', 'topup')              -- SFP-2a; 'manual' joi
 billing.prepaid_entry_kind = ('topup', 'adjustment')     -- SFP-1a
 billing.cancellation_kind = ('family', 'maintainer', 'no_show')   -- SF2-5
 billing.cancellation_channel = ('whatsapp', 'phone', 'email')     -- SF2-5
+billing.cancellation_reason = ('emergency', 'school', 'other')    -- SF2-5b, pending M21
 billing.send_state = ('pending', 'sent', 'failed', 'unknown')     -- SF6-8
 
 -- billing.rate  (SF2-1) - a student's own rate from a day on
@@ -386,10 +392,12 @@ confirmed_at TIMESTAMPTZ NULL                            -- SF2-4; a person deci
 cancellation_kind cancellation_kind NULL                 -- SF2-5 (decision AC)
 cancelled_at TIMESTAMPTZ NULL                            -- SF2-5; when the cancellation reached the maintainer
 cancellation_channel cancellation_channel NULL           -- SF2-5
+cancellation_reason cancellation_reason NULL             -- SF2-5b, pending M21; never a health value (decision AC)
 UNIQUE (student_party_id, starts_at)                     -- uq_lesson_student_start: no lesson twice
 -- ck_lesson_cancellation (SF2-5): a kind only on a cancelled or not_held lesson; no_show only cancelled, maintainer
 -- only not_held; cancelled_at required for maintainer, optional for family, never for no_show or without a kind; no
 -- channel without a kind or for no_show
+-- ck_lesson_cancellation_reason (SF2-5b, pending M21): a reason only on a cancelled lesson with a kind
 
 -- billing.manual_payer  (SF3-1) - payers billed by hand (PD5)
 party_id UUID PRIMARY KEY
@@ -750,8 +758,15 @@ _Added 2026-12-09 (roadmap deviation 4, decisions AC and AD; decision M unchange
   `calendar-week.md` deletes only the events of its own offers, and brings
   the replacement slot (goal 2); `calendar-series.md` brings the "pause the series from here" of mockup B4 (goal 3).
   Goal 2's offer may name the lesson it replaces (`replaces_lesson_id`, its spec's).
-- **Not stored.** The goodwill reason ("krank", "Notfall", ... in mockup B4) - it can be health data of a minor
-  (M21). A lesson's `note` stays free text the maintainer writes.
+- **The reason** (SF2-5b, **pending approval**, M21). The route and the read carry an optional `reason`:
+  `emergency`, `school` or `other` - a closed list, no free text and no health value; illness goes under
+  `emergency` or `other`. It is taken only with status `cancelled` - a late family cancellation or a no-show, whose
+  billing is the maintainer's goodwill (decision M) - and stored as sent: a `PUT` without it clears it. A status
+  set through `PATCH` clears it with the other details; a `billable` sent alone keeps it. Nothing computes with
+  it, and the preview takes none. Until M21 is answered the reason is not stored. A lesson's `note` stays free
+  text the maintainer writes; what must not go into it is the maintainer's call (M21). _Amended 2026-12-12
+  (knotum Site's ask A-B29): was "Not stored. The goodwill reason ("krank", "Notfall", ... in mockup B4) - it can
+  be health data of a minor (M21)."_
 
 ## Open lessons per payer
 
@@ -1232,14 +1247,14 @@ _Added 2026-12-09._ knotum Site's admin app (its `admin-app.md`) asked for the f
 after its reviews; each answer names where the contract lives. Its rule is that the knotum API's names win.
 _Amended 2026-12-10:_ A-B19 to A-B25 are its follow-up asks on this amendment; A-B26 and the rest of A-B9 its
 third round, and A-R12 comes from its registration form (its `registration-form.md`), answered here for billing's
-part.
+part. _Amended 2026-12-12:_ A-B29 comes from its mockup B4 (its Q11, for its L6).
 
 | Ask | Answer |
 |---|---|
 | A-B1 Open lessons per payer, grouped | Adopted: a `GET /billable-lessons` item is the `LessonResponse` - status, planned minutes and cancellation included - plus route and prices; `GET /billable-payers` with `lesson_ids`, `route` and the blockers that say whether a contact is linked (`no_sevdesk_contact`) and whether the payer is billed by hand (`manual_payer`), and its summary ([Open lessons per payer](#open-lessons-per-payer); SF5-5, SF5-6). Declined: a contact person per block - `payer_name` is the payer party's display name, and a heading such as "Familie ..." is the admin app's wording. |
 | A-B2 More on `LessonResponse`, filters | Adopted: `payer_id`, `ends_at`, `planned_starts_at`, `planned_minutes`, `calendar_state`, `confirmed_at`, names (SF2-4); `amount_cents`, `rate_cents_per_hour`, `rate_source`, the active charge (SF5-5); filters `ended`, `confirmed`, `payer_id`, `billable` (SF2-4). `payer_id` is `null` on a lesson that is not billable. |
 | A-B3 "Not confirmed yet" | Adopted as proposed: `confirmed_at` (decision AA, SF2-4). |
-| A-B4 Cancellation details in one call | Adapted: `PUT /lessons/{lesson_id}/cancellation` with `kind`, `cancelled_at` (optional for a family's, so A2's one click needs no time), `channel`, `status`, `billable`; the preview `POST /lessons/{lesson_id}/cancellation/preview`; the read and the preview give `minutes_before` - exact whole minutes, which the screen words as hours or days - instead of `hours_before`; `notice` and `suggest_billable` from the terms' 24-hour rule are pending M12 (SF2-6) ([Cancellations](#cancellations); SF2-5, SF2-6). The goodwill reason is not stored (M21). |
+| A-B4 Cancellation details in one call | Adapted: `PUT /lessons/{lesson_id}/cancellation` with `kind`, `cancelled_at` (optional for a family's, so A2's one click needs no time), `channel`, `status`, `billable`; the preview `POST /lessons/{lesson_id}/cancellation/preview`; the read and the preview give `minutes_before` - exact whole minutes, which the screen words as hours or days - instead of `hours_before`; `notice` and `suggest_billable` from the terms' 24-hour rule are pending M12 (SF2-6) ([Cancellations](#cancellations); SF2-5, SF2-6). The goodwill reason is A-B29's (SF2-5b, pending M21); _amended 2026-12-12, was "not stored (M21)"_. |
 | A-B5 Quote without storing | Adopted: `POST /lessons/quote` with the payer's name (SF5-5); its amount is never sent back (PD3). |
 | A-B6 Create and tick in one call | Adopted: `status` (`planned` or `held`) on `POST /lessons` (SF2-4). |
 | A-B7 Billable subjects | Adopted: `GET /subjects` under `/api/v1/billing` (SF5-5). |
@@ -1264,6 +1279,7 @@ part.
 | A-B26 A hand-written BuT invoice in the refresh | Adopted, inside SF6-9 and so **pending approval** (M19): the refresh of an invoice of kind `manual` reads no positions and sets `drift` only when sevDesk's `sumNet` differs from `total_cents`; the record itself refuses a differing sum (A-B9), so a drift mark means sevDesk's sum changed afterwards ([Invoice states](#invoice-states); SF6-9). _Added 2026-12-10._ |
 | A-B27 The children of a first top-up | Adopted: the credit account read carries `students` (`id`, `name`) - every student for whom `resolve_payer` answers the account's payer now, the children a top-up accepts - through `students_paid_by` in `app/services/crm/payers.py` (SFP-1a). Declined: the preview's alternative of listing them with 0 minutes, a proposal the create would refuse (`topup_amount_out_of_range`) ([Credit accounts](#credit-accounts)). _Added 2026-12-10._ |
 | A-B28 Drift on an issued top-up | Adopted: from SFP-2b an issued top-up's refresh sets `drift` to false; `sevdesk_amount_differs` takes the place of `drift`, and `accept-sevdesk-amount` clears it; `needs_check` and `sevdesk_missing` count as for any invoice. A top-up draft keeps `drift` as any draft ([Invoice states](#invoice-states), [The invoice list](#the-invoice-list); SFP-2b). _Added 2026-12-10._ |
+| A-B29 A reason for a goodwill decision (B4) | Adopted into M21's proposal, which stays **pending approval** until the maintainer confirms here the answer knotum Site reports (2026-12-12, its Q11, "Grund" in B4 for its L6): an optional `reason` on `PUT /lessons/{lesson_id}/cancellation` and on `LessonResponse.cancellation` - `CancellationReason`: `emergency`, `school` or `other`, which the admin app shows as "Notfall", "Schule", "Sonstiges"; no free text, no health value, illness goes under `emergency` or `other`. The API adds: only with status `cancelled` - a late family cancellation or a no-show - else a `422` of the request model; a `PUT` without it clears it. In a slice of its own after SF2-5, so SF2-4 and SF2-5 ship without it; until M21 is answered here, B4 sends no reason ([Cancellations](#cancellations); SF2-5b). _Added 2026-12-12._ |
 | A-R12 The invoice e-mail as recipient (billing's part) | Adopted into M13's proposal, which stays **pending approval**: the recipient is the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient. The label is the one `registration.md`'s take-over gives `payer.invoice_email`. Without a recipient a send is `409 no_invoice_recipient`, and while sending is on the preview warns `no_invoice_recipient` ([Sending](#sending); SF6-8). _Added 2026-12-10._ |
 
 ## Family-visible texts
@@ -1456,7 +1472,7 @@ Target shape, under `/api/v1/billing`, tag `billing`. R is `billing:read`, W is 
 | `GET /lessons` | R | SF2-2 | `Page` of lessons; filters `from`, `to` (Berlin days), `student_id`, `status`; from SF2-4 also `ended`, `confirmed`, `payer_id`, `billable`. |
 | `POST /lessons` | W | SF2-2 | Adds a lesson by hand; from SF2-4 optionally ticked at once (`status` `held`). |
 | `POST /lessons/quote` | R | SF5-5 | Amount, rate, payer and route a lesson would have; stores nothing. |
-| `PUT /lessons/{lesson_id}/cancellation` | W | SF2-5 | Records a cancellation: kind, time, channel, status and `billable` in one write ([Cancellations](#cancellations)). |
+| `PUT /lessons/{lesson_id}/cancellation` | W | SF2-5 | Records a cancellation: kind, time, channel, status and `billable` in one write; from SF2-5b also `reason`, pending M21 ([Cancellations](#cancellations)). |
 | `POST /lessons/{lesson_id}/cancellation/preview` | R | SF2-5 | `minutes_before` and the amount for a cancellation not yet saved; the suggestion only once M12 approves SF2-6. |
 | `GET /lessons/{lesson_id}` | R | SF2-2 | One lesson, with its active charge once SF5-3 exists. |
 | `PATCH /lessons/{lesson_id}` | W | SF2-2 | Status (the tick), `billable`, minutes, start, student, subject, own rate, note. |
@@ -1532,9 +1548,10 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 - _Amended 2026-11-25: `InvoiceNotPayableError` (SF-PAY)._
 - `InvoiceSendingOffError` answers a send while `BILLING__SEND_INVOICES` is off; `DeferralNotAfterTodayError` a
   deferral whose day is not after the Berlin day. A send of an invoice that is no unsent draft, and a PDF of one
-  without a sevDesk id, are `InvoiceStateError`. A cancellation whose kind, status, time and channel do not fit is
-  a `422` of the request model. A cancellation of a lesson with an active charge on an invoice is
-  `LessonChargedError`. _Amended 2026-12-09: the two classes._
+  without a sevDesk id, are `InvoiceStateError`. A cancellation whose kind, status, time, channel and - from
+  SF2-5b, pending M21 - reason do not fit is a `422` of the request model. A cancellation of a lesson with an
+  active charge on an invoice is `LessonChargedError`. _Amended 2026-12-09: the two classes. Amended 2026-12-12:
+  the reason (knotum Site's ask A-B29)._
 - `TopupAmountOutOfRangeError` answers a top-up whose total is below 1 cent (an upper bound is pending, M28), or
   whose positions leave the whole hour outside a remainder top-up (M6); `accept-sevdesk-amount` on an invoice that
   is no issued top-up is `InvoiceStateError`. _Amended 2026-12-10._
@@ -2618,6 +2635,30 @@ Needed before the release that lets SF2-7's write leave._
         preview stores nothing.
   - [ ] Mutation probe: with the `billable` default flipped to `true`, a named test fails.
 
+**SF2-5b - The cancellation's reason.** _Added 2026-12-12 (knotum Site's ask A-B29). **Pending approval** (M21):
+neither built nor released before the answer; needs SF2-5. SF2-4 and SF2-5 do not wait for it._ As M21 is approved;
+as proposed:
+
+- _Technique:_ `CancellationReason` (`emergency`, `school`, `other`) with `Lesson.cancellation_reason` and
+  `ck_lesson_cancellation_reason` (a reason only on a `cancelled` lesson with a kind) in one revision - the next
+  free number in merge order - that drops the enum type on downgrade; `CancellationRequest` gains an optional
+  `reason`, checked against the status in its model validator; `record_cancellation` stores it as sent, and
+  `update_lesson` clears it with the other details when it sets a status; `LessonResponse.cancellation` gains
+  `reason`. The preview takes none, and no code reads the reason to decide anything.
+- _Tests that change:_ SF2-5's parametrised test of the [Cancellations](#cancellations) table gains the reason's
+  rows; no route is added, so the registries of the billing route tests stay as SF2-5 left them.
+- _Tests:_ BIL-3, BIL-45, MIG-1 to MIG-4.
+- _Acceptance criteria:_
+  - [ ] `reason` is `emergency`, `school`, `other` or absent; any other value, free text included, is a `422` that
+        stores nothing, and the schema in `openapi.json` lists exactly these three values.
+  - [ ] A reason with status `not_held`, with kind `maintainer` or without a kind is a `422`; the database refuses
+        the same through `ck_lesson_cancellation_reason`.
+  - [ ] The read shows the stored reason; a `PUT` without `reason` clears it; a status set through `PATCH` clears
+        it, and a `billable` sent alone keeps it.
+  - [ ] A reason changes neither `billable` nor the status (test that records a reason without `billable`).
+  - [ ] Upgrade, downgrade by one and upgrade again pass, and the downgrade drops `cancellation_reason`.
+  - [ ] Mutation probe: with `ck_lesson_cancellation_reason` left out of the revision, a named test fails.
+
 **SF2-6 - The 24-hour suggestion.** _Added 2026-12-09. **Pending approval** (M12): neither built nor released before
 the answer; needs SF2-5._ As M12 is approved; as proposed:
 
@@ -2989,8 +3030,8 @@ e-invoices for authorities; bookings made in the portal so that names always mat
 _Added 2026-12-09._ The billing rows live in `docs/testing.md` (from the test-budget stack): BIL-1 to BIL-21 guard
 what is built, and that file's rule holds - a slice adds its rows before its first test. The amendment of
 2026-12-09 adds the rows below, each with the slice that adds it, and changes two; that of 2026-12-10 adds BIL-42,
-BIL-43 and BIL-44 and widens BIL-30, BIL-32 and BIL-37. `$` marks a row that costs money, rights or data when it
-is wrong: its tests get a mutation probe.
+BIL-43 and BIL-44 and widens BIL-30, BIL-32 and BIL-37; that of 2026-12-12 adds BIL-45. `$` marks a row that
+costs money, rights or data when it is wrong: its tests get a mutation probe.
 
 | Id | Contract | Layer | Slice |
 |---|---|---|---|
@@ -3014,6 +3055,7 @@ is wrong: its tests get a mutation probe.
 | BIL-42 $ | A credit account's balance on its read equals its entries minus its charges; its `students` are exactly the students for whom `resolve_payer` answers its payer; `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
 | BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, or the same sum, changes nothing; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
 | BIL-44 $ | The invoice mail goes to the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient; without a recipient the send is refused before its pending state, stores nothing and sends nothing, and the preview warns of it while sending is on. | DB | SF6-8, pending M13 |
+| BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB | SF2-5b, pending M21 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
 - **BIL-20 changes with SF6-8:** the client's writes are `saveInvoice` and the one send call; nothing cancels,
@@ -3111,7 +3153,7 @@ session; the answer moves here as for M1 to M11.
 | M18 | Invoices not created by the knotum API. | The list holds only the knotum API's invoices; older ones stay in sevDesk, and importing them is P2. Reason: an imported invoice has no charges and no positions of the knotum API's, and its state would need rules of its own. | none |
 | M19 | Billing an authority (BuT). Decision V bills it by hand with no draft, but mockup A2 shows a BuT block with "Rechnung erstellen", and mockup A3 lists a BuT invoice (RE-1868) with one aggregated position for a month and the history "Versendet per Mail mit Stundenzettel"; the roadmap's nine deviations do not name it. Does decision V stand, and should billing record the invoice written by hand? | Decision V stands: the BuT block shows "bill by hand", not "Rechnung erstellen". `POST /invoices/manual` records the sevDesk invoice the maintainer wrote, by number, after sevDesk shows it for the payer's contact with status >= 200, and charges the lessons at their frozen rates as an invoice of kind `manual` (SF6-9); the aggregated position and the timesheet stay sevDesk's. _Amended 2026-12-10 (knotum Site's asks A-B9 and A-B26):_ the record also refuses a `sumNet` other than the charges' sum, a number already recorded (by its sevDesk id, also in a race), and a draft or a cancelled original, all as `422 sevdesk_invoice_not_recordable` - an authority's other rate is set first as the lessons' own rate (PD3); the refresh of a `manual` invoice compares only its sum. Reason: money logic outside the spec - lessons leave the open list only with a charge (money rule 5) - and a mockup flow against a frozen decision; the charges must equal what sevDesk billed, and comparing positions would mark every BuT invoice with drift, since sevDesk holds one aggregated position. | SF6-9 |
 | M20 | Credit shown in hours (mockups A2 "Vorkasse bald aufgebraucht" and A3 "Vorkasse"; knotum Site's ask A-B16). | `hours_left` derived from the balance at the highest rate valid today among the account's children, in quarter hours rounded down, and a top-up's `hours_total` from its positions; the balance stays money (decision S). Reason: hours need a rate, and the rate of M11's hint is the only one the spec already uses. | SFP-2c |
-| M21 | The reason for a goodwill decision ("krank", "Notfall" in mockup B4). | Not stored; the maintainer may write the lesson's free-text note. Reason: it can be health data of a minor, and nothing computes with it. | none |
+| M21 | The reason for a goodwill decision ("krank", "Notfall" in mockup B4). | An optional, closed `reason` on `PUT /lessons/{lesson_id}/cancellation` and on `LessonResponse.cancellation`: `emergency`, `school` or `other` (knotum Site shows "Notfall", "Schule", "Sonstiges"); no free text, no health value - illness goes under `emergency` or `other`. knotum Site reports the maintainer's answer of 2026-12-12 (its Q11, "Grund" in B4 for its L6); approved once the maintainer confirms it here. The knotum API adds: only on a `cancelled` lesson - a late family cancellation or a no-show (SF2-5b). Reason: a closed list without a health value records why goodwill was granted and stores no diagnosis about a minor, and nothing computes with it; the lesson's `note` stays free text, and what still must not go into it is the maintainer's call. _Amended 2026-12-12 (knotum Site's ask A-B29): was "Not stored; the maintainer may write the lesson's free-text note", for the reason that it can be health data of a minor, and nothing computes with it._ | SF2-5b |
 | M22 | A send of a draft that changed after its preview (`drift`: edited in sevDesk) or was not refreshed lately. The roadmap creates the invoice "only while it still matches the preview". | The send refuses (`invoice_state`) while `drift` is set, and reads the draft once more (a refresh) inside the send before it commits `pending`, refusing if that read sets `drift`. Reason: a send cannot be undone and reaches a family, so sending something other than what the maintainer confirmed is money logic the spec does not settle. | SF6-8 |
 | M23 | Does the scheduled refresh post a top-up's credit (SFP-2b) without a person's click? | Yes: credit follows sevDesk's issue status (decision T), is idempotent through the unique entry per invoice, and never voids; decision AH and BIL-33 say so, with a mutation probe. Reason: AH was written as "only reads", and money moved by a background job needs an explicit decision. | Whichever of SF6-5 and SFP-2b lands second |
 | M24 | Is the PDF route within ADR 0010 point 1 ("no route that passes a request through")? | Yes, as decision AM: the route takes billing's own invoice id, the service builds the one read, and nothing is stored; the new ADR of M17 records it. If Q24 shows that the PDF needs `render` (a write), the route is asked again. Reason: deviating from an ADR is asked first, and knotum Site asked for the exception explicitly. | SF6-7 |
@@ -3158,6 +3200,7 @@ No slice waits for a merge: dependent PRs form a stack ([`AGENTS.md`](../../AGEN
 | **SFP-2a**, **SFP-2b** | SFP-1c; SFP-2a also SF6-1, SFP-2b also SFP-2a and SF6-2 | _Re-timed 2026-12-09._ SFP-2a ships without an upper bound on a top-up's total until M28 is answered (_added 2026-12-10_). SFP-2a is released only together with SFP-2b: a top-up issued in between would carry no credit and a `drift` from its positions (_added 2026-12-10, knotum Site's ask A-B28_). |
 | **SFP-2c** | SFP-2b, M20 | _Added 2026-12-09._ |
 | **SF2-4**, **SF2-5** | SF2-2; each the one before | _Added 2026-12-09._ Can start at once. |
+| **SF2-5b** | SF2-5, M21 | _Added 2026-12-12 (knotum Site's ask A-B29)._ Pending approval (M21): neither built nor released before the answer; SF2-4 and SF2-5 ship without it. |
 | **SF2-6** | SF2-5, M12 | _Added 2026-12-09._ Pending approval (M12): neither built nor released before the answer. |
 | **SF4-4**, **SF4-5** | SF4-3; SF4-5 also SF4-4 and SF2-4 | _Added 2026-12-09._ Can start at once. |
 | **SF2-7** | SF2-5, SF4-4 | _Added 2026-12-09._ Its write leaves only after SP-CAL2 (Q29, Q30) and M27, in `live`; its merge waits for the maintainer's acceptance of M27's ADR if it carries it. |
