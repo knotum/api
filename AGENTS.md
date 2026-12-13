@@ -95,13 +95,19 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 - **Secrets**: never read or print `.env` files, only the tracked `*.example` files. No environment dumps, no remote
   shells. A prompt for credentials or a login means stop and ask.
 - **Agent safeguards** catch accidents; they are no security boundary. The deny rules in `.claude/settings.json` block
-  secret reads, environment dumps, remote shells, repo administration, unsigned commits, the data recipes and
-  `just sevdesk-doctor live`; its ask rules hold merges and the sevDesk trial recipes for the maintainer's dialog. In
-  code, under `CLAUDECODE=1`, the database connection and the online migrations refuse a host but `localhost` or a
-  loopback address (`app/core/db/local_host.py`), and `sevdesk-doctor live` refuses to start. A block, a refusal or
-  a dialog means stop and ask, never work around it. Approvals, workflow runs (`deploy.yml` deploys to production)
-  and merges an agent starts only when the maintainer asks for it in the session.
-- **No hooks in `.claude/settings.json`**: machine policy (managed and user settings) lives outside the repository.
+  secret reads, environment dumps, remote shells, repo administration (`gh api` on secrets, variables, rulesets,
+  environments, deployments, hooks and releases too), a dispatch of `deploy.yml`, unsigned commits, the data recipes
+  and `just sevdesk-doctor live`. Its ask rules hold for the maintainer's dialog: merges, reviews (`gh pr review`),
+  workflow runs, enables and disables, edits or deletions of existing comments, `gh api` with `PUT`, `PATCH` or
+  `DELETE`, on a review, a merge or a dispatch route, and GraphQL mutations that merge, review or edit comments, and
+  the sevDesk trial recipes. Re-running a CI run needs no dialog. In code, under `CLAUDECODE=1`, the database
+  connection and the online migrations refuse a host but `localhost` or a loopback address
+  (`app/core/db/local_host.py`), no request reaches an integration account but a `trial` one
+  (`app/integrations/guards.py`: Graph and the alerts webhook stay out of reach), and `sevdesk-doctor live` refuses to
+  start. A block, a refusal or a dialog means stop and ask, never work around it. Approvals, workflow runs and merges
+  an agent starts only when the maintainer asks for it in the session.
+- **No hooks in `.claude/settings.json`**: machine policy (managed and user settings) lives outside the repository;
+  what it must provide is in the [agent work guide](docs/agent-work.md#machine).
 - **No new external service** without asking. **Legal texts** change only on an explicit request; flag a change that
   may affect one.
 - **The configured database may be production.** The settings read `.env`; production is KnotumDB, reachable from

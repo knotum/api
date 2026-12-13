@@ -131,6 +131,30 @@ def test_the_online_migrations_refuse_a_remote_database_in_an_agent_session():
     assert PASSWORD not in result.stdout + result.stderr
 
 
+def test_the_db_tests_stop_before_a_test_database_that_is_not_local():
+    """The `db` fixture drops and recreates the tables of `TEST_DB__URL`; the suite removes the agent marker, so this
+    check holds for whoever runs it. `.invalid` resolves nowhere, so without the check the run fails on the lookup."""
+    env = {**os.environ, "TEST_DB__URL": _url("db.invalid:5432")}
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "tests/db/test_database_session.py",
+        "-m",
+        "db",
+        "-x",
+        "-p",
+        "no:cacheprovider",
+    ]
+
+    result = subprocess.run(command, cwd=REPO, env=env, capture_output=True, text=True)
+
+    output = result.stdout + result.stderr
+    assert result.returncode == pytest.ExitCode.USAGE_ERROR
+    assert f"TEST_DB__URL is refused: {NOT_LOCALHOST}; the DB tests drop its tables" in output
+    assert PASSWORD not in output
+
+
 async def test_a_refused_host_opens_no_connection(monkeypatch, capsys):
     opened = _record_connections(monkeypatch, _url("db.example.org:5432"))
 

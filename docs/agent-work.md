@@ -46,6 +46,21 @@ should be: bullets over paragraphs, nothing the diff or the spec already says.
 - **Next:** the next slice or step.
 ```
 
+## Machine
+
+The repository's rules and code checks catch accidents; a machine an agent works on keeps the capability out of reach.
+The repository cannot check this, so the maintainer sets it up on every such machine:
+
+- **The agent's own GitHub token**, fine-grained: contents, issues and pull requests to write, Actions to write (for
+  re-runs), no administration, secrets, variables, environments or deployments.
+- **The `production` environment holds every deploy** for a reviewer the agent's token cannot act as, so neither a
+  dispatch nor a re-run of a deploy reaches production without the maintainer.
+- **No production value in a `.env` an agent's commands read.** The repository's `.env` holds local values only;
+  production settings live in a file outside every work tree, and the maintainer runs a data step from a terminal
+  outside Claude Code with it (`uv run --env-file <file> -- just billing-backfill ...`).
+- **The sandbox** (managed settings): reads of env files outside the work tree, `~/.config/knotum/` and `~/.ssh/`
+  denied, network limited to an allowlist.
+
 ## Why
 
 - **No real personal data in the session.** Whatever an agent reads can end up in a log, a prompt, a commit or a

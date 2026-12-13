@@ -107,8 +107,8 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
 
 - **One guarded transport.** `IntegrationHttp` in `transport.py` is the only module in `app/` that reaches for the
   network. Every request passes `_GuardedTransport`, which refuses a URL outside the base URL and the host allowlist
-  (https, default port, no userinfo) and, under pytest, any real network unless the contract run targets a `trial`
-  account (`guards.py`). Tests use `httpx.MockTransport`; a socket guard in `tests/conftest.py` backs that up.
+  (https, default port, no userinfo), under pytest any real network unless the contract run targets a `trial`
+  account, and in an agent session (`CLAUDECODE=1`) any request to an account but a `trial` one (`guards.py`). Tests use `httpx.MockTransport`; a socket guard in `tests/conftest.py` backs that up.
   No retry (`NETWORK_RETRIES`), no redirect followed.
 - **Modes** (`IntegrationMode` in `config.py`): `dry_run`, the default, sends reads and returns a write as the
   `PlannedRequest` it would have sent; `live` sends both. Under pytest `live` on a real transport is refused except
