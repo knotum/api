@@ -17,6 +17,10 @@
 > the declarations unconditionally, as knotum Site reports the maintainer's answer to its Q2 - still pending here.
 > Settled the same day after review: an alias update takes the subject lock before it loads the subject; an alias
 > equal to its request's title is a `422`; RG-20 waits for goal 3; RG-20 renames `_unique_title` in `crm-api.md` too.
+> **Amended 2026-12-13** (approved by the maintainer in the session): Q3, Q4, Q6, Q7, Q8, Q9, Q13 and Q14 are answered
+> as knotum Site reported from its session of 2026-12-12 and move to Decided; Q3 chooses no `revoked_early_start` kind.
+> RG-4b, RG-4c, RG-12 (apart from RS5), RG-13 and RG-14 no longer wait for an answer of their own; RG-4 goes live only
+> after knotum Site's privacy-policy change (Q13). Q1, Q2, Q5, Q10, Q11, Q12 and Q15 stay open.
 > Builds on knotum Site's [admin roadmap](https://github.com/knotum/site/blob/main/docs/admin/roadmap.md) (goal 4 and
 > the maintainer's decisions of 2026-12-09) and its mockups D1 (`F-Anmeldungen.dc.html`) and D2
 > (`F-Uebersicht.dc.html`), [ADR 0007](../decisions/0007-crm-system-of-record.md),
@@ -58,8 +62,7 @@ marks the payer and creates the contact in sevDesk. The knotum API cannot help:
 3. **A new field needs no database change.** The answers are stored in full with the form's id and version; where
    a field goes on take-over is a vocabulary in code.
 4. **The link is a credential.** Unguessable, stored as a digest, never in a URL the knotum API sees, never in a log.
-5. **Keep what the next step needs, and no longer.** Answers of a registration that led nowhere do not stay
-   (pending Q4).
+5. **Keep what the next step needs, and no longer.** Answers of a registration that led nowhere do not stay (Q4).
 6. **The overview counts on the server.** Key figures of a week or a month come from the knotum API; knotum Site
    computes nothing.
 
@@ -96,29 +99,29 @@ marks the payer and creates the contact in sevDesk. The knotum API cannot help:
 | **C - States** | `sent`, `submitted`, `taken_over`, `declined`, `discarded`, with the transitions of [States](#states). The last three are closed and final; a `taken_over` one takes only the record of its contract confirmation (decision DD). | The roadmap's five states: sent, filled in, taken over, declined, discarded. |
 | **D - Created as sent** | The maintainer creates a registration when the link goes out and names the channel (`whatsapp`, `email`, `other`); the registration starts as `sent`, with `sent_at` and `sent_by` (the principal's `subject`). There is no draft state. | Mockup A1 marks "sent per WhatsApp" with its time, D1 shows "gesendet ... per WhatsApp"; a link nobody sent is no registration. |
 | **E - The token** | `generate_secret("rg_")` (`app/core/auth/secrets.py`): the prefix and 32 random bytes, 46 characters matching `^rg_[A-Za-z0-9_-]{43}$`. Stored only as `digest` (SHA-256, hex); the plaintext is answered once - by the create, a new link, or the submit that rotates it (decision F). | The one-time tokens' pattern (`issue_action_token`); knotum Site checks the shape before it calls (A-R1, A-R7). 256 bits make guessing pointless; a submit cap per registration (decision M) bounds what a leaked token can do. |
-| **F - Life of a token** | A registration has one live token. The maintainer's link (`token_kind` `link`) is replaced at the first submit made with it by a rotated token (`token_kind` `rotated`), answered by that submit; the link then is unknown (how a replaced link answers while the registration is `submitted` is pending Q8, RG-4c). A token works until its registration is closed or `token_expires_at` has passed - `REGISTRATION__TOKEN_EXPIRE_DAYS` (default 30) after it was issued. A new link from the maintainer replaces whatever token is live. | A-R6, A-R7: the link travels in a message that may be forwarded; the rotated token lives only in the family's browser (knotum Site's session cookie), so only it reads answers back. 30 days cover the reminders D1 shows ("seit 4 Tagen"). The values are **pending approval** (Q14); the mechanism is built. |
+| **F - Life of a token** | A registration has one live token. The maintainer's link (`token_kind` `link`) is replaced at the first submit made with it by a rotated token (`token_kind` `rotated`), answered by that submit; the link then is unknown - from RG-4c a replaced link answers `409 registration_submitted` while the registration is `submitted` (Q8). A token works until its registration is closed or `token_expires_at` has passed - `REGISTRATION__TOKEN_EXPIRE_DAYS` (default 30) after it was issued. A new link from the maintainer replaces whatever token is live. | A-R6, A-R7: the link travels in a message that may be forwarded; the rotated token lives only in the family's browser (knotum Site's session cookie), so only it reads answers back. 30 days cover the reminders D1 shows ("seit 4 Tagen"). The values are Q14's. |
 | **G - Token in the body** | The family-facing routes are `POST /registrations/lookup` and `POST /registrations/submit`, the token in the JSON body - never in the path or the query. | Paths are logged: the request log redacts only Discord ids (`REDACTED_PATH_SEGMENTS` in `app/core/logging/middleware.py`), and proxies log paths too. The redeem routes (`app/api/v1/auth/password.py`) take their token the same way (A-R1, revised). |
-| **H - What a token answers** | Unknown, replaced or expired: `404 registration_not_found`. Closed: `409 registration_closed` - a closed registration answers so even after its token expired. Otherwise `registration_id`, `state` (`open` or `submitted`), the expiry, the prefill and the current consents' kind, document and version. **Pending approval (Q7, RG-4b):** a rotated token in `submitted` also gets the stored answers' keys and values and the form's id and version, so the form can show them for a change; until then no token gets answers back. Never party ids or a name of the maintainer's. Every `200` carries `Cache-Control: no-store`; an error body carries nothing personal (decision AA), so the shared error handlers stay as they are. | A-R6 (revised): answers go back only to the token that lives in the family's browser, and only until the take-over - but they are a minor's data, so returning them is the maintainer's call (Q7). The consents' versions let knotum Site ask again after a legal text changed (A-R4); the knotum API does not know the site's current versions. Domain errors are answered by `handle_domain_error` in `app/api/v1/common/errors.py`, which sets no route headers. |
+| **H - What a token answers** | Unknown, replaced or expired: `404 registration_not_found`. Closed: `409 registration_closed` - a closed registration answers so even after its token expired. Otherwise `registration_id`, `state` (`open` or `submitted`), the expiry, the prefill and the current consents' kind, document and version. From RG-4b (Q7), a rotated token in `submitted` also gets the stored answers' keys and values and the form's id and version, so the form can show them for a change; before RG-4b no token gets answers back. Never party ids or a name of the maintainer's. Every `200` carries `Cache-Control: no-store`; an error body carries nothing personal (decision AA), so the shared error handlers stay as they are. | A-R6 (revised): answers go back only to the token that lives in the family's browser, and only until the take-over - but they are a minor's data, so returning them was the maintainer's call (Q7). The consents' versions let knotum Site ask again after a legal text changed (A-R4); the knotum API does not know the site's current versions. Domain errors are answered by `handle_domain_error` in `app/api/v1/common/errors.py`, which sets no route headers. |
 | **I - Reminder is a log** | `POST /registrations/{id}/reminders` stamps `reminded_at` and counts `reminder_count`; nothing is sent. | D1's past-tense "Erinnerung gesendet"; the knotum API sends no e-mail (Q5). |
 | **J - Answers in full** | The answers are stored as given: a snapshot with `form_id`, `form_version` and per field `key`, `section`, `label`, `value`, `display`, `target` (JSONB). The knotum API checks bounds and, per target, the value's kind; it reads a value only by its target - at the take-over, for its checks and for the list's headline. | The roadmap: "a new field arrives without a database change". The admin reads labels from the snapshot, so an old registration reads right after the form changed (A-R2). |
 | **K - Targets** | `RegistrationTarget`, a `StrEnum` in `app/services/registration/targets.py`, is the closed vocabulary of where a field goes; it is part of `openapi.json`. A field without a target is kept in the answers only. | A-R3. The take-over owns what a target means; a new target is a code change with its mapping. |
-| **L - Consents** | A consent is a `kind` (`accepted`, `acknowledged`, `requested_early_start`) for a `document` (`agb`, `datenschutz`, `widerruf`) with the document's `version` (an opaque string) and `effective_date` as the form showed them. Append-only, per pair of kind and document: the current consent of a pair is its latest row. A submit appends, with one `given_at` stamped by the knotum API, a row for each pair it carries whose version or effective date differs from that pair's current row; a pair it leaves out keeps its current row, and an empty list changes nothing. No row is ever updated or withdrawn, so leaving out `requested_early_start` takes a requested early start nothing back. No IP address, no user agent. Which consents a submit must carry, and how a requested early start is taken back, are **pending approval** (Q3). | A-R4 (revised). D1's third consent, "Beginn vor Ende der Widerrufsfrist", is the request for an early start, not an acknowledgement; the kind keeps them apart. The version is the front matter's free line text, so it is never parsed. Earlier rows stay as the history of what the family agreed to; per pair, a resubmit that leaves a consent out cannot make a set without it current. _Amended 2026-12-10: taking back an early start is Q3._ |
-| **M - Resubmitting** | A submit in `submitted` replaces the answers and, if they differ, appends consents. A submit without `answers`, `form_id` and `form_version` - a consents-only submit - is allowed in `submitted` only (in `sent` it is `409 registration_state`): it keeps the stored answers, appends consents and returns none of the answers. Either kind identical to what is stored changes nothing; one that changes something moves `submitted_at`, so a take-over prepared before it is `409 registration_changed` (decision N), and a link it is made with rotates (decision F). A registration takes at most `MAX_SUBMITS` (20) submits that changed something; the next is `409 registration_submit_limit`. A new link (`POST /{registration_id}/link`) resets `submit_count` to 0. | A-R6: the same submit again is `200` and the same registration; an unchanged write is no write ([`crm-api.md`](crm-api.md)). The cap is A-R1's: the knotum API sees only knotum Site's address, never the family's. The reset is the maintainer's way out for a family at the cap: the maintainer decides to trust the family again, and the old token is gone with it. The consents-only submit is A-R11: after a legal text changed before the take-over, the family confirms again through a new link without retyping the form, and since it returns nothing, decision H and Q7 stand. A link holder could replace every answer already, so it opens nothing new. The values are **pending approval** (Q14); the mechanism is built. _Amended 2026-12-10: the consents-only submit._ |
+| **L - Consents** | A consent is a `kind` (`accepted`, `acknowledged`, `requested_early_start`) for a `document` (`agb`, `datenschutz`, `widerruf`) with the document's `version` (an opaque string) and `effective_date` as the form showed them. Append-only, per pair of kind and document: the current consent of a pair is its latest row. A submit appends, with one `given_at` stamped by the knotum API, a row for each pair it carries whose version or effective date differs from that pair's current row; a pair it leaves out keeps its current row, and an empty list changes nothing. No row is ever updated or withdrawn, so leaving out `requested_early_start` takes a requested early start nothing back. No IP address, no user agent. A submit must leave `accepted` `agb`, `acknowledged` `datenschutz` and `acknowledged` `widerruf` current - `requested_early_start` is optional (RG-13); before the take-over, a family takes a requested early start back only by writing to the maintainer, who declines the registration and creates a new one (Q3). | A-R4 (revised). D1's third consent, "Beginn vor Ende der Widerrufsfrist", is the request for an early start, not an acknowledgement; the kind keeps them apart. The version is the front matter's free line text, so it is never parsed. Earlier rows stay as the history of what the family agreed to; per pair, a resubmit that leaves a consent out cannot make a set without it current. _Amended 2026-12-10: taking back an early start is Q3._ |
+| **M - Resubmitting** | A submit in `submitted` replaces the answers and, if they differ, appends consents. A submit without `answers`, `form_id` and `form_version` - a consents-only submit - is allowed in `submitted` only (in `sent` it is `409 registration_state`): it keeps the stored answers, appends consents and returns none of the answers. Either kind identical to what is stored changes nothing; one that changes something moves `submitted_at`, so a take-over prepared before it is `409 registration_changed` (decision N), and a link it is made with rotates (decision F). A registration takes at most `MAX_SUBMITS` (20) submits that changed something; the next is `409 registration_submit_limit`. A new link (`POST /{registration_id}/link`) resets `submit_count` to 0. | A-R6: the same submit again is `200` and the same registration; an unchanged write is no write ([`crm-api.md`](crm-api.md)). The cap is A-R1's: the knotum API sees only knotum Site's address, never the family's. The reset is the maintainer's way out for a family at the cap: the maintainer decides to trust the family again, and the old token is gone with it. The consents-only submit is A-R11: after a legal text changed before the take-over, the family confirms again through a new link without retyping the form, and since it returns nothing, decision H and Q7 stand. A link holder could replace every answer already, so it opens nothing new. The values are Q14's. _Amended 2026-12-10: the consents-only submit._ |
 | **N - One take-over** | `take_over` in `app/services/registration/take_over.py` takes the `Database` (`get_database`), not the request's `DBSession`, and writes the CRM, billing and the registration in one session of `Database.session()` that it commits itself; a blocker or a failing part writes nothing. The sevDesk contact follows after that commit, as ADR 0010's writes in sessions of their own (decision U). The request names the `submitted_at` it was shown; a later submit makes it `409 registration_changed`. | The CRM side is the knotum API's own data and can be atomic; a sevDesk call cannot be part of a transaction. `DBSession` is one transaction for the whole request and commits only before the response (`app/core/db/dependencies.py`), so a contact step in its own session would not see the student and payer; billing's draft create takes the `Database` for the same reason. The maintainer takes over what was read. |
 | **O - Mapping** | As in [Target vocabulary](#target-vocabulary). The student gets the student role with its meeting tool and subjects; for `registration.registrant` `guardian` a contact person, `parent_of` for a mother or father and `pays_for`; for `student` the contact data go onto the student, who pays. | The CRM's reference flow "a new student whose mother pays" ([`crm-api.md`](crm-api.md)); billing decision I: no `pays_for` means the student pays. |
 | **P - Billing mode** | `invoice` ("Rechnung nach Termin"): nothing to write. `manual` ("BuT"): `put_manual_payer` on the payer. `prepaid` ("Vorkasse"): open a credit account for the payer (SFP-1a), no top-up. An optional `payer_party_id` - an existing party, an authority's company for instance - replaces the family as payer; such a payer's sevDesk contact is never created from the registration (`sevdesk_contact.mode` `create` is the blocker `payer_not_from_registration`; `link`, `keep` and `later` stay), and `payer.invoice_email` is not written onto it (decision EE). | The mockup's three modes are billing's existing concepts: the default route, PD5 ("billed by hand") and decision S. Decision I: an authority that pays is a company with `pays_for`. The answers' billing address and invoice e-mail are the family's, so a contact built from them under an authority's name would carry a wrong recipient address, and the family's e-mail on the authority's party would make it the authority's invoice recipient (billing M13). _Amended 2026-12-10: the invoice e-mail._ |
 | **Q - Rate** | The take-over request carries `rate_cents_per_hour` (D1 shows the default from the registration's read). A rate is written (`put_rate`) only when it differs from `BILLING__DEFAULT_RATE_CENTS_PER_HOUR`, valid from the take-over's Berlin day - **pending approval** (Q10: whether the maintainer may name an earlier first day). | Billing decision E: without an own rate the default applies, and a student on the default follows a change of it. Lessons before the rate's first day are priced at the default, which is money logic outside billing.md. |
 | **R - Duplicates are never guessed** | The registration's read lists parties whose stored e-mail or phone equals a contact value of the answers, normalised. The maintainer passes `contact_party_id` to reuse one; without it the take-over creates a new person. It adds to a reused party only the contact infos it lacks, and the label `invoices` as decision EE says. The student is always a new person until Q11 is answered (RG-18). | A sibling's parent exists already. The CRM's duplicate check is a search (`crm-api.md`, decision L); a match by name would merge strangers. |
 | **S - Subjects** | `student.subjects` holds the form's titles; the take-over maps each to a `core.subject` by its title or, when no title matches, by one of its aliases (`core.subject_alias`, RG-20) - both compared with `lower()` in the database, as `uq_subject_title_lower` compares. Titles and aliases are one name space (see [Subject aliases](#subject-aliases)), so a title matches at most one subject. A title that matches neither is the blocker `subject_unknown`, which a request resolves by naming `subject_ids`; those then replace the mapped subjects in full. The maintainer keeps the aliases through the CRM's subject routes. | knotum Site sends titles from its own list (A-R3); the CRM's subjects are reference data the maintainer keeps. A-R14: knotum Site reports that the maintainer answered its Q1 on 2026-12-12 - the maintainer keeps aliases ("Mathematik" for "Mathe"), and knotum Site's chips send knotum Site's titles. An alias is CRM reference data beside the title, not registration state: a registration-owned lookup would be a table for one frontend's vocabulary (`AGENTS.md`, "Frontends pull"), while an alias names the subject for whoever writes a title, the maintainer's prefill included. Reversible, so decided here. _Amended 2026-12-12: aliases._ |
-| **T - sevDesk contact** | The take-over request's `sevdesk_contact.mode`: `create` (from the payer's CRM name, the answers' billing address and the answers' `payer.invoice_email`, else their `contact.email` - the address decision EE labels `invoices`), `link` (an id the maintainer gives, through `link_sevdesk_contact`), `keep` (the payer is linked already), `later` (nothing now). Category: `SEVDESK__CUSTOMER_CATEGORY_ID`. `create` sends the address with the country Germany and takes only street, a postal code of five digits and city; any other address is the blocker `billing_address_incomplete`, and the maintainer links a contact made by hand. The submit refuses no postal code (decision BB). | The roadmap: "Creating the sevDesk contact; so far the knotum API can only link one". Category ids are account data (ADR 0010, point 11). Germany is the one country whose sevDesk id RS1 records; other addresses wait for Q9. The knotum API cannot tell a foreign address with a five-digit postal code from a German one: the form's country answer has no target until Q9, so knotum Site's admin offers `create` only when that answer is Germany (its _Hand-off to the admin_). _Amended 2026-12-10: the e-mail and the country._ |
+| **T - sevDesk contact** | The take-over request's `sevdesk_contact.mode`: `create` (from the payer's CRM name, the answers' billing address and the answers' `payer.invoice_email`, else their `contact.email` - the address decision EE labels `invoices`), `link` (an id the maintainer gives, through `link_sevdesk_contact`), `keep` (the payer is linked already), `later` (nothing now). Category: `SEVDESK__CUSTOMER_CATEGORY_ID`. `create` sends the address with the country Germany and takes only street, a postal code of five digits and city; any other address is the blocker `billing_address_incomplete`, and the maintainer links a contact made by hand. The submit refuses no postal code (decision BB). | The roadmap: "Creating the sevDesk contact; so far the knotum API can only link one". Category ids are account data (ADR 0010, point 11). Germany is the one country whose sevDesk id RS1 records; for other addresses the maintainer links a contact made by hand (Q9). The knotum API cannot tell a foreign address with a five-digit postal code from a German one: the form's country answer has no target until `payer.address.country` joins the vocabulary (Q9), so knotum Site's admin offers `create` only when that answer is Germany (its _Hand-off to the admin_). _Amended 2026-12-10: the e-mail and the country._ |
 | **U - Contact writes** | Three writes, each ADR 0010's four steps on its own row of `billing.sevdesk_contact_write`: the contact, its address, its e-mail. Never retried; `failed` only with proof; `unknown` is resolved only by a reconcile that reads; a person may send a `failed` step again. The contact is linked to the payer in the transaction that records its success. | ADR 0010, points 2 and 3; ADR 0011 point 4 keeps sevDesk writes out of the jobs. A step proven not created may be sent again without a duplicate. |
 | **V - `dry_run`** | With `SEVDESK__MODE=dry_run` the take-over commits its own part, stores no contact write and answers the contact step's planned request by method and path; the address and e-mail steps need the contact's id, which a plan does not have, so they are answered as `not_started`. | Billing PD10: no row claims an object that does not exist. The CRM side does not depend on the mode. |
-| **W - Fields without a CRM home** | School year and school type stay in the answers (Q2). The Discord name stays in the answers: the bot owns Discord identities (ADR 0009). WhatsApp becomes the label `WhatsApp` of the phone's contact info. The relation's kind (mother, father) stays in the answers; the CRM knows `parent_of` only. The billing address goes to sevDesk only (Q1). Wish and duration stay in the answers. The declarations of age and of being a guardian stay in the answers under targets of their own (`registration.declared_adult`, `registration.declared_guardian`), which RG-14's clearing keeps as Q4 proposes. | Nothing in goal 4 computes with them; the CRM's fields stay as `crm-api.md` decided. The label is an existing free-text field. A-R15: the declarations show who contracted; a target is what lets the clearing keep an item (decisions J, K). _Amended 2026-12-12: the declarations._ |
+| **W - Fields without a CRM home** | School year and school type stay in the answers (Q2). The Discord name stays in the answers: the bot owns Discord identities (ADR 0009). WhatsApp becomes the label `WhatsApp` of the phone's contact info. The relation's kind (mother, father) stays in the answers; the CRM knows `parent_of` only. The billing address goes to sevDesk only (Q1). Wish and duration stay in the answers. The declarations of age and of being a guardian stay in the answers under targets of their own (`registration.declared_adult`, `registration.declared_guardian`), which RG-14's clearing keeps as Q4 decides. | Nothing in goal 4 computes with them; the CRM's fields stay as `crm-api.md` decided. The label is an existing free-text field. A-R15: the declarations show who contracted; a target is what lets the clearing keep an item (decisions J, K). _Amended 2026-12-12: the declarations._ |
 | **X - Party links** | `student_party_id`, `contact_party_id` and `payer_party_id` reference `core.party` with `ON DELETE RESTRICT` and join `EXTERNAL_LINKS`. | The consents are the contract's evidence: deleting the student must be a conscious step (billing PD9's pattern), not a cascade. |
 | **Y - Scopes** | `registration:read` and `registration:write` join the `admin` role. `registration:submit` joins `CLIENT_ONLY_SCOPES`: an `application` grant only, in no role, never in a person's token. None joins `VOUCHED_SCOPES`. | Registrations hold minors' data and need a password login. `CLIENT_ONLY_SCOPES` refuses a `delegated` grant of `submit` by code, a step beyond `billing:payment:read`, which is in no role but grantable either way. |
 | **Z - The overview is a billing read** | `GET /api/v1/billing/overview` and `GET /api/v1/billing/overview/students` (`billing:read`), in `app/services/billing/overview.py`, with the definitions of [Overview](#overview). The open-invoice figure is `GET /invoices/summary` (billing SF6-4), not repeated here. | The roadmap: "key figures from held lessons and billed amounts ... only a query is missing". Lessons and invoices are billing's; one definition of the open sum. |
 | **AA - Nothing personal in side channels** | No answer, prefill value, name, address, e-mail, phone number, Discord name, token or digest appears in a log line, an error body, an audit detail, a job payload or a `repr`. Errors name keys, targets and blocker codes only. | `AGENTS.md`; DP-7; billing's "Never" list. |
-| **BB - Postal codes at the submit** | `payer.address.postal_code` is _text(20)_: the submit refuses no address for its country. Only the sevDesk `create` asks for a German one (decision T). Whether the form takes a country, and how a foreign address reaches sevDesk, is **pending approval** (Q9). | A refused form is something families see (`AGENTS.md`, ask first), and lessons are online; nothing in the roadmap or the mockups limits the form to Germany. Accepting more at the submit is the reversible side. |
+| **BB - Postal codes at the submit** | `payer.address.postal_code` is _text(20)_: the submit refuses no address for its country. Only the sevDesk `create` asks for a German one (decision T). The form takes an optional country; while `create` is German-only, a foreign address reaches sevDesk through a contact the maintainer makes by hand and links (Q9). | A refused form is something families see (`AGENTS.md`, ask first), and lessons are online; nothing in the roadmap or the mockups limits the form to Germany. Accepting more at the submit is the reversible side. |
 | **CC - After the take-over's commit** | The take-over always answers `200` with the registration's read once its own part is committed, whatever sevDesk does: a connect or account check that fails leaves the contact steps `not_started`; a step refused before sending (no `SEVDESK__CUSTOMER_CATEGORY_ID`) is `failed`, with `error_label` as proof that nothing left; a sent step is `succeeded`, `failed` or `unknown`. Only `POST /{registration_id}/sevdesk-contact` and `.../sevdesk-contact/reconcile` answer `502 sevdesk_unavailable` or `502 sevdesk_refused`, when sevDesk cannot be reached or its account check fails before any step. | A `5xx` after the commit would make the maintainer retry a take-over that happened, and the retry ends in `409 registration_state`. The read shows what is left to do; continuing is its own route. |
 | **DD - The contract confirmation is a record** | `POST /{registration_id}/confirmation` records, in `taken_over` only, that the maintainer sent the contract confirmation: `confirmation_sent_at` (the request's `sent_at`, default the request's time; after that time or before `submitted_at` it is `422 registration_confirmation_invalid`), `confirmation_channel` (`whatsapp`, `email`, `other`) and `confirmation_recorded_by` (the principal's `subject`). Recording again corrects the channel, and the time only when `sent_at` is given: without it, a registration that has a record keeps its `confirmation_sent_at`, so a retry or a double click moves nothing. A record equal to the stored one changes nothing. No content, no document and no copy of the message is stored. Nothing waits for it. What the confirmation holds, when it must go out and how are knotum Site's Q4 and the maintainer's; whether the record is evidence enough is Q15. | A-R10 (§ 312f BGB): a fact the maintainer reports is central data the Mac and the iPad read, and it outlives a session. A route of its own, not a field of the take-over: a take-over field would record a promise. The route opens only in `taken_over`, since only then a contract is recorded; the time may lie before `closed_at`, because the contract forms when the maintainer confirms (knotum Site's Q4), and the maintainer may send the message in the same sitting before recording the take-over, but never before the answers it confirms. The legal duty itself is not the knotum API's to decide (`AGENTS.md`, ask first). _Added 2026-12-10._ |
 | **EE - The invoice e-mail is a label** | The payer's invoice e-mail is the e-mail contact info (`ContactInfo`, `type` `email`) whose `label` is exactly `invoices` - the constant `INVOICE_EMAIL_LABEL` in `app/services/billing/payers.py`, compared as stored, case included. The take-over writes `payer.invoice_email` only onto a payer that comes from the registration (the contact for `guardian`, a reused `contact_party_id` included; the student for `student`), never onto a `payer_party_id` (decision P): a payer it creates gets the address with that label - one contact info when `contact.email` is the same address after `normalize_contact_value`; a reused payer that holds the address with no label gets the label (`update_contact_info`), one that lacks it gets it added with the label (`add_contact_info`). A reused payer that holds the address under another label, or another e-mail labelled `invoices`, is the request code `invoice_email_conflict`: the take-over changes no label the maintainer set. Without the answer nothing is labelled. A reused payer that gains a second e-mail without the label from `contact.email` (decision R) has no recipient under billing's proposed M13 until the maintainer labels one `invoices` in the CRM; while sending is on, billing's preview warns `no_invoice_recipient`. | knotum Site's A-R12: billing's M13 proposes (pending approval) as the recipient the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient - a send is then `409 no_invoice_recipient`; the take-over keeps the first case to at most one such e-mail, so the recipient is never a guess. The label is the CRM's existing free-text field, so neither the CRM nor its schema changes; the constant lives in billing, whose M13 reads it and which the registration may import, never the reverse. A family's answer silently overruled by an older label, or a label the maintainer chose silently overwritten, would send invoices where nobody meant. _Added 2026-12-10._ |
@@ -176,7 +179,7 @@ code named; "Not verified" is answered by RG-SP1, which the maintainer runs.
 | `IntegrationHttp.write`, `PlannedRequest` (`app/integrations/transport.py`), `OutcomeUnknownError` (`app/integrations/errors.py`) | reuse | Every contact write: `dry_run` plans, a write leaves once, an unclear answer is unknown. |
 | `SevdeskSettings` (`app/integrations/sevdesk/config.py`) | change | Gains `customer_category_id` (`SEVDESK__CUSTOMER_CATEGORY_ID`). |
 | `scripts/sevdesk_spike.py` (`_new_contact`, `CUSTOMER_CATEGORY_ID`), `Recorder`, `_PEOPLE` (`app/integrations/recording.py`) | change, reuse | New steps RS1 to RS6 (RG-8); the recorder already scrubs `ContactAddress` and `CommunicationWay` to structure, keeps of a `Contact` only `customerNumber` and `status` (so `gender` and the like go), and records a PDF by its size (`MAX_STRING`): RS5's answer is the maintainer's reading of the rendered PDF. |
-| `PASSES` (`app/workers/housekeeping.py`) | change | Gains the retention passes (RG-14, pending Q4). |
+| `PASSES` (`app/workers/housekeeping.py`) | change | Gains the retention passes (RG-14, Q4). |
 | `REDACTED_PATH_SEGMENTS`, `_logged_path` (`app/core/logging/middleware.py`) | reuse | Only paths are logged, never a body, and no token reaches a path (decision G), so nothing is added. |
 | `handle_domain_error` (`app/api/v1/common/errors.py`) | reuse | Builds the error envelope without route headers; `no-store` is set on `200` answers only (decision H). |
 | `OPENAPI_TAGS` (`app/api/v1/common/openapi.py`), `router` (`app/api/v1/router.py`) | change | The tag `registration` and its router; `operation_id` derives as `registration_<name>`. |
@@ -237,7 +240,7 @@ registration.registration
   student_party_id      UUID NULL -> core.party ON DELETE RESTRICT
   contact_party_id      UUID NULL -> core.party ON DELETE RESTRICT
   payer_party_id        UUID NULL -> core.party ON DELETE RESTRICT
-  answers_cleared_at    TIMESTAMPTZ NULL                       -- RG-14, pending Q4
+  answers_cleared_at    TIMESTAMPTZ NULL                       -- RG-14, Q4
   confirmation_sent_at  TIMESTAMPTZ NULL                       -- decision DD, written by RG-19
   confirmation_channel  registration_channel NULL
   confirmation_recorded_by TEXT NULL                           -- Principal.subject
@@ -262,8 +265,8 @@ registration.consent                                          -- append-only, de
 ```
 
 The current consent of a pair of `kind` and `document` is that pair's row with the latest `given_at` (decision L).
-The revision is the next free number in merge order; its downgrade drops the five enum types. RG-4c, pending Q8,
-would add `replaced_link_digest TEXT NULL UNIQUE` in a revision of its own.
+The revision is the next free number in merge order; its downgrade drops the five enum types. RG-4c (Q8) adds
+`replaced_link_digest TEXT NULL UNIQUE` in a revision of its own.
 
 ### Admin routes
 
@@ -309,7 +312,7 @@ require_application_scopes(Scope.REGISTRATION_SUBMIT)]`), take the token in the 
 
 - **`POST /lookup`** - `{token}`; `200` with `registration_id`, `state` (`open` or `submitted`), `expires_at`,
   `prefill` (`{target, value}`) and `consents` (the current consent of each pair: kind, document, version). From
-  RG-4b (pending Q7), a rotated token in `submitted` also gets `form_id`, `form_version` and `answers` as
+  RG-4b (Q7), a rotated token in `submitted` also gets `form_id`, `form_version` and `answers` as
   `{key, value}`. It writes nothing.
 - **`POST /submit`** - `{token}` and the envelope below; `200` with `registration_id`, `state` `submitted`,
   `submitted_at` and, when the token was a link, `rotated`: `{token, expires_at}` - the token the family's browser
@@ -358,7 +361,7 @@ strings of 1 to 200 characters.
 | `contact.whatsapp` | flag | `true`: that phone's label is `WhatsApp`. |
 | `contact.email` | e-mail | An e-mail contact info, on the same party as the phone. |
 | `payer.invoice_email` | e-mail | The payer's e-mail contact info labelled `invoices` - the recipient billing's M13 proposes, pending approval - on a payer from the registration only (decision EE); the sevDesk contact's e-mail (decision T). |
-| `payer.salutation` | choice `female`, `male`, `none` | The sevDesk contact's salutation, **pending approval** (Q6, RG-12); answers only until then. |
+| `payer.salutation` | choice `female`, `male`, `none` | The sevDesk contact's salutation, in the field RS5 identifies (Q6), from RG-12; answers only until then. |
 | `payer.address.street` | text(200) | The sevDesk contact's address (Q1). |
 | `payer.address.postal_code` | text(20) | As above; `create` takes only five digits (decisions T, BB). |
 | `payer.address.city` | text(100) | As above. |
@@ -367,10 +370,11 @@ strings of 1 to 200 characters.
 | `registration.declared_guardian` | flag | Answers only: the contact's declaration of being a guardian (knotum Site's field `guardian`, sent for `guardian`). Kept as `registration.declared_adult` is (Q4). |
 
 A value whose target the knotum API does not know is refused at the submit; knotum Site's form takes its targets from
-the generated client. A `payer.address.country` target is not in the vocabulary: it waits for Q9 and would be a
-change of this spec first (decision K). The two declarations are statements of the answer, not CRM fields, so they
-sit under `registration.` beside `registration.registrant` (the A-R3 pattern); a flag, since knotum Site's form sends
-a checkbox's boolean. The knotum API checks only the kind: which declaration a registrant must give is the form's
+the generated client. Q9 decides a `payer.address.country` target (ISO 3166-1 alpha-2, default `DE`); it joins the
+vocabulary once RS1 has shown sevDesk's country list, in a slice this spec adds then (decision K), and until then the
+form's country answer is kept without a target. The two declarations are statements of the answer, not CRM fields, so
+they sit under `registration.` beside `registration.registrant` (the A-R3 pattern); a flag, since knotum Site's form
+sends a checkbox's boolean. The knotum API checks only the kind: which declaration a registrant must give is the form's
 rule (knotum Site's Q2), and the take-over raises no blocker for a missing one.
 
 ## Subject aliases
@@ -574,7 +578,7 @@ Under `/api/v1/registrations`, tag `registration`; R `registration:read`, W `reg
 | `POST /{registration_id}/link` | W | RG-2 | A new link; the old one stops. |
 | `POST /{registration_id}/reminders` | W | RG-3 | Logs a reminder. |
 | `POST /{registration_id}/discard`, `POST /{registration_id}/decline` | W | RG-3 | Closes it. |
-| `POST /lookup`, `POST /submit` | S | RG-4 | The form's lookup and submit; from RG-4b (pending Q7) the lookup returns answers to a rotated token, from RG-4c (pending Q8) a replaced link answers `409 registration_submitted`. |
+| `POST /lookup`, `POST /submit` | S | RG-4 | The form's lookup and submit; from RG-4b (Q7) the lookup returns answers to a rotated token, from RG-4c (Q8) a replaced link answers `409 registration_submitted`. |
 | `POST /{registration_id}/take-over` | W | RG-6 | Creates student, contact, payer, rate and billing mode; from RG-7 `prepaid`, from RG-11 the sevDesk contact. |
 | `POST /{registration_id}/sevdesk-contact`, `POST /{registration_id}/sevdesk-contact/reconcile` | W | RG-11 | Continues or reconciles the payer's sevDesk contact. |
 | `POST /{registration_id}/confirmation` | W | RG-19 | Records that the contract confirmation was sent. |
@@ -594,8 +598,8 @@ and reports.
 | Category | Classes |
 |---|---|
 | `NotFoundError` (404) | `RegistrationNotFoundError` - an unknown id, and an unknown, replaced or expired token |
-| `ConflictError` (409) | `RegistrationClosedError` (a token of a closed registration), `RegistrationStateError` (an action its state does not allow), `RegistrationChangedError` (a submit after the read the take-over names), `RegistrationSubmitLimitError` (`MAX_SUBMITS` reached), `RegistrationSubmittedError` (a replaced link of a `submitted` registration; RG-4c, pending Q8) |
-| `DomainValidationError` (422) | `RegistrationNotTakeableError` (its blockers' codes in `detail`), `RegistrationPartyInvalidError`, `RegistrationConfirmationInvalidError` (a confirmation time after the request or before `submitted_at`; RG-19), `RegistrationConsentMissingError` (RG-13, pending Q3) |
+| `ConflictError` (409) | `RegistrationClosedError` (a token of a closed registration), `RegistrationStateError` (an action its state does not allow), `RegistrationChangedError` (a submit after the read the take-over names), `RegistrationSubmitLimitError` (`MAX_SUBMITS` reached), `RegistrationSubmittedError` (a replaced link of a `submitted` registration; RG-4c, Q8) |
+| `DomainValidationError` (422) | `RegistrationNotTakeableError` (its blockers' codes in `detail`), `RegistrationPartyInvalidError`, `RegistrationConfirmationInvalidError` (a confirmation time after the request or before `submitted_at`; RG-19), `RegistrationConsentMissingError` (RG-13, Q3) |
 
 Reused: billing's `SevdeskContactAlreadyLinkedError` and `RateNotQuarterHourError` on the take-over; the CRM's
 `UnknownSubjectError` on the take-over, for a `subject_ids` entry that names no subject; from SF-PAY,
@@ -612,15 +616,15 @@ the request model.
 
 | Setting | Slice | Meaning |
 |---|---|---|
-| `REGISTRATION__TOKEN_EXPIRE_DAYS` | RG-1 | Days a token works after it was issued; default 30, 1 to 90 (decision F; the default is pending Q14). |
+| `REGISTRATION__TOKEN_EXPIRE_DAYS` | RG-1 | Days a token works after it was issued; default 30, 1 to 90 (decision F; the default is Q14's). |
 | `SEVDESK__CUSTOMER_CATEGORY_ID` | RG-9 | The category of a new contact ("Kunde"); account data, empty means unset - the contact step is then refused before sending and recorded `failed` (decision CC); `just sevdesk-doctor` checks it. |
 
 `RegistrationSettings` joins `Settings` in `app/core/config.py` like `BillingSettings`; both keys get their line in
-`.env.example`. The maintainer grants `registration:submit` in `application` mode to knotum Site's own client -
-only once Q4, Q13 and Q14 are answered (RG-4) - and `registration:read registration:write` in `delegated` mode to
-the admin's client (`just bootstrap-client ... --application "registration:submit"`, `... --delegated
-"registration:read registration:write"`) - without the delegated grants an admin's token lacks them and the admin
-routes answer `403` (ADR 0008, point 3) - and sets the category id in production; agents never do any of it.
+`.env.example`. The maintainer grants `registration:submit` in `application` mode to knotum Site's own client - only
+after knotum Site's privacy-policy change (Q13, RG-4) - and `registration:read registration:write` in `delegated` mode
+to the admin's client (`just bootstrap-client ... --application "registration:submit"`, `... --delegated
+"registration:read registration:write"`) - without the delegated grants an admin's token lacks them and the admin routes
+answer `403` (ADR 0008, point 3) - and sets the category id in production; agents never do any of it.
 
 ## knotum Site's asks
 
@@ -631,33 +635,34 @@ third round; A-R14 and A-R15 on 2026-12-12, after the maintainer answered knotum
 
 | Ask | Answer |
 |---|---|
-| A-R1 Lookup and submit by token (revised) | Adopted as revised: `POST /api/v1/registrations/lookup` `{token}` and `POST /api/v1/registrations/submit` `{token, form_id, form_version, answers, consents}`, the token never in a path (decision G); `registration:submit` in `CLIENT_ONLY_SCOPES`, in no role, not vouched (decision Y); a cap of `MAX_SUBMITS` changed submits per registration (decision M; its value is pending Q14). |
+| A-R1 Lookup and submit by token (revised) | Adopted as revised: `POST /api/v1/registrations/lookup` `{token}` and `POST /api/v1/registrations/submit` `{token, form_id, form_version, answers, consents}`, the token never in a path (decision G); `registration:submit` in `CLIENT_ONLY_SCOPES`, in no role, not vouched (decision Y); a cap of `MAX_SUBMITS` changed submits per registration (decision M; its value, 20, is Q14's). |
 | A-R2 Answers as an envelope (extended) | Adapted: the bounds of [The envelope](#the-envelope), published as `maxLength` and `maxItems` in `openapi.json`. E-mail and phone answers are checked at submit with `normalize_contact_value`. One difference: a refusal's `loc` names the answer's index (`["body", "answers", 3, "value"]`), not its key, because pydantic's `loc` is positional and every `422` of the knotum API comes from the shared `RequestValidationError` handler; knotum Site maps the index to the key it sent. A key is not personal data; the value is never named (decision AA). The postal code is not refused for its country (decision BB). |
-| A-R3 Target vocabulary (revised) | Adapted: `RegistrationTarget` takes the CRM's names where a target is one field - `student.firstname`, `student.lastname`, `student.preferred_meeting_tool`, `contact.firstname`, `contact.lastname`, `contact.phone`, `contact.email`, `payer.invoice_email`, `payer.address.street`, `.postal_code`, `.city` - and stays a statement of the answer where the take-over derives the field: `student.subjects` (titles, not ids; decision S), `contact.whatsapp` (a flag that sets the phone's label), `contact.relation` (`mother`, `father`, `other`; only the first two become `parent_of`). Also `registration.registrant` (`guardian`, `student`; for `student` the `contact.*` targets apply to the student), `student.grade`, `student.school_type`, `student.discord_name`, `lesson.minutes`, `payer.salutation`, pending Q6, and, from A-R15, `registration.declared_adult` and `registration.declared_guardian`. The address and the invoice e-mail feed the sevDesk contact at take-over: RG-11; the invoice e-mail is also the invoice recipient billing's M13 proposes (A-R12, decision EE). |
-| A-R4 Consents (revised) | Adapted: `consents[]` of `kind` (`accepted`, `acknowledged`, `requested_early_start`), `document` (`agb`, `datenschutz`, `widerruf`), `version` and `effective_date`, append-only per pair of kind and document, stamped by the knotum API, no IP (decision L). The lookup answers the current consents' versions; knotum Site compares them with its `documentVersions` and asks again, through a consents-only submit (A-R11). The knotum API does not know the current versions, so it does not reopen a take-over on a changed AGB: once taken over, a new AGB version is the contract's matter, not the registration's. Which are required: pending Q3. |
+| A-R3 Target vocabulary (revised) | Adapted: `RegistrationTarget` takes the CRM's names where a target is one field - `student.firstname`, `student.lastname`, `student.preferred_meeting_tool`, `contact.firstname`, `contact.lastname`, `contact.phone`, `contact.email`, `payer.invoice_email`, `payer.address.street`, `.postal_code`, `.city` - and stays a statement of the answer where the take-over derives the field: `student.subjects` (titles, not ids; decision S), `contact.whatsapp` (a flag that sets the phone's label), `contact.relation` (`mother`, `father`, `other`; only the first two become `parent_of`). Also `registration.registrant` (`guardian`, `student`; for `student` the `contact.*` targets apply to the student), `student.grade`, `student.school_type`, `student.discord_name`, `lesson.minutes`, `payer.salutation` (Q6) and, from A-R15, `registration.declared_adult` and `registration.declared_guardian`. The address and the invoice e-mail feed the sevDesk contact at take-over: RG-11; the invoice e-mail is also the invoice recipient billing's M13 proposes (A-R12, decision EE). |
+| A-R4 Consents (revised) | Adapted: `consents[]` of `kind` (`accepted`, `acknowledged`, `requested_early_start`), `document` (`agb`, `datenschutz`, `widerruf`), `version` and `effective_date`, append-only per pair of kind and document, stamped by the knotum API, no IP (decision L). The lookup answers the current consents' versions; knotum Site compares them with its `documentVersions` and asks again, through a consents-only submit (A-R11). The knotum API does not know the current versions, so it does not reopen a take-over on a changed AGB: once taken over, a new AGB version is the contract's matter, not the registration's. Which are required: Q3 (RG-13). |
 | A-R5 Prefill (revised) | Adopted: `prefill` as `{target, value}`, typed by the maintainer at the create or a `PATCH`; from a Cal.com booking is P2 (billing PD13 keeps no first-meeting data). |
-| A-R6 Lifecycle (revised) | Adopted: `state` `open` or `submitted` on the lookup, `409 registration_closed` for the three closed states (so the lookup never answers `closed`), one `404 registration_not_found`; the five states map as [States](#states) shows. Closed wins over expired. Answers back only to the rotated token (decision H) is **pending** Q7 (RG-4b); what a lost first answer looks like to the family is **pending** Q8 (RG-4c). |
-| A-R7 Token | Adopted: `rg_` and 32 bytes base64url (46 characters), a digest only, 30 days (`REGISTRATION__TOKEN_EXPIRE_DAYS`; the value is pending Q14); a new link ends the live token and resets the submit count (decision M). A reminder only logs (decision I); to end the old link the maintainer asks for a new one. |
+| A-R6 Lifecycle (revised) | Adopted: `state` `open` or `submitted` on the lookup, `409 registration_closed` for the three closed states (so the lookup never answers `closed`), one `404 registration_not_found`; the five states map as [States](#states) shows. Closed wins over expired. Answers go back only to the rotated token (decision H, Q7, RG-4b); a retry with the link after a lost first answer reads `409 registration_submitted` (Q8, RG-4c). |
+| A-R7 Token | Adopted: `rg_` and 32 bytes base64url (46 characters), a digest only, 30 days (`REGISTRATION__TOKEN_EXPIRE_DAYS`, Q14); a new link ends the live token and resets the submit count (decision M). A reminder only logs (decision I); to end the old link the maintainer asks for a new one. |
 | A-R8 Subjects | Adapted: titles map ignoring case; an unknown title is a blocker the maintainer resolves with `subject_ids` (decision S). Its "no alias table" is superseded by A-R14. |
-| A-R9 Deletion | Pending Q4 (RG-14); the proposal keeps PD13's pattern, and knotum Site's Q12 now follows it, A-R13's additions included. |
+| A-R9 Deletion | Decided by Q4 (RG-14): PD13's pattern, which knotum Site's Q12 follows, A-R13's additions included. |
 | A-R10 Contract confirmation | Adopted in part. Decided (decision DD, RG-19): `POST /{registration_id}/confirmation` (`registration:write`, `taken_over` only) records `confirmation_sent_at` and `confirmation_channel` (`whatsapp`, `email`, `other`) as the maintainer reports them, with who recorded it; a separate route, not a take-over field. Open: what the confirmation holds, when it must go out and how (knotum Site's Q4, legal and family-facing; the knotum API does not send it, Q5 covers the link and the reminder only), and whether the record is evidence enough (Q15). |
 | A-R11 Confirming again without retyping | Adopted: a submit in `submitted` may carry only `consents`; the stored answers stay, no answers go back, it moves `submitted_at` and counts toward `MAX_SUBMITS` (decision M). Weighed: decisions F and H and Q7 stand, since nothing is returned; Q8 stands, since a replaced link stays refused. Before the take-over the registration is still `submitted`, so knotum Site's reopening means the maintainer's new link (`POST /{registration_id}/link`) - the link first sent died at the first submit. After the take-over nothing reopens (A-R4). |
-| Taking back an early start | An open question: Q3 extended. Because an omitted pair stays current (decision L), unticking the box takes nothing back; the proposal follows knotum Site's Q3 (the box shown ticked and fixed once the lookup reports a current `requested_early_start`; to take it back, the maintainer declines and creates a new registration), with a revoking consent kind as the alternative. |
+| Taking back an early start | Decided by Q3. Because an omitted pair stays current (decision L), unticking the box takes nothing back; as knotum Site's Q3 has it, the box is shown ticked and fixed once the lookup reports a current `requested_early_start`, and to take it back the family writes to the maintainer, who declines and creates a new registration. _Amended 2026-12-13: the alternative, a revoking consent kind, is not chosen._ |
 | A-R12 The invoice e-mail as recipient | Adopted (decision EE, RG-6): the payer's invoice e-mail is the CRM's e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL` in `app/services/billing/payers.py`); billing's M13 proposes as the recipient (pending approval) the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient. The take-over writes it only onto a payer from the registration - never onto a `payer_party_id` (decision P) - keeps one contact info when it equals `contact.email`, and refuses with the request code `invoice_email_conflict` a reused payer that holds it under another label or holds another e-mail labelled `invoices`. |
-| A-R13 Retention gaps | Taken into Q4's proposal, still pending (data protection, `AGENTS.md`: ask first): a `submitted` registration nobody acts on is deleted 90 days after its last submit; the clearing keeps `student.grade` and `student.school_type` until RG-P1-2 has copied them onto the student; the declarations of age and of being a guardian become the P2 stored statement, and the clearing keeps their items until it is recorded from them - unconditionally since A-R15, which gives them targets of their own (decisions J, K). RG-14 and REG-12 name the cases. |
+| A-R13 Retention gaps | Taken into Q4 and decided with it (data protection, `AGENTS.md`: ask first): a `submitted` registration nobody acts on is deleted 90 days after its last submit; the clearing keeps `student.grade` and `student.school_type` until RG-P1-2 has copied them onto the student; the declarations of age and of being a guardian become the P2 stored statement, and the clearing keeps their items until it is recorded from them - unconditionally since A-R15, which gives them targets of their own (decisions J, K). RG-14 and REG-12 name the cases. |
 | A-R14 Subject aliases (knotum Site's Q1) | Adopted (decision S, RG-20; reversible, so decided here): the take-over maps each `student.subjects` title to a subject by its title, else by an alias, case ignored; a title that matches neither stays `subject_unknown`. The aliases are CRM reference data the maintainer keeps: `core.subject_alias` (`subject_id`, `alias`, unique on `lower(alias)`), `aliases` on `SubjectDetail` of `GET`, `POST` and `PATCH /api/v1/crm/subjects`, set as a whole by the create and the update; titles and aliases are one name space, a clash is `409 subject_already_exists` ([Subject aliases](#subject-aliases)). knotum Site's chips may send knotum Site's titles once RG-20 and RG-5 are in and the maintainer has entered the aliases. |
-| A-R15 Declarations as proof (knotum Site's Q2) | Adopted for the vocabulary, the retention pending: RG-1 adds the targets `registration.declared_adult` (knotum Site's `adult`) and `registration.declared_guardian` (its `guardian`), both of kind _flag_, answers only - before RG-4 goes live, so every family's registration carries them (knotum Site's R4). Q4's proposal now keeps their items until the P2 statement is recorded from them, unconditionally; knotum Site reports the maintainer's yes to its Q2 of 2026-12-12, approved once the maintainer confirms it here (Q4 stays open: data protection). |
+| A-R15 Declarations as proof (knotum Site's Q2) | Adopted: RG-1 adds the targets `registration.declared_adult` (knotum Site's `adult`) and `registration.declared_guardian` (its `guardian`), both of kind _flag_, answers only - before RG-4 goes live, so every family's registration carries them (knotum Site's R4). Q4 keeps their items until the P2 statement is recorded from them, unconditionally - the maintainer's yes to knotum Site's Q2 of 2026-12-12, confirmed here with Q4. |
 
 ## Data protection
 
 - A registration holds a minor's name, a family's contact data and address: decision AA holds on every path.
-- Retention is **pending approval** (Q4). RG-4 may merge, but no family submits before Q4 and Q13 are answered: the
-  maintainer grants `registration:submit` to knotum Site's client only then. Until RG-14 lands no registration is
+- Retention is Q4's (RG-14). RG-4 may merge, but no family submits before knotum Site's privacy-policy change (Q13):
+  the maintainer grants `registration:submit` to knotum Site's client only then. Until RG-14 lands no registration is
   deleted.
-- Returning a submitted registration's answers - a minor's data - to the family's rotated token is **pending
-  approval** (Q7, RG-4b). Until then the lookup returns no answers.
+- A submitted registration's answers - a minor's data - go back to the family's rotated token only, from RG-4b (Q7).
+  Until then the lookup returns no answers.
 - The privacy policy does not mention the registration form, the knotum API as the place the answers go, the address
-  or the school year (knotum Site's Q7). It is a legal text: it changes on the maintainer's request only (Q13).
+  or the school year (knotum Site's Q7). It is a legal text: knotum Site drafts the change as its own PR before its
+  phase R4, on the maintainer's request (Q13), and RG-4 goes live only after it.
 
 ## Success metrics
 
@@ -759,7 +764,8 @@ third round; A-R14 and A-R15 on 2026-12-12, after the maintainer answered knotum
   - [ ] Two concurrent actions on one registration: one wins, the other sees the new state.
 
 **RG-4 - The form's routes.** _Needs RG-2. Goes live - `registration:submit` granted to knotum Site's client - only
-after Q4, Q13 and Q14, and after Q3 if its alternative is chosen._
+after knotum Site's privacy-policy change (Q13)._ _Amended 2026-12-13: Q3's alternative, a `revoked_early_start` kind,
+is not chosen._
 - _Technique:_ `app/services/registration/submissions.py` (`look_up`, `submit`, `MAX_SUBMITS`): the row by
   `digest` of the body's token, locked for the submit; rotation (decision F); the consent sets (decision L);
   `RegistrationLookupRequest`, `RegistrationSubmitRequest` and their bounds in `schemas.py`; `SubmitClient` in
@@ -786,7 +792,7 @@ after Q4, Q13 and Q14, and after Q3 if its alternative is chosen._
   - [ ] No token reaches a log line: the request log of both routes shows the bare path.
   - [ ] Mutation probe: without the expiry check, the expired-token test fails.
 
-**RG-4b - Answers back to the rotated token.** _Needs RG-4. Pending Q7._
+**RG-4b - Answers back to the rotated token.** _Needs RG-4 (Q7)._
 - _Technique:_ `look_up` adds `form_id`, `form_version` and `answers` as `{key, value}` for a rotated token in
   `submitted` (decision H); the lookup's answer model gains the optional fields.
 - _Tests that change:_ RG-4's "the lookup returns no answers" test, for the rotated token in `submitted`.
@@ -797,7 +803,7 @@ after Q4, Q13 and Q14, and after Q3 if its alternative is chosen._
   - [ ] A closed registration's token answers `409` and no answers, also before the token expired.
   - [ ] Mutation probe: answering a link token too fails a test.
 
-**RG-4c - A lost first answer.** _Needs RG-4. Pending Q8._
+**RG-4c - A lost first answer.** _Needs RG-4 (Q8)._
 - _Technique:_ `replaced_link_digest` on `registration.registration` (one revision): the rotating submit keeps the
   link's digest there; a lookup or submit with that link while the registration is `submitted` is
   `409 registration_submitted` (`RegistrationSubmittedError`) with no data; a new link, a take-over, a decline or
@@ -955,7 +961,7 @@ its errors, not on `main` yet)._
         `later` with it pass.
   - [ ] `create` for a payer with an open contact write is `sevdesk_contact_in_progress`.
 
-**RG-12 - Salutation.** _Needs RG-11. Pending Q6 and RS5._
+**RG-12 - Salutation.** _Needs RG-11 (Q6). Pending RS5._
 - _Technique:_ `payer.salutation` to the contact field RS5 names, in `ContactDraft`.
 - _Tests that change:_ none.
 - _Tests:_ BIL-38.
@@ -963,7 +969,7 @@ its errors, not on `main` yet)._
   - [ ] A contact created with `female` or `male` carries the field as RS5 recorded it; `none` and a missing answer
         send nothing.
 
-**RG-13 - Required consents.** _Needs RG-4. Pending Q3._
+**RG-13 - Required consents.** _Needs RG-4 (Q3)._
 - _Technique:_ `REQUIRED_CONSENTS` in `submissions.py`; a submit after which a required pair has no current row
   (the stored rows plus the ones it carries) is `422 registration_consent_missing`, naming the document.
 - _Tests that change:_ none.
@@ -974,7 +980,7 @@ its errors, not on `main` yet)._
   - [ ] A consents-only submit carrying only a changed `accepted` `agb` passes when `acknowledged` `datenschutz` and
         `acknowledged` `widerruf` are current; so does a full resubmit that leaves out a current pair.
 
-**RG-14 - Retention.** _Needs RG-6. Pending Q4._
+**RG-14 - Retention.** _Needs RG-6 (Q4)._
 - _Technique:_ `app/services/registration/housekeeping.py` with the passes Q4 decides, in `PASSES`
   (`registrations_deleted`, `registration_answers_cleared`), in the manner of `delete_expired_action_tokens`.
 - _Tests that change:_ `tests/workers/test_housekeeping_cycle.py` (the pass inventory).
@@ -982,11 +988,11 @@ its errors, not on `main` yet)._
 - _Acceptance criteria:_
   - [ ] Each pass deletes or clears exactly the rows past their period, oldest first, skipping locked rows.
   - [ ] A cleared registration keeps state, dates (the contract confirmation's included), party ids, form id and
-        version, its consents and the answer items Q4 keeps (proposed: those of `student.grade` and
+        version, its consents and the answer items Q4 keeps (those of `student.grade` and
         `student.school_type` until RG-P1-2 has copied them, and those of `registration.declared_adult` and
         `registration.declared_guardian` until the P2 statement is recorded from them).
-  - [ ] A `submitted` registration nobody took over or declined is deleted, with its consents, once Q4's period
-        after `submitted_at` has passed (proposed: 90 days).
+  - [ ] A `submitted` registration nobody took over or declined is deleted, with its consents, once 90 days after
+        `submitted_at` have passed (Q4).
 
 **RG-15 - Overview figures.** _Billing code. Needs billing SF2-4, SF2-5 and SF5-5._
 - _Technique:_ `app/services/billing/overview.py` (`overview`), one aggregate query per figure group; `OverviewParams`
@@ -1120,7 +1126,7 @@ carries the run id, every value is synthetic.
 - Erasing a person's registrations with the person (the CRM's erasure spec).
 - A guardian's declaration as a stored statement - the declarations of age and of being a guardian, kept like the
   consents, recorded from the answer items of `registration.declared_adult` and `registration.declared_guardian`
-  (A-R13, A-R15). Until then RG-14's clearing (pending Q4) keeps those items.
+  (A-R13, A-R15). Until then RG-14's clearing (Q4) keeps those items.
 
 ## Test contract
 
@@ -1130,7 +1136,7 @@ The rows go into `docs/testing.md` with RG-1, before its first test; `$` marks a
 |---|---|---|---|
 | REG-1 $ | Every admin route needs `registration:read` or `registration:write`; the form's routes admit only an application principal with `registration:submit`, refused to a person's token whatever it carries; `submit` is grantable in `application` mode only and in no role. | Unit (API), unit | RG-1, RG-2, RG-4, RG-19 |
 | REG-2 $ | A token is `rg_` and 32 random bytes, answered once, stored only as its digest; one token lives per registration: the first submit with a link rotates it, a new link replaces whatever lives, and the replaced one is unknown at once. | DB | RG-2, RG-4 |
-| REG-3 $ | A token that is unknown, replaced or expired answers one `404`; a closed registration's `409`, also after expiry; otherwise the prefill and the current consents' versions; never party ids; every `200` is `no-store`. From RG-4b (pending Q7), only a rotated token in `submitted` gets the answers' keys and values; from RG-4c (pending Q8), a replaced link of a `submitted` registration answers `409 registration_submitted` with no data. | DB | RG-4, RG-4b, RG-4c |
+| REG-3 $ | A token that is unknown, replaced or expired answers one `404`; a closed registration's `409`, also after expiry; otherwise the prefill and the current consents' versions; never party ids; every `200` is `no-store`. From RG-4b (Q7), only a rotated token in `submitted` gets the answers' keys and values; from RG-4c (Q8), a replaced link of a `submitted` registration answers `409 registration_submitted` with no data. | DB | RG-4, RG-4b, RG-4c |
 | REG-4 $ | The envelope's bounds and each target's kind are refused as a `422` that stores nothing and repeats no value; a valid one is stored in full; an identical resubmit writes nothing; a different one replaces the answers; a consents-only submit keeps them and is `409 registration_state` in `sent`; past `MAX_SUBMITS` changed submits it is `409`, and a new link resets the count. | Unit, DB | RG-2, RG-4 |
 | REG-5 $ | Consents are append-only per pair of kind and document: a changed pair is added with the server's time, an unchanged or omitted one adds nothing, no row is ever updated; no IP address or user agent is stored. | DB | RG-4 |
 | REG-6 $ | Only the transitions of "States"; every other action is `409 registration_state`; concurrent actions on one registration wait for each other - never two take-overs. | DB | RG-2, RG-3, RG-6, RG-19 |
@@ -1139,7 +1145,7 @@ The rows go into `docs/testing.md` with RG-1, before its first test; `$` marks a
 | REG-9 | The list, the summary and the checks agree: counts equal the filtered list, `waiting_days` counts Berlin days, titles map ignoring case, by a subject's title, else its alias, matches are exact normalised values. | DB | RG-2, RG-5 |
 | REG-10 $ | No answer, prefill value, name, address, contact value, token or digest appears in a log line, an error, a `repr` or an audit. | Unit, DB | RG-2, RG-4, RG-6 |
 | REG-11 $ | The registration imports only the core, the CRM, billing and itself; the CRM and billing import nothing of it. | Unit | RG-1 |
-| REG-12 $ | Retention (pending Q4) deletes or clears exactly what is due, `submitted` registrations included, and keeps the answer items Q4 keeps, in a bounded batch that skips locked rows. | DB, workers | RG-14 |
+| REG-12 $ | Retention (Q4) deletes or clears exactly what is due, `submitted` registrations included, and keeps the answer items Q4 keeps, in a bounded batch that skips locked rows. | DB, workers | RG-14 |
 | REG-13 $ | The contract confirmation is recorded on a `taken_over` registration only, with a time neither after the request nor before `submitted_at`; recording again corrects it, a record without a time keeps the stored one, an equal record writes nothing; clearing the answers keeps it. | DB | RG-19, RG-14 |
 | BIL-38 $ | A sevDesk contact is created as three writes of ADR 0010's four steps: a pending row committed before each, each sent once, `failed` only with proof (a refusal before sending included), `unknown` resolved only by a reconcile that finds exactly one object; linked only with the contact step's success; a second creation for a party already linked or with an open step is refused before any write; `dry_run` stores nothing. | Integrations, DB | RG-9, RG-10, RG-11 |
 | BIL-39 $ | The overview's figures equal the lessons they count, by Berlin day and ISO week; the buckets add up to them; revenue equals the amounts of BIL-29 for lessons with `billable` true, and a held lesson with `billable` false adds no revenue. | DB | RG-15 |
@@ -1165,121 +1171,118 @@ per-domain files it replaces.
 
 ## Decided (formerly open questions)
 
-Nothing yet.
+Answered by the maintainer in the session on 2026-12-13, confirming the answers knotum Site reported from its session
+of 2026-12-12. Each keeps the id it had as an open question.
+
+- **Q3 - Which consents a submit must carry** (legal texts). Approved 2026-12-13, as proposed: `accepted` `agb`,
+  `acknowledged` `datenschutz` and `acknowledged` `widerruf` are required, `requested_early_start` is optional; the
+  knotum API only checks that each required pair is current after the submit (decision L keeps a pair a submit leaves
+  out; RG-13). The wording is knotum Site's (its Q3) and the maintainer's. **Taking back an early start** (added
+  2026-12-10): a pair left out stays current (decision L), so unticking the box in a resubmit takes a requested early
+  start nothing back. As knotum Site's Q3 has it, once the lookup reports a current `requested_early_start` the form
+  shows the box ticked and fixed and sends it no more, and again unticked after a change of the withdrawal notice; a
+  family that wants it back before the take-over writes to the maintainer, who declines the registration and creates a
+  new one. The knotum API stays as decision L. The alternative, a consent kind `revoked_early_start`, is not chosen.
+  Reason: the AGB make the contract; the roadmap asks for all three texts; the early start is the family's choice and
+  lets the maintainer begin within the withdrawal period; the withdrawal right's wording is a legal text, and a box the
+  family can untick would suggest a withdrawal that the stored evidence would not show.
+- **Q4 - Retention** (data protection). Approved 2026-12-13, as proposed: a `declined` or `discarded` registration is
+  deleted 90 days after `closed_at`; a `sent` one 90 days after its link expired; a `submitted` one that nobody takes
+  over or declines 90 days after its last submit (`submitted_at`; A-R13); a `taken_over` one has its answers and
+  prefill cleared 90 days after the take-over and keeps dates (the contract confirmation's included, decision DD),
+  party ids, form id and version and its consents as long as the student exists. The clearing keeps the answer items
+  of `student.grade` and `student.school_type` until RG-P1-2 has copied them onto the student role of the
+  registration's `student_party_id` (the grade with the school year it was submitted in, where the student holds
+  none; Q2), and clears them in its first pass after that copy (A-R13). The declarations of age and of being a
+  guardian (knotum Site's fields `adult` and `guardian`, the targets `registration.declared_adult` and
+  `registration.declared_guardian` from RG-1) become the P2 "guardian's declaration as a stored statement", kept like
+  the consents, and the clearing keeps their answer items, unconditionally, until the P2 statement is recorded from
+  them (A-R15; the maintainer's yes to knotum Site's Q2). The targets come with RG-1, before RG-4 goes live, so every
+  family's registration carries them. RG-14 builds the passes. Reason: keep what the next step needs, and no longer
+  (billing PD13); a `submitted` registration nobody acts on would otherwise hold a minor's data without an end; grade
+  and school type have no other home yet, so clearing them before the copy would lose them for good; the consents are
+  the contract's evidence, and the declarations show who contracted. knotum Site's Q12 follows this, A-R13's
+  additions included.
+- **Q6 - The salutation on the sevDesk contact** (families see it). Approved 2026-12-13, as proposed: knotum Site's
+  form asks an optional salutation of the payer (`payer.salutation`: `female`, `male`, `none`), sent only to sevDesk
+  in the field RS5 identifies (RG-12; RS5 stays a spike row). Reason: every invoice greets with `[%VOLLEANREDE%]`;
+  without a salutation it reads "Sehr geehrte Damen und Herren".
+- **Q7 - Answers back to the family's browser** (data protection). Approved 2026-12-13, as proposed, on knotum Site's
+  link rules (its `registration-form.md` Q5: the rotated token in the family's browser, the link valid 30 days):
+  decision H as drafted - a rotated token in `submitted` gets the stored answers' keys and values, never labels or
+  party ids; a link token never does, and nothing does after the take-over (RG-4b). Reason: the form can then show
+  what the family sent for a change instead of asking everything again; the rotated token lives only in the family's
+  browser (knotum Site's session cookie), while the link travels in a message that may be forwarded. A changed legal
+  text alone still needs only a consents-only submit (decision M).
+- **Q8 - A first submit whose answer is lost** (families see it). Approved 2026-12-13, as proposed, on the same link
+  rules as Q7: keep the replaced link's digest (`replaced_link_digest`) while the registration is `submitted`, and
+  answer that link with `409 registration_submitted` carrying no data, so the form can say "received; ask for a new
+  link to change it" (RG-4c). Reason: the first submit commits and rotates the token; if its `200` never reaches
+  knotum Site, the family's retry with the link would get the same `404` as an unknown link and could not tell
+  whether its registration arrived. The `409` tells a link holder only that a registration was sent, nothing of its
+  content.
+- **Q9 - Addresses outside Germany** (families see it). Approved 2026-12-13, as proposed: knotum Site's form takes an
+  optional `payer.address.country` (ISO 3166-1 alpha-2, default `DE`) as a new target; the sevDesk `create` stays
+  German-only until RS1 shows sevDesk's country list, and the maintainer links a contact made by hand for any other.
+  Until then the knotum API checks only for a five-digit postal code, which a foreign address can have too, so knotum
+  Site's admin offers `create` only when the form's country answer (kept without a target) is Germany (decision T); the
+  submit accepts any postal code (decision BB). The target joins the vocabulary once RS1 has shown sevDesk's country
+  list, in a slice this spec adds then (decision K). Reason: lessons are online, so a family in Austria or Switzerland
+  can register; nothing in the roadmap limits the form to Germany.
+- **Q13 - The privacy policy for the registration form** (legal texts, data protection). Answered 2026-12-13: knotum
+  Site drafts the privacy-policy change as its own PR before its phase R4, on the maintainer's request and in knotum
+  Site - its Q7's section on the form, the knotum API as the place the answers go, the address and the school year.
+  RG-4 goes live only after that change. Reason: a legal text changes only on an explicit request (`AGENTS.md`), and
+  the form collects a minor's data.
+- **Q14 - Limits a family meets** (families see it). Approved 2026-12-13, as proposed: a link works 30 days after it
+  was issued (`REGISTRATION__TOKEN_EXPIRE_DAYS`), and a registration takes 20 changed submits before
+  `409 registration_submit_limit` (`MAX_SUBMITS`); the maintainer's new link resets both. Reason: knotum Site's A-R7
+  and A-R1 ask for an expiry and a cap; knotum Site shows the refusal, but the limits are the knotum API's, and a
+  family that meets one cannot register without the maintainer.
 
 ## Open questions
 
 Each is open until the maintainer answers in the session; the answer moves to
 [Decided](#decided-formerly-open-questions).
 
-1. **The billing address** (data protection; *blocking RG-11*). Proposal: the address goes from the answers to the
-   sevDesk contact only; the CRM gets no address model, and the answers keep it until Q4's period ends. Reason: no
-   function of the knotum API reads an address - invoices take the contact's (`takeDefaultAddress`) - and the CRM
-   keeps addresses out on purpose ([`crm-api.md`](crm-api.md)). The alternative, an address model in the CRM, is a
-   slice of its own and a new category of stored personal data.
-2. **School year and school type** (data protection, CRM; *not blocking*). Proposal: in the answers for goal 4; for goal
-   5 a nullable `grade` with the school year it holds for, and a `school_type`, on the student role, so the grade
-   advances with the school year instead of going stale. Until RG-P1-2 has copied them onto the student, Q4's clearing
-   keeps their answer items (proposed there, A-R13). Reason: D1 reads them from the answers; C1 needs them on the
-   student, and that is goal 5's step.
-3. **Which consents a submit must carry** (legal texts; *blocking RG-13, and RG-4 going live if the alternative
-   below is chosen*). Proposal: `accepted` `agb`, `acknowledged` `datenschutz` and `acknowledged` `widerruf`
-   required, `requested_early_start` optional; the knotum API only checks that each required pair is current after
-   the submit (decision L keeps a pair a submit leaves out). Reason: the AGB make the contract; the roadmap asks for
-   all three texts; the early start is the family's choice and lets the maintainer begin within the withdrawal
-   period. The wording and whether the privacy policy is consent or acknowledgement are knotum Site's Q3 and the
-   maintainer's.
-   **Taking back an early start** (added 2026-12-10). A pair left out stays current (decision L), so unticking the box
-   in a resubmit takes a requested early start nothing back. Proposal: as knotum Site's Q3 - once the lookup reports
-   a current `requested_early_start`, the form shows the box ticked and fixed and sends it no more, and again unticked
-   after a change of the withdrawal notice; a family that wants it back before the take-over writes to the maintainer,
-   who declines the registration and creates a new one. The knotum API stays as decision L. The alternative: a
-   consent kind `revoked_early_start` for `widerruf`, which the form sends when the family unticks the box; a submit
-   appends `requested_early_start` or `revoked_early_start` also when its version is unchanged, if the opposite kind's
-   current row is newer, and the newer of the two rows decides. Reason: the withdrawal right's wording is a legal
-   text, and a box the family can untick suggests a withdrawal that the stored evidence would not show. The
-   alternative is one enum value in a revision of its own, so it does not block RG-1; but until RG-4's submit accepts
-   the kind, the form could not send an untick, so RG-4 goes live only after it.
-4. **Retention** (data protection; *blocking RG-14, and RG-4 going live*). Proposal: a `declined` or `discarded`
-   registration is deleted 90 days after `closed_at`; a `sent` one 90 days after its link expired; a `submitted` one
-   that nobody takes over or declines 90 days after its last submit (`submitted_at`; A-R13); a `taken_over` one has its
-   answers and prefill cleared 90 days after the take-over and keeps dates (the contract confirmation's included,
-   decision DD), party ids, form id and version and its consents as long as the student exists. The clearing keeps the
-   answer items of `student.grade` and `student.school_type` until RG-P1-2 has copied them onto the student role of the
-   registration's `student_party_id` (the grade with the school year it was submitted in, where the student holds none;
-   Q2), and clears them in its first pass after that copy (A-R13). The declarations of age and of being a guardian
-   (knotum Site's fields `adult` and `guardian`, the targets `registration.declared_adult` and
-   `registration.declared_guardian` from RG-1) become the P2 "guardian's declaration as a stored statement", kept like
-   the consents, and the clearing keeps their answer items until the P2 statement is recorded from them (A-R15).
-   knotum Site reports the maintainer's answer of 2026-12-12 (its Q2, whether the declarations are kept as statements
-   like the consents); approved once the maintainer confirms it here. The targets come with RG-1, before RG-4 goes
-   live, so every family's registration carries them. Reason: keep what the next step needs, and no longer (billing
-   PD13); a `submitted` registration nobody acts on would otherwise hold a minor's data without an end; grade and
-   school type have no other home yet, so clearing them before the copy would lose them for good; the consents are
-   the contract's evidence, and the declarations show who contracted. knotum Site's Q12 follows this proposal,
-   A-R13's additions included.
-5. **Sending e-mail through Microsoft 365** (a new permission, families see the text; *blocking RG-P1-1*). Proposal:
-   not in goal 4's P0; later Graph's `sendMail` from one mailbox under an Exchange "RBAC for Applications" role
-   `Application Mail.Send` scoped to it (ADR 0010, point 9), the text approved word for word. Reason: the roadmap
-   calls it optional; the maintainer sends links today; a sent mail cannot be reconciled, so a lost answer stays
-   `unknown`.
-6. **The salutation on the sevDesk contact** (families see it; *blocking RG-12*). Proposal: knotum Site's form asks an
-   optional salutation of the payer (`payer.salutation`: `female`, `male`, `none`), sent only to sevDesk in the field
-   RS5 identifies. Reason: every invoice greets with `[%VOLLEANREDE%]`; without a salutation it reads "Sehr geehrte
-   Damen und Herren".
-7. **Answers back to the family's browser** (data protection; *blocking RG-4b*). Proposal: decision H as drafted - a
-   rotated token in `submitted` gets the stored answers' keys and values, never labels or party ids; a link token
-   never does, and nothing does after the take-over. Reason: the form can then show what the family sent for a
-   change instead of asking everything again; the rotated token lives only in the family's browser (knotum Site's
-   session cookie), while the link travels in a message that may be forwarded. The answers are a minor's data, so
-   sending them back out is the maintainer's call; without it the family retypes a change of answers in full, while a
-   changed legal text alone needs only a consents-only submit (decision M).
-8. **A first submit whose answer is lost** (families see it; *blocking RG-4c*). Proposal: keep the replaced link's
-   digest (`replaced_link_digest`) while the registration is `submitted`, and answer that link with
-   `409 registration_submitted` carrying no data, so the form can say "received; ask for a new link to change it".
-   Reason: the first submit commits and rotates the token; if its `200` never reaches knotum Site, the family's retry
-   with the link gets the same `404` as an unknown link and cannot tell whether its registration arrived. The `409`
-   tells a link holder only that a registration was sent, nothing of its content.
-9. **Addresses outside Germany** (families see it; *not blocking* - the submit accepts any postal code meanwhile,
-   decision BB). Proposal: knotum Site's form takes an optional `payer.address.country` (ISO 3166-1 alpha-2, default
-   `DE`) as a new target; the sevDesk `create` stays German-only until RS1 shows sevDesk's country list, and the
-   maintainer links a contact made by hand for any other. Until then the knotum API checks only for a five-digit
-   postal code, which a foreign address can have too, so knotum Site's admin offers `create` only when the form's
-   country answer (kept without a target) is Germany (decision T). Reason: lessons are online, so a family in Austria or
-   Switzerland can register; nothing in the roadmap limits the form to Germany. A new target is a change of this spec
-   first (decision K).
-10. **The rate's first day** (money logic outside billing.md; *blocking RG-6*). Proposal: the rate is valid from the
-    take-over's Berlin day as drafted, plus an optional `rate_valid_from` in the take-over request that defaults to
-    it, so the maintainer can date the rate back to the student's first lesson. Reason: a lesson held before the
-    take-over and assigned to the student later is priced at the default rate (billing decision E), so a family with
-    an agreed lower rate would be billed the default for its early lessons.
-11. **Taking over onto an existing student** (CRM data; *blocking RG-18*). Proposal: an optional `student_party_id` in
-    the take-over request, limited to parties in `contact_matches` or holding the student role; without it a new
-    person is created, as drafted. Reason: decision R reuses only the contact, so a returning former student, or an
-    adult contact who registers for themself, would become a second party with split lessons and rates, and the CRM
-    cannot merge parties ([`crm-api.md`](crm-api.md), non-goals).
-12. **Starting RG-1 to RG-4 before goals 1 to 3** (the roadmap's order; *blocking the early start only*). Proposal:
-    yes, only RG-1 to RG-4, as a stack that waits for review, because knotum Site's form (its R2, R3) needs the lookup
-    and the submit. Reason: the roadmap says "Then the work runs goal by goal, each goal as a stack of draft PRs for
-    review" (Next steps 5); starting goal 4's API early departs from the maintainer's order. Without a yes, wave 1
-    waits for goal 3.
-13. **The privacy policy for the registration form** (legal texts, data protection; *blocking RG-4 going live*).
-    Proposal: knotum Site's Q7 adds a section on the form, the knotum API as the place the answers go, the address and
-    the school year, on the maintainer's request. Reason: a legal text changes only on an explicit request
-    (`AGENTS.md`), and the form collects a minor's data.
-14. **Limits a family meets** (families see it; *blocking RG-4 going live*). Proposal: a link works 30 days after it
-    was issued (`REGISTRATION__TOKEN_EXPIRE_DAYS`), and a registration takes 20 changed submits before
-    `409 registration_submit_limit` (`MAX_SUBMITS`); the maintainer's new link resets both. Reason: knotum Site's
-    A-R7 and A-R1 ask for an expiry and a cap; knotum Site shows the refusal, but the limits are the knotum API's, and
-    a family that meets one cannot register without the maintainer.
-15. **What the contract confirmation's record proves** (legal texts; *not blocking* - RG-19 records the fact either
-    way). Proposal: the record holds when, over which channel and by whom it was recorded (decision DD). If the
-    confirmation carries the stored AGB and withdrawal-notice versions and the early-start choice, as knotum Site's Q4
-    proposes, those are the consents current at the take-over, which a closed registration can no longer change; so
-    the knotum API stores no copy, no content and no attachment, and nothing - no lesson, no invoice - waits for it.
-    What it holds, its timing and its form (§ 312f BGB, a durable medium) are knotum Site's Q4. Reason: a legal
-    duty's evidence is the maintainer's call; the sent message is the proof, and storing it would keep a family's data
-    twice.
+- **Q1 - The billing address** (data protection; *blocking RG-11*). Proposal: the address goes from the answers to the
+  sevDesk contact only; the CRM gets no address model, and the answers keep it until Q4's period ends. Reason: no
+  function of the knotum API reads an address - invoices take the contact's (`takeDefaultAddress`) - and the CRM
+  keeps addresses out on purpose ([`crm-api.md`](crm-api.md)). The alternative, an address model in the CRM, is a
+  slice of its own and a new category of stored personal data.
+- **Q2 - School year and school type** (data protection, CRM; *not blocking*). Proposal: in the answers for goal 4; for
+  goal 5 a nullable `grade` with the school year it holds for, and a `school_type`, on the student role, so the grade
+  advances with the school year instead of going stale. Until RG-P1-2 has copied them onto the student, Q4's clearing
+  keeps their answer items (decided there, A-R13). Reason: D1 reads them from the answers; C1 needs them on the student,
+  and that is goal 5's step.
+- **Q5 - Sending e-mail through Microsoft 365** (a new permission, families see the text; *blocking RG-P1-1*). Proposal:
+  not in goal 4's P0; later Graph's `sendMail` from one mailbox under an Exchange "RBAC for Applications" role
+  `Application Mail.Send` scoped to it (ADR 0010, point 9), the text approved word for word. Reason: the roadmap
+  calls it optional; the maintainer sends links today; a sent mail cannot be reconciled, so a lost answer stays
+  `unknown`.
+- **Q10 - The rate's first day** (money logic outside billing.md; *blocking RG-6*). Proposal: the rate is valid from the
+  take-over's Berlin day as drafted, plus an optional `rate_valid_from` in the take-over request that defaults to
+  it, so the maintainer can date the rate back to the student's first lesson. Reason: a lesson held before the
+  take-over and assigned to the student later is priced at the default rate (billing decision E), so a family with
+  an agreed lower rate would be billed the default for its early lessons.
+- **Q11 - Taking over onto an existing student** (CRM data; *blocking RG-18*). Proposal: an optional `student_party_id`
+  in the take-over request, limited to parties in `contact_matches` or holding the student role; without it a new person
+  is created, as drafted. Reason: decision R reuses only the contact, so a returning former student, or an adult contact
+  who registers for themself, would become a second party with split lessons and rates, and the CRM cannot merge parties
+  ([`crm-api.md`](crm-api.md), non-goals).
+- **Q12 - Starting RG-1 to RG-4 before goals 1 to 3** (the roadmap's order; *blocking the early start only*). Proposal:
+  yes, only RG-1 to RG-4, as a stack that waits for review, because knotum Site's form (its R2, R3) needs the lookup
+  and the submit. Reason: the roadmap says "Then the work runs goal by goal, each goal as a stack of draft PRs for
+  review" (Next steps 5); starting goal 4's API early departs from the maintainer's order. Without a yes, wave 1
+  waits for goal 3.
+- **Q15 - What the contract confirmation's record proves** (legal texts; *not blocking* - RG-19 records the fact either
+  way). Proposal: the record holds when, over which channel and by whom it was recorded (decision DD). If the
+  confirmation carries the stored AGB and withdrawal-notice versions and the early-start choice, as knotum Site's Q4
+  proposes, those are the consents current at the take-over, which a closed registration can no longer change; so
+  the knotum API stores no copy, no content and no attachment, and nothing - no lesson, no invoice - waits for it.
+  What it holds, its timing and its form (§ 312f BGB, a durable medium) are knotum Site's Q4. Reason: a legal
+  duty's evidence is the maintainer's call; the sent message is the proof, and storing it would keep a family's data
+  twice.
 
 ## Timeline / phasing
 
@@ -1289,13 +1292,16 @@ otherwise wave 1 waits for goal 3.
 
 | Wave | Slices | Waits for |
 |---|---|---|
-| 1 | RG-1, RG-2, RG-3, RG-4 | goal 3, or a yes to Q12 |
+| 1 | RG-1, RG-2, RG-3, RG-4 | goal 3, or a yes to Q12; RG-4 going live also knotum Site's privacy-policy change (Q13) |
 | 1b | RG-8, then RG-SP1 | the maintainer's go; shares SP-SD2's trial if RG-8 is in before it |
+| 1c | RG-4b, RG-4c, RG-13 | RG-4, and goal 3, which Q12's early start does not cover |
 | 2 | RG-20, RG-5, RG-6, RG-19 | RG-20 goal 3, which Q12's early start does not cover (it lands before RG-5); RG-5 billing SF2-4 and RG-20; RG-6 also Q10; RG-19 only RG-3 |
 | 2b | RG-15, RG-16 | billing SF2-4, SF2-5, SF5-5 |
+| 2c | RG-14 | RG-6 |
 | 3 | RG-9, RG-10, RG-11 | RG-SP1; RG-10 also SF-PAY on `main`; RG-11 also Q1 |
 | 3b | RG-7 | billing SFP-1a |
-| Pending | RG-4b (Q7), RG-4c (Q8), RG-12 (Q6), RG-13 (Q3), RG-14 (Q4), RG-18 (Q11); RG-4 going live (Q4, Q13, Q14; Q3 if its alternative is chosen) | the maintainer's answers |
+| 3c | RG-12 | RG-11 and RS5 |
+| Pending | RG-18 (Q11) | the maintainer's answer |
 | Last | RG-17 | - |
 
 Shared files: `app/core/auth/scopes.py` and `roles.py` (RG-1); `EXTERNAL_LINKS` and the delete-guard registry of
