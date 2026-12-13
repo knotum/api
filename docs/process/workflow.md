@@ -54,8 +54,8 @@ A question stays in the PR it arises in, in one of three blocks of the descripti
 
 - **Decide** - only money, legal texts and what families see, where the paths are genuinely open; about five at
   most. Each question is a review comment on its spec or code line with the options and a proposal, and the block
-  links them, numbered. Until the agent guard (`.claude/hooks/guard.mjs`) allows review comments, an agent writes
-  the question into the block itself, with a link to the line.
+  links them, numbered. An agent posts each as a single line comment (`gh api` on the pull request's `comments`
+  route), not as a review: a review asks for the maintainer's dialog (`AGENTS.md`, _Agent safeguards_).
 - **Proposals** - one line each, checked in advance; unchecking a line means "no".
 - **Decided by the agent** - reversible points under _Decide yourself_ in `AGENTS.md`, each with its reason, for
   information.

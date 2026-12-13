@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
+from app.core.db.local_host import refuse_remote_database_in_agent_session
+
 
 @dataclass(frozen=True)
 class Database:
@@ -24,6 +26,9 @@ class Database:
 
     @classmethod
     def from_url(cls, url: str, *, echo: bool = False) -> Database:
+        # Every entry point builds its engine here: an agent session gets only a local database, refused before the
+        # engine exists.
+        refuse_remote_database_in_agent_session(url)
         normalized_url, engine_options = _normalize_asyncpg_engine_options(url)
         engine = create_async_engine(
             normalized_url,

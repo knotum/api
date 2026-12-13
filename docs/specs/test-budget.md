@@ -7,6 +7,8 @@
 > **Amended 2026-12-05:** since #303 pull requests use the organization's template (`knotum/.github`), which
 > already carries `Tests: +N / −M` and a collapsed _Deleted tests_ block: E-05 changes no file here, and what this
 > spec puts under _For the maintainer_ goes into the chat handoff (`AGENTS.md`, _Briefs and handoffs_).
+> **Amended 2026-12-12:** the guard hook and its test are gone, so E-08 leaves nothing to copy; deny and ask rules
+> in `.claude/settings.json` and code checks under `CLAUDECODE=1` replace them.
 > Builds on [`AGENTS.md`](../../AGENTS.md) (_How we work_, _Definition of done_), the [spec guide](README.md) and
 > the [agent work guide](../agent-work.md).
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
@@ -77,7 +79,7 @@ The maintainer's decisions (2026-12-05), closed:
 | **E-04 - Spec guide** | `docs/specs/README.md` gains `## Test contract` in the shape, a `_Tests:_` line in the slice template, the rule "Tests follow the contract", a slice size that counts tests, and the rule "An unattended arc lands as a stack". | A spec names what its tests guard before a slice writes one. |
 | **E-05 - PR template** | A `Tests: +N / −M cases` line with the added titles and a collapsed block for the deleted ones. | The maintainer reads titles; the counts make growth visible in every PR. |
 | **E-06 - Safety net** | mutmut as a dev dependency with a `just mutate` recipe, scoped to the billing and auth code under `app/`, DB tests included, its runtime recorded; not part of `just check`. A pruning slice may not lower these scores, except for mutants it shows to be equivalent. | Deleting tests is safe only when something measures what they caught. |
-| **E-07 - Kept regardless** | `test_fixture_scan`, `test_seed_demo_guard`, `network_guard` and the conftest guards (data protection), `test_python_version` (its docstring names a runtime-only failure), the sevDesk contract tests, every refusal of the sevDesk trial recipes, and every billing and auth test unless it duplicates another. | These guard what no other check shows before production. |
+| **E-07 - Kept regardless** | `test_fixture_scan`, `test_local_database_guard` (`test_seed_demo_guard` until 2026-12-12), `network_guard` and the conftest guards (data protection), `test_python_version` (its docstring names a runtime-only failure), the sevDesk contract tests, every refusal of the sevDesk trial recipes, and every billing and auth test unless it duplicates another. | These guard what no other check shows before production. |
 | **E-08 - Agent guard** | `.claude/hooks/` is not touched. | knotum Site rewrites `guard.test.mjs` in this arc; this repository copies it after that merge. |
 
 Defaults the implementing agent set within these decisions, reversible:
