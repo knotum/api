@@ -1,9 +1,9 @@
 # Spec: Project intake (issues and PRs land on the board with module, assignee and the iteration they closed in)
 
 > Status: In progress - P0-0, P0-1 (#128) and P0-1a (#130) done and live in the knotum API since 2026-09-20; P0-2
-> half done (knotum Bot has the caller since 2026-09-21, knotum/bot#11; knotum Site open) and P0-3 (retire the
-> built-in auto-add) open. P2 *Shared workflow* done: the workflow
-> lives in [`knotum/workflows`][workflows] since 2026-09-20, the repos keep a caller (#133).
+> half done (knotum Bot has the caller since 2026-09-21, knotum/bot#11; knotum Site since 2026-09-21,
+> knotum/site#130; the live criteria are open) and P0-3 (retire the built-in auto-add) open. P2 *Shared workflow*
+> done: the workflow lives in [`knotum/workflows`][workflows] since 2026-09-20, the repos keep a caller (#133).
 > Tests deleted on 2026-12-05 ([`test-budget.md`](test-budget.md), B1): `test_triage_workflow.py` is gone with no
 > replacement (a broken workflow fails CI by itself); the slices below name the files they had then.
 > Tracking: [#127](https://github.com/knotum/api/issues/127)
@@ -205,9 +205,12 @@ Checked on 2026-09-20 against the live org (read-only API calls).
   - [ ] The first two live criteria of P0-1 hold in knotum Site (Module `site`) and in knotum Bot (Module `bot`).
         *(knotum Bot: the caller is on `main` since knotum/bot#11, 2026-09-21, with `PROJECT_MODULE` = `bot`; its
         merge was the first run - "Module is already set to "bot"", "Moved into "Iteration 13"". A new issue and
-        a new PR there are the remaining live test. knotum Site: open.)*
+        a new PR there are the remaining live test. knotum Site: the caller is on `main` since knotum/site#130,
+        2026-09-21; both criteria hold - issue knotum/site#350 and PR knotum/site#349, 2026-12-10: on the board
+        with Module `site` and the author assigned, 5 seconds after they were opened.)*
   - [ ] `diff` between the three `triage.yml` files is empty. *(knotum API and knotum Bot: empty, and the caller's
-        test is identical too; knotum Site: open)*
+        test is identical too; knotum API and knotum Site: empty on 2026-12-10, knotum Bot not compared again
+        since both moved to `pull_request` on 2026-12-03)*
 
 **P0-3 - Retire the built-in auto-add (the maintainer, settings only).**
 - *Technique:* in the project's workflow settings, switch off *Auto-add to project* (decision H). Only after

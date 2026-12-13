@@ -1,0 +1,20 @@
+name: PR check
+
+# Title, issue line and review line of every pull request (knotum/api: docs/process/workflow.md). The work is the
+# platform's shared workflow (knotum/workflows); this repo contributes the triggers. `edited` checks again after a
+# change of title or body, `synchronize` gives every new head commit its status. `contents: read` is for the shared
+# job's checkout of its own rules, never of this repo's code.
+# Keep it a caller: no steps, no checkout, no `run:`.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+jobs:
+  pr-check:
+    name: PR check
+    uses: knotum/workflows/.github/workflows/pr-check.yml@v1
+    permissions:
+      contents: read
