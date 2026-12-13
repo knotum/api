@@ -11,6 +11,7 @@ from testcontainers.community.postgres import PostgresContainer
 
 import app.core.db.models  # noqa
 from app.core.db import Database
+from app.core.db.local_host import NotLocalError, local_host_class
 from app.core.db.models.base import Base
 from app.core.db.models.schemata import get_schemata
 
@@ -20,10 +21,26 @@ _PREPARED_DB_URLS: set[str] = set()
 @pytest.fixture(scope="session")
 def test_db_url() -> Iterator[str | None]:
     url = os.getenv("TEST_DB__URL")
+    if url:
+        _ensure_local(url)
     if url and os.getenv("MUTANT_UNDER_TEST"):
         yield from _database_of_this_process(url)
     else:
         yield url
+
+
+def _ensure_local(url: str) -> None:
+    """Stop the run unless ``TEST_DB__URL`` names a local host: the ``db`` fixture drops and recreates its tables.
+
+    Unlike ``Database.from_url`` this holds for whoever runs the suite, since ``tests/conftest.py`` removes the agent
+    marker. The message names the kind of host, never the URL.
+    """
+    try:
+        local_host_class(url)
+    except NotLocalError as exc:
+        pytest.exit(
+            f"TEST_DB__URL is refused: {exc}; the DB tests drop its tables", returncode=pytest.ExitCode.USAGE_ERROR
+        )
 
 
 def _database_of_this_process(url: str) -> Iterator[str]:

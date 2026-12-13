@@ -1,7 +1,7 @@
 """`just seed-demo`: synthetic families, students, payers, rates and lessons for local screens (billing spec, SF2-3).
 
 It writes only to a local database: the configured URL must use the app's driver (`postgresql+asyncpg`), carry no
-query parameters, and name `localhost`, a loopback address or a single-label host name such as a compose service.
+query parameters, and name `localhost` or a loopback address (`local_host_class` in `app/core/db/local_host.py`).
 Anything else is refused before a connection opens. It writes through the CRM and billing services. Its lessons fall
 in the current Berlin month and the one before: run again in the same month it changes no row, in a later month it
 adds that month's lessons. It prints the class of the host and counts - never the URL, a password or another
@@ -10,85 +10,22 @@ setting.
 
 import argparse
 import asyncio
-import ipaddress
-import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from enum import StrEnum
 
 from sqlalchemy import select
-from sqlalchemy.engine import make_url
-from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import Database
+from app.core.db.local_host import NotLocalError, local_host_class
 from app.core.db.models import ContactInfo, ContactInfoType, LessonStatus, PartyRelationType, PreferredMeetingTool
 from app.core.errors import DomainError
 from app.services.billing import lessons, rates
 from app.services.billing.errors import LessonAlreadyExistsError
 from app.services.crm import persons, relations
 from app.services.crm.inputs import NewContactInfo, StudentRoleData, normalize_contact_value
-
-# The driver the app connects with; it takes the host from the URL alone.
-APP_DRIVER = "postgresql+asyncpg"
-# One DNS label: what a compose service or a container is called. A dot makes a name that DNS resolves elsewhere.
-_SINGLE_LABEL = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?", re.IGNORECASE | re.ASCII)
-# A label the C resolver reads as an IPv4 address: decimal or octal digits (`2130706433`), or hex (`0x7f000001`).
-_NUMERIC_ADDRESS = re.compile(r"\d+|0x[0-9a-f]*", re.IGNORECASE | re.ASCII)
-
-
-class HostClass(StrEnum):
-    """The kinds of host `seed-demo` accepts as local."""
-
-    LOCALHOST = "localhost"
-    LOOPBACK = "loopback address"
-    SINGLE_LABEL = "single-label host name"
-
-
-class NotLocalError(Exception):
-    """The database URL names no local host. The message names what kind of host it is, never the host."""
-
-
-def local_host_class(url: str) -> HostClass:
-    """Return the class of the URL's host if it is local; raise ``NotLocalError`` otherwise, failing closed.
-
-    A loopback address (IPv4 or IPv6), ``localhost`` and a single-label name pass. Refused: a name with a dot, an
-    address that is not loopback, a label the resolver would read as an address (``2130706433``), no host, several
-    hosts, a URL that cannot be parsed, any driver but the app's (another one may read the host from its environment,
-    as libpq does with ``PGHOSTADDR`` and ``PGSERVICE``) - and any query parameter, since one (``host``) can name
-    another host.
-    """
-    try:
-        parsed = make_url(url)
-    except ArgumentError, ValueError:
-        raise NotLocalError("the database URL cannot be parsed") from None
-    if parsed.drivername != APP_DRIVER:
-        raise NotLocalError(f"the database URL does not use the driver {APP_DRIVER}")
-    if parsed.query:
-        raise NotLocalError("the database URL carries query parameters")
-    host = parsed.host
-    if not host:
-        raise NotLocalError("the database URL names no host")
-
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        pass
-    else:
-        if address.is_loopback:
-            return HostClass.LOOPBACK
-        raise NotLocalError("the host is an address that is not loopback")
-
-    if host.lower() == "localhost":
-        return HostClass.LOCALHOST
-    if "." in host:
-        raise NotLocalError("the host is a fully qualified name")
-    if not _SINGLE_LABEL.fullmatch(host) or _NUMERIC_ADDRESS.fullmatch(host):
-        raise NotLocalError("the host is no plain host name")
-    return HostClass.SINGLE_LABEL
-
 
 # --- The demo data ---------------------------------------------------------------------------------------------
 # Family A's parent pays for students B and C, siblings with different rates; student D pays for themselves and has

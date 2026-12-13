@@ -3,11 +3,15 @@ import socket
 
 import pytest
 
+from app.core.agent_session import AGENT_SESSION_VARIABLE
 from app.integrations.guards import CONTRACT_RUN_ENV, contract_run_active
 from tests.network_guard import stays_local
 
 os.environ.setdefault("AUTH__SECRET_KEY", "test-signing-secret-with-at-least-32-bytes")
 os.environ.setdefault("DB__URL", "postgresql+asyncpg://knotum_api:knotum_api@localhost:5432/knotum_api")
+# The suite runs as in CI whoever starts it, fixtures of every scope included; a test of an agent session's refusals
+# sets the variable itself.
+os.environ.pop(AGENT_SESSION_VARIABLE, None)
 
 SKIP_CONTRACT = pytest.mark.skip(reason=f"contract tests run only in a contract run ({CONTRACT_RUN_ENV}=1)")
 

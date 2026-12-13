@@ -10,8 +10,9 @@ from decimal import Decimal
 import httpx
 import pytest
 
+from app.core.agent_session import AGENT_SESSION_VARIABLE
 from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_logging
-from app.integrations import transport
+from app.integrations import guards, transport
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.errors import (
     IntegrationError,
@@ -171,6 +172,31 @@ def test_the_network_guard_opens_only_for_the_contract_run_on_a_trial(monkeypatc
     monkeypatch.setenv(CONTRACT_RUN_ENV, "true")
     with pytest.raises(IntegrationRefusedError):
         ensure_network_allowed(IntegrationAccount.TRIAL)
+
+
+@pytest.mark.parametrize(
+    ("agent", "account", "reaches"),
+    [
+        pytest.param(True, IntegrationAccount.LIVE, False, id="agent-live"),
+        pytest.param(True, IntegrationAccount.TRIAL, True, id="agent-trial"),
+        pytest.param(False, IntegrationAccount.LIVE, True, id="maintainer-live"),
+    ],
+)
+async def test_an_agent_session_reaches_a_trial_account_only(monkeypatch, network, agent, account, reaches):
+    """Outside pytest - a worker or the app an agent started - the agent marker alone keeps a live account out of
+    reach, a dry_run read included."""
+    monkeypatch.setattr(guards, "running_under_pytest", lambda: False)
+    if agent:
+        monkeypatch.setenv(AGENT_SESSION_VARIABLE, "1")
+
+    async with _http(None, mode=IntegrationMode.DRY_RUN, account=account) as http:
+        if reaches:
+            await http.read("/anything")
+        else:
+            with pytest.raises(IntegrationRefusedError, match="live account is refused in an agent session"):
+                await http.read("/anything")
+
+    assert len(network) == (1 if reaches else 0)
 
 
 def test_a_subprocess_of_a_test_counts_as_under_pytest():
