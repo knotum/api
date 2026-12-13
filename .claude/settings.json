@@ -154,7 +154,7 @@
       "Bash(mosh *)",
       "Bash(autossh *)",
       "Bash(sshpass *)",
-      "Bash(rsync *:*)",
+      "Bash(rsync *)",
       "Read(**/.env)",
       "Read(**/.env.local)",
       "Read(**/.env.*.local)",
