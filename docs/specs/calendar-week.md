@@ -1,13 +1,17 @@
 # Spec: Calendar week (the schedule of the lesson calendar, busy times, free slots and offered slots)
 
 > Status: Draft, 2026-12-09 - no slice started; `GRAPH__MODE=live` with offers waits for the maintainer's run of
-> CW-SP1 and the acceptance of the ADR of `billing.md`'s M27; CW-17 waits for OQ-10 and OQ-12, `CALCOM__MODE=live`
-> for the maintainer's run of CW-SP3 and OQ-11 | Arc `scheduling`
+> CW-SP1 and the acceptance of the ADR of `billing.md`'s M27; `CALCOM__MODE=live` for the maintainer's run of CW-SP3
+> | Arc `scheduling`
 > **Amended 2026-12-13, round 2** (approved by the maintainer in the session): OQ-1 to OQ-9 are answered as proposed
 > and move to Decided - OQ-1 without a privacy-policy change (the maintainer revises the policy later), OQ-7
 > deleting only the knotum API's own rows. New at the maintainer's request: booking through the knotum API
 > (decisions Z to AE, "Booking through the knotum API", CW-SP3, CW-15 to CW-17) - the Cal.com client gains one write,
 > creating a booking, and the knotum API never changes a Cal.com booking. New open questions OQ-10 to OQ-12.
+> **Amended 2026-12-13, round 3** (approved by the maintainer in the session): OQ-11 and OQ-12 are answered as
+> proposed and move to Decided - OQ-12 with no bypass but the family's own early-start request, so the knotum API
+> checks the early-start rule of a paid lesson (decision AC, "The write", SCH-19, CW-17). OQ-10 is approved with a
+> shorter period: a booking request is deleted one day after it is resolved (P1-7). No open question remains.
 > Builds on the maintainer's [admin roadmap](https://github.com/knotum/site/blob/main/docs/admin/roadmap.md) (goal 2
 > and the decisions of 2026-12-09), its mockups B1, B4 and A1, [ADR 0010](../decisions/0010-outbound-integrations.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md), [`billing.md`](billing.md) (the lesson
@@ -68,7 +72,7 @@ The knotum API cannot help today:
   family's booking data now passes through the knotum API): flagged for the maintainer's later revision.
   _Amended 2026-12-13: was "Writing to Cal.com" - the knotum API only read it, and bookings stayed knotum Site's._
 - **knotum Site's booking form,** its consents, texts, anti-spam and rate limit: knotum Site keeps them and calls the
-  booking routes from its server; whether the knotum API also checks the early-start rule is OQ-12.
+  booking routes from its server. The knotum API checks the early-start rule of a paid lesson as well (OQ-12).
 - **Deleting a cancelled lesson's appointment.** An appointment cancelled in time stays the maintainer's to delete in
   Outlook (decision AD of `billing.md`); this spec deletes only the events of its own offers
   (`scheduling.outlook_event`), and `calendar-series.md` the occurrences of its own series.
@@ -112,7 +116,7 @@ The knotum API cannot help today:
 | **Z - Booking through the knotum API** | Provider-neutral routes under `/api/v1/scheduling`: `GET /booking-slots` (the free starts of a booking kind in a range), `POST /bookings` (a booking request) and `GET /bookings/{booking_id}` (its stored state) - "Booking through the knotum API". Their vocabulary is the knotum API's: no Cal.com field, id, slug, status or message reaches a request or an answer. Cal.com is behind them (`app/integrations/calcom/`); another provider changes only that package and the service's mapping, never a route. _Added 2026-12-13._ | The maintainer's requirement of 2026-12-13. ADR 0010 point 1: only the knotum API calls a third-party system, and these routes are no pass-through - their own models, a stored trace, their own errors. `AGENTS.md`: booking is a scheduling capability for any client that holds `scheduling:book`, not one frontend's workflow; the knotum API keeps no frontend's state. |
 | **AA - Booking kinds** | A closed vocabulary `BookingKind`: `first_meeting` (free, the event type's fixed length, no `minutes`) and `lesson` (paid, `minutes` required). Configuration maps each kind to a Cal.com event type, `CALCOM__FIRST_MEETING_EVENT_TYPE_SLUG` and `CALCOM__LESSON_EVENT_TYPE_SLUG`; no slug is a literal in code, tests or docs. The custom booking fields of the kinds' event types are account configuration like the slugs: `CALCOM__FIRST_MEETING_SUBJECTS_FIELD`, `CALCOM__LESSON_SUBJECT_FIELD` and `CALCOM__LESSON_TERMS_FIELD`; today's values are the field names knotum Site's `bookingEvents` and `buildCalBookingBody` target. Cal.com's own fields (the attendee's name, the notes) are constants in `BOOKING_FIELDS`, and `BOOKING_KEY_METADATA` is the knotum API's own key, a constant. A kind whose event type or field setting is unset answers `502 booking_unavailable`. A new kind is a spec change. _Added 2026-12-13._ | knotum Site books these two kinds today. Event types and custom fields are account-specific ids (ADR 0010 point 11, "Ids are configuration" in `app/integrations/AGENTS.md`), and the two kinds do not share one form schema: a first meeting asks for subjects, a lesson for one subject and the terms. The admin's hidden type (`CALCOM__EVENT_TYPE_SLUG`, OQ-8) is no booking kind. |
 | **AB - Never change a Cal.com booking** | The knotum API never changes, moves, reschedules or cancels a Cal.com booking: the Cal.com client has no method for it. A later change of a booked appointment - another time, a deletion, a medium - is made by the maintainer in Outlook. The knotum API's own Graph writes touch such an event by a category only (the categories arc and billing's `Abgesagt` job, decision AD of `billing.md`); offers and `calendar-series.md` write only the events they created or adopted, never a booking's (decision Y). A family may still reschedule or cancel its booking through Cal.com, as today. Cal.com reads busy times from the connected calendar. **Not verified** (CW-SP3): whether its free slots follow a changed appointment or its own booking keeps the old time busy; whether Cal.com mails, or changes its booking, when the event it wrote is changed in Outlook; and what a family's cancellation in Cal.com does to an event the maintainer moved by hand. _Added 2026-12-13._ | The maintainer, 2026-12-13: a change made in Cal.com would send many e-mails nobody needs. Outlook stays the maintainer's tool (decision Y). |
-| **AC - The booking write** | ADR 0010's four steps (pending row, commit, call, record), after the key lookup, the start check and the connect, in the request: (1) the request's `idempotency_key` (a UUID the client chooses per booking attempt) is looked up - a stored request answers its stored outcome and sends nothing; (2) a start not after now answers `409 booking_slot_gone` and stores nothing; (3) the Cal.com client connects (identity check) - a failure answers `502 booking_unavailable` and stores nothing; in `CALCOM__MODE=dry_run`, after (3), it answers `200` with a `PlannedBooking` and stores and sends nothing; (4) a `scheduling.booking_request` row is inserted `pending` and committed together with the job `scheduling.reconcile_booking`; (5) one `create_booking`, carrying the key in the booking's metadata, then the outcome is stored and answered: `booked` on Cal.com's readable answer, `failed` on proof (`slot_gone` or `refused`), else `unknown`. Once the row exists, every outcome is answered `201` with the `Booking`, never raised (billing's invoice create): raising would roll the stored outcome back. A create is never repeated. _Added 2026-12-13._ | ADR 0010 points 2, 3, 6 and 7. A resubmit - a double click, a retry after a timeout - must not book twice. The reconcile finds the booking again by what the knotum API sent (ADR 0010 point 2): the key in Cal.com's metadata; a key of Cal.com's own would add nothing, since the create is never repeated. Decision J's rule for a planned write: no row claims a write that was never sent. |
+| **AC - The booking write** | ADR 0010's four steps (pending row, commit, call, record), after the key lookup, the start checks and the connect, in the request: (1) the request's `idempotency_key` (a UUID the client chooses per booking attempt) is looked up - a stored request answers its stored outcome and sends nothing; (2) a start not after now answers `409 booking_slot_gone`, and a `lesson` within the withdrawal period without the family's early-start request `422 booking_early_start_required` (OQ-12), each storing nothing; (3) the Cal.com client connects (identity check) - a failure answers `502 booking_unavailable` and stores nothing; in `CALCOM__MODE=dry_run`, after (3), it answers `200` with a `PlannedBooking` and stores and sends nothing; (4) a `scheduling.booking_request` row is inserted `pending` and committed together with the job `scheduling.reconcile_booking`; (5) one `create_booking`, carrying the key in the booking's metadata, then the outcome is stored and answered: `booked` on Cal.com's readable answer, `failed` on proof (`slot_gone` or `refused`), else `unknown`. Once the row exists, every outcome is answered `201` with the `Booking`, never raised (billing's invoice create): raising would roll the stored outcome back. A create is never repeated. _Added 2026-12-13._ _Amended 2026-12-13 (OQ-12): step (2) was the start check alone._ | ADR 0010 points 2, 3, 6 and 7. A resubmit - a double click, a retry after a timeout - must not book twice. The reconcile finds the booking again by what the knotum API sent (ADR 0010 point 2): the key in Cal.com's metadata; a key of Cal.com's own would add nothing, since the create is never repeated. Decision J's rule for a planned write: no row claims a write that was never sent. |
 | **AD - An unknown outcome** | `unknown`, and a `pending` row a dead process left, is resolved only by `scheduling.reconcile_booking`, a read: it lists the user's Cal.com bookings on the Berlin day of `starts_at` (`find_bookings`) and looks for the key in their metadata - one or more matches is `booked`, none is `failed` (`not_found`). The client learns the state from `GET /bookings/{booking_id}` or by resubmitting with the same key; it books again with a new key only after `failed`. **Not verified** (CW-SP3): the code follows this decision in `CALCOM__MODE=dry_run`; if CW-SP3 shows the find does not work, this decision is amended - and CW-15 and CW-17 follow - before `CALCOM__MODE=live`. _Added 2026-12-13._ | ADR 0010 point 2 and its consequence: a user interface offers reconcile, never "try again". Decision H's pattern for Graph, without its ambiguous case: the knotum API never writes to a Cal.com booking (decision AB), so a match only proves that the create arrived. A family whose booking arrived gets Cal.com's mail as today. |
 | **AE - The booking scope** | `scheduling:book` joins `CLIENT_ONLY_SCOPES`: an `application` grant only, in no role, never in a person's token, not in `VOUCHED_SCOPES`. The three booking routes need it (`require_application_scopes(Scope.SCHEDULING_BOOK)`); `scheduling:read` and `scheduling:write` do not reach them. The maintainer grants it to knotum Site's server client. _Added 2026-12-13._ | `registration.md`'s decision Y for `registration:submit`: a family-facing write through a server, with no person principal; a booking request carries a family's contact data. |
 
@@ -189,7 +193,7 @@ it, not read again for this spec. Nothing here was run against Graph or Cal.com 
 | `Settings` (`app/core/config.py`), `CROSSINGS` (`tests/test_architecture.py`; before the test-budget stack, `CORE_TO_INTEGRATIONS` in `tests/integrations/test_integrations_architecture.py`) | **change** (CW-12, CW-15) | `CalcomSettings` nested; `app.integrations.calcom.config` joins the crossing of `app/core/config.py`. CW-15 adds `CALCOM__MODE` and the booking kinds' event types and fields. |
 | `require_application_scopes` (`app/core/auth/dependencies.py`), `grant_client_scopes` (`app/services/auth/scopes.py`), `just bootstrap-client` | **reuse** | The booking routes take an application principal; a client-only scope is refused in `delegated` mode already, as for `registration:submit` (`registration.md`). |
 | `fetchCalSlots`, `createCalBooking` (knotum Site, `modules/booking/server/cal-client.ts`), `buildCalBookingBody` (`model/mapping.ts`) | **rebuild** in the knotum API (CW-15) | The slots read and the booking create move to `CalcomClient`, the mapping of kinds and fields to `app/integrations/calcom/bookings.py`; knotum Site's module calls the knotum API afterwards, in its own arc ("Notes for knotum Site"). No code is copied across repositories. |
-| knotum Site's form, consents (`readAgreements`, `checkBookingSubmission` in `model/schema.ts`), anti-spam and rate limit (`actions.ts`) | **reuse** where they are, untouched | They stay knotum Site's; the knotum API takes their result in the request (decision Z, the request model of "Booking through the knotum API"); whether it also checks the early-start rule is OQ-12. |
+| knotum Site's form, consents (`readAgreements`, `checkBookingSubmission` in `model/schema.ts`), anti-spam and rate limit (`actions.ts`) | **reuse** where they are, untouched | They stay knotum Site's; the knotum API takes their result in the request (decision Z, the request model of "Booking through the knotum API"), and checks the early-start rule of a paid lesson as well (OQ-12). |
 | `calendar.mailbox`, `GraphClient.connect(mailbox=...)`, `tag_event`, `classify`, `CALENDAR__RULES` | **reuse**, untouched | P2; under the default rules an offered event gets no category (decision E). |
 | `test_each_layer_imports_nothing_of_app_but_what_its_boundary_allows` (`tests/test_architecture.py`, the test-budget stack; before it, `tests/test_calendar_architecture.py` and `ALLOWED` in `tests/api/test_billing_architecture.py`) | **change** (CW-5) | Gains the rows `scheduling-services` and `scheduling-api` (decision A's API rule, with its one exception); the rows of billing, the calendar arc and the CRM stay, so they import no scheduling. |
 | `test_the_rule_modules_import_only_their_allowlist_and_read_no_clock` (`tests/test_architecture.py`) | **change** (CW-10) | Gains `app/services/scheduling/schedule_rules.py`. |
@@ -434,7 +438,7 @@ Bounds, in the request model (extra fields forbidden): `idempotency_key` a UUID;
 address of at most 254 characters; `phone` in E.164 (`+`, then 7 to 15 digits); `subjects` 1 to `MAX_BOOKING_SUBJECTS`
 (10) distinct `SubjectLabel` values, `subject` one; `note` at most 1000 characters; `terms.accepted` `true`;
 `agb_version` 1 to 32 characters of letters, digits, `.`, `_` and `-`. The knotum API passes the terms record on as
-knotum Site does today; whether it also checks the early-start rule of the withdrawal period is OQ-12.
+knotum Site does today and checks the early-start rule of the withdrawal period ("The write", step 2; OQ-12).
 
 ### The write
 
@@ -443,7 +447,10 @@ knotum Site does today; whether it also checks the early-start rule of the withd
 1. The row with this `idempotency_key` is read. Found with another `kind`, `starts_at` or `minutes`:
    `409 booking_key_reused`. Found `pending`: `409 booking_in_progress`. Found otherwise: the stored `Booking` is
    answered as in step 6, and nothing is sent.
-2. A start not after now is `409 booking_slot_gone`, and nothing is stored.
+2. A start not after now is `409 booking_slot_gone`, and nothing is stored. A `lesson` whose start's Berlin day is
+   on or before today's Berlin day plus `WITHDRAWAL_PERIOD_DAYS` (14), as knotum Site's
+   `startsWithinWithdrawalPeriod` compares, without `terms.requested_early_start` is
+   `422 booking_early_start_required`, and nothing is stored (OQ-12).
 3. `CalcomClient.connect` - a failure, or an unset kind, is `502 booking_unavailable`, and nothing is stored.
 4. In `CALCOM__MODE=dry_run` the service builds the `BookingDraft`, `create_booking` returns the `PlannedRequest`
    without sending, and the answer is `200` with a `PlannedBooking`; steps 5 and 6 do not run, and no row or job is
@@ -551,7 +558,7 @@ outlook_event_id UUID NOT NULL UNIQUE REFERENCES scheduling.outlook_event(id) ON
 chosen BOOLEAN NOT NULL DEFAULT false
 UNIQUE (offer_id) WHERE chosen                               -- uq_offer_slot_chosen
 
--- scheduling.booking_request  (CW-17; what it keeps is OQ-10's proposal)
+-- scheduling.booking_request  (CW-17; what it keeps: OQ-10)
 idempotency_key UUID NOT NULL UNIQUE                         -- the client's key; also in Cal.com's metadata
 kind booking_kind NOT NULL
 starts_at TIMESTAMPTZ NOT NULL
@@ -571,9 +578,9 @@ Constants: `MAX_OFFER_SLOTS` (5) in `app/services/scheduling/offers.py`; `RECONC
 `DRY_RUN_RECHECK` (1 hour) in `app/services/scheduling/outlook.py` (CW-7, beside `create_events`), shared by every
 scheduling job that writes; `MAX_SCHEDULE_DAYS` (14), `MAX_FREE_SLOT_DAYS` (14), `DEFAULT_SLOT_MINUTES` (60)
 and `MAX_SUGGESTED_SLOTS` (4) in `app/services/scheduling/schedule.py`; `KEY_PROPERTY_ID` in
-`app/integrations/graph/client.py`; `MAX_BOOKING_SLOT_DAYS` (31), `MAX_BOOKING_SUBJECTS` (10) and
-`BOOKING_RECONCILE_DELAY` (5 minutes) in `app/services/scheduling/bookings.py`; `BOOKING_DEADLINE_SECONDS` (20) in
-`app/integrations/calcom/client.py`, `BOOKING_FIELDS` and `BOOKING_KEY_METADATA` in
+`app/integrations/graph/client.py`; `MAX_BOOKING_SLOT_DAYS` (31), `MAX_BOOKING_SUBJECTS` (10),
+`WITHDRAWAL_PERIOD_DAYS` (14) and `BOOKING_RECONCILE_DELAY` (5 minutes) in `app/services/scheduling/bookings.py`;
+`BOOKING_DEADLINE_SECONDS` (20) in `app/integrations/calcom/client.py`, `BOOKING_FIELDS` and `BOOKING_KEY_METADATA` in
 `app/integrations/calcom/bookings.py`.
 
 ## Route map
@@ -609,7 +616,7 @@ reports.
 |---|---|
 | `NotFoundError` (404) | `OfferNotFoundError`, `BookingNotFoundError` (CW-17) |
 | `ConflictError` (409) | `OfferNotOpenError`, `OfferSlotNotReadyError`, `BookingSlotGoneError` (CW-17), `BookingKeyReusedError` (CW-17), `BookingInProgressError` (CW-17) |
-| `DomainValidationError` (422) | `UnknownOfferSlotError`, `OfferTitleNotUniqueError`, `OfferLessonMismatchError`, `OfferSubjectRequiredError`, `OfferSlotInPastError`, `SlotDurationNotOfferedError` (CW-13 or CW-16) |
+| `DomainValidationError` (422) | `UnknownOfferSlotError`, `OfferTitleNotUniqueError`, `OfferLessonMismatchError`, `OfferSubjectRequiredError`, `OfferSlotInPastError`, `SlotDurationNotOfferedError` (CW-13 or CW-16), `BookingEarlyStartRequiredError` (CW-17) |
 | `UpstreamError` (502) | `AvailabilityUnavailableError` (CW-13), `BookingUnavailableError` (CW-16) |
 
 Reused from billing, whose catalog stays closed, and re-exported by `app/services/scheduling/errors.py`:
@@ -619,9 +626,10 @@ repeats a name, a title, an event id or a `transactionId`.
 
 `GET /booking-slots` ("Booking through the knotum API") also answers `SlotDurationNotOfferedError` (422) for a length
 the kind's event type refuses. `BookingUnavailableError` means nothing was stored or sent (Cal.com unreachable, its
-identity check failed, or the kind is not configured); `BookingSlotGoneError` is the start check before any row.
-Once a booking request's row exists, its outcome is the `Booking`'s state, never an error (decision AC). No message
-repeats an attendee's field, a key, a Cal.com booking id, a slug or Cal.com's own message.
+identity check failed, or the kind is not configured); `BookingSlotGoneError` and `BookingEarlyStartRequiredError`
+are the start checks before any row. Once a booking request's row exists, its outcome is the `Booking`'s state, never
+an error (decision AC). No message repeats an attendee's field, a key, a Cal.com booking id, a slug or Cal.com's own
+message.
 
 ## Jobs
 
@@ -1072,16 +1080,17 @@ offers' stack.
   - [ ] A length the event type refuses is `422 slot_duration_not_offered`; a failing read or identity check, or a
         kind whose event type or field setting is unset, is `502 booking_unavailable`.
 
-**CW-17 - Booking requests.** _Added 2026-12-13. Pending approval: OQ-10 and OQ-12. Needs CW-5 and CW-16._
+**CW-17 - Booking requests.** _Added 2026-12-13. Needs CW-5 and CW-16._
 - _Technique:_ the model `BookingRequest` in `app/core/db/models/scheduling/` and one revision (the table and its
   three enum types); `request_booking`, `get_booking` and the handler `reconcile_booking` in
   `app/services/scheduling/bookings.py`, registered in `HANDLERS`; `POST /bookings` with the request model of
   "Booking through the knotum API" (a union on `kind`), the `Location` header and `PlannedBooking`;
   `GET /bookings/{booking_id}`; `BookingNotFoundError`, `BookingSlotGoneError`, `BookingKeyReusedError`,
-  `BookingInProgressError`. `AGENTS.md`'s sentence on `just worker-jobs` says that a
-  `scheduling.*` job also reads Cal.com with the configured `CALCOM__*` settings.
+  `BookingInProgressError`, `BookingEarlyStartRequiredError` and `WITHDRAWAL_PERIOD_DAYS` (OQ-12). `AGENTS.md`'s
+  sentence on `just worker-jobs` says that a `scheduling.*` job also reads Cal.com with the configured `CALCOM__*`
+  settings.
 - _Tests that change:_ the routes' rows in `ROUTES` ("Test contract").
-- _Tests:_ SCH-14, SCH-16, SCH-17, MIG-1 to MIG-4, JOB-8.
+- _Tests:_ SCH-14, SCH-16, SCH-17, SCH-19, MIG-1 to MIG-4, JOB-8.
 - _Acceptance criteria:_
   - [ ] A request commits one `pending` row and its reconcile job before the one create is sent (a test transport
         that reads the database), then stores `booked` and answers `201` with its `Location`.
@@ -1091,6 +1100,9 @@ offers' stack.
   - [ ] A gone slot answers `201` with state `failed` and failure `slot_gone`, another refusal with `refused`, an
         unknown outcome with state `unknown` - each stored, also after the answer; a start not after now is
         `409 booking_slot_gone` before any row.
+  - [ ] A `lesson` on the last Berlin day of the withdrawal period without `terms.requested_early_start` is
+        `422 booking_early_start_required` before any row or send; with it, and on the next Berlin day without it,
+        it is sent; a `first_meeting` is never checked.
   - [ ] A failing connect or an unset kind is `502 booking_unavailable` and stores nothing; `dry_run` answers `200`
         with a `PlannedBooking` and stores nothing.
   - [ ] The reconcile makes a `pending` or `unknown` row `booked` on one or more matches and `failed` (`not_found`)
@@ -1099,7 +1111,8 @@ offers' stack.
         `terms.accepted` `true` and a `first_meeting` without a phone.
   - [ ] `AGENTS.md`'s sentence on `just worker-jobs` names Cal.com.
   - [ ] Mutation probes: with the commit before the call removed, the first criterion's test fails; with the key
-        lookup removed, the resubmit test fails.
+        lookup removed, the resubmit test fails; with "on or before" turned into "before", the early-start test
+        fails.
 
 **CW-14 - Closing pass.**
 - _Acceptance criteria:_
@@ -1120,8 +1133,10 @@ offers' stack.
 - **P1-5 - Medium on a lesson item** (A1 shows Discord or Teams), from the occurrence's category.
 - **P1-6 - Medium on an offered event** (decision E): a Teams meeting or the Discord location from the student's
   preferred tool in the CRM, so the accepted lesson gets its link and its category without a hand edit.
-- **P1-7 - Retention of booking requests** (OQ-10): a housekeeping pass deletes `booking_request` rows by OQ-10's
-  period after `resolved_at`, with `INDEX (resolved_at)`. _Added 2026-12-13._
+- **P1-7 - Retention of booking requests** (OQ-10): a housekeeping pass deletes `booking_request` rows one day after
+  `resolved_at`, with `INDEX (resolved_at)`; an `unknown` or `pending` row stays until the reconcile resolves it. A
+  key comes back only within its attempt, so a resubmit after the row is gone does not occur. _Added 2026-12-13;
+  amended 2026-12-13: was "by OQ-10's period"._
 
 ### Future considerations (P2)
 
@@ -1155,6 +1170,7 @@ The first slice (CW-1) adds this area to `docs/testing.md` and changes BIL-11; e
 | SCH-16 $ | A booking request is sent once, after the connect and its pending row committed; one idempotency key books at most once, also under concurrent resubmits; refused or unsent is `failed`, anything else unproven `unknown`, and a stored outcome is answered, never rolled back; only the find by the key resolves `unknown`; in `dry_run` nothing is sent or stored. | Integrations, DB |
 | SCH-17 $ | Cal.com receives exactly the mapped fields of a booking request; no attendee field, subject, note, terms or Cal.com booking id is stored, and none of them or the key is logged or answered. | Integrations, DB |
 | SCH-18 | Booking slots are Cal.com's starts for the kind's event type and length, after now; the kind decides whether a length is taken. | Integrations, DB |
+| SCH-19 $ | A paid lesson whose start's Berlin day is within the withdrawal period is booked only with the family's early-start request; without it nothing is stored or sent. _Added 2026-12-13 (OQ-12)._ | DB |
 
 OPS-4 covers the import boundaries of decision A; DP-9 the probe scripts.
 
@@ -1168,7 +1184,7 @@ per-domain files it replaces.
 
 ## Decided (formerly open questions)
 
-Answered by the maintainer in the session on 2026-12-13 (round 2). Each keeps its number as OQ-n.
+Answered by the maintainer in the session on 2026-12-13 (rounds 2 and 3). Each keeps its number as OQ-n.
 
 - **OQ-1 - Cal.com as an external service of the knotum API** (`AGENTS.md`: a new external service). Approved
   2026-12-13, as proposed: a read-only client - identity, connected calendars, busy times, slots - under ADR 0010 as
@@ -1214,40 +1230,44 @@ Answered by the maintainer in the session on 2026-12-13 (round 2). Each keeps it
   maintainer's hand-made tentative appointments do today, the roadmap describes it, and B1's card shows each offer's
   age ("vor 2 Tagen") so a stale one is seen. Reason: what families can book is family-visible (`AGENTS.md`), and the
   knotum API now creates these blocks itself.
+- **OQ-10 - What a booking request keeps, and how long** (data protection). Approved 2026-12-13, with a shorter
+  period: the knotum API stores none of the family's fields - name, e-mail, phone, subjects, note and terms live only
+  in the request's memory for the one call to Cal.com, and in Cal.com as today. `scheduling.booking_request` keeps
+  only the key, the kind, start and length, the state and failure, `resolved_at` and the principal (decision AC,
+  "Tables") - no Cal.com value -, and is deleted one day after `resolved_at` (P1-7); an `unknown` row stays until the
+  reconcile resolves it. The key is the request's `idempotency_key`: a random UUID the client creates once per booking
+  attempt and sends again with a resubmit of that attempt; it carries nothing about the family, and nobody maintains
+  it. Reason: the row is needed only while the request is worked - to answer a resubmit of the same attempt and to let
+  the reconcile find an unknown outcome by its key; a request that came to nothing is of no further interest, and one
+  that was booked stands in the lesson calendar as an appointment. One day leaves the client time to read the outcome
+  (`GET /bookings/{booking_id}`). _Amended 2026-12-13: the proposal deleted the row 90 days after `resolved_at`._
+- **OQ-11 - What families see** (families see it). Approved 2026-12-13, as proposed: Cal.com's mails, the meeting
+  link, the event's attendee, language and time zone and the booking page's behaviour stay as today, since the knotum
+  API sends Cal.com what knotum Site sends today; knotum Site keeps its form, texts and consents (its form's bounds
+  fitting the request model's). One change: after an unknown outcome knotum Site no longer offers to try again with a
+  new attempt; it tells the family that the booking is being checked and that Cal.com's confirmation mail confirms it,
+  and a resubmit reuses the key; knotum Site proposes that text in its own arc. An outcome is unknown (decision AD,
+  `create_booking` of "Cal.com client") after a cut at `BOOKING_DEADLINE_SECONDS`, a transport failure (the transport
+  cannot tell whether the request left), a `5xx`, or a `2xx` without a readable booking id (which knotum Site counts as
+  success today): the booking may exist, and
+  `scheduling.reconcile_booking` resolves it after `BOOKING_RECONCILE_DELAY`. The key under `BOOKING_KEY_METADATA` is
+  new in Cal.com's metadata, and CW-SP3 shows whether it appears in a mail. Reason: anything families see is asked
+  first (`AGENTS.md`), and the move is meant to be invisible to them but for the unknown outcome, where a second
+  attempt could book twice.
+- **OQ-12 - The terms of a paid lesson** (money and legal texts). Approved 2026-12-13, as proposed, with no further
+  bypass: the knotum API checks for `lesson` the withdrawal-period rule of knotum Site's `checkBookingSubmission` - a
+  start whose Berlin day is on or before today's Berlin day plus `WITHDRAWAL_PERIOD_DAYS` (14), as
+  `startsWithinWithdrawalPeriod` compares, without `terms.requested_early_start` is `422 booking_early_start_required`
+  (`BookingEarlyStartRequiredError`, a `DomainValidationError` of CW-17), `WITHDRAWAL_PERIOD_DAYS` a constant beside
+  `MAX_BOOKING_SUBJECTS` - so every client holding `scheduling:book` books under one rule (decision Z; "The write",
+  step 2; SCH-19). The family's own early-start request is the one way past the rule; the maintainer's own scheduling
+  (offers, series, Outlook) never passes through `POST /bookings`, so it needs none. Reason: the booking is the knotum
+  API's capability now, and a rule that protects the right to payment should not depend on one client; a bypass
+  without the family's express request would weaken the claim to compensation after a withdrawal.
 
 ## Open questions
 
-Each is open until the maintainer answers in the session; the answer moves to
-[Decided](#decided-formerly-open-questions).
-
-- **OQ-10 - What a booking request keeps, and how long** (data protection; _blocking CW-17_). A booking request
-  carries a family's name, e-mail and phone, a first meeting's subjects, a note and a paid lesson's terms record.
-  Proposal: the knotum API stores none of them - they live only in the request's memory for the one call to Cal.com,
-  and in Cal.com as today. `scheduling.booking_request` keeps only the key, the kind, start and length, the state and
-  failure, `resolved_at` and the principal (decision AC, "Tables") - no Cal.com value -, and is deleted 90 days after
-  `resolved_at` (P1-7); nothing is kept after that. An `unknown` row stays until the reconcile resolves it. Reason:
-  the write's trace, the replay of a key and the reconcile need no personal field, and 90 days follows billing's PD13
-  and OQ-7. The alternative, keeping the fields for the maintainer to resolve an unknown outcome by hand, adds a new
-  store of family data that the find by the key makes unnecessary.
-- **OQ-11 - What families see** (_blocking `CALCOM__MODE=live` and the grant of `scheduling:book` to knotum Site's
-  client, not the code_). Proposal: Cal.com's mails, the meeting link, the event's attendee, language and time zone and
-  the booking page's behaviour stay as today, since the knotum API sends Cal.com what knotum Site sends today; knotum
-  Site keeps its form, texts and consents (its form's bounds fitting the request model's). One change: after a timeout
-  or an unreadable answer (`unknown`, also a `2xx` without a booking id, which knotum Site counts as success today)
-  knotum Site no longer offers to try again with a new attempt. It tells the family that the booking is being checked
-  and that Cal.com's confirmation mail confirms it, and a resubmit reuses the key; knotum Site proposes that text in its
-  own arc. The key under `BOOKING_KEY_METADATA` is new in Cal.com's metadata, and CW-SP3 shows whether it appears in a
-  mail. Reason: anything families see is asked first (`AGENTS.md`), and the move is meant to be invisible to them but
-  for the unknown outcome, where a second attempt could book twice.
-- **OQ-12 - The terms of a paid lesson** (money and legal texts; _blocking CW-17_). knotum Site refuses a paid lesson
-  that starts within the withdrawal period unless the family requested an early start (`checkBookingSubmission`).
-  Proposal: the knotum API checks the same for `lesson` - a start whose Berlin day is on or before today's Berlin day
-  plus `WITHDRAWAL_PERIOD_DAYS` (14), as knotum Site's `startsWithinWithdrawalPeriod` compares, without
-  `terms.requested_early_start` is `422 booking_early_start_required` (a new `DomainValidationError`,
-  `BookingEarlyStartRequiredError`, which joins the error catalog with CW-17), `WITHDRAWAL_PERIOD_DAYS` a constant
-  beside `MAX_BOOKING_SUBJECTS` - so every client holding `scheduling:book` books under one rule (decision Z). Reason:
-  the booking is the knotum API's capability now, and a rule that protects the right to payment should not depend on one
-  client.
+None: every question of this spec is answered ([Decided](#decided-formerly-open-questions)).
 
 ## Timeline / phasing
 
@@ -1263,7 +1283,7 @@ Each is open until the maintainer answers in the session; the answer moves to
 | **CW-11b** | CW-11, SFP-1a of `billing.md` | SFP-1a runs stacked beside SF6 (`billing.md`, deviation 9). |
 | **CW-SP2**, **CW-12**, **CW-13** | each the one before; CW-13 also CW-11 | OQ-8's hidden event type is the maintainer's to create in Cal.com; it changes no code. |
 | **CW-SP3** | the script: CW-SP2's; the run: CW-SP1's grant | The maintainer runs it before `CALCOM__MODE=live`; it writes to the maintainer's Cal.com account. |
-| **CW-15**, **CW-16**, **CW-17** | CW-15: CW-12; CW-16: CW-5, CW-15; CW-17: CW-5, CW-16, OQ-10 and OQ-12 | One stack, beside the offers' stack. Decisions AC and AD are fixed in the spec, so the stack does not wait for CW-SP3's run; a run that amends them changes CW-15 and CW-17 before `CALCOM__MODE=live`. |
+| **CW-15**, **CW-16**, **CW-17** | CW-15: CW-12; CW-16: CW-5, CW-15; CW-17: CW-5, CW-16 | One stack, beside the offers' stack. Decisions AC and AD are fixed in the spec, so the stack does not wait for CW-SP3's run; a run that amends them changes CW-15 and CW-17 before `CALCOM__MODE=live`. |
 | **CW-14** | all | |
 
 - **Going live:** the release carries CW-1 to CW-9 with `GRAPH__MODE=dry_run`; the maintainer runs CW-SP1, decisions
@@ -1275,11 +1295,11 @@ Each is open until the maintainer answers in the session; the answer moves to
   (`just bootstrap-client <client id> --application "" --delegated "scheduling:read scheduling:write"`: both flags are
   required, and grants only add) after the release that carries CW-5, before knotum Site builds the offer card.
 - **Booking goes live:** the release carries CW-15 to CW-17 with `CALCOM__MODE=dry_run`; the maintainer runs CW-SP3,
-  decisions AB, AC and AD stand or are amended (with their slices) first; once OQ-11 is answered, the maintainer sets
-  the booking kinds' event types and fields and `CALCOM__MODE=live` and grants `scheduling:book` in `application`
-  mode to knotum Site's server client (`just bootstrap-client <client id> --application "scheduling:book"
-  --delegated ""`: both flags are required, and an empty one keeps the client's grants). Then
-  knotum Site switches its booking module ("Notes for knotum Site").
+  decisions AB, AC and AD stand or are amended (with their slices) first; then the maintainer sets the booking kinds'
+  event types and fields and `CALCOM__MODE=live` and grants `scheduling:book` in `application` mode to knotum Site's
+  server client (`just bootstrap-client <client id> --application "scheduling:book" --delegated ""`: both flags are
+  required, and an empty one keeps the client's grants). Then knotum Site switches its booking module ("Notes for knotum
+  Site").
 - **Revisions:** the next free number in merge order, after goal 1's billing revisions; a rebased slice moves its
   `down_revision` (`tests/test_migrations.py` wants one head).
 - **Shared files:** `openapi.json` is regenerated, never merged by hand. `app/integrations/graph/client.py` and
@@ -1299,11 +1319,12 @@ Points for knotum Site's own specs; this spec changes nothing there.
 - **The booking module moves to the knotum API** (decisions Z to AE), in knotum Site's own arc: its server reads
   `GET /api/v1/scheduling/booking-slots` and sends `POST /api/v1/scheduling/bookings` instead of calling Cal.com, with
   its own client's `scheduling:book` token. It keeps its form, consents, texts, anti-spam, rate limit and its cache of
-  free slots. It sends one `idempotency_key` per booking attempt and reuses it for a resubmit of the same attempt;
-  for state `unknown` it offers no "try again" with a new key (decision AD; what the family is told: OQ-11). A gone
-  slot arrives as `409 booking_slot_gone` before any row, or as `201` with state `failed` and failure `slot_gone`
-  after the create (decision AC). Afterwards its own Cal.com key (`CAL_API_KEY`) can be revoked; the knotum API holds
-  its own (OQ-2).
+  free slots. It sends one random UUID as `idempotency_key` per booking attempt and reuses it for a resubmit of the
+  same attempt; for state `unknown` it offers no "try again" with a new key (decision AD; what the family is told:
+  OQ-11). A gone slot arrives as `409 booking_slot_gone` before any row, or as `201` with state `failed` and failure
+  `slot_gone` after the create (decision AC). A paid lesson within the withdrawal period without the early-start
+  request arrives as `422 booking_early_start_required` before any row (OQ-12), the rule its form already checks.
+  Afterwards its own Cal.com key (`CAL_API_KEY`) can be revoked; the knotum API holds its own (OQ-2).
 - **Its form accepts no more than the request model:** a phone of 7 to 15 digits after `toE164` (its `PHONE_RE`
   takes any number from 6 digits on), names of 1 to 80 characters without control characters, an e-mail of at most
   254, a note of at most 1000, at most 10 subjects - else a family's submission fails as a `422`.
