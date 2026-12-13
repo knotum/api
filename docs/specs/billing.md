@@ -107,6 +107,9 @@
 > successor at once; M20 as proposed, since a family's children share one rate
 > ([For the maintainer](#for-the-maintainer)). No M question stays open; Q19 (the maintainer's doctor run) and the
 > spike questions Q20 to Q31 stay open until their runs.
+> **Amended 2026-12-13 by [`registration.md`](registration.md):** keeping a linked sevDesk contact's address in line
+> with the payer's CRM address (RG-P1-3, P1) is billing code owned by `registration.md` as well, a write on a row of
+> `billing.sevdesk_contact_write`; the address itself is the CRM's (`crm-api.md`, decision P).
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),

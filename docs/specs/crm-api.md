@@ -6,6 +6,10 @@
 > **Amended 2026-12-12:** subject aliases - `core.subject_alias`, `SubjectDetail` with `aliases` on the subject
 > routes, titles and aliases one name space ([`registration.md`](registration.md), decision S, built in its RG-20);
 > RG-20 renames `_unique_title` to `_unique_names` and rewrites the paths below that name it.
+> **Amended 2026-12-13:** addresses - one postal address per party (`core.address`), shown as `address` in the party
+> detail and written by `PUT` and `DELETE /parties/{party_id}/address`, with the new `AddressNotFoundError`; the
+> non-goal "Addresses" is lifted, its postal-code lookup stays out ([`registration.md`](registration.md), Q1 and
+> decision P below, built in its RG-21).
 > Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
 > `tests/test_architecture.py`, one table row per boundary; the paths below name the new home.
 > Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
@@ -46,8 +50,9 @@ correcting mistakes. That shapes the API more than any future UI does.
   The registration's take-over ([`registration.md`](registration.md)) is that revisit: it composes the CRM's write
   services from outside the CRM, and the CRM gains no route for it.
 - **User principals, delegation, object-level authorization, `/users/me`.** Only application clients exist today.
-- **Addresses.** There is no address model yet; postal-code data, if needed, comes from the OpenPLZ API, not a local
-  table.
+- **A postal-code lookup.** Postal-code data, if needed, comes from the OpenPLZ API, not a local table; an address
+  is stored as given (decision P). _Amended 2026-12-13 ([`registration.md`](registration.md), Q1): was "**Addresses.**
+  There is no address model yet; postal-code data, ..."; a party holds one postal address now._
 - **Archiving, soft delete, GDPR erasure or anonymization.** Needs its own spec (minors' data, sevDesk retention).
 - **Optimistic concurrency** (`version` / `If-Match`).
 - **Managing `ext` links** (sevDesk, Clockodo, Microsoft, Discord) through the CRM, including showing them in the
@@ -69,13 +74,14 @@ correcting mistakes. That shapes the API more than any future UI does.
 | **F - Detail shape**              | Discriminated union `PartyDetail = PersonDetail \| CompanyDetail` on `type`. It appears in exactly one operation, `GET /parties/{party_id}`.                                                                                                                                                                  | Illegal states (both, neither, a company with a student role) are unrepresentable; fields stay flat.                                                                                          |
 | **G - PATCH**                     | Update models use Pydantic's `MISSING` sentinel (experimental until 2.14).                                                                                                                                                                                                                                                 | Optional but not nullable in the schema, explicit `null` is rejected, unset fields vanish from `model_dump()`. Confined to a handful of classes; trivially replaceable by `model_fields_set`. |
 | **H - Aggregate root**            | `Party` is the aggregate root: every write inside the aggregate sets `party.updated_at`; the detail exposes only that timestamp. Relations touch both parties.                                                                                                                                                | One answer to "what changed since X" for later sync consumers.                                                                                                                                |
-| **I - Error rules**               | (1) Missing thing named in the **path** -> 404; missing thing referenced in the **body** -> 422. (2) What can be checked without the database lives in the Pydantic model (framework 422 with a field path). (3) A new `code` only if a client would branch on it; otherwise one class with `expose_message`. | Keeps the catalog at 15 classes; matches `CommandEnvValidationError` in the bot domain.                                                                                                       |
+| **I - Error rules**               | (1) Missing thing named in the **path** -> 404; missing thing referenced in the **body** -> 422. (2) What can be checked without the database lives in the Pydantic model (framework 422 with a field path). (3) A new `code` only if a client would branch on it; otherwise one class with `expose_message`. | Keeps the catalog at 15 classes; matches `CommandEnvValidationError` in the bot domain. _Amended 2026-12-13: 16 classes with `AddressNotFoundError` (decision P), by rule (1)._                                                                                                       |
 | **J - Relation rules**            | Enforced on write only, see the table below. Inverse or cyclic `parent_of` is not checked; removing a role leaves relations in place. _Amended 2026-09 by [`bot-decoupling.md`](bot-decoupling.md), decision O (built in its P0-6): removing the tutor role removes the party's outgoing `tutor_of`, removing the student role its incoming `tutor_of`, and both sides move._ | Wrong pairs would poison delegation later; more strictness has no consumer.                                                                                                                   |
 | **K - Deleting a party**          | Allowed, guarded: 409 while any `ext` link or Discord account exists. Roles, contact infos and relations cascade. _Amended 2026-09 by [`bot-decoupling.md`](bot-decoupling.md), decision H (built in its P0-2): only an active Discord link guards the party; a deactivated one goes with it. Amended 2026-11-11 by [`billing.md`](billing.md), PD9 (built in its SF2-1): a billing lesson or rate guards it too; billing's foreign keys are `RESTRICT`, and the guard answers before the database._ | The operator must be able to undo a mistaken create; external systems must not be orphaned.                                                                                                   |
 | **L - Search**                    | One query model per list; filters never produce errors (an impossible combination is an empty page); fixed order; `q` also matches contact values.                                                                                                                                                            | `q` on e-mail doubles as the duplicate check before creating.                                                                                                                                 |
 | **M - Service layer**             | One loading path (`PARTY_GRAPH` / `load_party`); every write function ends by reloading through it.                                                                                                                                                                                                           | Async SQLAlchemy cannot lazy-load, see verified behavior.                                                                                                                                     |
 | **N - Session scope**             | `DBSession = Annotated[AsyncSession, Depends(get_db_session, scope="function")]`.                                                                                                                                                                                                                             | With the default scope the commit runs after the response is sent; a failed commit would still answer 201.                                                                                    |
 | **O - Shared vocabulary**         | Enums and input dataclasses used by both layers live in `app/services/crm/inputs.py`; the API imports them, never the reverse.                                                                                                                                                                                | Same direction as `views.py` in the bot domain.                                                                                                                                               |
+| **P - Address**                   | A party, person or company, holds at most one postal address: `street` (street and house number in one line), `postal_code`, `city`, `country` (ISO 3166-1 alpha-2). An owned child without an ID of its own, addressed as an idempotent singleton under its party: `PUT` / `DELETE /parties/{party_id}/address`. It is part of the aggregate (decision H) and shown in the party detail - to a `crm:read:own` reader within reach, as the contact infos are; no other table references it. _Added 2026-12-13 ([`registration.md`](registration.md), Q1, RG-21)._ | One address is what the consumers take: sevDesk prints a contact's default address on an invoice, the registration form asks for one, and the portal will manage it. A singleton needs no label and no ID; the payer's billing address is the payer's address. |
 
 ## Verified framework behavior
 
@@ -141,6 +147,10 @@ POST   /parties/{party_id}/contact-infos
 PATCH  /parties/{party_id}/contact-infos/{contact_info_id}
 DELETE /parties/{party_id}/contact-infos/{contact_info_id}
 
+# Address - an owned singleton (decision P)
+PUT    /parties/{party_id}/address                      {street, postal_code, city, country}
+DELETE /parties/{party_id}/address
+
 # Relations - natural key in the URL: {party_id} --type--> {to_party_id}
 GET    /parties/{party_id}/relations
 PUT    /parties/{party_id}/relations/{type}/{to_party_id}
@@ -156,8 +166,9 @@ DELETE /subjects/{subject_id}
 Endpoint function names, and therefore the operation IDs after the `crm_` prefix, are part of the contract and must
 be unique across the CRM routers: `list_parties`, `get_party`, `delete_party`, `create_person`, `update_person`,
 `create_company`, `update_company`, `put_student_role`, `remove_student_role`, `put_tutor_role`, `remove_tutor_role`,
-`add_contact_info`, `update_contact_info`, `remove_contact_info`, `list_relations`, `put_relation`,
-`remove_relation`, `list_subjects`, `create_subject`, `update_subject`, `delete_subject`. Services are imported as
+`add_contact_info`, `update_contact_info`, `remove_contact_info`, `put_address`, `remove_address`,
+`list_relations`, `put_relation`, `remove_relation`, `list_subjects`, `create_subject`, `update_subject`,
+`delete_subject`. Services are imported as
 namespaces (`from app.services.crm import persons as persons_service`) so the names do not clash.
 
 **The reference flow** (goal 1): `POST /persons` (student with contact infos and the `student` role),
@@ -175,14 +186,17 @@ carry `Field(examples=[...])`.
 class PartyListItem:        id, type: PartyType, display_name, roles: list[PartyRole], updated_at
 class PersonDetail:         type: Literal[PartyType.PERSON], id, display_name, firstname, lastname,
                             student: StudentRole | None, tutor: TutorRole | None,
-                            contact_infos: list[ContactInfoResponse], created_at, updated_at
+                            contact_infos: list[ContactInfoResponse], address: AddressResponse | None,
+                            created_at, updated_at
 class CompanyDetail:        type: Literal[PartyType.COMPANY], id, display_name, name,
-                            contact_infos: list[ContactInfoResponse], created_at, updated_at
+                            contact_infos: list[ContactInfoResponse], address: AddressResponse | None,
+                            created_at, updated_at
 type PartyDetail = Annotated[PersonDetail | CompanyDetail, Field(discriminator="type")]
 
 class StudentRole:          preferred_meeting_tool, subjects: list[SubjectResponse]
 class TutorRole:            subjects: list[SubjectResponse]
 class ContactInfoResponse:  id, type: ContactInfoType, value, label
+class AddressResponse:      street, postal_code, city, country
 class SubjectResponse:      id, title                      # what a role embeds: PARTY_GRAPH loads no alias
 class SubjectDetail:        id, title, aliases: list[str]  # the subject routes; aliases sorted ignoring case
 class RelationResponse:     type: PartyRelationType, direction: RelationDirection, party: PartyListItem, created_at
@@ -212,6 +226,7 @@ class StudentRoleRequest:       preferred_meeting_tool: PreferredMeetingTool, su
 class TutorRoleRequest:         subject_ids: set[int] = set()
 class ContactInfoCreateRequest: type: ContactInfoType, value: str, label: Name | None = None
 class ContactInfoUpdateRequest: value: str | MISSING, label: Name | None | MISSING     # type is immutable
+class AddressRequest:           street: Name, postal_code: PostalCode, city: City, country: CountryCode = "DE"
 class SubjectCreateRequest:     title: Name, aliases: list[Name] = []       # at most MAX_SUBJECT_ALIASES (20)
 class SubjectUpdateRequest:     title: Name | MISSING, aliases: list[Name] | MISSING
 ```
@@ -227,6 +242,11 @@ class SubjectUpdateRequest:     title: Name | MISSING, aliases: list[Name] | MIS
   - The services normalize on every write anyway, so in-process callers (ADR 0007) cannot store a raw value.
 - A create body containing the same `(type, value)` twice is rejected by a model validator (framework 422 with
   the field path), never by the database.
+- **The address** (decision P, _added 2026-12-13_) is stored as given, stripped: `street` as `Name` (1 to 200
+  characters), `PostalCode` 1 to 20 characters and `City` 1 to 100, both stripped and storable like `Name`, and
+  `CountryCode` two capital letters (`^[A-Z]{2}$`), checked by its form only - the CRM holds no list of codes and
+  looks up no postal code. A `PUT` replaces the whole address; a `PUT` equal to the stored one is no write
+  (P0-4's rule). `AddressResponse` has no timestamps: the party's `updated_at` moves with every address write.
 
 ## Error catalog
 
@@ -251,6 +271,11 @@ marker base: the handlers are global, nobody catches by domain.
 | `UnknownSubjectError`           | `DomainValidationError` | Unknown subject                                 | yes - lists the unknown IDs   |
 | `InvalidPartyRelationError`     | `DomainValidationError` | Invalid party relation                          | yes - names the violated rule |
 | `InvalidContactValueError`      | `DomainValidationError` | Value is not valid for this contact info type   | no                            |
+| `AddressNotFoundError`          | `NotFoundError`         | Address not found                               | no                            |
+
+_Amended 2026-12-13 ([`registration.md`](registration.md), RG-21):_ `AddressNotFoundError` is the sixteenth class:
+removing an address a party does not hold is a 404 a client tells apart from an unknown party, as `role_not_found`
+is for a role (rule I-3).
 
 Per route (401 / 403 / the validation 422 are derived and never declared):
 
@@ -266,6 +291,8 @@ Per route (401 / 403 / the validation 422 are derived and never declared):
 | `POST .../contact-infos`                 | `party_not_found`                            | `contact_info_already_exists` |                          |
 | `PATCH .../contact-infos/{cid}`          | `contact_info_not_found`                     | `contact_info_already_exists` | `invalid_contact_value`  |
 | `DELETE .../contact-infos/{cid}`         | `contact_info_not_found`                     |                               |                          |
+| `PUT .../address`                        | `party_not_found`                            |                               |                          |
+| `DELETE .../address`                     | `party_not_found`, `address_not_found`       |                               |                          |
 | `PUT .../relations/{type}/{to}`          | `party_not_found`, `related_party_not_found` |                               | `invalid_party_relation` |
 | `DELETE .../relations/{type}/{to}`       | `party_relation_not_found`                   |                               |                          |
 | `POST /subjects`                         |                                              | `subject_already_exists`      |                          |
@@ -306,7 +333,7 @@ class RelationListParams(PageParams):
 ```
 
 - `q` is split on whitespace; **every** token must match, case-insensitively as a substring, **any** of
-  `firstname`, `lastname`, the company `name`, or a contact info `value`.
+  `firstname`, `lastname`, the company `name`, or a contact info `value` - never the address (decision P).
 - `subject_id` without `role` means "has the subject in any role"; with `role` it is restricted to that role.
 - Filters never error: `type=company&role=student` or an unknown `subject_id` is an empty page.
 - `updated_since` (P1-3) keeps the parties with `updated_at >= updated_since`, the boundary included. It is the
@@ -329,21 +356,21 @@ app/api/v1/crm/
   params.py                          PartyId, SubjectId, ContactInfoId, PartyListQuery, RelationListQuery,
                                      CrmReadAccess, VisibleParty
   schemas.py                         read and write models, from_model mappers, party_detail()
-  subjects.py  parties.py  persons.py  companies.py  roles.py  contact_infos.py  relations.py
+  subjects.py  parties.py  persons.py  companies.py  roles.py  contact_infos.py  addresses.py  relations.py
 app/services/crm/
   inputs.py                          PartyRole, RelationDirection, NewContactInfo, StudentRoleData, TutorRoleData,
                                      normalize_contact_value
   errors.py
   parties.py                         PARTY_GRAPH, load_party, list_parties, delete_party, saved
-  persons.py  companies.py  roles.py  contact_infos.py  relations.py  subjects.py
+  persons.py  companies.py  roles.py  contact_infos.py  addresses.py  relations.py  subjects.py
 ```
 
 - **Shape.** Function modules as in the bot domain: `session` first, the rest keyword-only, no commits, no imports
   from `app.api`. Party writes return the reloaded `Party`; child writes return the child.
 - **One loading path.** `PARTY_GRAPH` is the tuple of `selectinload` options covering person -> student/tutor ->
-  subjects, company and contact infos. `load_party(session, party_id)` applies it with `populate_existing=True` and
-  raises `PartyNotFoundError`. `list_parties` applies the same options. **`from_model` may touch only what
-  `PARTY_GRAPH` loads.**
+  subjects, company, contact infos and, since 2026-12-13, the address (`Party.address`). `load_party(session, party_id)`
+  applies it with `populate_existing=True` and raises `PartyNotFoundError`. `list_parties` applies the same options.
+  **`from_model` may touch only what `PARTY_GRAPH` loads.**
 - **Every write ends the same way:** mutate, `await saved(session, party_id)` (one `UPDATE core.party SET
 updated_at = now()` for the given IDs, then `flush()`), `return await load_party(session, party_id)`. Relations
   call `saved(session, from_id, to_id)`.
@@ -370,6 +397,13 @@ updated_at = now()` for the given IDs, then `flush()`), `return await load_party
   backstop within each table. An update deletes the aliases it drops and flushes before it adds new ones (the unit
   of work inserts before it deletes). `list_subjects` and `get_subject` load the aliases with `selectinload`. The
   catalog stays closed; subjects stay outside the aggregate (`NOT_AGGREGATE_WRITES`).
+- **The address** (decision P, _added 2026-12-13_). `put_address(session, party_id, *, street, postal_code, city,
+  country)` and `remove_address(session, party_id)` in `addresses.py` lock the party row first (`FOR NO KEY UPDATE`,
+  as `_load_person` of the roles service does), so two `PUT`s on a party without an address wait for each other
+  instead of colliding on the primary key; then they read the address, write, end with `saved(...)` and return the
+  address (a child write, as for contact infos). An unknown party is `PartyNotFoundError`; removing a missing address
+  `AddressNotFoundError`. The CRM imports nothing for it but `app.core`: billing reads `core.address` through the
+  model, and nothing in the CRM knows sevDesk (ADR 0007).
 - **Transactions.** The request-scoped transaction of `get_db_session` makes every route atomic, including the
   nested `POST /persons`.
 
@@ -385,6 +419,13 @@ _Amended 2026-12-12 ([`registration.md`](registration.md), decision S, built in 
 `SubjectAlias` and `Subject.aliases`, a revision of its own and the entry in `DATABASE_SCHEMA.md`. A take-over maps
 a form's subject title by a subject's title, else by its alias. Uniqueness across the two tables is the check of
 _Subject names_ above, since no index spans two tables.
+
+_Amended 2026-12-13 ([`registration.md`](registration.md), Q1, built in its RG-21):_ `core.address` (`party_id` UUID
+primary key referencing `core.party` ON DELETE CASCADE, `street`, `postal_code`, `city` TEXT NOT NULL, `country` TEXT
+NOT NULL with `ck_address_country` (`country ~ '^[A-Z]{2}$'`), `created_at`, `updated_at`); the model `Address` in
+`app/core/db/models/core/address.py` and `Party.address` (one-to-one, `cascade="all, delete-orphan"`,
+`passive_deletes=True`), a revision of its own and the entry in `DATABASE_SCHEMA.md`. The address goes with its
+party; it joins no delete guard (`EXTERNAL_LINKS`), since no table outside the CRM references it.
 
 ## Requirements
 
@@ -790,7 +831,8 @@ a polling consumer; it is built ahead of one because it is one filter._
 
 ### Future considerations (P2)
 
-- Addresses; archiving, GDPR erasure and anonymization; optimistic concurrency.
+- Archiving, GDPR erasure and anonymization; optimistic concurrency. _Amended 2026-12-13: was "Addresses; archiving,
+  ..."; the address is decision P ([`registration.md`](registration.md), RG-21)._
 - Object-level authorization for user principals: one dependency over the target party of every route.
 - Eventing / outbox for consumers; `ext` links in the party detail; `pg_trgm`; role-specific list endpoints.
 
