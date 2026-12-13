@@ -1,9 +1,13 @@
 # Spec: Calendar series (lesson series in Outlook, pauses, school dates and public holidays)
 
-> Status: Draft, 2026-12-10 - no slice started; CS-14 and the student-date part of CS-15 wait for open question 1;
-> CS-15 also waits for open question 3 of [`calendar-week.md`](calendar-week.md) (through CW-11); the maintainer's
-> run of CS-SP1 waits for [`billing.md`](billing.md)'s M27 (the Exchange grant, decision Y); `GRAPH__MODE=live`
-> with series waits for M27, CS-SP1's run and open questions 4 and 5 ("Timeline") | Arc `scheduling`
+> Status: Draft, 2026-12-10 - no slice started; `GRAPH__MODE=live` with series waits for the maintainer's runs of
+> CW-SP1 and CS-SP1, the acceptance of the new ADR that [`billing.md`](billing.md)'s M27 names (the Exchange grant,
+> decision Y) and, if CS-SP1 shows a loss, the answer to question 7 and CS-9b ("Timeline") | Arc `scheduling`
+> **Amended 2026-12-13, round 2** (approved by the maintainer in the session): open questions 1 to 6 are answered and
+> move to Decided, and `billing.md`'s M27 (decision Y) is approved. Student dates (question 1) and series data
+> (question 3) are kept with no retention pass, so P1-3 is dropped; adopting a hand-made series (question 6) moves
+> into P0 as CS-18. CS-15 no longer waits for [`calendar-week.md`](calendar-week.md)'s OQ-3, answered the same day.
+> The review of this round raised question 7 (where answers 3 and 5 meet if CS-SP1 shows a loss); it blocks no slice.
 > Builds on the maintainer's [admin roadmap](https://github.com/knotum/site/blob/main/docs/admin/roadmap.md) (goal 3,
 > the decisions of 2026-12-09: "Series: classic Outlook series; pauses remove single occurrences"), its mockups B2,
 > B3, B4 and B1, [`calendar-week.md`](calendar-week.md) (the scheduling domain, its scopes and the Graph-write
@@ -49,13 +53,15 @@ The knotum API knows none of it:
 
 - **The screens** (B2, B3, the "Alle pausieren ..." dialog, the series form): knotum Site's.
 - **Writing school dates, days off or holidays to Outlook** (decision Q).
-- **Adopting a series the maintainer made by hand** (P1-2; open question 6 asks whether it moves into P0). Until
-  then the maintainer ends a hand-made series in Outlook when its API series starts ("Timeline").
+- **Deleting what is past.** No retention pass deletes series data or student dates (questions 1 and 3), and the
+  knotum API never deletes or changes an Outlook entry of a past day (question 3, decision H; question 7).
+- _Amended 2026-12-13: the non-goal "Adopting a series the maintainer made by hand" moved into P0 as CS-18
+  (question 6)._
 - **A medium on the series event** - Discord location or Teams meeting (decision V, P1-1).
 - **Telling a family.** The series events have no attendee; the maintainer informs families as today.
 - **Rewriting a title.** A student renamed in the CRM after the create keeps the old title in Outlook; its
   occurrences land on billing's unassigned list, where an alias assigns them (billing's aliases). The check reports
-  a series whose title the import's rules no longer give back (decision O).
+  a series whose title in Outlook the import's rules no longer give back for its student and subject (decision O).
 - **Group lessons, daily or monthly rhythms,** a series in another calendar (the `calendar.mailbox` rows: P2 of
   `calendar-week.md`).
 - **Importing school holidays from a dataset or a service** (P1-6).
@@ -79,16 +85,16 @@ The knotum API knows none of it:
 | **C - A series and its times** | A **series** is one student's lessons in one subject (B2's row); a **time** is one weekday, a start (Berlin wall clock, whole minute), minutes, every 1 or 2 weeks and, for 2, week A or B. **Each time is one Outlook series** (weekly pattern, `interval` 1 or 2, one day of the week). One series runs per student and subject: a new one is refused (`series_already_exists`) while another of the student and subject has `ended_on` null or after the new one's `valid_from`; the service checks it under the student's lock (decision Z), and the partial index `uq_series_open` backs the null case. | The roadmap: one Outlook series per time; "fortnightly with two times is two series every two weeks, one week apart". One time per Outlook series makes "a new time ends a series and starts a new one" touch one Outlook series only. The title holds only subject and name, so two running series of one student and subject could not be told apart in the calendar; an index cannot compare with today, so the service checks the future end. |
 | **D - Week A and B** | A series stores `week_a_monday`, a Monday; a week is A when the number of weeks between its Monday and `week_a_monday` is even. Default: the Monday of `valid_from`'s week. A fortnightly time's Outlook series starts on its first day in a week of its letter, and Graph counts its fortnight from that week. | B2's "Woche A · 14-täglich" / "Woche B" belong to one student's arrangement, agreed with a family from a date, not to calendar weeks; ISO week parity breaks in a 53-week year such as 2026. Reversible: one column. |
 | **E - The series event** | `subject` = `lesson_title` (decision F), `start` and `end` of the first occurrence as Berlin wall clock with `RECURRENCE_TIME_ZONE`, `showAs` `busy`, `isReminderOn` false, `isOnlineMeeting` false, `attendees` `[]`, `categories` `[]`, no body, no location, `recurrence` {`pattern` {`type` `weekly`, `interval` 1 or 2, `daysOfWeek` [the day], `firstDayOfWeek` `monday`}, `range` {`type` `noEnd` or `endDate`, `startDate`, `endDate`, `recurrenceTimeZone`}}, `transactionId` and the key under `KEY_PROPERTY_ID` (decision H of `calendar-week.md`). A single appointment taken up again is decision E of `calendar-week.md` with `showAs` `busy`. | A lesson appointment as the maintainer makes it, less the medium (decision V). Wall clock with a zone keeps 17:00 at 17:00 across the clock changes; a UTC start would shift by an hour (decision W). No attendee: Outlook sends no family anything. |
-| **F - Title** | `lesson_title(session, student_id, subject)` of `calendar-week.md` (CW-2): the series is refused (`series_title_not_unique`) when the import's rules would not give this student and subject back. Checked at the request and again before the create; a title refused at the create leaves the time `queued` with the finding `SeriesTitleNotUnique`. After the create, the check runs it again (decision O). | The import must make each occurrence this student's lesson; a name that became ambiguous since the request must not create an unassigned series, and a namesake added later must show. |
-| **G - Writes run in one job per series** | A route stores the records (the series, its times, its occurrence rows) and `scheduling.sync_series` (dedupe key: the series id) in one transaction; the job brings Outlook in line with the records, in this order: resolve, ends, creates, occurrence deletes, resumes ("Sync"). A create follows ADR 0010 points 2-3 inside the job: the pending `outlook_event` row with its link committed before the call, sent once, its outcome stored, an `unknown` one resolved only by the key (`resolve_events`) and never sent again. Every other write reads first and stops when its effect is there (ADR 0011 point 4). A new time is held while a time of the series it collides with has an end not written (step 3). No series route calls Graph. | ADR 0011 point 1 lets the knotum API "do its own integration work in the background, as jobs", and point 4 keeps creates under ADR 0010 points 2-3, which this follows. One job per series orders the writes: a range end is written before the new time's create, and a create waits for an end that could not be written, so the import never sees two events at one start (`uq_lesson_student_start` would leave the new occurrence flagged). A pause over twenty series stays one quick request. |
+| **F - Title** | `lesson_title(session, student_id, subject)` of `calendar-week.md` (CW-2): the series is refused (`series_title_not_unique`) when the import's rules would not give this student and subject back. Checked at the request and again before the create; a title refused at the create leaves the time `queued` with the finding `SeriesTitleNotUnique`. After the create, the check reads the title Outlook holds with the import's rules (decision O). | The import must make each occurrence this student's lesson; a name that became ambiguous since the request must not create an unassigned series, and a namesake added later must show. |
+| **G - Writes run in one job per series** | A route stores the records (the series, its times, its occurrence rows) and `scheduling.sync_series` (dedupe key: the series id) in one transaction; the job brings Outlook in line with the records, in this order: resolve, ends, creates, occurrence deletes, resumes ("Sync"). A create follows ADR 0010 points 2-3 inside the job: the pending `outlook_event` row with its link committed before the call, sent once, its outcome stored, an `unknown` one resolved only by the key (`resolve_events`) and never sent again. Every other write reads first and stops when its effect is there (ADR 0011 point 4). A new time is held while a time of the series it collides with has an end not written (step 3). No series route writes to Graph; only the adoption routes read it (CS-18). _Amended 2026-12-13 (question 6): was "No series route calls Graph"._ | ADR 0011 point 1 lets the knotum API "do its own integration work in the background, as jobs", and point 4 keeps creates under ADR 0010 points 2-3, which this follows. One job per series orders the writes: a range end is written before the new time's create, and a create waits for an end that could not be written, so the import never sees two events at one start (`uq_lesson_student_start` would leave the new occurrence flagged). A pause over twenty series stays one quick request. |
 | **H - Never into the past** | A time's Outlook series starts on its first day on or after `valid_from` and today whose start lies after now (`first_day` in `series_rules.py`); no write creates, ends or deletes an occurrence that has started. The job checks it again when it writes (steps 2 and 4). | A created past occurrence would become a lesson; a removed started one would flag a lesson that may have taken place (decision AF of `billing.md`). A job can run hours after its request (backoff up to `RETRY_CAP`, an outage, a mode switch). |
 | **I - A new time from a day** | `PUT /series/{series_id}/times` takes the whole list of times and `from` (a Berlin day, today or later). Without `from` the API takes today, or tomorrow when an occurrence of a time that would end has started today; the `Series` answers the day used (`since`, or `ended_on` for an end). A time equal in every field to an open one stays as it is; every other open time ends: `valid_until` = `from` - 1 day, written as the Outlook range end - or, when it has no occurrence before `from`, its Outlook series is deleted. Every other listed time starts on `from`. The ending times' rows from `from` on: a `resumed` row, and a `resuming` one whose single appointment exists or may (its `outlook_event` `pending`, `unknown` or `created`), becomes `pending` - its single appointment goes; every other row is deleted with the change, since the range end removes those occurrences anyway. Refused when an occurrence of an ending time, or a single appointment taken up again, on or after `from` has a lesson that must stay (decision J, `series_occurrence_has_lesson`) or has started (`series_occurrence_started`). A time whose create `failed` counts as changed, so saving again is the person's retry. `POST /series/{series_id}/end` is the same with no times; it sets `ended_on` = `from`. | The roadmap: "A new time from a date ends the series and starts a new one". A range end cannot keep single occurrences, so a lesson that must stay refuses the change instead of being flagged. A single appointment taken up again is no occurrence, so the range end would leave it as a lesson of an ended time. B2 has no "from" field; the default is the day of the change, as B2's sample shows ("seit 08.12.2026 · vorher Mo + Fr" on 08.12.) - moved to tomorrow so a save after today's lesson is not refused. |
 | **J - What may vanish** | Before it removes an occurrence or a single appointment taken up again, the knotum API asks billing (`vanish_effects`, CS-1) what the vanishing would do to a lesson of the student at that start: `none` (no lesson), `removes` (an untouched `planned` lesson that has not started goes with it), `marks` (a `not_held` lesson: marked `vanished`, nothing to decide), `flags` (any other lesson: it stays and is flagged). Only `none`, `removes` and `marks` are removed; `flags` is never removed. A lesson is at a start when its own start is that start or the last-seen start of the `billing.calendar_event` it is linked to is. Asked at the request, and again by the job right before each delete, range end and master delete. | The roadmap's "never an occurrence whose lesson is ticked, charged or cancelled", in billing's own words: `flags` covers ticked, charged, cancelled, corrected by hand (note, own rate, another time) and started lessons; a lesson moved by hand to another time is still found through its linked event. A lesson ticked between the job's check and its write is still kept and flagged by the import (`_vanished`), so that race costs no lesson; a job that runs late asks again. |
 | **K - A pause with an end** | `POST /pauses` takes `first_day`, `last_day` (both included, Berlin days; `first_day` may lie in the past) and `series_ids`, or none for every open series. For each occurrence of their open times in the range that starts after now: without a row, a new row of the pause, `pending` (to delete) or `kept` with its reason (decision J); a row of another pause still open for the series stays with that pause; a `skip` or `calendar` row in `pending`, `deleting`, `deleted` or `moved` stays as it is, and no lift brings it back; a `kept` row of a skip or of a pause no longer open for the series is taken over (this pause, `pending` or `kept` afresh); a `resuming` or `resumed` row is taken over - `pending` while its single appointment exists or may, so it goes, else `deleted`. A pause is never edited: it is lifted, and a new one entered. `POST /pauses/{pause_id}/lift` lifts it for `series_ids`, or for every series it still pauses. For each lifted series, each row of the pause on an occurrence after now: covered by another pause still open for the series - it passes to the earliest such pause (`pause_id` updated); else `pending` - the row goes, nothing was deleted; `deleted` and still an occurrence of an open time - `resuming` (decision M); `kept` - stays. A `deleting` row refuses the lift (`pause_in_progress`). The pause is lifted once it pauses no series. | The roadmap: "a pause removes single occurrences", "for all series or for some"; "take up again creates a single appointment". B3's "Serien pausieren" is this request with the day off's range; B2's per-series pause with one id. B2's "Pause aufheben" lifts for the selected series only, also when another pause holds it (mockup B2: `pausedBy`, `-off`), while B3 and "Alle pausieren" act on the whole pause. An occurrence two open pauses cover comes back only when both are lifted, in either order, and a pause entered over a single appointment taken up again removes it. Only a delete in flight blocks a lift, so a pause tried in `dry_run` or lifted before its job ran writes nothing (decision P). A day off that has begun is still paused from today. |
-| **L - A pause without an end** | B4's "Serie ab hier pausieren" is a pause over exactly one series with `last_day` null; a null `last_day` with no or several `series_ids` is a `422`. Each open time of the series ends as in decision I from `first_day`: at the day before it, or after the leading occurrences from `first_day` on that must stay or have started (a late-cancelled `Abgesagt` lesson); a `flags` occurrence after one that may vanish refuses (`series_occurrence_has_lesson`). B4's own lesson, cancelled in time, is `not_held`: `vanish_effects` answers `marks`, its occurrence goes with the range end and is marked `vanished`. Single appointments taken up again from `first_day` on go as in decision I. The ended times name the pause (`ended_by_pause_id`). Lifting takes `resume_from` (today or later, default today) and starts the same times again from that day. | A series without end cannot lose "every occurrence from here" one by one; ending its range is the finite form, and lifting is a new time from a day (decision I). B4 offers the toggle only in the in-time dialog ("rechtzeitig"), where a family's cancellation is `not_held` (`billing.md`, decision AC). One series only: a request with an empty "Bis" over every series would end every range, and its lift would drop every medium the maintainer added by hand (decision V). Open question 2 asks the maintainer to confirm this reading of "pauses remove single occurrences". |
+| **L - A pause without an end** | B4's "Serie ab hier pausieren" is a pause over exactly one series with `last_day` null; a null `last_day` with no or several `series_ids` is a `422`. Each open time of the series ends as in decision I from `first_day`: at the day before it, or after the leading occurrences from `first_day` on that must stay or have started (a late-cancelled `Abgesagt` lesson); a `flags` occurrence after one that may vanish refuses (`series_occurrence_has_lesson`). B4's own lesson, cancelled in time, is `not_held`: `vanish_effects` answers `marks`, its occurrence goes with the range end and is marked `vanished`. Single appointments taken up again from `first_day` on go as in decision I. The ended times name the pause (`ended_by_pause_id`). Lifting takes `resume_from` (today or later, default today) and starts the same times again from that day. | A series without end cannot lose "every occurrence from here" one by one; ending its range is the finite form, and lifting is a new time from a day (decision I). B4 offers the toggle only in the in-time dialog ("rechtzeitig"), where a family's cancellation is `not_held` (`billing.md`, decision AC). One series only: a request with an empty "Bis" over every series would end every range, and its lift would drop every medium the maintainer added by hand (decision V). Question 2 confirmed this reading of "pauses remove single occurrences". |
 | **M - Skip and take up again** | `skip` removes one occurrence that starts after now and may vanish (decision J). `resume` takes a skipped occurrence, or one deleted in the calendar, that starts after now up again as a single appointment at its time (decision E); refused while a lesson of the student stands at that start (`series_occurrence_has_lesson`) or a pause still open for the series covers it (`series_occurrence_paused`). Paused occurrences come back through the lift (decision K). A skip whose delete has not begun (`pending`) is undone by `resume`: the row goes and nothing is written. Skipping a taken-up occurrence deletes its single appointment; skipping one already removed (`pending`, `deleting`, `deleted`) answers it unchanged. | B2's "aussetzen" and "wieder aufnehmen", and its "pausiert" rows with no action; the roadmap: "Outlook cannot restore a removed occurrence". A lesson still standing would make the new appointment collide on `uq_lesson_student_start`. A mistaken click is undone before it reaches Outlook. |
-| **N - Hand changes win** | The knotum API writes only what it left as it was. An occurrence found as an `exception` - moved, wherever to, or given a category such as billing's `Abgesagt` - is never deleted: its row becomes `kept` (`changed_in_calendar`). A master whose pattern, range, start or length differs from the record becomes `kept` (`outlook_event.state`, decision Y of `calendar-week.md`) and is never written again; one that is gone becomes `deleted`. A range end equal to the record's `valid_until` while an end is due is the knotum API's own write whose answer was lost, not a hand change. A range end reads the series' occurrences in `[today - 28 days, new end]` before and after its `PATCH`; one missing or changed afterwards is the finding `SeriesOccurrencesChanged`, never written back. Location and categories of a master are not compared. A time frozen so is released by the maintainer (decision AA). | Outlook stays the maintainer's tool. Whether a range change keeps exceptions and deleted occurrences is not documented (CS-SP1, open question 5); the before-and-after read is decision P of `calendar-categories.md`'s answer to the same doubt. A medium added by hand (decision V) is no hand change. |
-| **O - The calendar check** | `scheduling.check_series` reads, every `CHECK_INTERVAL` (15 minutes), one `calendar_view` of the lesson calendar from now to billing's `IMPORT_DAYS_AFTER` (63) Berlin days ahead and each open time's master with its exceptions (`get_series_master`). An expected occurrence neither in the view (by `series_master_id` and `original_start`) nor among the master's exceptions is `deleted` with cause `calendar` ("im Kalender gelöscht"); one found as an exception at another start, wherever it went, is `moved`; a changed or gone master as decision N, in the order of step 2. It inserts and updates only `calendar` rows in `deleted` or `moved` and deletes them when the occurrence is back; it never touches a `skip` or `pause` row, a row in `resuming` or `resumed`, or one with `resumed_event_id`. It runs `lesson_title` again for every open time with a master. It writes nothing to Graph. Findings once per change (decision AB): `SeriesChangedInCalendar`, `SeriesGone`, `SeriesTitleNotUnique`, and `SeriesCheckFailing` on the first failing run after a success; an occurrence never. In `live` it stores `scheduling.sync_series` for every open series with work left (a `queued` time, an end due, a `pending` or `resuming` row, an `unknown` event). | The roadmap: "Detecting occurrences deleted in the calendar". Stored, B2 and the iPad show the same without a Graph read per page. One view read serves every series, as the import's read does, and the master's exceptions find an occurrence moved out of the window. The import's window: what the check does not see, the import does not bill yet. A deleted occurrence is the maintainer's own act, so it shows and does not alert. A single appointment taken up again is no instance, so the check must not read its occurrence as missing. A failing check alerts once, as billing's import does (`CalendarImportFailing`). The stored sync is the safety net for work left while the lesson calendar was unconfigured or a sync failed for good. |
+| **N - Hand changes win** | The knotum API writes only what it left as it was. An occurrence found as an `exception` - moved, wherever to, or given a category such as billing's `Abgesagt` - is never deleted: its row becomes `kept` (`changed_in_calendar`). A master whose pattern, range, start or length differs from the record becomes `kept` (`outlook_event.state`, decision Y of `calendar-week.md`) and is never written again; one that is gone becomes `deleted`. A range end equal to the record's `valid_until` while an end is due is the knotum API's own write whose answer was lost, not a hand change. A range end reads the series' occurrences in `[today - 28 days, new end]` before and after its `PATCH`; one missing or changed afterwards is the finding `SeriesOccurrencesChanged`, never written back. Location and categories of a master are not compared. A time frozen so is released by the maintainer (decision AA). | Outlook stays the maintainer's tool. Whether a range change keeps exceptions and deleted occurrences is not documented (CS-SP1; questions 5 and 7 decide what follows a loss); the before-and-after read is decision P of `calendar-categories.md`'s answer to the same doubt. A medium added by hand (decision V) is no hand change. |
+| **O - The calendar check** | `scheduling.check_series` reads, every `CHECK_INTERVAL` (15 minutes), one `calendar_view` of the lesson calendar from now to billing's `IMPORT_DAYS_AFTER` (63) Berlin days ahead and each open time's master with its exceptions (`get_series_master`). An expected occurrence neither in the view (by `series_master_id` and `original_start`) nor among the master's exceptions is `deleted` with cause `calendar` ("im Kalender gelöscht"); one found as an exception at another start, wherever it went, is `moved`; a changed or gone master as decision N, in the order of step 2. It inserts and updates only `calendar` rows in `deleted` or `moved` and deletes them when the occurrence is back; it never touches a `skip` or `pause` row, a row in `resuming` or `resumed`, or one with `resumed_event_id`. For every open time with a master it runs billing's `propose` over `calendar_roster` on the title of the master's first occurrence in the view - the import's own reading, as CS-18 lists - and anything but a `LessonProposal` of the series' student and subject is `SeriesTitleNotUnique`; the title is read in memory only. It writes nothing to Graph. Findings once per change (decision AB): `SeriesChangedInCalendar`, `SeriesGone`, `SeriesTitleNotUnique`, and `SeriesCheckFailing` on the first failing run after a success; an occurrence never. In `live` it stores `scheduling.sync_series` for every open series with work left (a `queued` time, an end due, a `pending` or `resuming` row, an `unknown` event). | The roadmap: "Detecting occurrences deleted in the calendar". Stored, B2 and the iPad show the same without a Graph read per page. One view read serves every series, as the import's read does, and the master's exceptions find an occurrence moved out of the window. The import's window: what the check does not see, the import does not bill yet. The title Outlook holds, not one built from today's CRM name, is what the import reads: a namesake added later, a CRM rename or an adopted master's hand-made title all show. A deleted occurrence is the maintainer's own act, so it shows and does not alert. A single appointment taken up again is no instance, so the check must not read its occurrence as missing. A failing check alerts once, as billing's import does (`CalendarImportFailing`). The stored sync is the safety net for work left while the lesson calendar was unconfigured or a sync failed for good. |
 | **P - Dry run** | `GRAPH__MODE` decides as for every Graph write. In `dry_run` the routes store their records as in `live`; the sync job logs `scheduling_write_planned` for each write it would send (the write, the series, time and occurrence day), changes no row - a row stays `pending`, a time `queued` - and stores its successor `DRY_RUN_RECHECK` (1 hour) later; the check stores no sync. The check only reads and runs in either mode. A pause lifted, or a skip undone, in `dry_run` leaves nothing behind (decisions K and M); a record left standing is written once the mode is `live`. | A series record is the wished-for state, and a `queued` time claims no event (billing's PD10). The maintainer can try the flows, read the planned writes and undo the trials before `live` ("Timeline"); nothing is ever created into the past (decision H), so a time queued for weeks starts at its next day once `live`. |
 | **Q - School dates stay in the API** | Student dates, days off and public holidays are never written to Outlook; the week's all-day row reads them from the API (CS-15). | Cal.com counts every appointment of the lesson calendar as busy, so an all-day "Klassenarbeit" would close the whole day on the booking page; a timed or untitled one would show on billing's unassigned list. The roadmap's "How" names only series as calendar writes. |
 | **R - Public holidays in code** | A pure table in `app/services/scheduling/holidays.py`: the nine nationwide holidays, the state holidays of `SCHEDULING__HOLIDAY_REGION` (state-wide ones only; "Public holidays") and two special days, Heiligabend and Silvester. Easter by the Gregorian computus. Unset region: nationwide only. | B2 and B3 need them; the rules are fixed by law and fit in a table, so no runtime dependency and no external service (both ask-first). "Heilige Drei Könige" in B3 implies a state; which is the maintainer's setting. B2's hints show "Heiligabend" and "Silvester". |
@@ -98,7 +104,7 @@ The knotum API knows none of it:
 | **V - No medium on the event** | The series event carries no location and no Teams meeting. The maintainer adds the Discord location or the Teams meeting to the master in Outlook once; the tagging of `calendar-categories.md` then sets its category on the master (its decision N writes a `seriesMaster` without a category). | The medium needs the student's meeting link, which the CRM does not hold; one hand edit per series, not per lesson. P1-1 brings it with `calendar-week.md`'s P1-6. |
 | **W - Time zone** | `RECURRENCE_TIME_ZONE = "W. Europe Standard Time"` in `client.py` for `start`, `end` and `recurrenceTimeZone`. **Not verified** (CS-SP1): if the run shows occurrences off by an hour after a clock change, or a zone read back under another name, this decision is amended before `live`. | Graph documents Windows zone names for events; Berlin's rules are this zone's. |
 | **X - States in the reads** | The API answers each upcoming occurrence's state, its hints and which of `skip` and `resume` it allows ("Reads"), and each series' rhythm, next occurrence and pause. | "The site computes nothing": states and allowed actions come from the API. |
-| **Y - Exchange grant** | The grant of `billing.md`'s M27 (`calendar-week.md`'s decision V): `Application Calendars.ReadWrite` on the group scope; no new assignment, **pending M27** (ADR 0010 point 9 asks each feature for its own assignment; the new ADR M27 proposes is written by SF2-7 or CW-3, not here). The maintainer's run of CS-SP1 and `GRAPH__MODE=live` with series wait for it; the code does not. | The same role covers creating, changing and deleting events. |
+| **Y - Exchange grant** | The grant of `billing.md`'s M27 (`calendar-week.md`'s decision V): `Application Calendars.ReadWrite` on the group scope; no new assignment, approved with M27 (ADR 0010 point 9 asks each feature for its own assignment; the new ADR M27 names is written by SF2-7 or CW-3, not here, as `Proposed`, for the maintainer to accept). The maintainer's run of CS-SP1 waits for no answer, as CW-SP1; `GRAPH__MODE=live` with series waits for that run and that ADR's acceptance; the code does not. | The same role covers creating, changing and deleting events. |
 | **Z - One series at a time** | Every write to a series - a route or a job storing an outcome - holds the series row `FOR UPDATE`; a pause over several series locks them in id order. Creating a series takes a transaction-scoped advisory lock on the student (`series_lock_key` in `series.py`) before decision C's check. No lock is held across a Graph call: a job sets a row `deleting` under the lock and commits before the delete, and stores an outcome only if the row still holds the state it read. | Two clicks or a click beside the job must not leave two rows for one occurrence or two running series; ordered locks keep a pause over all series from deadlocking with one over some. `deleting` tells a lift that the delete may already have left. |
 | **AA - Release a frozen time** | `POST /series/{series_id}/times/{time_id}/release` lets go of a time whose master is `changed_in_calendar` or `gone`, once the maintainer has ended, replaced or deleted that Outlook series by hand: an open time ends the day before `from` (default today), its end counts as written (`calendar_until` = `valid_until`, `released_at` set), its `pending` rows become `kept` (`series_changed`), and nothing is written to Graph. The Outlook series stays as the maintainer left it. New times of the series then start after it (step 3). Any other time is `409 series_time_not_releasable`. | Decision N freezes such a time for good; without a way out its series could neither change nor end, and a new time beside it would put two events at one start. The record follows Outlook; the maintainer's hand change still wins. |
 | **AB - Findings once per change** | A finding about a time is reported once: `series_time.reported_finding` holds the last label reported, a run reports a label only when it differs, and clears it when the condition ends. A finding about an occurrence row comes with the row's change, so once. One run returns one label - the first in the order of "Jobs" - and logs every finding (`scheduling_finding`). An `unknown` or ambiguous create holds only its own time and rows; the run goes on with the rest. | A handler returns one label per run (`app/workers/jobs.py`), and the check stores a sync every 15 minutes: without this, one ambiguous key or refused title would alert every 5 to 15 minutes and block the series' pause deletes. |
@@ -119,7 +125,8 @@ this spec.
 | Does a master read right after the create give back the pattern, range, zone, start and end as written (`SeriesMaster.matches`)? | **Not verified (CS-SP1).** If Graph normalises any of them, `matches` compares the normalised form, or every master would turn `kept` at the first check. |
 | Are occurrence ids stable across reads, after a range-end `PATCH` and after a category `PATCH` of the master? | Stable across a move (Q16). The rest **not verified (CS-SP1)**: if a range change renames occurrences, billing would see every remaining occurrence vanish and come back. |
 | Does `DELETE` on an occurrence's id through the calendar path remove only it; does a second answer `404`; does the master list it in `cancelledOccurrences`? | **Not verified (CS-SP1).** |
-| Does a range-end `PATCH` keep past occurrences, exceptions (moved, with a category) and deleted occurrences? | **Not verified (CS-SP1).** Outlook's clients warn that changing a recurrence pattern drops exceptions; whether that holds for the range alone is the question. Decision N reports a loss; open question 5 holds the fallback. |
+| Does a range-end `PATCH` keep past occurrences, exceptions (moved, with a category) and deleted occurrences? | **Not verified (CS-SP1).** Outlook's clients warn that changing a recurrence pattern drops exceptions; whether that holds for the range alone is the question. Decision N reports a loss; question 5 decides the fallback for the last 28 days, question 7 for what lies before. |
+| Do the maintainer's hand-made masters read back in the form `SeriesMaster.matches` compares (zone name, range type, one day)? | **Not verified.** CS-18 lists only those that do; any other is ended by hand ("Going live"). |
 | Does `instances` return an exception moved outside its window; does `$expand=exceptionOccurrences` with `originalStart` work on the calendar path? | **Not verified (CS-SP1).** Decisions N and O do not rely on the first: they read the master's exceptions. |
 | Does the `KEY_PROPERTY_ID` filter find a series master once, also after an exception exists, and does `transactionId` stop a second recurring create? | **Not verified** (CW-SP1 for a single event, CS-SP1 for a master). |
 | Does the tagging touch a series the knotum API creates? | Code (`classify`, `DEFAULT_CALENDAR_RULES`): the default rules need a Teams meeting, a phone location or a `discord.gg/` location; the event of decision E has none. Once the maintainer adds a Discord location, the master gets `Discord` (decision N there). |
@@ -132,15 +139,15 @@ this spec.
 |---|---|---|
 | `GraphClient` lesson-calendar methods of `calendar-week.md` - `create_event`, `EventDraft`, `CreatedEvent`, `delete_event`, `find_created_event`, `get_calendar_event`, `_require_lesson_calendar`, `CALENDAR_EVENT_TEMPLATE`, `KEY_PROPERTY_ID` (`app/integrations/graph/client.py`, `models.py`) | **change** (CS-2) | `EventDraft` gains `recurrence`; `create_event` sends a recurring draft as wall clock with `RECURRENCE_TIME_ZONE`. The rest is reused: deleting one occurrence is `delete_event` with its id. |
 | `event_instances`, `LessonCalendarEvent` (CW-4) | **change** (CS-2) | `$select` gains `originalStart`, the model `original_start`: an occurrence is found by its planned start. Its `FIND_WINDOW` misses an exception moved farther, so a delete reads the master's exceptions first (step 4). |
-| `GraphClient.calendar_view`, `CalendarEvent.series_master_id`, `original_start`, `EVENT_FIELDS` | **reuse** (CS-13) | Already the lesson calendar's expanded read with both fields: the check reads one view for every series instead of instances per time. |
+| `GraphClient.calendar_view`, `CalendarEvent.series_master_id`, `original_start`, `EVENT_FIELDS` | **reuse** (CS-13, CS-18) | Already the lesson calendar's expanded read with both fields: the check reads one view for every series instead of instances per time, and the adoption finds hand-made masters in it. |
 | `get_event(with_exceptions=True)`, `EventException`, `EXCEPTION_OCCURRENCES` (`client.py`, `models.py`) | **reuse**, unchanged, as the pattern of `get_series_master` | The `$expand` of a master's exceptions and the refusal of a paged expansion; `get_event` itself stays on the mailbox-row path of the tagging. |
 | `_Deadline.run_write`, `_write`, `id_segment`, `GRAPH_ID`, `PlannedRequest` | **reuse** | Sent once, `OutcomeUnknownError` on a cut, the id check, `dry_run`. |
 | `tests/integrations/graph/fake_graph.py` | **change** (CS-2) | Answers a recurring create, the master read with exceptions, the range `PATCH` and `instances` with `originalStart`. |
 | `tests/fixtures/graph/g2-series-*.json`, `g5-*-clock-change.json` | **reuse**, unchanged | Recorded `calendarView` reads of real series (fixtures are never patched, `app/integrations/AGENTS.md`): the check's view tests (CS-13) and SER-1's clock-change expectations read them. |
 | `scripts/graph/probe_notifications.py` (`series_body`, `_instances`), `probe_offers.py` (CW-SP1) | **reuse** as the shape of CS-SP1 | Sign-in, refusals, cleanup and safe output exist. |
-| `scheduling.outlook_event`, `outlook_event_kind`, `outlook_event_state` (CW-5) | **change** (CS-4) | The kind gains `series` and `resumed_occurrence`; states and checks unchanged. |
+| `scheduling.outlook_event`, `outlook_event_kind`, `outlook_event_state` (CW-5) | **change** (CS-4, CS-18) | The kind gains `series` and `resumed_occurrence`; states and checks unchanged. CS-18 also records an adopted master the knotum API did not create: `created`, its id, `starts_at` and `ends_at` of its first occurrence, its `show_as` and a `transaction_id` never sent; `DATABASE_SCHEMA.md`'s line for the table says so. |
 | `create_events`, `resolve_events`, `remove_event`, `RECONCILE_DELAY`, `DRY_RUN_RECHECK` (`app/services/scheduling/outlook.py`, CW-7 to CW-9) | **reuse** | The create's four steps, the find by key, the read-first delete of a single appointment, and the write timing every scheduling job shares. `create_events` commits the caller's pending rows together with their links in one transaction (stated in `calendar-week.md`'s "Graph-write foundation"). An `unknown` or ambiguous answer of `resolve_events` holds only its own time (decision AB). |
-| `lesson_title`, `calendar_roster` (`app/services/billing/calendar.py`, CW-2) | **reuse** | Decision F; the check runs it again (decision O). |
+| `lesson_title`, `calendar_roster` (`app/services/billing/calendar.py`, CW-2), `propose` (`calendar_rules.py`) | **reuse** | Decision F; the check (decision O) and CS-18 read the title Outlook holds with `propose` over `calendar_roster`. |
 | `_untouched`, `_vanished` (`app/services/billing/calendar.py`, SF4-5) | **reuse**, unchanged, behind `vanish_effects` (CS-1) | Billing's rule of what a vanishing does; scheduling asks, never copies it. `vanish_effects` finds a lesson by its own start or its linked event's last-seen start, so a lesson moved by hand is `flags`, as `_untouched` treats it. |
 | `billing.calendar_event` (`CalendarEvent.starts_at`, `Lesson.calendar_event_id`) | **reuse**, read only through `vanish_effects` | The last-seen start of a lesson's occurrence (decision J). |
 | `import_calendar`, `_propose` | **reuse**, unchanged | Makes lessons of series occurrences and of single appointments taken up again; removes or flags as "Deletions show" says. |
@@ -170,7 +177,7 @@ this spec.
 | `docs/PROJECT.md` principle 3 and roadmap | **reuse**, unchanged | Principle 3 already counts a call a domain rule needs as no push, so no principle changes (non-goals). Naming the scheduling arc in the numbered roadmap is left to a later change of the sketch, outside this spec's PR. |
 | `AGENTS.md` "Data and secrets", the sentence on `just worker-jobs` | **reuse** (CW-8, CW-9) | It names `scheduling.*` jobs and their writes to the lesson calendar already. |
 | `PreferredMeetingTool` (`app/core/db/models/core/student.py`) | **reuse** in P1-1 only | The medium waits (decision V). |
-| `PASSES` (`app/workers/housekeeping.py`) | **reuse** in P1-3 only | Retention passes wait for open question 3; student dates' for open question 1. |
+| `PASSES` (`app/workers/housekeeping.py`) | **untouched** | No pass deletes series data or student dates (questions 1 and 3). _Amended 2026-12-13: was **reuse** in P1-3 for retention passes._ |
 | `docs/testing.md` | **change** (CS-1) | The area "Scheduling: series and school dates". |
 | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `app/integrations/AGENTS.md` | **change** (the slice that changes what they describe) | Standing criterion. |
 
@@ -291,20 +298,21 @@ is set when the last of them is lifted. A pause is **open for a series** while t
 Both kinds store `scheduling.sync_series` for each series they touch. A series answers as `pause` the earliest pause
 open for it whose `last_day` is today or later, or without end. A lift answers the pause; lifting it again for
 series already lifted answers it unchanged. A pause names only series open when it was entered; one entered on a day
-off covers no series created later. A time created while a pause open for its series lies ahead gets that pause's
-rows (CS-11).
+off covers no series created later. A time created or adopted while a pause open for its series lies ahead gets that
+pause's rows (CS-11, CS-18).
 
 ## Reads
 
 A series is `open` while `ended_on` is null or after today, else `ended`. A series with `ended_on` set refuses
 `PUT /times` and an end from another day (`series_ended`); skip, resume and pause act on its occurrences before
-`ended_on`. `GET /series` - `Page[SeriesSummary]`, open series by default, in the order of their first time's weekday
-and start; filters `state` (`open`, `ended`), `student_id`, and `lesson_id` (the open series whose time has an
-occurrence at that lesson's student and start - B4 shows "Serie ab hier pausieren" only for one).
+`ended_on`. `GET /series` - `Page[SeriesSummary]`, open series by default, in the order of their first open time's
+weekday and start, series without an open time last, newest first; filters `state` (`open`, `ended`), `student_id`,
+and `lesson_id` (the open series whose time has an occurrence at that lesson's student and start - B4 shows "Serie ab
+hier pausieren" only for one).
 
 ```text
 SeriesSummary   id, student {id, name}, subject, state (open | ended), times[] {id, weekday, start_time, minutes,
-                every_weeks, week?, calendar_state}, rhythm {kind: weekly | fortnightly | alternating | mixed,
+                every_weeks, week?, calendar_state}, rhythm? {kind: weekly | fortnightly | alternating | mixed,
                 per_week?}, next_starts_at?, pause? {id, first_day, last_day?}, calendar_state, markers[]
 Series          SeriesSummary + week_a_monday, since, ended_on?, previous_times[] {weekday, start_time, minutes,
                 every_weeks, week?}, times[] + {valid_from, valid_until?, checked_at?}, upcoming[], pauses[] {id,
@@ -315,12 +323,12 @@ Occurrence      time_id, day, starts_at, ends_at, state, kept_reason?, in_progre
 
 - `rhythm`: `weekly` when every time is weekly (`per_week` their number: B2's "2× pro Woche"), `fortnightly` when
   every time is fortnightly in one week, `alternating` when fortnightly times fall in both weeks ("14-täglich im
-  Wechsel"), else `mixed`.
+  Wechsel"), else `mixed`; over the open times, null without one (an ended series, or one created empty for CS-18).
 - `since`: the latest `valid_from` of the open times; `previous_times`: the times that ended the day before it
   ("vorher Mo + Fr").
 - `next_starts_at`: the first upcoming occurrence whose state is `planned`, `kept` or `resumed`.
 - A series' `calendar_state`: the first of `failed`, `changed_in_calendar`, `gone`, `writing`, `queued` that one of
-  its times has, else `in_calendar`.
+  its times has, else `none` without an open time, else `in_calendar`.
 - `pauses[]`: the pauses open for the series.
 - `markers[]` (B2's "BuT" and "Vorkasse" on the subject line), by the rule of `calendar-week.md`'s markers with the
   student's payer now (`get_student_payer`): `manual_billing` when that payer is billed by hand (CS-6); `prepaid`
@@ -348,11 +356,14 @@ payers; one is added only if a test shows the cost).
 
 ## School dates and public holidays
 
-- **Student dates** (CS-14, **pending approval**: open question 1). `scheduling.student_date`: a student, a subject,
-  a kind - `exam` ("Klassenarbeit"), `test`, `submission` ("Abgabe"), `other` -, a Berlin day and an optional topic
-  of at most `TOPIC_MAX_LENGTH` (200) characters. No grade, no result, no time. `GET /student-dates` filters `when`
+- **Student dates** (CS-14, question 1). `scheduling.student_date`: a student, a subject, a kind - `exam`
+  ("Klassenarbeit"), `test`, `submission` ("Abgabe"), `other` -, a Berlin day and an optional topic of at most
+  `TOPIC_MAX_LENGTH` (200) characters. No grade, no result, no time. `GET /student-dates` filters `when`
   (`upcoming`: today and later, soonest first; `past`: newest first) and `student_id`; an item answers `id`,
   `student` {`id`, `name`}, `subject`, `kind`, `day`, `topic?`, `by_caller` (decision T). The topic is never logged.
+  Past dates are kept for the maintainer's look back: no pass deletes them, only the maintainer's own
+  `DELETE /student-dates/{date_id}`, and the student's party cannot be deleted while one exists (`EXTERNAL_LINKS`, as
+  billing's rows under its PD9).
 - **Days off** (CS-5). `scheduling.day_off`: a name of 1 to 100 characters and a range. `GET /days-off` lists those
   whose `last_day` is today or later by default (`from` moves that day), soonest first.
 - **Public holidays** (CS-5). `GET /public-holidays?from=&to=` (at most `MAX_HOLIDAY_DAYS`, 400) answers `region`
@@ -397,15 +408,16 @@ For the lesson-calendar client only (`_require_lesson_calendar`); every path nam
 | Method | Request | Returns |
 |---|---|---|
 | `create_event(draft)` with `draft.recurrence` | `POST CALENDAR_EVENTS_TEMPLATE`, the body of decision E | `CreatedEvent` or `PlannedRequest` |
-| `get_series_master(event_id)` | `GET CALENDAR_EVENT_TEMPLATE`, `$select=id,type,start,end,recurrence`, `$expand=exceptionOccurrences($select=id,originalStart,start)`; a paged expansion is refused, as `get_event` does | `SeriesMaster`, or `None` on `404` |
+| `get_series_master(event_id)` | `GET CALENDAR_EVENT_TEMPLATE`, `$select=id,type,start,end,showAs,attendees,recurrence`, `$expand=exceptionOccurrences($select=id,originalStart,start)`; a paged expansion is refused, as `get_event` does | `SeriesMaster`, or `None` on `404` |
 | `set_series_range(event_id, recurrence)` | `PATCH CALENDAR_EVENT_TEMPLATE`, body `{"recurrence": ...}` only - the whole pattern and range | `None`, or `PlannedRequest` |
 | `delete_event(event_id)` (CW-3) | `DELETE` of a master, an occurrence or a single appointment | `None` once gone, or `PlannedRequest` |
 | `event_instances(event_id, start, end)` (CW-4) | `$select` gains `originalStart` | `LessonCalendarEvent` list with `original_start` |
 | `calendar_view(start, end)` (existing) | unchanged | `CalendarEvent` list with `series_master_id` and `original_start` |
 
 `WeeklyRecurrence` (`app/integrations/graph/models.py`): `interval` (1 or 2), `day` (a weekday), `first_day`,
-`last_day` (null: `noEnd`); it builds the JSON of decision E. `SeriesMaster` keeps `id`, `type`, `start`, `end`, the
-recurrence as read and `exceptions` (`id`, `original_start`, `start`); `matches(expected)` is false for any other
+`last_day` (null: `noEnd`); it builds the JSON of decision E. `SeriesMaster` keeps `id`, `type`, `start`, `end`,
+`show_as`, `has_attendees` (whether `attendees` is non-empty; no address is kept), the recurrence as read and
+`exceptions` (`id`, `original_start`, `start`); `matches(expected)` is false for any other
 pattern type, interval, day, zone or range - also a pattern Graph sends that the model does not know - and compares
 the form CS-SP1 shows Graph to give back. No read model keeps a subject.
 
@@ -475,7 +487,7 @@ name TEXT NOT NULL                                -- 1 to 100 characters; never 
 first_day DATE NOT NULL
 last_day DATE NOT NULL                            -- ck_day_off_days: last_day >= first_day
 
--- scheduling.student_date  (CS-14, pending approval)
+-- scheduling.student_date  (CS-14)
 student_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT     -- EXTERNAL_LINKS kind 'student_date'
 subject TEXT NOT NULL
 kind student_date_kind NOT NULL
@@ -505,11 +517,13 @@ day, `YYYY-MM-DD`. A create answers `201` with a `Location` header, as `create_l
 | Method and path | Scope | Slice | Does |
 |---|---|---|---|
 | `GET /series` | R | CS-6 (`lesson_id`: CS-12) | `Page[SeriesSummary]` ("Reads"). |
-| `POST /series` | W | CS-7 | `student_id`, `subject`, `valid_from` (default today), `week_a_monday?`, `times[]` (1 to `MAX_SERIES_TIMES`); `201` with the `Series`, `Location` `/series/{id}`. |
+| `POST /series` | W | CS-7 | `student_id`, `subject`, `valid_from` (default today), `week_a_monday?`, `times[]` (1 to `MAX_SERIES_TIMES`; from CS-18 also empty, for a series that only adopts); `201` with the `Series`, `Location` `/series/{id}`. |
 | `GET /series/{series_id}` | R | CS-6 | The `Series`. |
 | `PUT /series/{series_id}/times` | W | CS-8 | `from?`, `times[]`: decision I; `200` with the `Series`; an unchanged list without a `failed` time stores nothing. |
 | `POST /series/{series_id}/end` | W | CS-8 | `from?`: decision I; ending again from the same day answers the series unchanged, from another day `series_ended`. |
 | `POST /series/{series_id}/times/{time_id}/release` | W | CS-17 | `from?`: decision AA; `200` with the `Series`. |
+| `GET /series/{series_id}/adoptable` | R | CS-18 | `Page[AdoptableMaster]`: the hand-made masters the series may adopt, read from Graph in the request (`502 calendar_unavailable` when that fails). |
+| `POST /series/{series_id}/times/adopt` | W | CS-18 | One `AdoptableMaster`; `200` with the `Series`. |
 | `POST /series/{series_id}/times/{time_id}/occurrences/{day}/skip` | W | CS-10 | Decision M; `200` with the `Occurrence`. |
 | `POST /series/{series_id}/times/{time_id}/occurrences/{day}/resume` | W | CS-10 | Decision M; `200` with the `Occurrence`. |
 | `GET /pauses` | R | CS-11 | `Page[Pause]`, newest first; filter `state` (`open` default: open for at least one series, `lifted`). |
@@ -542,16 +556,16 @@ and reports.
 |---|---|
 | `NotFoundError` (404) | `SeriesNotFoundError`, `SeriesTimeNotFoundError`, `SeriesOccurrenceNotFoundError` (the day is no occurrence of the time), `PauseNotFoundError`, `DayOffNotFoundError`, `StudentDateNotFoundError` (CS-14) |
 | `ConflictError` (409) | `SeriesAlreadyExistsError`, `SeriesEndedError`, `SeriesOccurrenceHasLessonError`, `SeriesOccurrenceStartedError` (an occurrence or single appointment that has started, wherever a write would remove it), `SeriesOccurrenceNotRemovedError` (a resume of one that is not removed), `SeriesOccurrencePausedError` (a resume inside a pause open for the series), `SeriesOccurrenceChangedError` (a skip of a `moved` one, a `kept` one changed in the calendar or of a changed series, or of a time `changed_in_calendar`), `SeriesTimeNotReleasableError`, `PauseInProgressError` |
-| `DomainValidationError` (422) | `SeriesTitleNotUniqueError`, `SeriesTimeCollidesError` (a time that can meet one of the student's other open series), `UnknownSeriesError` (in `series_ids`), `DayInPastError` |
+| `DomainValidationError` (422) | `SeriesTitleNotUniqueError`, `SeriesTimeCollidesError` (a time that can meet one of the student's other open series, or an adopted time that can meet an open time of its own), `UnknownSeriesError` (in `series_ids`), `UnknownAdoptableMasterError` (CS-18: no master of the lesson calendar the series may adopt equals the item; a body reference, as `UnknownSubjectError` in `app/services/crm/errors.py`), `DayInPastError` |
 
-Reused: `UnknownStudentError` (422), re-exported (CW-5). No message repeats a name, a subject, a title, a topic or a
-Graph id.
+Reused: `UnknownStudentError` (422) and, for CS-18's Graph reads, `CalendarUnavailableError` (502), both re-exported
+(CW-5). No message repeats a name, a subject, a title, a topic or a Graph id.
 
 ## Jobs
 
 | Kind | `dedupe_key` | Stored by | Does |
 |---|---|---|---|
-| `scheduling.sync_series` | series id | every series, skip, resume, pause, lift and release write; the check in `live`; itself | "Sync". Findings, in the order one run returns them: `SeriesEventAmbiguous`, `SeriesGone`, `SeriesChangedInCalendar`, `SeriesEndBlocked`, `SeriesEndNotWritten`, `SeriesTitleNotUnique`, `SeriesOccurrencesChanged`, `SeriesOccurrenceChanged`, `SeriesResumeBlocked` - the first five and `SeriesTitleNotUnique` are time labels, kept once per change in `reported_finding` (decision AB). |
+| `scheduling.sync_series` | series id | every series, skip, resume, pause, lift, release and adoption write; the check in `live`; itself | "Sync". Findings, in the order one run returns them: `SeriesEventAmbiguous`, `SeriesGone`, `SeriesChangedInCalendar`, `SeriesEndBlocked`, `SeriesEndNotWritten`, `SeriesTitleNotUnique`, `SeriesOccurrencesChanged`, `SeriesOccurrenceChanged`, `SeriesResumeBlocked` - the first five and `SeriesTitleNotUnique` are time labels, kept once per change in `reported_finding` (decision AB). |
 | `scheduling.check_series` | `lesson-calendar` | the worker's start (lesson calendar configured), itself `CHECK_INTERVAL` later | Decision O; reads Graph only, stores `calendar` rows and, in `live`, the syncs of series with work left. Findings: `SeriesCheckFailing` (first failing run after a success), `SeriesGone`, `SeriesChangedInCalendar`, `SeriesTitleNotUnique`, each once per change. A failing read records nothing, stores the successor and fails no job. |
 
 Constants in `app/services/scheduling/jobs.py`; handlers in `HANDLERS`. A sync's payload holds the series id; the
@@ -639,7 +653,7 @@ Standing criteria, for every slice:
   - [ ] A recurring create sends exactly decision E's body - wall clock and zone, pattern, range `noEnd` or
         `endDate`, key; a single create is unchanged; in `dry_run` the planned request and nothing sent.
   - [ ] `set_series_range` sends `recurrence` alone; `get_series_master` reads a `404` as `None`, its exceptions
-        with `original_start`, and refuses a paged expansion.
+        with `original_start`, whether it has attendees without keeping an address, and refuses a paged expansion.
   - [ ] `SeriesMaster.matches` is false for another interval, day, zone, range start or end, and for a monthly
         pattern; a pattern type Graph adds later reads without an error.
   - [ ] Each method refuses a mailbox-row client before sending; a `5xx` or a cut write is `OutcomeUnknownError`,
@@ -651,9 +665,8 @@ Standing criteria, for every slice:
   failure or `Ctrl-C` -, output without address, title, id or token. Billing's calendar, far in the future, across a
   clock change, under its own title prefix. If CW-SP1 has not run yet, its steps may join `probe_offers.py` instead
   (one run, one cleanup).
-- _Maintainer's run_ (**pending approval** of `billing.md`'s M27, decision Y - `calendar-week.md`'s open question 6,
-  as CW-SP1; the script can be written at once): `uv run scripts/graph/probe_series.py --env-file <env file>`,
-  paste the output.
+- _Maintainer's run_ (under the grant of decision Y, as CW-SP1; the script can be written at once):
+  `uv run scripts/graph/probe_series.py --env-file <env file>`, paste the output.
 - _Tests:_ DP-9.
 - _Acceptance criteria:_ the probe prints -
   - [ ] the create's status for a weekly series with `RECURRENCE_TIME_ZONE`, and the Berlin hour of each occurrence
@@ -675,7 +688,8 @@ Standing criteria, for every slice:
   - [ ] the status of a single event at the deleted occurrence's time, of deleting the master and deleting it
         again; whether every id fits `GRAPH_ID`;
   - [ ] the results stand in "Verified behavior"; decisions E, G, I, J, L, N, O and W are confirmed or amended, and
-        open question 5 is answered or moot.
+        the results show whether question 5's rule and question 7 are needed (a lost exception or a deleted
+        occurrence back) or moot.
 
 **CS-3 - Series rules.**
 - _Technique:_ pure functions in `app/services/scheduling/series_rules.py` (no session, network or clock):
@@ -835,7 +849,8 @@ Standing criteria, for every slice:
   - [ ] `calendar-categories.md`'s status block gains, under its status line, with the merge date:
         `` > **Amended YYYY-MM-DD:** the non-goal "Touching an occurrence or an exception of a series" and decision N
         describe this arc's tagging; [`calendar-series.md`](calendar-series.md) creates series in the lesson
-        calendar, ends their range and deletes occurrences of the series it created (its decisions G, J and N). ``;
+        calendar, ends their range and deletes occurrences of the series it created or adopted (its decisions G, J
+        and N; CS-18). ``;
         and CAL-1 in `docs/testing.md` reads "The tagging never writes an event that has a category - not at once,
         not after a later change, not on the echo of our own write - and never an occurrence or an exception." (the
         text of `billing.md`'s SF2-7; whichever lands first writes it, the other checks it).
@@ -916,7 +931,8 @@ Standing criteria, for every slice:
   - [ ] A row taken up again (`resuming`, `resumed`) is never set back, though its occurrence is no instance.
   - [ ] A master changed or deleted by hand is `kept` or `deleted`, reported once over two runs; a range end equal
         to `valid_until` while an end is due is no change.
-  - [ ] A namesake added after the create reports `SeriesTitleNotUnique` once.
+  - [ ] A namesake added after the create, and a CRM rename of the student, report `SeriesTitleNotUnique` once: the
+        check reads the title the master holds, not one built from today's name.
   - [ ] Skip and pause rows are never touched; no write is sent in either mode.
   - [ ] A failing read stores the successor, records nothing, does not fail the job and reports
         `SeriesCheckFailing` on the first failing run only.
@@ -934,9 +950,55 @@ Standing criteria, for every slice:
   - [ ] A held new time of the series is created after the release, from the day after the released end.
   - [ ] Any other time is `409 series_time_not_releasable`.
 
-**CS-14 - Student dates.** _Pending approval: open question 1. Needs CW-6._
+**CS-18 - Adopt a hand-made series.** _Needs CS-13 and CS-11. Formerly P1-2 and a non-goal; moved into P0 by
+question 6._
+- _Technique:_ `adoptable_masters` and `adopt_master` in `app/services/scheduling/adoption.py`, the two routes in
+  `app/api/v1/scheduling/series.py`. `GET /series/{series_id}/adoptable` reads, in the request and storing nothing,
+  one `calendar_view` of the check's window (decision O); it keeps the masters no `outlook_event` names whose first
+  occurrence in the view billing's `propose` over `calendar_roster` reads as a `LessonProposal` of the series'
+  student and subject (the import's own rules, aliases included, as `calendar-week.md`'s schedule reads a lesson),
+  and reads only those with `get_series_master`, keeping the ones the knotum API's writes can hold: a whole-minute
+  start, minutes `Minutes` allows, no attendee, and `SeriesMaster.matches` true for the `WeeklyRecurrence` of the
+  time it would record (so the sync and the check never read it as changed, decision N). Any other master is not
+  listed, nor are masters equal in every field of `AdoptableMaster`: a duplicate the maintainer resolves in Outlook.
+  It answers each as `AdoptableMaster` {`weekday`, `start_time`, `minutes`, `every_weeks`, `week?` (decision D, from
+  its first day), `first_day`, `last_day?`} - no title, no Graph id. A failing connect or read, or an unconfigured
+  lesson calendar, is `502 calendar_unavailable`.
+  `POST /series/{series_id}/times/adopt` takes one such item and reads again the same way - before any statement
+  (decision Z) - then, under the series lock, checks that no `outlook_event` names the master and that it meets no
+  open time of the series, and records the one listed master equal to it: a `series_time` with its pattern,
+  `valid_from` its range start, `valid_until` and `calendar_until` its range end, and an `outlook_event` of kind
+  `series`, `created`, with the master's id, `starts_at` and `ends_at` its first occurrence's, `show_as` its own and a
+  `transaction_id` that is never sent. No Graph write, no title stored. `adopt_master` gives the adopted time the
+  rows of pauses open for its series, as `create_series` and `replace_times` do (CS-11), and stores
+  `scheduling.sync_series` in the same transaction (decision G). From then on the time is one of the knotum API's:
+  the sync and the check treat its master as one they created (decisions N and O). `POST /series` accepts an empty
+  `times[]`.
+- _Tests that change:_ `PAGED_ENDPOINTS` (while it exists); the routes' rows in `ROUTES` of
+  `tests/api/test_route_contract.py` ("Test contract").
+- _Tests:_ SER-16, SER-13, SER-14, SCH-1, SCH-6.
+- _Acceptance criteria:_
+  - [ ] A synthetic hand-made master whose title the import's rules give back is listed without title or Graph id;
+        one of another student or subject, and one an `outlook_event` already names, are not.
+  - [ ] A master with several days, a `numbered` range, another recurrence zone, minutes `Minutes` refuses or an
+        attendee is not listed, nor are two masters equal in every field of `AdoptableMaster`.
+  - [ ] Adopting records the time with the master's pattern and range and a `created` master, sends no write and
+        stores no title; read again unchanged, the adopted master causes no `SeriesChangedInCalendar`; a later end,
+        skip or pause writes to that master as to a created one, and a hand change after the adoption is `kept`
+        (decision N).
+  - [ ] An adoption while a pause open for the series lies ahead stores that pause's rows and one sync; the job
+        deletes those occurrences.
+  - [ ] An adopted master whose title a student added later matches exactly reports `SeriesTitleNotUnique` once.
+  - [ ] A master gone or changed between the list and the adoption is `422 unknown_adoptable_master`, one that
+        meets an open time of the series `422 series_time_collides`, an ended series `409 series_ended`; two
+        concurrent adoptions of one master record it once.
+  - [ ] An unconfigured lesson calendar, or a failing connect or read, answers `502 calendar_unavailable` and stores
+        nothing.
+  - [ ] Mutation probe: without the title rule, the "another student" test fails.
+
+**CS-14 - Student dates.** _Needs CW-6._
 - _Technique:_ `StudentDate` and its revision (`student_date_kind`); `student_dates.py`; routes in `dates.py`;
-  `ExternalLink("student_date", StudentDate.student_party_id, true())`; the retention the answer decides.
+  `ExternalLink("student_date", StudentDate.student_party_id, true())`; no retention pass (question 1).
 - _Tests that change:_ `LINKS`, `PAGED_ENDPOINTS` (while it exists); the routes' rows in `ROUTES` of
   `tests/api/test_route_contract.py` ("Test contract").
 - _Tests:_ SER-12, SER-13, SCH-1, MIG-1 to MIG-4, CRM-9, CRM-10.
@@ -947,8 +1009,7 @@ Standing criteria, for every slice:
   - [ ] A topic over 200 characters is a `422` that does not repeat it; no log line holds it.
   - [ ] Deleting a student with dates is `409 party_in_use`.
 
-**CS-15 - The week shows series and school dates.** _Needs CW-11 (pending `calendar-week.md`'s open question 3),
-CS-6, CS-5; the student-date part CS-14._
+**CS-15 - The week shows series and school dates.** _Needs CW-11, CS-6, CS-5; the student-date part CS-14._
 - _Technique:_ `read_schedule` adds the value `series` to a lesson item's `markers[]` when its occurrence belongs to
   a master of an open time or is a single appointment taken up again; `AllDayItem` gains `source` (`calendar`,
   `student_date`, `day_off`, `public_holiday`), `student?`, `kind?`, `subject?`, `topic?` (never logged), `name?`;
@@ -969,9 +1030,8 @@ CS-6, CS-5; the student-date part CS-14._
 
 - **P1-1 - Medium on the series event** with `calendar-week.md`'s P1-6: the student's preferred tool, a Discord
   location or a Teams meeting.
-- **P1-2 - Adopting a hand-made series:** read a master the maintainer names and record it as a time, so it is not
-  ended and created again (open question 6 asks whether it moves into P0).
-- **P1-3 - Retention** (open question 3): a housekeeping pass for occurrence rows, lifted pauses and past days off.
+- _Amended 2026-12-13: P1-2 (adopting a hand-made series) moved into P0 as CS-18 (question 6); P1-3 (a retention
+  pass for occurrence rows, lifted pauses and past days off) was dropped (question 3)._
 - **P1-4 - The school year on a series:** the grade of B2's subject line, from the CRM once goal 5 stores it ("BuT"
   and "Vorkasse" are P0: CS-6 and CS-6b).
 - **P1-5 - Default minutes** from a registration's `lesson.minutes` answer when "Serie planen" opens B2.
@@ -1006,6 +1066,7 @@ confirmed calendar only).
 | SER-13 $ | No log line, error, `repr`, `last_error` or payload holds what "Logs" excludes. | Each layer that logs |
 | SER-14 $ | Writes to one series are serialised; a pause over several series locks them in id order; two concurrent skips of one occurrence leave one row; two concurrent creates of one student and subject leave one series. | DB |
 | SER-15 $ | A finding is reported once per change, also when the check stores a sync every 15 minutes; an unknown or ambiguous create holds only its own time; a released time takes no further write and lets the series' new times start after it. | Workers, DB |
+| SER-16 $ | An adoption records exactly the one hand-made master whose title the import's rules give back for the series' student and subject, writes nothing to Graph and stores no title, and gives the adopted time the rows of pauses open for its series; an adopted master is then written and checked like one the knotum API created. | Integrations, DB |
 
 Route and boundary tests follow the test-budget stack: a row per new route in `ROUTES` of
 `tests/api/test_route_contract.py` (scope, error rows, no boilerplate), a `pytest.param` row per new boundary in
@@ -1019,68 +1080,96 @@ per-domain files it replaces. This spec adds no boundary: `scheduling-services` 
 
 ## Decided (formerly open questions)
 
-None yet.
+Answered by the maintainer in the session on 2026-12-13. Each keeps the id it had as an open question.
+
+- **1 - Student dates** (data protection; tests and hand-ins of minors). Approved 2026-12-13 with a change: store
+  the student, subject, kind, day and an optional topic of at most 200 characters - no grade, no result; for
+  planning lessons before a test; readable with `scheduling:read` only, never logged. They are not deleted after 90
+  days and no housekeeping pass touches them: they are kept for the maintainer's look back at who had a test when;
+  only the maintainer's own `DELETE /student-dates/{date_id}` removes one. The maintainer revises the privacy policy
+  later as a whole; this spec waits for nothing there and changes no legal text, and it flags for that revision that
+  minors' test dates are kept without an end (the policy's section on lesson organisation). Reason: B3, B1 and
+  A1 need kind, subject, day and topic, the rest has no use. _Amended 2026-12-13: the proposal deleted a date 90
+  Berlin days after its day by a housekeeping pass and had the maintainer check whether the privacy policy's section
+  on lesson organisation covers it._
+- **2 - A pause without end** (the roadmap's "pauses remove single occurrences"). Approved 2026-12-13, as
+  proposed: B4's "Serie ab hier pausieren" ends the Outlook series' range and its lift starts the same times again
+  (decision L). Reason: a series without end cannot lose "every occurrence from here" one by one, and B4 has no end
+  date.
+- **3 - Retention of series data** (data protection). Decided 2026-12-13: no retention pass. Occurrence rows, lifted
+  pauses, days off and ended series with their times are kept: no pass deletes them by age; a day off goes only by
+  the maintainer's `DELETE /days-off/{day_off_id}`, and only the drops of decisions I, K, M and O, on occurrences
+  still ahead, remove an occurrence row. The knotum API never deletes or changes an Outlook entry of a past day; only
+  the writes this spec describes - skips, pauses, ends - remove Outlook occurrences, and only ones that have not
+  started (decision H). Where this meets question 5 if CS-SP1 shows a loss is question 7.
+  Reason: what stands in the calendar stays there, and the maintainer needs the history. _Amended 2026-12-13: the
+  proposal deleted occurrence rows and lifted pauses 90 Berlin days after their last day and days off 90 days after
+  theirs (P1-3, now dropped)._
+- **4 - Paused times open on the booking page** (families see it). A removed occurrence frees its time in Cal.com,
+  so families can book a first meeting in a paused week. Approved 2026-12-13, as proposed: accept - deleting by hand
+  does the same today; the maintainer blocks holidays in Cal.com where wanted. Reason: the roadmap asks for removed
+  occurrences; this spec neither reads nor writes Cal.com, and the knotum API never changes or cancels a Cal.com
+  booking (`calendar-week.md`). _Amended 2026-12-13: the reason said "Cal.com is read only here";
+  `calendar-week.md` now creates Cal.com bookings and never changes one (its decision AB)._
+- **5 - If a range-end `PATCH` loses exceptions or brings deleted occurrences back** (CS-SP1 decides whether this
+  arises; money: a restored deletion within `IMPORT_DAYS_BEFORE` becomes a past `planned` lesson in "not confirmed
+  yet"). Approved 2026-12-13, as proposed: then a time's end waits - shown as `writing` - until no exception and no
+  deleted occurrence of it lies at or after today minus `IMPORT_DAYS_BEFORE` (28) days; the alternative named with
+  it, deleting a restored occurrence again right after the `PATCH`, is not chosen. Reason: decisions I and L rest on
+  this `PATCH`, and waiting changes no lesson. Moot if CS-SP1 shows no loss; if it shows one, decision N and step 2
+  of "Sync" are amended with this rule, and CS-9b builds it before `live` with series. A loss that reaches before
+  today minus 28 days is question 7.
+- **6 - Adopting the hand-made series before "Done when"** (P1-2). One request pauses every series only once every
+  series is one of the knotum API's. Approved 2026-12-13, as proposed: P1-2 moves into P0 as a slice after CS-13
+  (CS-18): the maintainer picks, for a series of the API, a master of the lesson calendar whose title the import's
+  rules give back for that student and subject; the API records it as a time (pattern and range read, no Graph
+  write, no title stored). Until it exists, "Going live" keeps ending each hand-made series in Outlook, and the
+  release notes count the hand-made series still open (both moot: CS-18 ships in the release that goes live,
+  "Timeline"). Reason: without adoption, every hand-made series is ended and
+  created again - every future lesson removed and recreated (import noise, touched lessons flagged) and every medium
+  added by hand dropped (decision V); with it, the roadmap's "Done when" holds from the first day. Reading the
+  masters' titles live touches `calendar-week.md`'s OQ-3 (titles read live), approved the same day.
 
 ## Open questions
 
-1. **Student dates** (data protection; tests and hand-ins of minors). Proposal: store the student, subject, kind,
-   day and an optional topic of at most 200 characters - no grade, no result; for planning lessons before a test;
-   readable with `scheduling:read` only, never logged; deleted 90 Berlin days after the day by a housekeeping pass;
-   the maintainer checks whether the privacy policy's section on lesson organisation covers it (a legal text: flagged,
-   not changed here). Reason: B3, B1 and A1 need kind, subject, day and topic; the rest has no use, and a past test
-   loses its purpose within a term. _Blocking:_ CS-14 and the student-date part of CS-15.
-2. **A pause without end** (the roadmap's "pauses remove single occurrences"). Proposal: B4's "Serie ab hier
-   pausieren" ends the Outlook series' range and its lift starts the same times again (decision L). Reason: a series
-   without end cannot lose "every occurrence from here" one by one, and B4 has no end date. _Not blocking;_ CS-12 is
-   built so.
-3. **Retention of series data** (data protection). Proposal: occurrence rows and lifted pauses go 90 Berlin days
-   after their last day, days off 90 days after theirs; series and times stay as long as their lessons (`billing.md`
-   M10). Reason: the rows explain a calendar that is past; the series explains its lessons. _Not blocking;_ P1-3.
-4. **Paused times open on the booking page** (families see it). A removed occurrence frees its time in Cal.com, so
-   families can book a first meeting in a paused week. Proposal: accept - deleting by hand does the same today; the
-   maintainer blocks holidays in Cal.com where wanted. Reason: the roadmap asks for removed occurrences, and Cal.com
-   is read only here. _Blocking:_ no slice; setting `GRAPH__MODE=live` while series records exist (the pause and
-   skip deletes) waits for the answer.
-5. **If a range-end `PATCH` loses exceptions or brings deleted occurrences back** (CS-SP1 decides whether this
-   arises; money: a restored deletion within `IMPORT_DAYS_BEFORE` becomes a past `planned` lesson in "not confirmed
-   yet"). Proposal: then a time's end waits - shown as `writing` - until no exception and no deleted occurrence of
-   it lies at or after today minus `IMPORT_DAYS_BEFORE` (28) days; alternatively the same job deletes a restored
-   occurrence again right after the `PATCH`, before the import can read it. Reason: decisions I and L rest on this
-   `PATCH`; waiting changes no lesson, and the second way keeps ends prompt but writes more. _Blocking:_ no slice
-   (moot if CS-SP1 shows no loss); `live` with series waits for CS-SP1 and, if it shows a loss, for the answer.
-6. **Adopting the hand-made series before "Done when"** (P1-2). One request pauses every series only once every
-   series is one of the knotum API's. Proposal: move P1-2 into P0 as a slice after CS-13: the maintainer picks, for
-   a series of the API, a master of the lesson calendar whose title the import's rules give back for that student
-   and subject; the API records it as a time (pattern and range read, no Graph write, no title stored). Until it
-   exists, "Going live" keeps ending each hand-made series in Outlook, and the release notes count the hand-made
-   series still open. Reason: without adoption, every hand-made series is ended and created again - every future
-   lesson removed and recreated (import noise, touched lessons flagged) and every medium added by hand dropped
-   (decision V); with it, the roadmap's "Done when" holds from the first day. Listing masters with their titles
-   touches `calendar-week.md`'s open question 3 (titles read live). _Blocking:_ no slice of this spec; the
-   roadmap's "Done when" for series made by hand.
+7. **A range-end loss before the last 28 days** (raised by the review of 2026-12-13; it arises only if CS-SP1 shows
+   that a range-end `PATCH` drops exceptions or brings deleted occurrences back). Question 5's rule waits only on the
+   last `IMPORT_DAYS_BEFORE` (28) days, and decision N's read covers `[today - 28 days, new end]`; a loss before
+   that - on a master adopted by CS-18, years of `Abgesagt` exceptions and holidays deleted by hand - would change
+   past Outlook entries unseen, which question 3 rules out. Proposal: then an end waits while any exception or
+   deleted occurrence of the time lies before the new end, shown as `writing` with `SeriesEndBlocked`, and decision
+   N's read covers the master's whole range; the maintainer ends such a series by hand in Outlook and releases the
+   time (decision AA). Reason: question 3 - what is in the calendar stays there; a hand end changes only what
+   Outlook itself changes, and decision AA already lets the record follow it. _Blocking:_ no slice; if CS-SP1 shows a
+   loss, CS-9b and `live` with series wait for the answer.
 
 ## Timeline / phasing
 
 | Slice | Needs | Note |
 |---|---|---|
 | **CS-1** | SF4-5 of `billing.md`, the test-budget stack | Billing code, Claude Code only. |
-| **CS-2**, **CS-SP1** | CW-3, CW-4; the run: `billing.md`'s M27 (`calendar-week.md`'s open question 6) | The maintainer runs CS-SP1 before `live` with series. |
+| **CS-2**, **CS-SP1** | CW-3, CW-4 | The maintainer runs CS-SP1 before `live` with series. |
 | **CS-3** | - | Pure; beside everything. |
 | **CS-4**, **CS-5** | CW-5; CS-5 also CW-6 | |
 | **CS-6** to **CS-12** | each the one before (CS-6 also CS-1, CS-3, CS-5, SF2-4; CS-7 also CW-2; CS-9 also CS-2, CW-8, CW-9) | One stack. |
 | **CS-6b** | CS-6, SFP-1a of `billing.md` | SFP-1a runs stacked beside SF6 (`billing.md`, deviation 9); not in the series stack's order. |
 | **CS-13**, **CS-17** | CS-9, SF4-4; CS-17 after CS-13 | |
-| **CS-14** | open question 1, CW-6 | |
-| **CS-15** | CW-11 (`calendar-week.md`'s open question 3), CS-6, CS-5; its student-date part CS-14 | |
+| **CS-9b** | CS-9, CS-SP1's run, the answer to question 7 | Only if CS-SP1 shows a loss: question 5's rule (and question 7's answer) in decision N, step 2 of "Sync" and `ending`. |
+| **CS-18** | CS-13, CS-11 | Question 6: in the release that goes live. |
+| **CS-14** | CW-6 | |
+| **CS-15** | CW-11, CS-6, CS-5; its student-date part CS-14 | |
 | **CS-16** | all | |
 
-- **Going live:** the release carries CS-1 to CS-13 and CS-17 (CS-6b once SFP-1a is on `main`) with
-  `GRAPH__MODE=dry_run`. The maintainer runs CW-SP1 and CS-SP1; decisions E, G, I, J, L, N, O and W stand or are
-  amended with their slices; `billing.md`'s M27 and open questions 4 and 5 are answered; sets
-  `SCHEDULING__HOLIDAY_REGION`; enters each series and reads the planned writes; lifts the
-  trial pauses, undoes the trial skips and ends the trial series (decision P: a record left standing is written);
-  ends each hand-made series in Outlook the day before its API series starts (open question 6 would adopt it
-  instead); then sets `live`. The mode is shared with offers, the categories arc and billing's `Abgesagt` job.
+- **Going live:** the release carries CS-1 to CS-13, CS-17 and CS-18 (CS-6b once SFP-1a is on `main`) with
+  `GRAPH__MODE=dry_run`. The new ADR `billing.md`'s M27 names is accepted. The maintainer runs CW-SP1 and CS-SP1;
+  decisions E, G, I, J, L, N, O and W stand or are amended with their slices, and CS-9b is built if CS-SP1 shows a
+  loss; sets `SCHEDULING__HOLIDAY_REGION`; enters each series without the times its hand-made Outlook series hold;
+  adopts each hand-made series CS-18 lists; for each one it does not list, adds its time to the API series from the
+  day `live` is set (`PUT /series/{series_id}/times` with that `from`) and ends the hand-made series by hand the day
+  before; reads the planned writes; lifts the trial pauses, undoes the trial skips and ends
+  the trial series (decision P: a record left standing is written); then sets `live`. The mode is shared with offers,
+  the categories arc and billing's `Abgesagt` job. _Amended 2026-12-13 (question 6): was "ends each hand-made series
+  in Outlook the day before its API series starts"; now only one CS-18 does not list._
 - **Revisions:** the next free number in merge order, after `calendar-week.md`'s; a rebased slice moves its
   `down_revision`.
 - **Shared files:** `app/integrations/graph/client.py`, `models.py` and `fake_graph.py` (with `calendar-week.md`),
@@ -1090,7 +1179,7 @@ None yet.
   `calendar-week.md` and `registration.md`), `docs/testing.md`; `openapi.json` is regenerated, never merged by hand.
   The later slice rebases.
 - **knotum Site** builds B2 after the release that carries CS-11, B4's toggle after CS-12, B3 after CS-5 (its dates
-  block after CS-14).
+  block after CS-14), the adoption after CS-18.
 
 ## Rules for implementing agents
 
@@ -1103,8 +1192,10 @@ None yet.
 - Never remove an occurrence or a single appointment `vanish_effects` answers `flags` for, or one that has started -
   checked again when the write leaves.
 - Never write to a master or an occurrence the maintainer changed by hand, to a released time, or to an event the
-  knotum API did not create.
-- No route calls Graph; every series write runs in `scheduling.sync_series`.
+  knotum API did not create or adopt (CS-18).
+- No route writes to Graph - only CS-18's adoption routes read it -; every series write runs in
+  `scheduling.sync_series`.
 - Never write a title, a name, a subject, a topic, a Graph id or a key into a log, an error or a payload; never store
   a title.
-- Review level: `deep` for CS-1 to CS-5, CS-SP1's script, CS-6b, CS-7 to CS-15 and CS-17; `evidence` for CS-6 and CS-16.
+- Review level: `deep` for CS-1 to CS-5, CS-SP1's script, CS-6b, CS-7 to CS-15 (CS-9b included), CS-17 and CS-18;
+  `evidence` for CS-6 and CS-16.
