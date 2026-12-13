@@ -35,6 +35,11 @@
 > label is the invoice mail's recipient. Settled the same day after review: a continued or reconciled address step
 > checks the CRM address it reads (decision T, [The sevDesk contact](#the-sevdesk-contact)); RG-21 amends CRM-6, CRM-9
 > and CRM-15 instead of adding a row; RG-P1-3 states its intent and constraints only.
+> **Amended 2026-12-13, round 4** (approved by the maintainer in the session): Q9 is amended - every address is
+> German: knotum Site's form asks no country, `payer.address.country` and the kind _country_ with its `other` leave
+> RG-1's vocabulary, and the CRM's address (RG-21, `crm-api.md` decision P) holds no country; `create` sends the
+> country Germany and checks street, city and a five-digit postal code (decisions T, BB). A family abroad is outside
+> the form.
 > Builds on knotum Site's [admin roadmap](https://github.com/knotum/site/blob/main/docs/admin/roadmap.md) (goal 4 and
 > the maintainer's decisions of 2026-12-09) and its mockups D1 (`F-Anmeldungen.dc.html`) and D2
 > (`F-Uebersicht.dc.html`), [ADR 0007](../decisions/0007-crm-system-of-record.md),
@@ -132,7 +137,7 @@ marks the payer and creates the contact in sevDesk. The knotum API cannot help:
 | **Q - Rate** | The take-over request carries `rate_cents_per_hour` (D1 shows the default from the registration's read). A rate is written (`put_rate`) only when it differs from the rate the student has on that day - for a new student `BILLING__DEFAULT_RATE_CENTS_PER_HOUR`, for a student named by `student_party_id` (RG-18) its own rate valid that day, else the default - valid from the Berlin day of the registration's `sent_at`, the day the maintainer sent the link (Q10). The request has no field for the first day. A family's children share one rate (billing M20, approved 2026-12-13): for a sibling whose payer is reused, the maintainer enters the family's rate. _Amended 2026-12-13, round 3: was "valid from the take-over's Berlin day - **pending approval** (Q10: whether the maintainer may name an earlier first day)"._ | Billing decision E: without an own rate the default applies, and a student on the default follows a change of it. The rate was agreed before the link went out, so every lesson after that day is priced at it; a lesson before it keeps the rate it had (Q10). A rate dated back re-prices no charge: billing decision F freezes the rate on each charge, and a later rate change touches none. |
 | **R - Duplicates are never guessed** | The registration's read lists parties whose stored e-mail or phone equals a contact value of the answers, normalised. The maintainer passes `contact_party_id` to reuse one; without it the take-over creates a new person. It adds to a reused party only the contact infos it lacks, and the label `invoices` as decision EE says. From RG-18 the maintainer may name an existing student by `student_party_id` (Q11); without it the student is a new person. _Amended 2026-12-13, round 3: was "The student is always a new person until Q11 is answered (RG-18)."_ | A sibling's parent exists already. The CRM's duplicate check is a search (`crm-api.md`, decision L); a match by name would merge strangers. |
 | **S - Subjects** | `student.subjects` holds the form's titles; the take-over maps each to a `core.subject` by its title or, when no title matches, by one of its aliases (`core.subject_alias`, RG-20) - both compared with `lower()` in the database, as `uq_subject_title_lower` compares. Titles and aliases are one name space (see [Subject aliases](#subject-aliases)), so a title matches at most one subject. A title that matches neither is the blocker `subject_unknown`, which a request resolves by naming `subject_ids`; those then replace the mapped subjects in full. The maintainer keeps the aliases through the CRM's subject routes. | knotum Site sends titles from its own list (A-R3); the CRM's subjects are reference data the maintainer keeps. A-R14: knotum Site reports that the maintainer answered its Q1 on 2026-12-12 - the maintainer keeps aliases ("Mathematik" for "Mathe"), and knotum Site's chips send knotum Site's titles. An alias is CRM reference data beside the title, not registration state: a registration-owned lookup would be a table for one frontend's vocabulary (`AGENTS.md`, "Frontends pull"), while an alias names the subject for whoever writes a title, the maintainer's prefill included. Reversible, so decided here. _Amended 2026-12-12: aliases._ |
-| **T - sevDesk contact** | The take-over request's `sevdesk_contact.mode`: `create` (from the payer's CRM name, the payer's CRM address (RG-21) and the answers' `payer.invoice_email`, else their `contact.email` - the address decision EE labels `invoices`), `link` (an id the maintainer gives, through `link_sevdesk_contact`), `keep` (the payer is linked already), `later` (nothing now). Category: `SEVDESK__CUSTOMER_CATEGORY_ID`. The take-over writes the answers' `payer.address.*` onto the payer's CRM address (`put_address`, RG-21) when street, postal code and city are answered - the country `DE` without a country answer (Q9); a country answer `other` writes no address, and the maintainer enters it in the CRM - on a payer from the registration only, as decision EE writes the invoice e-mail, never onto a `payer_party_id`; a reused payer's different address is replaced by the answer. `create` sends only a German address: country `DE`, a postal code of five digits, street and city; any other address is the blocker `billing_address_incomplete`, and the maintainer links a contact made by hand. The submit refuses no postal code (decision BB). | The roadmap: "Creating the sevDesk contact; so far the knotum API can only link one". Category ids are account data (ADR 0010, point 11). Germany is the one country whose sevDesk id RS1 records; for other addresses the maintainer links a contact made by hand (Q9). The address lives in the CRM because the maintainer will manage addresses in the portal, the source of truth that syncs into the other systems (Q1); the answer is the family's latest statement, so it replaces an older address, and a linked contact's address follows through RG-P1-3 - until then the maintainer changes it in sevDesk too. With the country a target from RG-1, the knotum API tells a foreign address with a five-digit postal code from a German one itself; `other` has no code the CRM could store. _Amended 2026-12-10: the e-mail and the country._ _Amended 2026-12-13, round 3 (Q1): was "from the payer's CRM name, the answers' billing address ..." and "The knotum API cannot tell a foreign address with a five-digit postal code from a German one: the form's country answer has no target until `payer.address.country` joins the vocabulary (Q9), so knotum Site's admin offers `create` only when that answer is Germany (its _Hand-off to the admin_)."_ |
+| **T - sevDesk contact** | The take-over request's `sevdesk_contact.mode`: `create` (from the payer's CRM name, the payer's CRM address (RG-21) and the answers' `payer.invoice_email`, else their `contact.email` - the address decision EE labels `invoices`), `link` (an id the maintainer gives, through `link_sevdesk_contact`), `keep` (the payer is linked already), `later` (nothing now). Category: `SEVDESK__CUSTOMER_CATEGORY_ID`. The take-over writes the answers' `payer.address.*` onto the payer's CRM address (`put_address`, RG-21) when street, postal code and city are answered, on a payer from the registration only, as decision EE writes the invoice e-mail, never onto a `payer_party_id`; a reused payer's different address is replaced by the answer. `create` sends the address with the country Germany and only with a postal code of five digits, street and city; any other address is the blocker `billing_address_incomplete`, and the maintainer links a contact made by hand. The submit refuses no postal code (decision BB). _Amended 2026-12-13, round 4 (Q9): was "when street, postal code and city are answered - the country `DE` without a country answer (Q9); a country answer `other` writes no address, and the maintainer enters it in the CRM - on a payer ..." and "`create` sends only a German address: country `DE`, a postal code of five digits, street and city"._ | The roadmap: "Creating the sevDesk contact; so far the knotum API can only link one". Category ids are account data (ADR 0010, point 11). Every address is German (Q9), so Germany is the one country whose sevDesk id RS1 records. The address lives in the CRM because the maintainer will manage addresses in the portal, the source of truth that syncs into the other systems (Q1); the answer is the family's latest statement, so it replaces an older address, and a linked contact's address follows through RG-P1-3 - until then the maintainer changes it in sevDesk too. _Amended 2026-12-10: the e-mail and the country._ _Amended 2026-12-13, round 3 (Q1): was "from the payer's CRM name, the answers' billing address ..." and "The knotum API cannot tell a foreign address with a five-digit postal code from a German one: the form's country answer has no target until `payer.address.country` joins the vocabulary (Q9), so knotum Site's admin offers `create` only when that answer is Germany (its _Hand-off to the admin_)."_ _Amended 2026-12-13, round 4 (Q9): was "Germany is the one country whose sevDesk id RS1 records; for other addresses the maintainer links a contact made by hand (Q9)." and "With the country a target from RG-1, the knotum API tells a foreign address with a five-digit postal code from a German one itself; `other` has no code the CRM could store."_ |
 | **U - Contact writes** | Three writes, each ADR 0010's four steps on its own row of `billing.sevdesk_contact_write`: the contact, its address, its e-mail. Never retried; `failed` only with proof; `unknown` is resolved only by a reconcile that reads; a person may send a `failed` step again. The contact is linked to the payer in the transaction that records its success. | ADR 0010, points 2 and 3; ADR 0011 point 4 keeps sevDesk writes out of the jobs. A step proven not created may be sent again without a duplicate. |
 | **V - `dry_run`** | With `SEVDESK__MODE=dry_run` the take-over commits its own part, stores no contact write and answers the contact step's planned request by method and path; the address and e-mail steps need the contact's id, which a plan does not have, so they are answered as `not_started`. | Billing PD10: no row claims an object that does not exist. The CRM side does not depend on the mode. |
 | **W - Fields without a CRM home** | School year and school type stay in the answers (Q2). The Discord name stays in the answers: the bot owns Discord identities (ADR 0009). WhatsApp becomes the label `WhatsApp` of the phone's contact info. The relation's kind (mother, father) stays in the answers; the CRM knows `parent_of` only. The billing address goes onto the payer's CRM address and from there to sevDesk (Q1, decision T). _Amended 2026-12-13, round 3: was "The billing address goes to sevDesk only (Q1)."_ Wish and duration stay in the answers. The declarations of age and of being a guardian stay in the answers under targets of their own (`registration.declared_adult`, `registration.declared_guardian`), which RG-14's clearing keeps as Q4 decides. | Nothing in goal 4 computes with them; the CRM's fields stay as `crm-api.md` decided. The label is an existing free-text field. A-R15: the declarations show who contracted; a target is what lets the clearing keep an item (decisions J, K). _Amended 2026-12-12: the declarations._ |
@@ -140,7 +145,7 @@ marks the payer and creates the contact in sevDesk. The knotum API cannot help:
 | **Y - Scopes** | `registration:read` and `registration:write` join the `admin` role. `registration:submit` joins `CLIENT_ONLY_SCOPES`: an `application` grant only, in no role, never in a person's token. None joins `VOUCHED_SCOPES`. | Registrations hold minors' data and need a password login. `CLIENT_ONLY_SCOPES` refuses a `delegated` grant of `submit` by code, a step beyond `billing:payment:read`, which is in no role but grantable either way. |
 | **Z - The overview is a billing read** | `GET /api/v1/billing/overview` and `GET /api/v1/billing/overview/students` (`billing:read`), in `app/services/billing/overview.py`, with the definitions of [Overview](#overview). The open-invoice figure is `GET /invoices/summary` (billing SF6-4), not repeated here. | The roadmap: "key figures from held lessons and billed amounts ... only a query is missing". Lessons and invoices are billing's; one definition of the open sum. |
 | **AA - Nothing personal in side channels** | No answer, prefill value, name, address, e-mail, phone number, Discord name, token or digest appears in a log line, an error body, an audit detail, a job payload or a `repr`. Errors name keys, targets and blocker codes only. | `AGENTS.md`; DP-7; billing's "Never" list. |
-| **BB - Postal codes at the submit** | `payer.address.postal_code` is _text(20)_: the submit refuses no address for its country, and neither does the CRM's address (RG-21). Only the sevDesk `create` asks for a German one (decision T). The form takes an optional country (`payer.address.country`, from RG-1; _amended 2026-12-13, round 3: was kept without a target_); while `create` is German-only, a foreign address reaches sevDesk through a contact the maintainer makes by hand and links (Q9). | A refused form is something families see (`AGENTS.md`, ask first), and lessons are online; nothing in the roadmap or the mockups limits the form to Germany. Accepting more at the submit is the reversible side. |
+| **BB - Postal codes at the submit** | `payer.address.postal_code` is _text(20)_: the submit refuses no postal code, and neither does the CRM's address (RG-21). Only the sevDesk `create` asks for five digits (decision T). _Amended 2026-12-13, round 4 (Q9): every address is German and the form asks no country; was "the submit refuses no address for its country, ... Only the sevDesk `create` asks for a German one (decision T). The form takes an optional country (`payer.address.country`, from RG-1 ...); while `create` is German-only, a foreign address reaches sevDesk through a contact the maintainer makes by hand and links (Q9)."_ | A refused form is something families see (`AGENTS.md`, ask first). Accepting more at the submit is the reversible side. _Amended 2026-12-13, round 4: was "..., and lessons are online; nothing in the roadmap or the mockups limits the form to Germany."_ |
 | **CC - After the take-over's commit** | The take-over always answers `200` with the registration's read once its own part is committed, whatever sevDesk does: a connect or account check that fails leaves the contact steps `not_started`; a step refused before sending (no `SEVDESK__CUSTOMER_CATEGORY_ID`) is `failed`, with `error_label` as proof that nothing left; a sent step is `succeeded`, `failed` or `unknown`. Only `POST /{registration_id}/sevdesk-contact` and `.../sevdesk-contact/reconcile` answer `502 sevdesk_unavailable` or `502 sevdesk_refused`, when sevDesk cannot be reached or its account check fails before any step. | A `5xx` after the commit would make the maintainer retry a take-over that happened, and the retry ends in `409 registration_state`. The read shows what is left to do; continuing is its own route. |
 | **DD - The contract confirmation is a record** | `POST /{registration_id}/confirmation` records, in `taken_over` only, that the maintainer sent the contract confirmation: `confirmation_sent_at` (the request's `sent_at`, default the request's time; after that time or before `submitted_at` it is `422 registration_confirmation_invalid`), `confirmation_channel` (`whatsapp`, `email`, `other`) and `confirmation_recorded_by` (the principal's `subject`). Recording again corrects the channel, and the time only when `sent_at` is given: without it, a registration that has a record keeps its `confirmation_sent_at`, so a retry or a double click moves nothing. A record equal to the stored one changes nothing. No content, no document and no copy of the message is stored. Nothing waits for it. What the confirmation holds, when it must go out and how are knotum Site's Q4 and the maintainer's; what the record proves is decided by Q15. | A-R10 (§ 312f BGB): a fact the maintainer reports is central data the Mac and the iPad read, and it outlives a session. A route of its own, not a field of the take-over: a take-over field would record a promise. The route opens only in `taken_over`, since only then a contract is recorded; the time may lie before `closed_at`, because the contract forms when the maintainer confirms (knotum Site's Q4), and the maintainer may send the message in the same sitting before recording the take-over, but never before the answers it confirms. The legal duty itself is not the knotum API's to decide (`AGENTS.md`, ask first). _Added 2026-12-10._ |
 | **EE - The invoice e-mail is a label** | The payer's invoice e-mail is the e-mail contact info (`ContactInfo`, `type` `email`) whose `label` is exactly `invoices` - the constant `INVOICE_EMAIL_LABEL` in `app/services/billing/payers.py`, compared as stored, case included. The take-over writes `payer.invoice_email` only onto a payer that comes from the registration (the contact for `guardian`, a reused `contact_party_id` included; the student for `student`), never onto a `payer_party_id` (decision P): a payer it creates gets the address with that label - one contact info when `contact.email` is the same address after `normalize_contact_value`; a reused payer that holds the address with no label gets the label (`update_contact_info`), one that lacks it gets it added with the label (`add_contact_info`). A reused payer that holds the address under another label, or another e-mail labelled `invoices`, is the request code `invoice_email_conflict`: the take-over changes no label the maintainer set. Without the answer nothing is labelled. A reused payer that gains a second e-mail without the label from `contact.email` (decision R) has no recipient under billing's M13 (approved 2026-12-13) until the maintainer labels one `invoices` in the CRM; while sending is on, billing's preview warns `no_invoice_recipient`. | knotum Site's A-R12: billing's M13 (approved 2026-12-13) takes as the recipient the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient - a send is then `409 no_invoice_recipient`; the take-over keeps the first case to at most one such e-mail, so the recipient is never a guess. The label is the CRM's existing free-text field, so neither the CRM nor its schema changes; the constant lives in billing, whose M13 reads it and which the registration may import, never the reverse. A family's answer silently overruled by an older label, or a label the maintainer chose silently overwritten, would send invoices where nobody meant. _Added 2026-12-10._ |
@@ -364,9 +369,8 @@ the value. A refused submit stores nothing.
 The kinds: _name_ - 1 to 200 characters, stripped, storable (the bounds of the CRM's `Name`, restated in
 `targets.py`, which may not import the CRM's API package); _text(n)_ - 1 to n characters; _e-mail_, _phone_ -
 accepted by `normalize_contact_value`; _flag_ - a boolean; _choice_ - one of the values listed; _titles_ - 1 to 10
-strings of 1 to 200 characters; _country_ - two capital letters, an ISO 3166-1 alpha-2 code by its form (the knotum
-API holds no list of codes; the CRM's address checks the same, RG-21), or `other` for a country the form does not
-list (knotum Site's "anderes Land").
+strings of 1 to 200 characters. _Amended 2026-12-13, round 4 (Q9): the kind country (an ISO 3166-1 alpha-2 code
+by its form, or `other` for knotum Site's "anderes Land"), added in round 3, is dropped._
 
 | Target | Kind | What the take-over does with it |
 |---|---|---|
@@ -387,17 +391,18 @@ list (knotum Site's "anderes Land").
 | `payer.address.street` | text(200) | The payer's CRM address (`put_address`, RG-21), on a payer from the registration only, when street, postal code and city are answered; RG-11 creates the sevDesk contact's address from it (Q1, decision T). _Amended 2026-12-13, round 3: was "The sevDesk contact's address (Q1)."_ |
 | `payer.address.postal_code` | text(20) | As above; `create` takes only five digits (decisions T, BB). |
 | `payer.address.city` | text(100) | As above. |
-| `payer.address.country` | country | As above; without the answer the CRM address gets `DE` (Q9); `other` writes no CRM address - the maintainer enters it in the CRM; `create` takes only `DE` (decision T). _Added 2026-12-13, round 3._ |
 | `lesson.minutes` | choice `45`, `60`, `90` | Answers only (planning a series is goal 3's). |
 | `registration.declared_adult` | flag | Answers only: the registrant's declaration "of age" (knotum Site's field `adult`, sent for `student`). RG-14's clearing keeps the item until the P2 statement is recorded from it (Q4). |
 | `registration.declared_guardian` | flag | Answers only: the contact's declaration of being a guardian (knotum Site's field `guardian`, sent for `guardian`). Kept as `registration.declared_adult` is (Q4). |
 
 A value whose target the knotum API does not know is refused at the submit; knotum Site's form takes its targets from
-the generated client. Q9 decides the `payer.address.country` target (ISO 3166-1 alpha-2 or `other`, default `DE`); it
-joins the vocabulary with RG-1, before RG-4 goes live, because the CRM's address stores the country (Q1); `other` keeps
-knotum Site's "anderes Land" from defaulting to `DE`. _Amended 2026-12-13, round 3, as this spec's consequence of Q1:
-was "it joins the vocabulary once RS1 has shown sevDesk's country list, in a slice this spec adds then (decision K),
-and until then the form's country answer is kept without a target"._ The two declarations are statements
+the generated client. Q9 decides that every address is German: the form asks no country, and the vocabulary has no
+country target. _Amended 2026-12-13, round 3, as this spec's consequence of Q1: was "it joins the vocabulary once RS1
+has shown sevDesk's country list, in a slice this spec adds then (decision K), and until then the form's country
+answer is kept without a target"._ _Amended 2026-12-13, round 4 (Q9): was "Q9 decides the `payer.address.country`
+target (ISO 3166-1 alpha-2 or `other`, default `DE`); it joins the vocabulary with RG-1, before RG-4 goes live,
+because the CRM's address stores the country (Q1); `other` keeps knotum Site's "anderes Land" from defaulting to
+`DE`", and the table's row `payer.address.country` is dropped._ The two declarations are statements
 of the answer, not CRM fields, so they sit under `registration.` beside `registration.registrant` (the A-R3 pattern); a
 flag, since knotum Site's form sends a checkbox's boolean. The knotum API checks only the kind: which declaration a
 registrant must give is the form's rule (knotum Site's Q2), and the take-over raises no blocker for a missing one.
@@ -475,7 +480,7 @@ come from the take-over request and appear only in a refusal's `detail`.
 | `meeting_tool_missing` | read: no `student.preferred_meeting_tool` answer | Nothing in the request: a new link and a resubmit. |
 | `subject_unknown` | read: a title that matches no subject's title or alias | `subject_ids` in the request (decision S), or an alias the maintainer adds in the CRM before taking over. |
 | `contact_missing` | read: `guardian` without contact names | `contact_party_id` in the request. |
-| `billing_address_incomplete` | read: street, city or a five-digit postal code missing, or a country answer other than `DE` (decision T; _the country amended 2026-12-13, round 3_) | Any `sevdesk_contact.mode` but `create`. |
+| `billing_address_incomplete` | read: street, city or a five-digit postal code missing (decision T; _amended 2026-12-13, round 4 (Q9): was "..., or a country answer other than `DE`", added in round 3_) | Any `sevdesk_contact.mode` but `create`. |
 | `payer_not_linked` | request: `keep` on a payer without a sevDesk link | Another mode. |
 | `payer_not_from_registration` | request: `create` with a `payer_party_id` (decision P) | Another mode. |
 | `invoice_email_conflict` | request: `payer.invoice_email` answered and the reused `contact_party_id` that pays holds it under another label, or holds another e-mail labelled `invoices` (decision EE) | The maintainer sets the labels in the CRM (`PATCH /api/v1/crm/parties/{party_id}/contact-infos/{contact_info_id}`) and takes over again, or names no `contact_party_id`. |
@@ -543,11 +548,13 @@ address from the CRM (`core.address`, RG-21), the e-mail from the registration's
   record the outcome in a second transaction. A step refused before it is sent (no category id) is recorded
   `failed` with its `error_label` (decision CC). The contact step reads the payer's name from the CRM (a person's
   first and last name, a company's name) and sends the category `SEVDESK__CUSTOMER_CATEGORY_ID`; the transaction that
-  records its success links the contact (`link_sevdesk_contact`). The address step reads the payer's CRM address; it
-  is refused before it is sent - recorded `failed` with its `error_label`, as a missing category id is - when the
-  payer holds no CRM address, its country is not `DE` or its postal code is not five digits, since a continuation
-  reads the CRM after the take-over's checks (_added 2026-12-13, round 3_). A step whose earlier step is not
-  `succeeded` is not sent; the e-mail step is skipped without an e-mail. An `unknown` step stops the run.
+  records its success links the contact (`link_sevdesk_contact`). The address step reads the payer's CRM address and
+  sends it with the country Germany (its sevDesk id as RS1 shows it); it is refused before it is sent - recorded
+  `failed` with its `error_label`, as a missing category id is - when the payer holds no CRM address or its postal
+  code is not five digits, since a continuation reads the CRM after the take-over's checks (_added 2026-12-13,
+  round 3; amended 2026-12-13, round 4 (Q9): was "its country is not `DE` or its postal code is not five digits"_). A
+  step whose earlier step is not `succeeded` is not sent; the e-mail step is skipped without an e-mail. An `unknown`
+  step stops the run.
 - **Reconcile** - `reconcile_sevdesk_contact(database, connect, request)` resolves every `unknown` step by reading:
   the contact - a contact the party is already linked to, else exactly one contact with the name sent, created at
   or after `requested_at`, in a complete listing (RS3); the address or the e-mail - the contact's addresses or
@@ -675,8 +682,8 @@ third round; A-R14 and A-R15 on 2026-12-12, after the maintainer answered knotum
 | Ask | Answer |
 |---|---|
 | A-R1 Lookup and submit by token (revised) | Adopted as revised: `POST /api/v1/registrations/lookup` `{token}` and `POST /api/v1/registrations/submit` `{token, form_id, form_version, answers, consents}`, the token never in a path (decision G); `registration:submit` in `CLIENT_ONLY_SCOPES`, in no role, not vouched (decision Y); a cap of `MAX_SUBMITS` changed submits per registration (decision M; its value, 20, is Q14's). |
-| A-R2 Answers as an envelope (extended) | Adapted: the bounds of [The envelope](#the-envelope), published as `maxLength` and `maxItems` in `openapi.json`. E-mail and phone answers are checked at submit with `normalize_contact_value`. One difference: a refusal's `loc` names the answer's index (`["body", "answers", 3, "value"]`), not its key, because pydantic's `loc` is positional and every `422` of the knotum API comes from the shared `RequestValidationError` handler; knotum Site maps the index to the key it sent. A key is not personal data; the value is never named (decision AA). The postal code is not refused for its country (decision BB). |
-| A-R3 Target vocabulary (revised) | Adapted: `RegistrationTarget` takes the CRM's names where a target is one field - `student.firstname`, `student.lastname`, `student.preferred_meeting_tool`, `contact.firstname`, `contact.lastname`, `contact.phone`, `contact.email`, `payer.invoice_email`, `payer.address.street`, `.postal_code`, `.city`, `.country` (from RG-1, Q9; _added 2026-12-13, round 3_) - and stays a statement of the answer where the take-over derives the field: `student.subjects` (titles, not ids; decision S), `contact.whatsapp` (a flag that sets the phone's label), `contact.relation` (`mother`, `father`, `other`; only the first two become `parent_of`). Also `registration.registrant` (`guardian`, `student`; for `student` the `contact.*` targets apply to the student), `student.grade`, `student.school_type`, `student.discord_name`, `lesson.minutes`, `payer.salutation` (Q6) and, from A-R15, `registration.declared_adult` and `registration.declared_guardian`. The address and the invoice e-mail feed the sevDesk contact at take-over: RG-11; the address through the payer's CRM address (RG-21, Q1; _amended 2026-12-13, round 3_); the invoice e-mail is also the invoice recipient of billing's M13 (approved 2026-12-13; A-R12, decision EE). |
+| A-R2 Answers as an envelope (extended) | Adapted: the bounds of [The envelope](#the-envelope), published as `maxLength` and `maxItems` in `openapi.json`. E-mail and phone answers are checked at submit with `normalize_contact_value`. One difference: a refusal's `loc` names the answer's index (`["body", "answers", 3, "value"]`), not its key, because pydantic's `loc` is positional and every `422` of the knotum API comes from the shared `RequestValidationError` handler; knotum Site maps the index to the key it sent. A key is not personal data; the value is never named (decision AA). The postal code is not refused (decision BB; _amended 2026-12-13, round 4 (Q9): was "not refused for its country"_). |
+| A-R3 Target vocabulary (revised) | Adapted: `RegistrationTarget` takes the CRM's names where a target is one field - `student.firstname`, `student.lastname`, `student.preferred_meeting_tool`, `contact.firstname`, `contact.lastname`, `contact.phone`, `contact.email`, `payer.invoice_email`, `payer.address.street`, `.postal_code`, `.city` (_amended 2026-12-13, round 4 (Q9): `.country`, added in round 3, is dropped - every address is German_) - and stays a statement of the answer where the take-over derives the field: `student.subjects` (titles, not ids; decision S), `contact.whatsapp` (a flag that sets the phone's label), `contact.relation` (`mother`, `father`, `other`; only the first two become `parent_of`). Also `registration.registrant` (`guardian`, `student`; for `student` the `contact.*` targets apply to the student), `student.grade`, `student.school_type`, `student.discord_name`, `lesson.minutes`, `payer.salutation` (Q6) and, from A-R15, `registration.declared_adult` and `registration.declared_guardian`. The address and the invoice e-mail feed the sevDesk contact at take-over: RG-11; the address through the payer's CRM address (RG-21, Q1; _amended 2026-12-13, round 3_); the invoice e-mail is also the invoice recipient of billing's M13 (approved 2026-12-13; A-R12, decision EE). |
 | A-R4 Consents (revised) | Adapted: `consents[]` of `kind` (`accepted`, `acknowledged`, `requested_early_start`), `document` (`agb`, `datenschutz`, `widerruf`), `version` and `effective_date`, append-only per pair of kind and document, stamped by the knotum API, no IP (decision L). The lookup answers the current consents' versions; knotum Site compares them with its `documentVersions` and asks again, through a consents-only submit (A-R11). The knotum API does not know the current versions, so it does not reopen a take-over on a changed AGB: once taken over, a new AGB version is the contract's matter, not the registration's. Which are required: Q3 (RG-13). |
 | A-R5 Prefill (revised) | Adopted: `prefill` as `{target, value}`, typed by the maintainer at the create or a `PATCH`; from a Cal.com booking is P2 (billing PD13 keeps no first-meeting data). |
 | A-R6 Lifecycle (revised) | Adopted: `state` `open` or `submitted` on the lookup, `409 registration_closed` for the three closed states (so the lookup never answers `closed`), one `404 registration_not_found`; the five states map as [States](#states) shows. Closed wins over expired. Answers go back only to the rotated token (decision H, Q7, RG-4b); a retry with the link after a lost first answer reads `409 registration_submitted` (Q8, RG-4c). |
@@ -772,9 +779,9 @@ third round; A-R14 and A-R15 on 2026-12-12, after the maintainer answered knotum
         `registration_contact` or `registration_payer`.
   - [ ] `check_value` accepts and refuses per kind of the vocabulary table, on synthetic values, and its message
         never repeats a value.
-  - [ ] `RegistrationTarget` holds every target of the vocabulary table, `registration.declared_adult`,
-        `registration.declared_guardian` (A-R15) and `payer.address.country` (Q1, Q9) included - before RG-4 goes
-        live.
+  - [ ] `RegistrationTarget` holds every target of the vocabulary table, `registration.declared_adult` and
+        `registration.declared_guardian` included (A-R15: before RG-4 goes live). _Amended 2026-12-13, round 4
+        (Q9): `payer.address.country`, added in round 3, is dropped._
   - [ ] A person's token never carries `registration:submit`; a `delegated` grant of it is refused.
   - [ ] `targets.py` imports no session, no network and no clock (architecture test).
   - [ ] The downgrade drops the tables and the five enum types.
@@ -901,9 +908,10 @@ was "Pending Q10 (the rate's first day)"; Q10 is decided._
         gets the label and no second contact info.
   - [ ] A rate equal to the default writes no rate row; another writes one valid from the Berlin day of `sent_at`,
         also when that is the day before the take-over and `sent_at` lies late in the Berlin evening.
-  - [ ] Decision T: the answered address becomes the payer's CRM address, country `DE` without a country answer;
-        with a `payer_party_id`, a country answer `other`, or without street, postal code or city, no address is
-        written; a reused payer's different address is replaced, an equal one is no write.
+  - [ ] Decision T: the answered address becomes the payer's CRM address; with a `payer_party_id` or without
+        street, postal code or city, no address is written; a reused payer's different address is replaced, an
+        equal one is no write. _Amended 2026-12-13, round 4 (Q9): was "..., country `DE` without a country answer;
+        with a `payer_party_id`, a country answer `other`, or without ..."._
   - [ ] `manual` marks the payer - the `payer_party_id` when given.
   - [ ] A failure in any step - an unknown `contact_party_id`, a conflicting link - leaves no party, relation, rate
         or mark, and the registration `submitted`.
@@ -1013,11 +1021,12 @@ its errors, not on `main` yet) and RG-21, whose `core.address` the address step 
         when the connect or the account check fails; the take-over never does.
   - [ ] Continuing sends only steps not yet `succeeded`; once `answers_cleared_at` is set it is
         `409 registration_state`.
-  - [ ] `create` without street, city and a five-digit postal code, or with a country answer other than `DE`, is the
-        blocker `billing_address_incomplete`.
-  - [ ] The address step sends the payer's CRM address as stored when it is German, also after the maintainer
-        changed it in the CRM between the take-over and a continuation; a continuation for a payer whose address was
-        removed or is not German records the step `failed` before sending.
+  - [ ] `create` without street, city and a five-digit postal code is the blocker `billing_address_incomplete`.
+  - [ ] The address step sends the payer's CRM address as stored, with the country Germany, also after the
+        maintainer changed it in the CRM between the take-over and a continuation; a continuation for a payer whose
+        address was removed or whose postal code is not five digits records the step `failed` before sending.
+        _Amended 2026-12-13, round 4 (Q9): was "or with a country answer other than `DE`", "when it is German" and
+        "removed or is not German"._
   - [ ] `create` with a `payer_party_id` is `payer_not_from_registration` and writes nothing; `link`, `keep` and
         `later` with it pass.
   - [ ] `create` for a payer with an open contact write is `sevdesk_contact_in_progress`.
@@ -1159,8 +1168,9 @@ start covers only RG-1 to RG-4; lands before RG-5, which maps by alias._
 **RG-21 - Addresses in the CRM.** _CRM code (Q1). Needs no slice of this spec; waits for goal 3, as RG-20 does;
 lands before RG-6, which writes the address, and RG-11, which reads it. Added 2026-12-13, round 3._
 - _Technique:_ as amended in [`crm-api.md`](crm-api.md) (decision P): `Address` in `app/core/db/models/core/address.py`
-  (`core.address`, keyed by `party_id`, `ON DELETE CASCADE`, `ck_address_country`), exported by `app.core.db.models`,
-  and `Party.address` (one-to-one, `cascade="all, delete-orphan"`, `passive_deletes=True`); one revision;
+  (`core.address`, keyed by `party_id`, `ON DELETE CASCADE`; _amended 2026-12-13, round 4 (Q9): was "...,
+  `ck_address_country`"_), exported by `app.core.db.models`, and `Party.address` (one-to-one,
+  `cascade="all, delete-orphan"`, `passive_deletes=True`); one revision;
   `selectinload(Party.address)` in `PARTY_GRAPH`; `put_address` and `remove_address` in `app/services/crm/addresses.py`
   (the party row locked first with `FOR NO KEY UPDATE`, as the roles service's `_load_person` does; an unchanged `PUT`
   no write; every write ending with `saved(...)`); `AddressRequest`, `AddressResponse` and `address` on `PersonDetail`
@@ -1176,7 +1186,8 @@ lands before RG-6, which writes the address, and RG-11, which reads it. Added 20
 - _Tests:_ CRM-3, CRM-6, CRM-9, CRM-11, CRM-14, CRM-15, CRM-16, MIG-1 to MIG-4.
 - _Acceptance criteria:_
   - [ ] `PUT` creates or replaces the address and answers it; the same body again is no write (`updated_at` stays);
-        a country that is not two capital letters, or a blank or oversize field, is the validation `422`.
+        a blank or oversize field is the validation `422`. _Amended 2026-12-13, round 4 (Q9): was "a country that is
+        not two capital letters, or a blank or oversize field"._
   - [ ] The party detail shows `address` (`null` without one) at the same number of statements.
   - [ ] `DELETE` removes it; without one it is `404 address_not_found`; an unknown party is `404 party_not_found`;
         deleting the party deletes its address.
@@ -1290,22 +1301,22 @@ per-domain files it replaces.
 
 Answered by the maintainer in the session on 2026-12-13: Q3, Q4, Q6 to Q9, Q13 and Q14 confirming the answers knotum
 Site reported from its session of 2026-12-12; Q2, Q5, Q12 and Q15 in a second round the same day; Q1, Q10 and Q11 in
-a third round the same day, which also amended Q5 and, as a consequence of Q1, Q9. Each keeps the id it had as an open
-question.
+a third round the same day, which also amended Q5 and, as a consequence of Q1, Q9; Q9 again in a fourth round the
+same day. Each keeps the id it had as an open question.
 
 - **Q1 - The billing address** (data protection). Decided 2026-12-13, against the proposal: addresses go into the
   CRM. The maintainer will have and manage addresses in the portal later as well, and the target picture is the
   portal as the source of truth that syncs into every other system. RG-21 gives a party one postal address
   (`core.address`: `street` - street and house number in one line, as the sevDesk contact takes it - `postal_code`,
-  `city`, `country` as ISO 3166-1 alpha-2), read in the party detail and written through the CRM's routes
-  ([`crm-api.md`](crm-api.md), amended 2026-12-13). The take-over (RG-6) writes the answers' `payer.address.*` onto
-  the payer's CRM address, on a payer from the registration only (decision T); RG-11 creates the sevDesk contact's
-  address from it; Q4's clearing clears the address items 90 days after the take-over like every other item the
-  take-over copied. When an address changes later, the knotum API updates the linked sevDesk contact: RG-P1-3, billing
-  code triggered outside the CRM; until it is built the maintainer changes the address in sevDesk too. A new
-  category of stored personal data, decided by the maintainer; it lives as long as the party ([Data
-  protection](#data-protection)). _The proposal was: the address goes from the answers to the sevDesk contact only,
-  the CRM gets no address model; not chosen._ Reason: the maintainer's answer - addresses belong where the portal
+  `city`; _amended 2026-12-13, round 4 (Q9): was "`city`, `country` as ISO 3166-1 alpha-2"_), read in the party
+  detail and written through the CRM's routes ([`crm-api.md`](crm-api.md), amended 2026-12-13). The take-over (RG-6)
+  writes the answers' `payer.address.*` onto the payer's CRM address, on a payer from the registration only (decision
+  T); RG-11 creates the sevDesk contact's address from it; Q4's clearing clears the address items 90 days after the
+  take-over like every other item the take-over copied. When an address changes later, the knotum API updates the linked
+  sevDesk contact: RG-P1-3, billing code triggered outside the CRM; until it is built the maintainer changes the address
+  in sevDesk too. A new category of stored personal data, decided by the maintainer; it lives as long as the party
+  ([Data protection](#data-protection)). _The proposal was: the address goes from the answers to the sevDesk contact
+  only, the CRM gets no address model; not chosen._ Reason: the maintainer's answer - addresses belong where the portal
   will manage them, and one place keeps them for every system.
 - **Q2 - School year and school type** (data protection, CRM). Approved 2026-12-13, as proposed: in the answers for
   goal 4; for goal 5 a nullable `grade` with the school year it holds for, and a `school_type`, on the student role,
@@ -1388,7 +1399,13 @@ question.
   other than `DE` (`billing_address_incomplete`, decision T) instead of relying on knotum Site's admin; `create` stays
   German-only until RS1, and the default `DE` holds for a registration without a country answer. Was "the target
   joins the vocabulary once RS1 has shown sevDesk's country list" and "knotum Site's admin offers `create` only when
-  the form's country answer (kept without a target) is Germany"._
+  the form's country answer (kept without a target) is Germany"._ _Amended 2026-12-13, round 4: offered to drop the
+  country, the maintainer answered "always DE". Every address is German: knotum Site's form asks no country, RG-1's
+  vocabulary has no `payer.address.country`, no country kind and no `other`, and the CRM's address stores no country
+  (RG-21, `crm-api.md` decision P). The sevDesk contact's address always carries the country Germany (RS1), and
+  `create` checks street, city and a five-digit postal code only (decision T); the submit still refuses no postal
+  code (decision BB). A family abroad is outside the form: the maintainer handles such a case by hand outside the
+  knotum API. The text above is history._
 - **Q10 - The rate's first day** (money logic outside billing.md). Decided 2026-12-13: the rate the take-over writes
   is valid from the Berlin day of the registration's `sent_at` - the day the maintainer sent the link (decision Q);
   the take-over request has no field for it, and the proposed `rate_valid_from` is dropped. Every lesson after the

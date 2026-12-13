@@ -10,6 +10,8 @@
 > detail and written by `PUT` and `DELETE /parties/{party_id}/address`, with the new `AddressNotFoundError`; the
 > non-goal "Addresses" is lifted, its postal-code lookup stays out ([`registration.md`](registration.md), Q1 and
 > decision P below, built in its RG-21).
+> **Amended 2026-12-13, round 4:** the address holds no country - every address is German; `CountryCode` and
+> `ck_address_country` are dropped ([`registration.md`](registration.md), Q9).
 > Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
 > `tests/test_architecture.py`, one table row per boundary; the paths below name the new home.
 > Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
@@ -81,7 +83,7 @@ correcting mistakes. That shapes the API more than any future UI does.
 | **M - Service layer**             | One loading path (`PARTY_GRAPH` / `load_party`); every write function ends by reloading through it.                                                                                                                                                                                                           | Async SQLAlchemy cannot lazy-load, see verified behavior.                                                                                                                                     |
 | **N - Session scope**             | `DBSession = Annotated[AsyncSession, Depends(get_db_session, scope="function")]`.                                                                                                                                                                                                                             | With the default scope the commit runs after the response is sent; a failed commit would still answer 201.                                                                                    |
 | **O - Shared vocabulary**         | Enums and input dataclasses used by both layers live in `app/services/crm/inputs.py`; the API imports them, never the reverse.                                                                                                                                                                                | Same direction as `views.py` in the bot domain.                                                                                                                                               |
-| **P - Address**                   | A party, person or company, holds at most one postal address: `street` (street and house number in one line), `postal_code`, `city`, `country` (ISO 3166-1 alpha-2). An owned child without an ID of its own, addressed as an idempotent singleton under its party: `PUT` / `DELETE /parties/{party_id}/address`. It is part of the aggregate (decision H) and shown in the party detail - to a `crm:read:own` reader within reach, as the contact infos are; no other table references it. _Added 2026-12-13 ([`registration.md`](registration.md), Q1, RG-21)._ | One address is what the consumers take: sevDesk prints a contact's default address on an invoice, the registration form asks for one, and the portal will manage it. A singleton needs no label and no ID; the payer's billing address is the payer's address. |
+| **P - Address**                   | A party, person or company, holds at most one postal address: `street` (street and house number in one line), `postal_code`, `city` - a German address by definition, so it holds no country. _Amended 2026-12-13, round 4 ([`registration.md`](registration.md), Q9): was "`city`, `country` (ISO 3166-1 alpha-2)"._ An owned child without an ID of its own, addressed as an idempotent singleton under its party: `PUT` / `DELETE /parties/{party_id}/address`. It is part of the aggregate (decision H) and shown in the party detail - to a `crm:read:own` reader within reach, as the contact infos are; no other table references it. _Added 2026-12-13 ([`registration.md`](registration.md), Q1, RG-21)._ | One address is what the consumers take: sevDesk prints a contact's default address on an invoice, the registration form asks for one, and the portal will manage it. A singleton needs no label and no ID; the payer's billing address is the payer's address. Every address is German: the registration form asks no country, and the maintainer handles a family abroad by hand outside the knotum API ([`registration.md`](registration.md), Q9). |
 
 ## Verified framework behavior
 
@@ -148,7 +150,7 @@ PATCH  /parties/{party_id}/contact-infos/{contact_info_id}
 DELETE /parties/{party_id}/contact-infos/{contact_info_id}
 
 # Address - an owned singleton (decision P)
-PUT    /parties/{party_id}/address                      {street, postal_code, city, country}
+PUT    /parties/{party_id}/address                      {street, postal_code, city}
 DELETE /parties/{party_id}/address
 
 # Relations - natural key in the URL: {party_id} --type--> {to_party_id}
@@ -196,7 +198,7 @@ type PartyDetail = Annotated[PersonDetail | CompanyDetail, Field(discriminator="
 class StudentRole:          preferred_meeting_tool, subjects: list[SubjectResponse]
 class TutorRole:            subjects: list[SubjectResponse]
 class ContactInfoResponse:  id, type: ContactInfoType, value, label
-class AddressResponse:      street, postal_code, city, country
+class AddressResponse:      street, postal_code, city
 class SubjectResponse:      id, title                      # what a role embeds: PARTY_GRAPH loads no alias
 class SubjectDetail:        id, title, aliases: list[str]  # the subject routes; aliases sorted ignoring case
 class RelationResponse:     type: PartyRelationType, direction: RelationDirection, party: PartyListItem, created_at
@@ -226,7 +228,7 @@ class StudentRoleRequest:       preferred_meeting_tool: PreferredMeetingTool, su
 class TutorRoleRequest:         subject_ids: set[int] = set()
 class ContactInfoCreateRequest: type: ContactInfoType, value: str, label: Name | None = None
 class ContactInfoUpdateRequest: value: str | MISSING, label: Name | None | MISSING     # type is immutable
-class AddressRequest:           street: Name, postal_code: PostalCode, city: City, country: CountryCode = "DE"
+class AddressRequest:           street: Name, postal_code: PostalCode, city: City
 class SubjectCreateRequest:     title: Name, aliases: list[Name] = []       # at most MAX_SUBJECT_ALIASES (20)
 class SubjectUpdateRequest:     title: Name | MISSING, aliases: list[Name] | MISSING
 ```
@@ -243,10 +245,12 @@ class SubjectUpdateRequest:     title: Name | MISSING, aliases: list[Name] | MIS
 - A create body containing the same `(type, value)` twice is rejected by a model validator (framework 422 with
   the field path), never by the database.
 - **The address** (decision P, _added 2026-12-13_) is stored as given, stripped: `street` as `Name` (1 to 200
-  characters), `PostalCode` 1 to 20 characters and `City` 1 to 100, both stripped and storable like `Name`, and
-  `CountryCode` two capital letters (`^[A-Z]{2}$`), checked by its form only - the CRM holds no list of codes and
-  looks up no postal code. A `PUT` replaces the whole address; a `PUT` equal to the stored one is no write
-  (P0-4's rule). `AddressResponse` has no timestamps: the party's `updated_at` moves with every address write.
+  characters), `PostalCode` 1 to 20 characters and `City` 1 to 100, both stripped and storable like `Name`; the CRM
+  looks up no postal code. There is no country: every address is German (_amended 2026-12-13, round 4,
+  [`registration.md`](registration.md) Q9: was "and `CountryCode` two capital letters (`^[A-Z]{2}$`), checked by its
+  form only - the CRM holds no list of codes and looks up no postal code"_). A `PUT` replaces the whole address; a `PUT`
+  equal to the stored one is no write (P0-4's rule). `AddressResponse` has no timestamps: the party's `updated_at` moves
+  with every address write.
 
 ## Error catalog
 
@@ -397,8 +401,8 @@ updated_at = now()` for the given IDs, then `flush()`), `return await load_party
   backstop within each table. An update deletes the aliases it drops and flushes before it adds new ones (the unit
   of work inserts before it deletes). `list_subjects` and `get_subject` load the aliases with `selectinload`. The
   catalog stays closed; subjects stay outside the aggregate (`NOT_AGGREGATE_WRITES`).
-- **The address** (decision P, _added 2026-12-13_). `put_address(session, party_id, *, street, postal_code, city,
-  country)` and `remove_address(session, party_id)` in `addresses.py` lock the party row first (`FOR NO KEY UPDATE`,
+- **The address** (decision P, _added 2026-12-13_). `put_address(session, party_id, *, street, postal_code, city)`
+  and `remove_address(session, party_id)` in `addresses.py` lock the party row first (`FOR NO KEY UPDATE`,
   as `_load_person` of the roles service does), so two `PUT`s on a party without an address wait for each other
   instead of colliding on the primary key; then they read the address, write, end with `saved(...)` and return the
   address (a child write, as for contact infos). An unknown party is `PartyNotFoundError`; removing a missing address
@@ -421,8 +425,9 @@ a form's subject title by a subject's title, else by its alias. Uniqueness acros
 _Subject names_ above, since no index spans two tables.
 
 _Amended 2026-12-13 ([`registration.md`](registration.md), Q1, built in its RG-21):_ `core.address` (`party_id` UUID
-primary key referencing `core.party` ON DELETE CASCADE, `street`, `postal_code`, `city` TEXT NOT NULL, `country` TEXT
-NOT NULL with `ck_address_country` (`country ~ '^[A-Z]{2}$'`), `created_at`, `updated_at`); the model `Address` in
+primary key referencing `core.party` ON DELETE CASCADE, `street`, `postal_code`, `city` TEXT NOT NULL, `created_at`,
+`updated_at`; _amended 2026-12-13, round 4 ([`registration.md`](registration.md), Q9): was "`city` TEXT NOT NULL,
+`country` TEXT NOT NULL with `ck_address_country` (`country ~ '^[A-Z]{2}$'`)"_); the model `Address` in
 `app/core/db/models/core/address.py` and `Party.address` (one-to-one, `cascade="all, delete-orphan"`,
 `passive_deletes=True`), a revision of its own and the entry in `DATABASE_SCHEMA.md`. The address goes with its
 party; it joins no delete guard (`EXTERNAL_LINKS`), since no table outside the CRM references it.
