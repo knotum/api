@@ -35,7 +35,7 @@ permissions:
 jobs:
   deploy:
     name: Deploy
-    uses: knotum/workflows/.github/workflows/deploy.yml@v1
+    uses: knotum/workflows/.github/workflows/deploy.yml@72d18ffc7d1a97bc6e079dd8f9f46a019daa9ba2 # v1
     with:
       version: ${{ inputs.version }}
       sha: ${{ inputs.sha || github.sha }}
