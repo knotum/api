@@ -115,6 +115,26 @@ class WeakPasswordError(UserAccountManagementError, DomainValidationError):
     message = f"Password must be text of {MIN_PASSWORD_LENGTH} to {MAX_PASSWORD_LENGTH} characters"
 
 
+class InvalidCurrentPasswordError(UserAccountManagementError, DomainValidationError):
+    """Returned when a password change names a wrong current password, or the password login is locked.
+
+    One error for both (decision R): a guess made during the lock teaches nothing. Returned rather than raised -
+    the counted failure and its audit entry must commit (decision O).
+    """
+
+    message = "Invalid current password"
+
+
+class UserSessionNotFoundError(UserAccountManagementError, NotFoundError):
+    """Raised when a person names a session that is not one of their own live sessions.
+
+    Another account's, an unknown and an ended session are one error (decision T): nobody can tell another
+    person's session from one that does not exist.
+    """
+
+    message = "Session not found"
+
+
 class DiscordLinkManagementError(ValueError):
     """Raised when managing a Discord link cannot be completed.
 
