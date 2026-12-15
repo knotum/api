@@ -48,7 +48,7 @@ This is the target picture. Parts of today's code still look different - see
 | Identities: user accounts, how people log in, links to outside accounts (Discord, sevDesk, ...) | Their sessions and screen state                                                                                       |
 | Permissions: which client and which person may do what                                          | Their own picture of the data - for the bot: servers, channels, categories, workspaces, command setups, Discord roles |
 | Domain rules and actions that mean something for the business                                   | Rules that only concern their own medium                                                                              |
-| Lessons and billing: what took place, what it costs, who pays, invoice drafts, prepaid credit   | The screens for it: the portal's admin area is UI and backend-for-frontend, with no billing data of its own           |
+| Lessons and billing: what took place, what it costs, who pays, invoices and their payment state, prepaid credit | The screens for it: knotum Site's admin app is UI and backend-for-frontend, with no billing data of its own           |
 | The calls to third-party systems its domain rules need (sevDesk, Microsoft 365)                 | No call to those systems, and no way through the knotum API to reach them                                                 |
 
 The test for a rule: **would the other frontend need the same rule?** Then it belongs in the knotum API.
@@ -133,7 +133,7 @@ As of 2026-11.
 | Own data        | `crm:read:own` limits a person to their reach on the party read routes; the other routes still need the unqualified scope                                                                            | `:own` scopes limit a person to their reach                                                                                              |
 | Change signals  | Parties and Discord links carry `updated_at`, their lists filter by `updated_since`, and one pull contract says how to pull ("Change signals" in `ARCHITECTURE.md`)                                  | Frontends pull what changed and bring their state in line                                                                                |
 | Portal          | Not started                                                                                                                                                                                          | A Next.js server backend that talks to the knotum API                                                                                        |
-| Billing         | Not in the knotum API: lessons are tracked in a time tracker and invoiced in sevDesk by hand; `ext.sevdesk_contact` has no writer and no route reads a calendar or writes an invoice                     | The knotum API knows the lessons, prices them, creates invoice drafts in sevDesk and keeps prepaid credit; the portal only shows it          |
+| Billing         | Not in the knotum API: lessons are tracked in a time tracker and invoiced in sevDesk by hand; `ext.sevdesk_contact` has no writer and no route reads a calendar or writes an invoice                     | The knotum API knows the lessons, prices them, creates invoices in sevDesk (drafts first, then sent), reads their payment state and keeps prepaid credit; the admin app only shows it |
 
 ## Roadmap
 
@@ -150,16 +150,17 @@ Coarse on purpose; the details live in the specs.
    state in its own database, its grant system retired - continues in knotum Bot.
 3. **Billing arc** - started (2026-11, [spec](specs/billing.md),
    [ADR 0010](decisions/0010-outbound-integrations.md)). Lessons become central data: the knotum API imports them from
-   the calendar, prices them with a rate per student, creates invoice drafts in sevDesk and keeps prepaid credit as
-   an account statement. It calls sevDesk and Microsoft 365 itself; the portal's admin area in knotum Site is only
-   the UI and its backend-for-frontend.
+   the calendar, prices them with a rate per student, creates invoices in sevDesk - drafts during a trial phase,
+   then sent through sevDesk once the maintainer turns sending on - reads their payment state on a schedule and
+   keeps prepaid credit as an account statement. It calls sevDesk and Microsoft 365 itself; knotum Site's hosted
+   admin app is only the UI and its backend-for-frontend.
 4. **Calendar arc** - started (2026-11, [spec](specs/calendar-categories.md),
    [ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md)). The knotum API keeps the lesson calendars
    tidy: an event gets its category by medium when it appears, in every lesson mailbox. It brings a job queue
    for the knotum API's own integration work.
 5. **Reach arc.** Tutors reach their students, with rules for what a tutor may see - who pays for a student is none
    of the tutor's business - and people see and edit their own relations and subjects (#160, #161).
-6. **Portal arc** in knotum Site: its backend and the first views; its first area is the admin helper for billing.
+6. **Portal arc** in knotum Site: its backend and the first views; its first area is the admin app for billing.
    Can run alongside the bot arc.
 7. **Later:** sending e-mail (invitations, password resets), self-service for people, a family's view of its
    lessons and credit.
@@ -182,8 +183,9 @@ Coarse on purpose; the details live in the specs.
   held - or, for a late cancellation, after it was marked billable.
 - **Payer**: the party that receives a student's invoices - whoever pays for the student in the CRM,
   otherwise the student.
-- **Draft**: an invoice the knotum API created in sevDesk and did not send. Sending stays a human step
-  in sevDesk.
+- **Draft**: an invoice the knotum API created in sevDesk and did not send. While sending is off, the
+  maintainer sends it in sevDesk; once the maintainer turns sending on, the knotum API sends it on the
+  maintainer's request.
 - **Credit account**: a payer's prepaid money. Top-ups add to it, lessons are charged against it.
 
 ## How this sketch fits in
