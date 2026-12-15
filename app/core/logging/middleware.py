@@ -16,8 +16,11 @@ _REQUEST_LOG_CONTEXT_STATE = "request_log_context"
 # health via the status code.
 _PROBE_PATH_PREFIXES = ("/health",)
 
-# The segment after each key is redacted when it holds a digit: a Discord ID (bot-decoupling spec, "Security rules").
-REDACTED_PATH_SEGMENTS = {"discord-links": "{discord_user_id}"}
+# The segment after each key is redacted: a Discord ID (bot-decoupling spec, "Security rules") when it holds a digit,
+# so `/discord-links/redeem` stays readable; whatever follows `payment-requests`, as a visitor of knotum Site's page
+# types the number and may type a name (billing spec, "Payment-request lookup").
+REDACTED_PATH_SEGMENTS = {"discord-links": "{discord_user_id}", "payment-requests": "{invoice_number}"}
+_REDACTED_ONLY_WITH_A_DIGIT = frozenset({"discord-links"})
 
 
 def bind_request_log_context(request: Request | None = None, **values: object) -> None:
@@ -128,14 +131,15 @@ def _client_ip(request: Request) -> str | None:
 
 
 def _logged_path(path: str) -> str:
-    """The path to log: a redacted key's next segment replaced by its placeholder when it holds a digit,
-    else `path` unchanged."""
+    """The path to log: a redacted key's next segment replaced by its placeholder - for a key in
+    `_REDACTED_ONLY_WITH_A_DIGIT` only when the segment holds a digit -, else `path` unchanged."""
     segments = path.split("/")
     previous = ""
     for index, segment in enumerate(segments):
         if not segment:
             continue
-        if (placeholder := REDACTED_PATH_SEGMENTS.get(previous)) and any(char.isdigit() for char in segment):
+        placeholder = REDACTED_PATH_SEGMENTS.get(previous)
+        if placeholder and (previous not in _REDACTED_ONLY_WITH_A_DIGIT or any(char.isdigit() for char in segment)):
             segments[index] = placeholder
         previous = segment
 

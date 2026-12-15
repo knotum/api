@@ -1060,16 +1060,16 @@ offers' stack.
   `CLIENT_ONLY_SCOPES`, in no role; `booking_slots` in `app/services/scheduling/bookings.py`; `GET /booking-slots`
   with its query model in `app/api/v1/scheduling/bookings.py`, behind `require_application_scopes`;
   `BookingUnavailableError`; `BookingKind` (a `StrEnum`) in `app/core/db/models/scheduling/`, which CW-17's revision
-  maps to `scheduling.booking_kind`. `docs/ARCHITECTURE.md` and [`user-authentication.md`](user-authentication.md)
-  describe `CLIENT_ONLY_SCOPES` as the login and exchange scopes: whichever of CW-16 and `registration.md`'s RG-1
-  lands first rewrites that, the other checks it. Whichever of CW-6 and CW-16 lands first adds the `scheduling` tag,
-  router, `OPERATION_ID_PATTERN` change and the API package in the parametrize list of
+  maps to `scheduling.booking_kind`. [`user-authentication.md`](user-authentication.md) and AUTH-7 name the members
+  of `CLIENT_ONLY_SCOPES`: CW-16 adds `scheduling:book` there (_amended 2026-12-15: billing's SF-PAY made
+  `billing:payment:read` client-only first and rewrote the description_). Whichever of CW-6 and CW-16 lands first
+  adds the `scheduling` tag, router, `OPERATION_ID_PATTERN` change and the API package in the parametrize list of
   `test_the_endpoints_neither_catch_errors_nor_raise_http_exceptions_and_type_every_parameter_by_an_alias`; whichever
   of CW-13 and CW-16 lands first adds `SlotDurationNotOfferedError`.
 - _Tests that change:_ the scope inventory in `tests/auth/test_scopes.py`, with
-  `test_client_only_scopes_are_exactly_the_login_and_the_exchange_scope` (whichever of CW-16 and RG-1 lands first
-  renames and widens it, the other adds its scope); the route's row in `ROUTES` ("Test contract"); the pins of CW-6
-  in `tests/api/test_openapi_contract.py` if CW-16 lands first.
+  `test_client_only_scopes_are_exactly_the_pinned_ones`, which gains `scheduling:book` (_amended 2026-12-15: SF-PAY
+  renamed it from `test_client_only_scopes_are_exactly_the_login_and_the_exchange_scope`_); the route's row in
+  `ROUTES` ("Test contract"); the pins of CW-6 in `tests/api/test_openapi_contract.py` if CW-16 lands first.
 - _Tests:_ SCH-15, SCH-18.
 - _Acceptance criteria:_
   - [ ] A person's token with every scope is refused; a client without `scheduling:book` is `403`; a `delegated`

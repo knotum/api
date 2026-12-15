@@ -40,7 +40,7 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 
 | Id | Contract | Layer |
 |---|---|---|
-| BIL-1 $ | Every billing read needs `billing:read`, every write `billing:write`; neither stands in for the other. | Unit (API) |
+| BIL-1 $ | Every billing read needs `billing:read`, every write `billing:write`, the payment-request lookup `billing:payment:read` alone; none stands in for another. | Unit (API) |
 | BIL-2 $ | Rule G: a rate is whole cents divisible by 4 and a lesson's minutes are divisible by 15, refused at the input and by the database; a default rate written as euros (`"32.00"`) stops the start. | Unit, DB |
 | BIL-3 $ | A lesson's life: a tick makes it held and billable; only a held or cancelled lesson is billable, a cancelled one only when the maintainer says so; leaving held or cancelled clears billable. | DB |
 | BIL-4 $ | One lesson per student and start, also under concurrent writes; a start set by hand is on a whole minute; the list filters by Berlin day. | DB |
@@ -78,7 +78,7 @@ and [`bot-decoupling.md`](specs/bot-decoupling.md).
 | AUTH-4 $ | A restricted person sees exactly their reach - their own party, and the targets of `PARENT_OF` and `PAYS_FOR`, never of `TUTOR_OF`; a party out of reach is a 404 like a missing one. | DB |
 | AUTH-5 $ | Only an enabled client with a live secret gets a token; `client_credentials` draws on `application` grants only. | DB |
 | AUTH-6 $ | A person's scopes are delegated grants ∩ role scopes (∩ the session's on refresh, ∩ `VOUCHED_SCOPES` on an exchange); a request only narrows, more or nothing is `invalid_scope`; a login client's own `application` grants never enter. | Unit |
-| AUTH-7 $ | The client-only scopes (`login`, `exchange`) are grantable in `application` mode only, are in no role and never reach a person's token; no client holds both, also under concurrent grants. | DB |
+| AUTH-7 $ | The client-only scopes (`login`, `exchange`, `billing:payment:read`) are grantable in `application` mode only, are in no role and never reach a person's token; no client holds both `login` and `exchange`, also under concurrent grants. | DB |
 | AUTH-8 $ | `admin` is stored, `student`, `tutor` and `guardian` derive from the CRM and add no scopes; a removed role or a disabled account takes effect at the next refresh; `/me` answers from the token alone. | Unit, DB |
 | AUTH-9 $ | A password login of an active account opens a session; every failure is one identical `invalid_grant`, verified against a dummy hash and before the account row is locked; every spelling of an address is one address. | DB |
 | AUTH-10 $ | Lockout from the 5th failure, doubling to 15 minutes, persisted on denial; concurrent failures all count; the lock leaves existing sessions, refresh and revoke alone. | DB |
@@ -106,7 +106,7 @@ From `AGENTS.md` (_Data and secrets_) and the specs' security rules.
 | DP-2 $ | Committed fixtures hold no token, real address, IBAN, phone number or trial marker. | Unit |
 | DP-3 $ | A data step refuses before it reads or connects: `seed-demo` only on a local host; the backfill file, the recorder's output and the trial env file only outside every work tree, symlinks resolved. | Unit |
 | DP-4 $ | Secrets are never echoed: no database URL or password in a settings error or `repr`, no settings error in command output, a script prints an unexpected error by its type only, a bearer token is never sent to another host. | Unit |
-| DP-5 $ | The request log holds no Discord id and no session id, also on a redirect or an unmatched path; uvicorn's raw access log stays off. | Unit |
+| DP-5 $ | The request log holds no Discord id, no invoice number and no session id, also on a redirect or an unmatched path; uvicorn's raw access log stays off. | Unit |
 | DP-6 $ | A recorded Graph fixture is pseudonymised: names, locations, categories and ids replaced, dates shifted, only allowlisted fields kept. | Scripts |
 | DP-7 $ | Data that may carry names stays out of side channels: a refused setting repeats no input, a job's payload holds ids only. | Unit |
 | DP-8 $ | Only `app/integrations/transport.py` reaches the network, and only the Graph token request sends a form as a read, so `dry_run` and unknown outcomes cannot be bypassed. | Unit |

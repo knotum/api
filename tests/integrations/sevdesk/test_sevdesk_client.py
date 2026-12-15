@@ -19,7 +19,15 @@ from app.integrations.sevdesk import client as sevdesk_client
 from app.integrations.sevdesk.client import SevdeskClient
 from app.integrations.sevdesk.models import Account, Contact, Invoice, InvoicePosition, Part
 from app.integrations.transport import Exchange, Reply
-from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, TRIAL_COMPANY, FakeSevdesk, objects, page
+from tests.integrations.sevdesk.fake_sevdesk import (
+    ACCOUNT_ID,
+    TOKEN,
+    TRIAL_COMPANY,
+    FakeSevdesk,
+    documented,
+    objects,
+    page,
+)
 
 PART = {"id": "31", "objectName": "Part", "name": "Maths", "price": "30", "taxRate": "0.0", "status": "100"}
 INVOICE = {
@@ -109,6 +117,15 @@ READS = [
         page([INVOICE, {**INVOICE, "id": "502", "customerInternalNote": "knotum-api:run-0002"}]),
         {"customerInternalNote": NOTE, **LISTING},
         [501],
+    ),
+    # The documented filter; whether sevDesk matches it exactly is open (Q19), so the caller compares the number.
+    _read(
+        "invoices by number, another number's kept",
+        lambda c: c.invoices_by_number("RE-1000"),
+        "/Invoice",
+        page([{**INVOICE, "invoiceNumber": "RE-1000"}, {**INVOICE, "id": "502", "invoiceNumber": "RE-1001"}]),
+        {**documented("invoice-by-number")["request"]["params"], "invoiceNumber": "RE-1000"},
+        [501, 502],
     ),
 ]
 

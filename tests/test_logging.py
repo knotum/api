@@ -175,6 +175,8 @@ async def test_request_logging_redacts_a_discord_user_id_behind_a_trailing_slash
         ("/api/v1/auth/discord-links/redeem", "/api/v1/auth/discord-links/redeem"),
         ("/api/v1/auth/discord-links/-1", "/api/v1/auth/discord-links/{discord_user_id}"),
         ("/api/v1/auth/me", "/api/v1/auth/me"),
+        ("/api/v1/billing/payment-requests/RE-1234", "/api/v1/billing/payment-requests/{invoice_number}"),
+        ("/api/v1/billing/payment-requests/ABC", "/api/v1/billing/payment-requests/{invoice_number}"),
         ("/", "/"),
         ("", ""),
     ],

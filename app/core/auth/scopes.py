@@ -41,6 +41,11 @@ class Scope(StrEnum):
     ACCOUNT_SELF = "account:self", "Manage the caller's own account."
     BILLING_READ = "billing:read", "Read lessons, rates, invoices and credit accounts."
     BILLING_WRITE = "billing:write", "Record lessons and rates, and create invoice drafts and credit entries."
+    BILLING_PAYMENT_READ = (
+        "billing:payment:read",
+        "Read the payment state of one invoice by its number: open or paid, the open amount, whether PayPal is "
+        "allowed. An application grant only; in no role.",
+    )
     CALENDAR_MANAGE = (
         "calendar:manage",
         "Read, add and switch off the lesson mailboxes whose calendar events get their category, set their rules and "
@@ -48,7 +53,11 @@ class Scope(StrEnum):
     )
 
 
-CLIENT_ONLY_SCOPES: frozenset[Scope] = frozenset({Scope.AUTH_USERS_LOGIN, Scope.AUTH_USERS_EXCHANGE})
+CLIENT_ONLY_SCOPES: frozenset[Scope] = frozenset({
+    Scope.AUTH_USERS_LOGIN,
+    Scope.AUTH_USERS_EXCHANGE,
+    Scope.BILLING_PAYMENT_READ,
+})
 """Scopes that only make sense for a client: grantable in ``application`` mode only, in no role's scopes."""
 
 VOUCHED_SCOPES: frozenset[Scope] = frozenset({Scope.CRM_READ, Scope.CRM_READ_OWN, Scope.CRM_WRITE})

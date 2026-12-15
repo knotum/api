@@ -10,8 +10,9 @@ from app.core.auth import Scope
 from app.core.auth.scopes import CLIENT_ONLY_SCOPES, VOUCHED_SCOPES, canonical, expand, format_scopes, parse_scopes
 
 
-def test_client_only_scopes_are_exactly_the_login_and_the_exchange_scope():
-    assert CLIENT_ONLY_SCOPES == {Scope.AUTH_USERS_LOGIN, Scope.AUTH_USERS_EXCHANGE}
+def test_client_only_scopes_are_exactly_the_pinned_ones():
+    """A scope joins only on purpose, and then this pin changes with it."""
+    assert CLIENT_ONLY_SCOPES == {Scope.AUTH_USERS_LOGIN, Scope.AUTH_USERS_EXCHANGE, Scope.BILLING_PAYMENT_READ}
 
 
 def test_vouched_scopes_are_exactly_the_crm_scopes():
