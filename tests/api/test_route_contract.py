@@ -611,6 +611,10 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
     assert _documented_codes(operation) == {code for _, _, code, _ in route.errors} | route.declared
     if route.public:
         assert "security" not in operation
+        if _returns_secret(operation):  # the token endpoint: an empty form is its 422, which forbids caching too
+            async with stubbed_client(raise_app_exceptions=False) as client:
+                client.event_hooks["response"].append(_caching_rule(operation))
+                assert (await client.request(method, template)).status_code == 422
         return
     path = template.format(**PATH_VALUES)
     assert route.scope == _domain_scope(method, template, route.scope)
@@ -768,28 +772,44 @@ def _documented_codes(operation: dict[str, Any]) -> set[str]:
 
 
 def _caching_rule(operation: dict[str, Any]):
-    """Every answer of a route whose success schema returns a secret forbids caching, whatever its status; no answer
-    of another route says anything about caching. Read from the document, not from the code that sends the headers.
-    """
-    schemas = app.openapi()["components"]["schemas"]
-    properties = {
-        name: schema
-        for status, response in operation["responses"].items()
-        if status.startswith("2")
-        and (ref := response.get("content", {}).get("application/json", {}).get("schema", {}).get("$ref"))
-        for name, schema in schemas[ref.rpartition("/")[2]].get("properties", {}).items()
-    }
-    returns_secret = any(
-        SECRET_PROPERTY.search(name)
-        and "string" in {schema.get("type"), *(a.get("type") for a in schema.get("anyOf", []))}
-        for name, schema in properties.items()
-    )
+    """Every answer of a route that returns a secret forbids caching, whatever its status; no answer of another route
+    says anything about caching."""
+    expected = NO_STORE if _returns_secret(operation) else {}
 
     async def check(response: httpx.Response) -> None:
         sent = {name: response.headers[name] for name in NO_STORE if name in response.headers}
-        assert sent == (NO_STORE if returns_secret else {}), response.status_code
+        assert sent == expected, response.status_code
 
     return check
+
+
+def _returns_secret(operation: dict[str, Any]) -> bool:
+    """Whether a success schema of ``operation`` holds a string property named like a secret, at any depth - read
+    from the document, not from the code that sends the headers."""
+    schemas = app.openapi()["components"]["schemas"]
+    seen: set[str] = set()
+
+    def holds_secret(schema: dict[str, Any]) -> bool:
+        if ref := schema.get("$ref"):
+            if ref in seen:
+                return False
+            seen.add(ref)
+            return holds_secret(schemas[ref.rpartition("/")[2]])
+        nested = [*schema.get("anyOf", []), *schema.get("allOf", []), *filter(None, [schema.get("items")])]
+        return any(
+            (SECRET_PROPERTY.search(name) and _is_string(prop)) or holds_secret(prop)
+            for name, prop in schema.get("properties", {}).items()
+        ) or any(holds_secret(member) for member in nested)
+
+    return any(
+        holds_secret(response.get("content", {}).get("application/json", {}).get("schema", {}))
+        for status, response in operation["responses"].items()
+        if status.startswith("2")
+    )
+
+
+def _is_string(schema: dict[str, Any]) -> bool:
+    return "string" in {schema.get("type"), *(member.get("type") for member in schema.get("anyOf", []))}
 
 
 def _raises(error: Exception):

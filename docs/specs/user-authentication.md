@@ -9,7 +9,7 @@
 > live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
 > `tests/api/test_auth_token_grants.py`; the slices below name the tests they had then.
 > Tracking: [#85](https://github.com/knotum/api/issues/85)
-> Amended on 2026-12-15 ([#163](https://github.com/knotum/api/issues/163)): no response that carries a plaintext
+> **Amended 2026-12-15** ([#163](https://github.com/knotum/api/issues/163)): no response that carries a plaintext
 > secret is cached - see "Plaintext exists once" under [Security rules](#security-rules).
 > The bot parts are superseded by [`bot-decoupling.md`](bot-decoupling.md) (2026-09): the bot schema, the grant
 > engine and `bot:*` leave the knotum API; the token exchange and Discord links are built there, tutor reach in its own arc.
@@ -504,7 +504,8 @@ The catalog is closed: a requirement that seems to need another class or `code` 
   `POST /auth/clients/{client_id}/secrets` (`client_secret`) and the invitation, password reset and Discord link
   code under `POST /auth/users/{user_id}/...` (`token`). `openapi.json` does not declare the headers - it declares
   no response header at all. `test_route_contract.py` reads which routes return a secret from their success
-  schemas (a string property named `token`, `*_token` or `*_secret`), so a model that forgets the type fails there.
+  schemas (a string property named `token`, `*_token` or `*_secret`, nested models and lists included), so a model
+  that forgets the type fails there.
 - **Denials are returned** (decision O). `create_token` is the single place that turns a denial into an
   `ApiError` response, for all three grants.
 - **Client-only scopes never reach a person's token:** they are grantable in `application` mode only and are in no

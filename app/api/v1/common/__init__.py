@@ -24,7 +24,7 @@ __all__ = [
     "customize_openapi",
     "error_responses",
     "operation_id",
-    "register_no_store",
     "register_exception_handlers",
+    "register_no_store",
     "status_for",
 ]

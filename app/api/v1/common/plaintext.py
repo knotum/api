@@ -31,7 +31,7 @@ NO_STORE_HEADERS: Final[dict[str, str]] = {"Cache-Control": "no-store", "Pragma"
 def returns_plaintext_secret(route: object) -> bool:
     """Whether ``route`` - the one a request matched, ``scope["route"]`` - answers with a ``PlaintextSecret``."""
     model = route.response_model if isinstance(route, APIRoute) else None
-    return isinstance(model, type) and issubclass(model, BaseModel) and _carries_plaintext_secret(model)
+    return model is not None and _carries_plaintext_secret(model)
 
 
 def no_store_headers(scope: Scope) -> dict[str, str]:
@@ -64,12 +64,21 @@ class _NoStoreMiddleware:
 
 
 @cache
-def _carries_plaintext_secret(model: type[BaseModel]) -> bool:
-    return any(PLAINTEXT_SECRET in field.metadata or _marked(field.annotation) for field in model.model_fields.values())
+def _carries_plaintext_secret(response_model: Any) -> bool:
+    return _holds_secret(response_model, set())
 
 
-def _marked(annotation: Any) -> bool:
-    """Whether ``annotation`` holds a ``PlaintextSecret``: itself, or as a member of a union (``... | None``)."""
+def _holds_secret(annotation: Any, seen: set[type[BaseModel]]) -> bool:
+    """Whether ``annotation`` holds a ``PlaintextSecret`` anywhere: itself, a field of a model, nested models,
+    unions (``... | None``) and containers (``list[...]``) included. ``seen`` stops at a model met before."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        if annotation in seen:
+            return False
+        seen.add(annotation)
+        return any(
+            PLAINTEXT_SECRET in field.metadata or _holds_secret(field.annotation, seen)
+            for field in annotation.model_fields.values()
+        )
     if get_origin(annotation) is Annotated:
-        return PLAINTEXT_SECRET in annotation.__metadata__
-    return any(_marked(argument) for argument in get_args(annotation))
+        return PLAINTEXT_SECRET in annotation.__metadata__ or _holds_secret(get_args(annotation)[0], seen)
+    return any(_holds_secret(argument, seen) for argument in get_args(annotation))
