@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built (its release waits for Q19); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -113,6 +113,10 @@
 > **Amended 2026-12-15** (approved by the maintainer in the review of SF-PAY, #258): the payment-request lookup ignores
 > drafts outright (confirmed), `billing:payment:read` is client-only (decision X), and the request log redacts the
 > invoice number ([Payment-request lookup](#payment-request-lookup)).
+> **Amended 2026-12-15:** Q19 is answered by the maintainer's read-only doctor run on the real account - the
+> `invoiceNumber` filter lists exactly the invoice that carries the number - and moves to
+> [Decided](#decided-formerly-open-questions) and [Verified behavior](#verified-behavior); the release that carries
+> SF-PAY no longer waits.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -293,7 +297,7 @@ the vendor's published description.
 | Does a draft carry a number? | Recorded: a draft created through the API has none unless the request sets one (`numbers-129`); the number comes with the editor or at issue (Q1). |
 | Can text templates be read? | Documented: no. `headText` and `footText` are set by the caller and may hold HTML; a dictionary endpoint lists placeholders. Recorded: placeholders resolve in texts set through the API, link targets and `header` included (Q2). |
 | How is a contact's custom field read? | Documented: `ContactCustomFieldSetting` (the definition), `ContactCustomField` (the value per contact), `Contact/Factory/findContactsByCustomFieldValue`. Recorded: all three as documented (`payment-methods-14` to `-23`). Since 2026-11-25 billing reads no custom field (decision K). |
-| Can an invoice be read by its number? | Not verified. SF-PAY builds `GET /Invoice` with an `invoiceNumber` filter from sevDesk's documentation; the maintainer's read-only `just sevdesk-doctor live --invoice-number` answers it on the real account before the release that carries SF-PAY (Q19). |
+| Can an invoice be read by its number? | Verified on the real account (Q19, 2026-12-15): `GET /Invoice` with the `invoiceNumber` filter lists exactly the invoice that carries the number - one entry, an exact match, type `RE` - for an open invoice (status 200), a paid one (1000) and a cancelled original (1000), and nothing for a number no invoice carries. _Was "Not verified. SF-PAY builds `GET /Invoice` with an `invoiceNumber` filter from sevDesk's documentation; the maintainer's read-only `just sevdesk-doctor live --invoice-number` answers it on the real account before the release that carries SF-PAY (Q19)."_ |
 | Where do unit and contact-person ids come from? | Recorded: `GET /Unity` lists the units and `GET /SevUser` the users, though the description lists neither (Q6). |
 | Which statuses exist? | Documented: 100 draft, 200 open, 750 partly paid, 1000 paid. Recorded: all four; a cancellation is an own invoice of type `SR` (Q12, Q13). |
 | How are values typed? | Recorded: sums, prices, quantities, rates and statuses arrive as strings (`"97.5"`, `"1.5"`, `"1000"`), `paidAmount` as a JSON number; no `5xx` was met (Q14). |
@@ -1261,7 +1265,7 @@ frontend's workflow: it keeps no state of knotum Site's, and any client granted 
   `{invoice_number}` is one path segment that matches `^[A-Z0-9][A-Z0-9._-]{0,31}$` - no `/`; sevDesk's numbers
   read `RE-%NUMBER` (Q3). A number off the pattern is a `422` of the request's validation and reaches no sevDesk.
 - **Reads only.** After the identity check, the service reads the invoice by its number (`GET /Invoice` with an
-  `invoiceNumber` filter, built from the documentation; Q19 checks it before the release) and, for a `200`, the
+  `invoiceNumber` filter, built from the documentation and verified on the real account, Q19) and, for a `200`, the
   invoice's contact (`GET /Contact/{id}`) for its `customerNumber`. It never writes - not to sevDesk, not to the
   database - and works in `dry_run`, which sends reads.
 - **The answer.** `200` carries exactly four fields: `invoice_number`, `state` (`open` or `paid`),
@@ -1779,8 +1783,8 @@ numbered draft `139163753`, `RE-1003`, in `deleted-read-187`), 200 (`read-back-1
 listing's shape (`deleted-read-187`); and the contact with its `customerNumber` (`contact-reads-12`). The listing filtered by `invoiceNumber` is derived from sevDesk's
 documentation and kept apart from every recorded run, in `tests/fixtures/sevdesk/documented/`, each file marked
 "derived from the documentation, not recorded". Whether the real account answers that filter as documented, the
-maintainer's read-only doctor run shows before the release (Q19); it records nothing, and the real account gets no
-test object (decision Y). No second trial is needed. _Amended 2026-11-25._
+maintainer's read-only doctor run showed on 2026-12-15 (Q19: it does); it records nothing, and the real account gets
+no test object (decision Y). No second trial is needed. _Amended 2026-11-25._
 
 **SP-SD2 records S26 to S33** on a new trial in one run of its own, through the same recorder, scan and rules: every
 object it creates carries the run id, every write is sent once, and the address S26 and S33 send to is the
@@ -2400,7 +2404,7 @@ admin app reads the same routes. Amended 2026-12-13: was "After SF7, before the 
   - [x] No recorded fixture changed.
 
 **SF-PAY - The payment-request lookup.** _Added 2026-11-25. Needs SF1-2 and SF1-4; independent of SF5; its release
-waits for Q19.
+waited for Q19, answered 2026-12-15.
 knotum Site's `docs/specs/payment-page.md` consumes it.
 The route is a read of the billing domain - is an invoice open, how much is left, may it be paid
 by PayPal - not one frontend's workflow ([`AGENTS.md`](../../AGENTS.md)); confirmed by the maintainer on 2026-11-25._
@@ -2447,7 +2451,7 @@ by PayPal - not one frontend's workflow ([`AGENTS.md`](../../AGENTS.md)); confir
   - [x] `--invoice-number` sends only the identity reads and `GET /Invoice` with the filter, and prints counts, the
         exact match, type and status - never a name, contact, customer number or amount (test on a synthetic
         response).
-  - [ ] Before the release that carries SF-PAY - not before its merge - Q19 is answered in this spec from the
+  - [x] Before the release that carries SF-PAY - not before its merge - Q19 is answered in this spec from the
         maintainer's `just sevdesk-doctor live --invoice-number` run with an open, a paid and a cancelled number
         of the maintainer's and one that does not exist, read as [Q19](#before-sf-pays-release) states; a mismatch
         stops the release, and the filter is fixed first.
@@ -3197,6 +3201,7 @@ SP-CAL and SP-SD move each answered question here, with the fixture that shows i
 | Q16 | Which Graph id stays the same when an occurrence of a series moves? | All three: `id`, `iCalUId` and `seriesMasterId`; the occurrence becomes an `exception`. `calendar_event.external_id` is the event `id`, the one `calendarView` addresses. | G2 |
 | Q17 | A draft deleted in the UI. | `GET /Invoice/{id}` answers `404`, and it is gone from the contact's list. | `deleted-read-125`, `-126` |
 | Q18 | Which listings answer `countAll=true` with `total`? | `/Part`, `/ContactCustomField` and `/Invoice` do; `/Invoice/{id}/getPositions` does not (`total` null). | `discovery-07`, `payment-methods-19` to `-21`, `read-back-29`, `-30` |
+| Q19 | Does `GET /Invoice` filter by `invoiceNumber` - exactly, every type and status included - and what does it answer for a number that does not exist? | Yes, exactly: in the maintainer's read-only `just sevdesk-doctor live --invoice-number` run of 2026-12-15 on the real account, an open, a paid and a cancelled invoice's number each listed one entry - an exact match, type `RE`, status 200, 1000 and 1000 - and a number no invoice carries listed nothing (`info`). No draft shared a number in the run. | None: the doctor prints counts, match, type and status only; the listing's shape stays the documented one in `tests/fixtures/sevdesk/documented/`. |
 
 ## Open questions
 
@@ -3223,13 +3228,10 @@ slice that needs one does not start before its answer is here.
 
 ### Before SF-PAY's release
 
-Added 2026-11-25. SF-PAY is built before it is answered; the release that carries SF-PAY waits for the answer, which
-moves to [Decided](#decided-formerly-open-questions) and [Verified behavior](#verified-behavior). A mismatch stops
-the release, and the filter is fixed first.
-
-| Id | Question | Answered by |
-|---|---|---|
-| Q19 | Does `GET /Invoice` filter by `invoiceNumber` - exactly, every type and status included - and what does it answer for a number that does not exist? | The maintainer, never an agent: `just sevdesk-doctor live --invoice-number` with an open, a paid and a cancelled number of the maintainer's and one that does not exist; read-only, printing only the count, the exact match, type and status. The expected output is below. |
+Added 2026-11-25. SF-PAY was built before Q19 was answered, and its release waited for the answer. Answered on
+2026-12-15 by the maintainer's run, Q19 moved to [Decided](#decided-formerly-open-questions) and
+[Verified behavior](#verified-behavior); nothing waits here. What follows says how to read the doctor's output, should
+it run again.
 
 The expected output, line by line as the doctor prints it (`<number>` stands for the number asked). An existing
 number lists its invoice, with the exact match and type `RE`:
@@ -3322,7 +3324,7 @@ No slice waits for a merge: dependent PRs form a stack ([`AGENTS.md`](../../AGEN
 | **SF6-1**, **SF6-2** | SF5-4 | |
 | **SF7** | SF6-2, SF4-3 | The release that carries the slices so far. |
 | **SF-CLI** | SF7 | The maintainer can bill from here on; the admin screens follow. _Amended 2026-12-09: the admin app's screens read the slices added on 2026-12-09, which do not wait for SF7; whether SF-CLI is still wanted is M26 (proposal: defer it)._ _Amended 2026-12-13: deferred as proposed (M26)._ |
-| **SF1-4**, **SF-PAY** | SF1-2; SF-PAY also SF1-4 | One stack, independent of SF5. The release that carries SF-PAY waits for Q19, the maintainer's doctor run on the real account. |
+| **SF1-4**, **SF-PAY** | SF1-2; SF-PAY also SF1-4 | One stack, independent of SF5. The release that carries SF-PAY waited for Q19, the maintainer's doctor run on the real account; answered 2026-12-15. |
 | **SFP-1a**, **SFP-1b**, **SFP-1c** | SF5-4, PD12; each the one before; SFP-1a also SF2-4 | Their scenarios land in their own PRs first. _Re-timed 2026-12-09 (deviation 9): in parallel with SF6, stacked on SF5-4. Amended 2026-12-10: SF2-4 for the account read's names._ |
 | **SFP-2a**, **SFP-2b** | SFP-1c; SFP-2a also SF6-1, SFP-2b also SFP-2a and SF6-2 | _Re-timed 2026-12-09._ SFP-2a sets no upper bound on a top-up's total (M28; _added 2026-12-10, amended 2026-12-13_). SFP-2a is released only together with SFP-2b: a top-up issued in between would carry no credit and a `drift` from its positions (_added 2026-12-10, knotum Site's ask A-B28_). |
 | **SFP-2c** | SFP-2b | _Added 2026-12-09._ M20 is approved (2026-12-13). |
