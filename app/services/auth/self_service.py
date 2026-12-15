@@ -50,19 +50,19 @@ async def change_own_password(
     if is_locked(found, now=now):
         return await _deny(session, caller, "account locked")
 
-    # Verified and hashed before the row lock, as the login does: Argon2 is slow by design, and a lock held
-    # through it would queue every other attempt on the account. The state under the lock decides.
-    new_hash = (
-        await hash_secret_async(new_password) if await verify_secret_async(current_password, checked_hash) else None
-    )
+    # Verified before the row lock, as the login does: Argon2 is slow by design, and a lock held through it would
+    # queue every other attempt on the account. The state under the lock decides. A refusal costs exactly one
+    # verification on every path; the new password is hashed only once the change is certain, so the response time
+    # of a refused guess never tells a right current password from a wrong one.
+    verified = await verify_secret_async(current_password, checked_hash)
     account = await lock_user_account(session, caller.principal_id)
     if _password_hash(account) != checked_hash or is_locked(account, now=now):
         return await _deny(session, caller, "account changed during the password change")
-    if new_hash is None:
+    if not verified:
         count_failed_login(account, settings, now=now)
         return await _deny(session, caller, "wrong current password")
 
-    account.password_hash = new_hash
+    account.password_hash = await hash_secret_async(new_password)
     account.failed_login_count = 0
     account.locked_until = None
     await write_user_account_audit_log(

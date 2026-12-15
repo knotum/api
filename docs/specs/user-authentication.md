@@ -138,12 +138,12 @@ Declared on `Scope` in [`scopes.py`](../../app/core/auth/scopes.py) as `(value, 
 | Scope               | Meant for          | Meaning                                                                                                                                                                              |
 | ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `crm:read:own`      | `delegated`        | Read parties within the caller's reach. Useless on an application token (no person, no reach).                                                                                       |
-| `account:self`      | `delegated`        | Manage the caller's own account; the first route that requires it comes in P1-2. Every person holds it, so a client that delegates it can log in every person, whatever their roles. |
+| `account:self`      | `delegated`        | Manage the caller's own account (the self-service routes of P1-2). Every person holds it, so a client that delegates it can log in every person, whatever their roles.                 |
 | `auth:users:manage` | either             | Create, disable and reset accounts; assign stored roles. As strong as `admin`: its holder can assign that role.                                                                      |
 | `auth:users:login`  | `application` only | Log people in on their behalf (`password` / `refresh_token` grants, redeem, revoke).                                                                                                 |
 
 Only `CLIENT_ONLY_SCOPES` are mode-restricted; every other scope is grantable in both modes (`account:self` on an
-application token is accepted and useless until P1-2).
+application token is accepted and useless: `require_user` refuses an application on the self-service routes).
 
 ### Implication
 
@@ -443,9 +443,11 @@ other login with the `403` of a missing scope (log reason `password_login_requir
    `user_account_state`.
 3. A locked account (`locked_until > now`) is `invalid_current_password` without a verification; the counter does
    not move.
-4. The current password is verified, and only when it is right the new one hashed, both before the row lock and
-   off the event loop. Then the row is locked: `disabled` since is `user_account_state`; locked since, or a new
-   hash since (a reset or another change), is `invalid_current_password`, uncounted.
+4. The current password is verified before the row lock, off the event loop - one verification on every path,
+   as the login does. Then the row is locked: `disabled` since is `user_account_state`; locked since, or a new hash
+   since (a reset or another change), is `invalid_current_password`, uncounted. Only a change that passed all of
+   this hashes the new password, under the lock: the response time of a refused guess never tells a right current
+   password from a wrong one, not even for guesses sent in parallel before the lock.
 5. A wrong current password counts like a failed login (`count_failed_login` in
    [`accounts.py`](../../app/services/auth/accounts.py): the login's counter and lock, decision R).
 6. A right one stores the new hash, clears counter and lock, writes `password.set`, invalidates the unused

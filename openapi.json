@@ -2492,10 +2492,11 @@
         "description": "Body of `POST /me/password`: the password the person has and the one to set.",
         "properties": {
           "current_password": {
-            "description": "The password the person logs in with now. A wrong one counts towards the login's lock.",
+            "description": "The password the person logs in with now, at most 128 characters. A wrong one counts towards the login's\nlock.",
             "examples": [
               "correct horse battery staple"
             ],
+            "maxLength": 128,
             "title": "Current Password",
             "type": "string"
           },

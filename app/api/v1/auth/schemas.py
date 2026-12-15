@@ -6,6 +6,7 @@ from pydantic import MISSING, BaseModel, ConfigDict, Field
 
 from app.api.v1.common import ApiModel
 from app.core.auth.inputs import DiscordUserId, LoginEmail, StrictDiscordUserId
+from app.core.auth.passwords import MAX_PASSWORD_LENGTH
 from app.core.auth.principal import Principal, UserPrincipal
 from app.core.auth.roles import Role
 from app.core.auth.tokens import CreatedAccessToken
@@ -93,8 +94,9 @@ class MeResponse(ApiModel):
 class PasswordChangeRequest(ApiModel):
     """Body of `POST /me/password`: the password the person has and the one to set."""
 
-    current_password: str = Field(examples=["correct horse battery staple"])
-    """The password the person logs in with now. A wrong one counts towards the login's lock."""
+    current_password: str = Field(max_length=MAX_PASSWORD_LENGTH, examples=["correct horse battery staple"])
+    """The password the person logs in with now, at most 128 characters. A wrong one counts towards the login's
+    lock."""
     new_password: str = Field(examples=["another horse battery staple"])
     """The password to set: 8 to 128 characters, no further rules."""
 
