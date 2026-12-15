@@ -1,18 +1,21 @@
 """One test per route the app serves: who may call it, and what each of its domain errors answers.
 
 AUTH-2, AUTH-3, BIL-1, CAL-10 and CRM-14 (the guard), API-2, API-3 and API-5 (the domain errors and their
-documentation). ``ROUTES`` names every route with the scope it demands, which must follow its domain's rule; a route
-added without a row fails here, one left out of `openapi.json` too unless ``HIDDEN`` names it. Each error row stubs
-the service function the route calls, raises the error with an internal message and pins the status, ``code`` and
-``detail`` a client sees; every route documents exactly the codes of its rows and its ``declared`` ones.
+documentation), AUTH-24 (no answer of a route that returns a secret is cached). ``ROUTES`` names every route with the
+scope it demands, which must follow its domain's rule; a route added without a row fails here, one left out of
+`openapi.json` too unless ``HIDDEN`` names it. Each error row stubs the service function the route calls, raises the
+error with an internal message and pins the status, ``code`` and ``detail`` a client sees; every route documents
+exactly the codes of its rows and its ``declared`` ones. Every answer obeys ``_caching_rule``.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.routing import APIRoute, iter_route_contexts
@@ -72,6 +75,9 @@ PATH_VALUES = {
 INTERNAL = "internal: row 7f3a of lessons.quokka@example.org"
 FORBIDDEN = {"detail": "Not enough permissions", "code": "forbidden"}
 DERIVED_CODES = {"validation_error", "missing_token", "invalid_token", "forbidden"}
+SECRET_PROPERTY = re.compile(r"(?:^|_)(?:token|secret)$")
+"""A string property so named in a success schema is a plaintext secret: `token`, `access_token`, `client_secret`."""
+NO_STORE = {"cache-control": "no-store", "pragma": "no-cache"}
 
 type Error = tuple[Exception, int, str, str]
 """A domain error a route answers: the raised error, the status, the ``code`` and the ``detail`` a client sees."""
@@ -605,12 +611,17 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
     assert _documented_codes(operation) == {code for _, _, code, _ in route.errors} | route.declared
     if route.public:
         assert "security" not in operation
+        if _returns_secret(operation):  # the token endpoint: an empty form is its 422, which forbids caching too
+            async with stubbed_client(raise_app_exceptions=False) as client:
+                client.event_hooks["response"].append(_caching_rule(operation))
+                assert (await client.request(method, template)).status_code == 422
         return
     path = template.format(**PATH_VALUES)
     assert route.scope == _domain_scope(method, template, route.scope)
     assert _documented_scopes(operation) == _required_scopes(route)
 
     async with stubbed_client(raise_app_exceptions=False) as client:
+        client.event_hooks["response"].append(_caching_rule(operation))
         unauthenticated = await client.request(method, path)
         assert unauthenticated.status_code == 401
         assert unauthenticated.json()["code"] == "unauthorized"
@@ -758,6 +769,47 @@ def _documented_codes(operation: dict[str, Any]) -> set[str]:
         for response in operation["responses"].values()
         for code in response.get("content", {}).get("application/json", {}).get("examples", {})
     } - DERIVED_CODES
+
+
+def _caching_rule(operation: dict[str, Any]):
+    """Every answer of a route that returns a secret forbids caching, whatever its status; no answer of another route
+    says anything about caching."""
+    expected = NO_STORE if _returns_secret(operation) else {}
+
+    async def check(response: httpx.Response) -> None:
+        sent = {name: response.headers[name] for name in NO_STORE if name in response.headers}
+        assert sent == expected, response.status_code
+
+    return check
+
+
+def _returns_secret(operation: dict[str, Any]) -> bool:
+    """Whether a success schema of ``operation`` holds a string property named like a secret, at any depth - read
+    from the document, not from the code that sends the headers."""
+    schemas = app.openapi()["components"]["schemas"]
+    seen: set[str] = set()
+
+    def holds_secret(schema: dict[str, Any]) -> bool:
+        if ref := schema.get("$ref"):
+            if ref in seen:
+                return False
+            seen.add(ref)
+            return holds_secret(schemas[ref.rpartition("/")[2]])
+        nested = [*schema.get("anyOf", []), *schema.get("allOf", []), *filter(None, [schema.get("items")])]
+        return any(
+            (SECRET_PROPERTY.search(name) and _is_string(prop)) or holds_secret(prop)
+            for name, prop in schema.get("properties", {}).items()
+        ) or any(holds_secret(member) for member in nested)
+
+    return any(
+        holds_secret(response.get("content", {}).get("application/json", {}).get("schema", {}))
+        for status, response in operation["responses"].items()
+        if status.startswith("2")
+    )
+
+
+def _is_string(schema: dict[str, Any]) -> bool:
+    return "string" in {schema.get("type"), *(member.get("type") for member in schema.get("anyOf", []))}
 
 
 def _raises(error: Exception):

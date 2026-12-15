@@ -95,6 +95,7 @@ and [`bot-decoupling.md`](specs/bot-decoupling.md).
 | AUTH-21 $ | Break-glass: `bootstrap-admin` ensures an enabled admin for an existing person party and prints an invitation or reset that replaces earlier ones; `bootstrap-client` grants in both modes, prints a new secret once and refuses a client-only scope as delegated without a partial write. | DB |
 | AUTH-22 $ | Housekeeping deletes sessions and one-time tokens 30 days after `expires_at`, in a bounded batch that skips locked rows; a failing pass degrades the beat and leaves the other passes alone. | DB, workers |
 | AUTH-23 $ | Refresh tokens and client secrets are stored only as digests or hashes, never in plain text. | DB |
+| AUTH-24 $ | Every answer of a route that returns a plaintext secret (token, client secret, one-time token, link code) carries `Cache-Control: no-store` and `Pragma: no-cache`, whatever its status, the 500 included; no other route sends either. | Unit (API) |
 
 ### Data-protection guards
 
