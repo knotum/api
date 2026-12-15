@@ -9,7 +9,7 @@ from app.core.db.dependencies import DBSession
 from app.core.logging import bind_request_log_context
 
 from .config import AuthSettings
-from .principal import ApplicationPrincipal, Principal, UserPrincipal
+from .principal import ApplicationPrincipal, PasswordLogin, Principal, UserPrincipal
 from .reach import Access, resolve_reach
 from .scopes import BASE_OF, OWN_VARIANT, Scope, expand, format_scopes
 from .security import oauth2_scheme
@@ -101,6 +101,44 @@ async def require_application(
     return principal
 
 
+async def require_user(
+    request: Request,
+    principal: Annotated[Principal, Depends(get_current_principal)],
+) -> UserPrincipal:
+    """Admit a person's token only - the sibling of ``require_application``; any other is a ``403`` whatever it
+    carries."""
+    if not isinstance(principal, UserPrincipal):
+        bind_request_log_context(
+            request,
+            auth_reason="wrong_principal_type",
+            principal_type=principal.principal_type,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User principal required",
+        )
+
+    return principal
+
+
+async def require_password_login(
+    request: Request,
+    principal: Annotated[UserPrincipal, Depends(require_user)],
+) -> UserPrincipal:
+    """Admit a person who logged in with their password (``amr`` ``pwd``); a vouched token gets the ``403`` of a
+    missing scope (user-authentication spec, decision S)."""
+    if not isinstance(principal.login, PasswordLogin):
+        bind_request_log_context(
+            request,
+            auth_reason="password_login_required",
+            client_id=principal.client_id,
+            principal_type=principal.principal_type,
+        )
+        raise _missing_scope()
+
+    return principal
+
+
 def require_scopes(*required_scopes: Scope | str) -> Any:
     """Return the ``Security`` marker that guards a route with the given scopes.
 
@@ -124,6 +162,18 @@ def require_application_scopes(*required_scopes: Scope | str) -> Any:
     scope raises ``ValueError`` as in ``require_scopes``.
     """
     return Security(require_application, scopes=_unqualified(required_scopes))
+
+
+def require_user_scopes(*required_scopes: Scope | str, password_login: bool = False) -> Any:
+    """Return the ``Security`` marker that admits a person holding the given scopes - the sibling of
+    ``require_application_scopes``.
+
+    Used as a parameter: ``Annotated[UserPrincipal, require_user_scopes(Scope.ACCOUNT_SELF)]``. An application's
+    token is refused whatever it carries. ``password_login`` also demands that the person logged in with their
+    password. A reach-qualified scope raises ``ValueError`` as in ``require_scopes``.
+    """
+    guard = require_password_login if password_login else require_user
+    return Security(guard, scopes=_unqualified(required_scopes))
 
 
 def _unqualified(scopes: Sequence[Scope | str]) -> list[str]:

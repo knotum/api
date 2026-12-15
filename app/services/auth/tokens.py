@@ -39,10 +39,12 @@ from app.core.db.models import (
 )
 
 from .accounts import (
+    count_failed_login,
     find_user_account_by_discord_user,
     find_user_account_by_email,
     get_user_account,
     lock_user_account,
+    login_refusal,
 )
 from .audit import AuditEventType, write_auth_audit_log
 from .clients import find_application_client
@@ -161,7 +163,7 @@ async def issue_user_token(
     found = await _find_login_account(session, username)
     if found is None:
         return await _refuse_login(session, None, "unknown account", password=password)
-    if (refusal := _login_refusal(found, now=issued_at)) is not None:
+    if (refusal := login_refusal(found, now=issued_at)) is not None:
         return await _refuse_login(session, found.id, refusal, password=password)
     if found.password_hash is None:
         return await _refuse_login(session, found.id, "no password set", password=password)
@@ -177,10 +179,10 @@ async def issue_user_token(
         account = await lock_user_account(session, found.id)
     except UserAccountNotFoundError:
         return await _deny_user(session, None, "account deleted during login", TokenDenial.INVALID_GRANT)
-    if _login_refusal(account, now=issued_at) is not None or account.password_hash != checked_hash:
+    if login_refusal(account, now=issued_at) is not None or account.password_hash != checked_hash:
         return await _deny_user(session, account.id, "account changed during login", TokenDenial.INVALID_GRANT)
     if not verified:
-        _count_failed_login(account, settings, now=issued_at)
+        count_failed_login(account, settings, now=issued_at)
         return await _deny_user(session, account.id, "wrong password", TokenDenial.INVALID_GRANT)
 
     account.failed_login_count = 0
@@ -475,31 +477,10 @@ async def _find_login_account(session: AsyncSession, username: str) -> UserAccou
     return await find_user_account_by_email(session, email)
 
 
-def _login_refusal(account: UserAccount, *, now: datetime) -> str | None:
-    """Why ``account`` may not log in whatever the password, or ``None``: disabled or locked.
-
-    A locked account's counter does not move - the password is not even checked.
-    """
-    if account.status is UserAccountStatus.DISABLED:
-        return "account disabled"
-    if account.locked_until is not None and account.locked_until > now:
-        return "account locked"
-
-    return None
-
-
 async def _refuse_login(session: AsyncSession, user_id: uuid.UUID | None, detail: str, *, password: str) -> TokenDenial:
     """Refuse a login before its password is checked - as slowly as a wrong password (no enumeration)."""
     await verify_dummy_password(password)
     return await _deny_user(session, user_id, detail, TokenDenial.INVALID_GRANT)
-
-
-def _count_failed_login(account: UserAccount, settings: AuthSettings, *, now: datetime) -> None:
-    """Count a wrong password; from the threshold on, lock for 1 minute, doubling per failure up to the maximum."""
-    account.failed_login_count += 1
-    beyond = account.failed_login_count - settings.login_lockout_threshold
-    if beyond >= 0:
-        account.locked_until = now + timedelta(minutes=min(settings.login_lockout_max_minutes, 2**beyond))
 
 
 async def _deny_client(session: AsyncSession, principal_id: uuid.UUID | str | None, detail: str) -> None:

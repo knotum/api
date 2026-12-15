@@ -48,6 +48,7 @@ class AuditEventType(StrEnum):
     INVITATION_ISSUED = "invitation.issued"
     PASSWORD_RESET_ISSUED = "password_reset.issued"
     PASSWORD_SET = "password.set"
+    PASSWORD_CHANGE_DENIED = "password.change_denied"
     SESSION_REVOKED = "session.revoked"
     SESSION_REUSE_DETECTED = "session.reuse_detected"
     DISCORD_LINK_ADDED = "discord_link.added"

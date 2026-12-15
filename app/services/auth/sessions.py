@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import cast
 
-from sqlalchemy import CursorResult, or_, select, update
+from sqlalchemy import ColumnElement, CursorResult, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.principal import ApplicationPrincipal
@@ -41,6 +41,7 @@ class SessionRevokedReason(StrEnum):
     ACCOUNT_DISABLED = "account_disabled"
     ADMIN = "admin"
     REUSE_DETECTED = "reuse_detected"
+    PASSWORD_CHANGE = "password_change"
 
 
 class RefreshTokenState(StrEnum):
@@ -163,24 +164,24 @@ async def revoke_user_sessions(session: AsyncSession, user_id: uuid.UUID, *, act
 
 
 async def revoke_sessions(
-    session: AsyncSession, user_id: uuid.UUID, *, reason: SessionRevokedReason, actor: Actor
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    reason: SessionRevokedReason,
+    actor: Actor,
+    keep: uuid.UUID | None = None,
 ) -> int:
-    """Revoke the live sessions of the account and return how many there were.
+    """Revoke the live sessions of the account, all but ``keep``, and return how many there were.
 
     A session that is already revoked keeps its reason and timestamp - the first revocation is the one
     that happened - and an expired one is left as it is. Revoking at least one writes ``session.revoked``,
     revoking none records nothing.
     """
     now = datetime.now(UTC)
-    statement = (
-        update(UserSession)
-        .where(
-            UserSession.user_account_id == user_id,
-            UserSession.revoked_at.is_(None),
-            UserSession.expires_at > now,
-        )
-        .values(revoked_at=now, revoked_reason=reason)
-    )
+    conditions = [UserSession.user_account_id == user_id, *live_session_conditions(now)]
+    if keep is not None:
+        conditions.append(UserSession.id != keep)
+    statement = update(UserSession).where(*conditions).values(revoked_at=now, revoked_reason=reason)
     # ``execute`` is typed as ``Result``; a Core UPDATE always yields a ``CursorResult`` with ``rowcount``.
     revoked = cast(CursorResult, await session.execute(statement)).rowcount
     if revoked:
@@ -189,3 +190,8 @@ async def revoke_sessions(
         )
 
     return revoked
+
+
+def live_session_conditions(now: datetime) -> list[ColumnElement[bool]]:
+    """What makes a session live at ``now``: not revoked and not expired."""
+    return [UserSession.revoked_at.is_(None), UserSession.expires_at > now]

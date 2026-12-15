@@ -6,12 +6,14 @@ account by an active Discord link.
 """
 
 import uuid
+from datetime import datetime, timedelta
 
 from sqlalchemy import ColumnElement, Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.db.models import UserAccount
+from app.core.auth.config import AuthSettings
+from app.core.db.models import UserAccount, UserAccountStatus
 
 from .discord_links import active_link_party_id
 from .errors import UserAccountNotFoundError
@@ -54,6 +56,36 @@ async def find_user_account_by_discord_user(session: AsyncSession, discord_user_
 async def find_user_account_by_party(session: AsyncSession, party_id: uuid.UUID) -> UserAccount | None:
     """Return the account of the party, or ``None``: a party has at most one."""
     return await session.scalar(select(UserAccount).where(UserAccount.party_id == party_id))
+
+
+def login_refusal(account: UserAccount, *, now: datetime) -> str | None:
+    """Why ``account`` may not log in whatever the password, or ``None``: disabled or locked.
+
+    A locked account's counter does not move - the password is not even checked. The password change applies the
+    same lock (user-authentication spec, decision R).
+    """
+    if account.status is UserAccountStatus.DISABLED:
+        return "account disabled"
+    if is_locked(account, now=now):
+        return "account locked"
+
+    return None
+
+
+def is_locked(account: UserAccount, *, now: datetime) -> bool:
+    """Whether wrong passwords have locked the account's password login until after ``now``."""
+    return account.locked_until is not None and account.locked_until > now
+
+
+def count_failed_login(account: UserAccount, settings: AuthSettings, *, now: datetime) -> None:
+    """Count a wrong password; from the threshold on, lock for 1 minute, doubling per failure up to the maximum.
+
+    A wrong password at the login and a wrong current password at a password change share the counter.
+    """
+    account.failed_login_count += 1
+    beyond = account.failed_login_count - settings.login_lockout_threshold
+    if beyond >= 0:
+        account.locked_until = now + timedelta(minutes=min(settings.login_lockout_max_minutes, 2**beyond))
 
 
 def _account(condition: ColumnElement[bool]) -> Select[UserAccount]:

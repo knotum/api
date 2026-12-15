@@ -9,6 +9,7 @@ the service function the route calls, raises the error with an internal message 
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
@@ -17,7 +18,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.routing import APIRoute, iter_route_contexts
 
-from app.core.auth import DiscordLogin, PasswordLogin, Principal, Scope, UserPrincipal
+from app.core.auth import ApplicationPrincipal, DiscordLogin, PasswordLogin, Principal, Scope, UserPrincipal
 from app.core.auth import dependencies as auth_dependencies
 from app.core.auth.roles import Role
 from app.core.auth.scopes import CLIENT_ONLY_SCOPES, VOUCHED_SCOPES
@@ -35,8 +36,13 @@ from app.services.auth.errors import (
     DiscordAccountAlreadyLinkedError,
     DiscordLinkNotFoundError,
     InvalidActionTokenError,
+    InvalidCurrentPasswordError,
     LinkPartyNotAPersonError,
     UnknownLinkPartyError,
+    UserAccountNotFoundError,
+    UserAccountStateError,
+    UserSessionNotFoundError,
+    WeakPasswordError,
 )
 from app.services.billing import errors as billing
 from app.services.calendar.errors import MailboxAlreadyExistsError, MailboxNotFoundError
@@ -62,6 +68,7 @@ PATH_VALUES = {
     "role": "admin",
     "scope_key": "auth:clients:manage",
     "secret_id": ID,
+    "session_id": ID,
     "subject_id": "1",
     "to_party_id": OTHER_ID,
     "type": "parent_of",
@@ -89,6 +96,10 @@ class Route:
     """Reach-aware (``require_access``): a person restricted to ``:own`` passes, an application with it does not."""
     client_only: bool = False
     """A client-only scope's route: an application principal alone, never a person's token."""
+    person_only: bool = False
+    """A self-service route: a person's token alone, never an application's, whatever it carries."""
+    password_login: bool = False
+    """A person-only route that also demands a password login: a vouched token is refused."""
     declared: frozenset[str] = frozenset()
     """Error codes the route documents whose answers the DB tests drive; ``errors`` adds its own."""
     public: bool = False
@@ -106,6 +117,10 @@ NOT_FOUND, STATE = "user_account_not_found", "user_account_state"
 def _users(*declared: str, json: dict[str, Any] | None = None) -> Route:
     """An account route: its answers need the database, so `tests/db/auth/` drives them and the row pins the codes."""
     return Route(Scope.AUTH_USERS_MANAGE, declared=frozenset(declared), json=json)
+
+
+def _myself(stub: str, *errors: Error, **fields: Any) -> Route:
+    return Route(Scope.ACCOUNT_SELF, f"app.services.auth.self_service.{stub}", errors, person_only=True, **fields)
 
 
 def _crm(stub: str, *errors: Error, scope: Scope = Scope.CRM_WRITE, **fields: Any) -> Route:
@@ -201,6 +216,12 @@ ALREADY_LINKED: Error = (
     "The Discord account is linked to another party",
 )
 DISCORD_LINKS = "app.services.auth.discord_links"
+ACCOUNT_STATE: Error = (
+    UserAccountStateError(INTERNAL),
+    409,
+    "user_account_state",
+    "The state of the user account does not allow this",
+)
 
 ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/"): PUBLIC,
@@ -322,6 +343,19 @@ ROUTES: dict[tuple[str, str], Route] = {
     ),
     ("POST", "/api/v1/auth/revoke"): Route(
         Scope.AUTH_USERS_LOGIN, client_only=True, json={"refresh_token": "sf_rt_the-refresh-token"}
+    ),
+    ("POST", "/api/v1/auth/me/password"): _myself(
+        "change_own_password",
+        (WeakPasswordError(INTERNAL), 422, "weak_password", "Password must be text of 8 to 128 characters"),
+        (InvalidCurrentPasswordError(INTERNAL), 422, "invalid_current_password", "Invalid current password"),
+        (UserAccountNotFoundError(INTERNAL), 404, "user_account_not_found", "User account not found"),
+        ACCOUNT_STATE,
+        json={"current_password": "correct horse battery staple", "new_password": "another horse battery staple"},
+        password_login=True,
+    ),
+    ("GET", "/api/v1/auth/me/sessions"): Route(Scope.ACCOUNT_SELF, person_only=True),
+    ("DELETE", "/api/v1/auth/me/sessions/{session_id}"): _myself(
+        "end_own_session", (UserSessionNotFoundError(INTERNAL), 404, "user_session_not_found", "Session not found")
     ),
     # crm: reads need crm:read - the party reads admit a person restricted to their reach - and writes crm:write
     ("GET", "/api/v1/crm/parties"): Route(Scope.CRM_READ, reach=True),
@@ -635,10 +669,17 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
             )
             del app.dependency_overrides[auth_dependencies.get_current_principal]
 
+        for principal, body in _refused_whatever_they_carry(route):
+            app.dependency_overrides[auth_dependencies.get_current_principal] = principal
+            response = await client.request(method, path, json=route.json)
+            assert (response.status_code, response.json()) == (403, body)
+            del app.dependency_overrides[auth_dependencies.get_current_principal]
+
         for error, status, code, detail in route.errors:
             assert route.stub is not None and route.scope is not None
+            headers = person_headers(route.scope) if route.person_only else application_headers(route.scope)
             monkeypatch.setattr(route.stub, _raises(error))
-            response = await client.request(method, path, json=route.json, headers=application_headers(route.scope))
+            response = await client.request(method, path, json=route.json, headers=headers)
             assert (response.status_code, response.json()) == (status, {"detail": detail, "code": code}), code
             assert INTERNAL not in response.text
 
@@ -731,6 +772,8 @@ def _lacking(route: Route) -> list[dict[str, str]]:
 def _holding(route: Route) -> list[dict[str, str]]:
     if route.scope is None:
         return [application_headers(Scope.CRM_READ), person_headers(Scope.ACCOUNT_SELF)]
+    if route.person_only:
+        return [person_headers(route.scope)]
     holding = [application_headers(route.scope)]
     if not route.client_only:
         holding.append(person_headers(route.scope))
@@ -748,6 +791,32 @@ async def _person_with_every_scope() -> Principal:
         party_id=uuid4(),
         roles=frozenset({Role.ADMIN}),
         login=PasswordLogin(session_id=uuid4()),
+    )
+
+
+def _refused_whatever_they_carry(route: Route) -> list[tuple[Callable[[], Awaitable[Principal]], dict[str, str]]]:
+    """Principals holding every scope that a person-only route still refuses, each with the 403 body it gets."""
+    refused: list[tuple[Callable[[], Awaitable[Principal]], dict[str, str]]] = []
+    if route.person_only:
+        refused.append((_application_with_every_scope, {"detail": "User principal required", "code": "forbidden"}))
+    if route.password_login:
+        refused.append((_vouched_person_with_every_scope, FORBIDDEN))
+    return refused
+
+
+async def _application_with_every_scope() -> Principal:
+    return ApplicationPrincipal(principal_id=uuid4(), client_id="operator", scopes=frozenset(Scope))
+
+
+async def _vouched_person_with_every_scope() -> Principal:
+    """Built without a token: a signed vouched token cannot carry `account:self` (``VOUCHED_SCOPES``)."""
+    return UserPrincipal(
+        principal_id=uuid4(),
+        client_id="knotum-bot",
+        scopes=frozenset(Scope),
+        party_id=uuid4(),
+        roles=frozenset(),
+        login=DiscordLogin(),
     )
 
 

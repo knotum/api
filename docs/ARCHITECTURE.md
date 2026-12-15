@@ -56,7 +56,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
 - **`app/services/auth/`** - the auth services, same shape as the CRM's: `clients.py`, `scopes.py` (grants
   per mode, `resolve_token_scopes`), `secrets.py` (client secrets), `tokens.py` (the four grants),
-  `sessions.py`, `accounts.py`, `users.py`, `action_tokens.py` (invitations, resets and Discord link codes),
+  `sessions.py`, `accounts.py`, `users.py`, `self_service.py` (a person's own password and sessions),
+  `action_tokens.py` (invitations, resets and Discord link codes),
   `discord_links.py` (the one writer of `ext.discord_account`), `discord_link_codes.py` (redeeming a link code),
   `housekeeping.py` (deletes expired sessions and one-time tokens), `roles.py` (`derive_roles`), `bootstrap.py`,
   `audit.py`, `results.py`, `errors.py`. Imports only `app.core` and itself: never the API or another domain.
@@ -681,6 +682,11 @@ read nor written.
   refresh and expires after `refresh_token_expire_days`; a rotated-out token ends the session unless it
   arrives within `REFRESH_REUSE_GRACE`. Wrong passwords lock the login per account
   (`login_lockout_threshold`, `login_lockout_max_minutes`). Argon2 runs off the event loop.
+- **Self-service** (`app/services/auth/self_service.py`, `/api/v1/auth/me/...`): a person changes their own
+  password and lists and ends their own sessions, guarded by `account:self` through `require_user_scopes` - a
+  person's token only; the password change also demands a password login. A wrong current password counts toward
+  the login's lock and is *returned* (`domain_error_response`), so the counter commits; a change ends every other
+  session and the unused invitations and resets. Another person's session is a `404` like an unknown one.
 - **Discord links** (`app/services/auth/discord_links.py`, `/api/v1/auth/discord-links`): which Discord account
   speaks for which person party. The one writer of `ext.discord_account`; admins write (or the person, with a
   one-time link code), the bot reads the feed.

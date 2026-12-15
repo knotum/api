@@ -1,7 +1,7 @@
 from app.core.db.dependencies import DBSession
 
 from .changes import UpdatedSince
-from .errors import STATUS_BY_ERROR, ApiError, register_exception_handlers, status_for
+from .errors import STATUS_BY_ERROR, ApiError, domain_error_response, register_exception_handlers, status_for
 from .openapi import OPENAPI_TAGS, customize_openapi, operation_id
 from .pagination import Page, PageParams, PageQuery
 from .responses import error_responses
@@ -20,6 +20,7 @@ __all__ = [
     "PageQuery",
     "UpdatedSince",
     "customize_openapi",
+    "domain_error_response",
     "error_responses",
     "operation_id",
     "register_exception_handlers",

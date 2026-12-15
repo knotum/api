@@ -16,6 +16,7 @@ from app.core.db.models import (
     GrantMode,
     UserAccountRoleName,
     UserAccountStatus,
+    UserSession,
 )
 from app.services.auth.results import CreatedClientSecret, IssuedActionToken, IssuedUserToken, UserAccountWithRoles
 
@@ -86,6 +87,43 @@ class MeResponse(ApiModel):
             user_id=person.principal_id if person else None,
             party_id=person.party_id if person else None,
             roles=sorted(person.roles) if person else [],
+        )
+
+
+class PasswordChangeRequest(ApiModel):
+    """Body of `POST /me/password`: the password the person has and the one to set."""
+
+    current_password: str = Field(examples=["correct horse battery staple"])
+    """The password the person logs in with now. A wrong one counts towards the login's lock."""
+    new_password: str = Field(examples=["another horse battery staple"])
+    """The password to set: 8 to 128 characters, no further rules."""
+
+
+class OwnSession(ApiModel):
+    """One of the caller's live sessions: a login through a client that has not ended."""
+
+    id: UUID
+    """ID of the session; a token of a password login carries it as `sid`."""
+    client_id: str
+    """Client ID of the application client the person logged in through."""
+    created_at: datetime
+    """When the person logged in."""
+    last_used_at: datetime | None
+    """When the session was last refreshed; `null` until its first refresh."""
+    expires_at: datetime
+    """When the session ends for good; refreshing does not extend it."""
+    current: bool
+    """Whether the calling token belongs to this session."""
+
+    @classmethod
+    def from_model(cls, user_session: UserSession, *, current_session_id: UUID | None) -> Self:
+        return cls(
+            id=user_session.id,
+            client_id=user_session.application_client.client_id,
+            created_at=user_session.created_at,
+            last_used_at=user_session.last_used_at,
+            expires_at=user_session.expires_at,
+            current=user_session.id == current_session_id,
         )
 
 

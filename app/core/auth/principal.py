@@ -93,3 +93,13 @@ class UserPrincipal(Principal):
     @property
     def subject(self) -> str:
         return f"user:{self.principal_id}"
+
+    @property
+    def session_id(self) -> uuid.UUID | None:
+        """The session the token belongs to - a password login's ``sid``; ``None`` for a vouched token, which opens
+        none."""
+        match self.login:
+            case PasswordLogin(session_id=session_id):
+                return session_id
+            case DiscordLogin():
+                return None

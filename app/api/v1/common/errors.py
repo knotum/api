@@ -92,6 +92,15 @@ def public_detail(error: DomainError) -> str:
     return error.message
 
 
+def domain_error_response(error: DomainError) -> JSONResponse:
+    """Answer ``error`` without raising it: the status and body its exception handler gives a raised one.
+
+    Only for a service that *returns* a domain error because it wrote state that must commit - a counted failure and
+    its audit entry (user-authentication spec, decision O): raising would roll the request's session back.
+    """
+    return _envelope(status_for(type(error)), ErrorResponse(detail=public_detail(error), code=error.code))
+
+
 def code_for_status(status_code: int) -> str:
     """Derive a coarse code from the status phrase (401 -> ``unauthorized``)."""
     return _NON_CODE_CHARACTERS.sub("_", _phrase_for(status_code).lower()).strip("_")
@@ -100,7 +109,7 @@ def code_for_status(status_code: int) -> str:
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(DomainError)
     async def handle_domain_error(request: Request, exc: DomainError) -> Response:
-        return _envelope(status_for(type(exc)), ErrorResponse(detail=public_detail(exc), code=exc.code))
+        return domain_error_response(exc)
 
     @app.exception_handler(RequestValidationError)
     async def handle_request_validation_error(request: Request, exc: RequestValidationError) -> Response:
