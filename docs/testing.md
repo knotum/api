@@ -40,7 +40,7 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 
 | Id | Contract | Layer |
 |---|---|---|
-| BIL-1 $ | Every billing read needs `billing:read`, every write `billing:write`; neither stands in for the other. | Unit (API) |
+| BIL-1 $ | Every billing read needs `billing:read`, every write `billing:write`, the payment-request lookup `billing:payment:read` alone; none stands in for another. | Unit (API) |
 | BIL-2 $ | Rule G: a rate is whole cents divisible by 4 and a lesson's minutes are divisible by 15, refused at the input and by the database; a default rate written as euros (`"32.00"`) stops the start. | Unit, DB |
 | BIL-3 $ | A lesson's life: a tick makes it held and billable; only a held or cancelled lesson is billable, a cancelled one only when the maintainer says so; leaving held or cancelled clears billable. | DB |
 | BIL-4 $ | One lesson per student and start, also under concurrent writes; a start set by hand is on a whole minute; the list filters by Berlin day. | DB |
