@@ -12,7 +12,7 @@ FIELDS = ("MODE", "ACCOUNT", "TOKEN", "EXPECTED_ACCOUNT_ID", "CONTACT_PERSON_ID"
 @pytest.fixture
 def clean_env(monkeypatch, tmp_path):
     """No ``SEVDESK__*`` variable, and a working directory without an env file: independent of the checkout."""
-    for field in (*FIELDS, "PAYMENT_METHOD_FIELD_SETTING_ID"):
+    for field in FIELDS:
         monkeypatch.delenv(f"SEVDESK__{field}", raising=False)
         monkeypatch.delenv(f"sevdesk__{field.lower()}", raising=False)
     monkeypatch.chdir(tmp_path)
@@ -45,14 +45,13 @@ def test_an_invalid_value_is_refused(clean_env, field: str, value: str):
 
 
 def test_an_empty_variable_means_unset(clean_env):
-    for field in (*FIELDS, "PAYMENT_METHOD_FIELD_SETTING_ID"):
+    for field in FIELDS:
         if field != "TOKEN":
             clean_env.setenv(f"SEVDESK__{field}", "")
 
     for sevdesk in (SevdeskSettings(_env_file=None), Settings(_env_file=None).sevdesk):
         assert (sevdesk.mode, sevdesk.account) == (IntegrationMode.DRY_RUN, IntegrationAccount.TRIAL)
         assert (sevdesk.expected_account_id, sevdesk.contact_person_id, sevdesk.hour_unit_id) == (None, None, None)
-        assert sevdesk.payment_method_field_setting_id is None
 
 
 @pytest.mark.parametrize("token", ["", "synthetic token", "synthetic-token\n", "synthetic-tökén", "synthetic\x7f"])

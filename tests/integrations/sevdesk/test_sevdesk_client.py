@@ -17,7 +17,7 @@ from app.integrations.errors import (
 )
 from app.integrations.sevdesk import client as sevdesk_client
 from app.integrations.sevdesk.client import SevdeskClient
-from app.integrations.sevdesk.models import Account, Contact, ContactCustomField, Invoice, InvoicePosition, Part
+from app.integrations.sevdesk.models import Account, Contact, Invoice, InvoicePosition, Part
 from app.integrations.transport import Exchange, Reply
 from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, TRIAL_COMPANY, FakeSevdesk, objects, page
 
@@ -49,20 +49,10 @@ POSITION = {
 }
 
 
-def _field(field_id: str, contact_id: str) -> dict[str, object]:
-    return {
-        "id": field_id,
-        "contact": {"id": contact_id, "objectName": "Contact"},
-        "contactCustomFieldSetting": {"id": "13", "objectName": "ContactCustomFieldSetting"},
-        "value": "synthetic",
-    }
-
-
 # --- one request per endpoint ---
 
 LISTING = {"limit": "100", "offset": "0", "countAll": "true"}
 USER = {"id": "11", "objectName": "SevUser", "sevClient": {"id": str(ACCOUNT_ID), "objectName": "SevClient"}}
-SETTING = {"id": "13", "objectName": "ContactCustomFieldSetting", "name": "Payment method"}
 NOTE = "knotum-api:run-0001"
 
 type Call = Callable[[SevdeskClient], Awaitable[object]]
@@ -93,38 +83,6 @@ READS = [
     _read("user", lambda c: c.get_user(11), "/SevUser/11", objects([USER]), {}, 11),
     _read("unit", lambda c: c.get_unity(12), "/Unity/12", objects([{"id": "12", "name": "Std."}]), {}, 12),
     _read("contact", lambda c: c.get_contact(21), "/Contact/21", objects([{"id": "21"}]), {}, 21),
-    _read(
-        "custom field settings",
-        lambda c: c.custom_field_settings(),
-        "/ContactCustomFieldSetting",
-        objects([SETTING]),
-        {},
-        [13],
-    ),
-    _read(
-        "custom field setting",
-        lambda c: c.get_custom_field_setting(13),
-        "/ContactCustomFieldSetting/13",
-        objects([SETTING]),
-        {},
-        13,
-    ),
-    _read(
-        "custom fields of a contact, another contact's dropped",
-        lambda c: c.contact_custom_fields(21),
-        "/ContactCustomField",
-        page([_field("1", "21"), _field("2", "22")]),
-        {"contact[id]": "21", "contact[objectName]": "Contact", **LISTING},
-        [1],
-    ),
-    _read(
-        "contacts by custom field",
-        lambda c: c.find_contacts_by_custom_field("knotum_api_party", "party-0001"),
-        "/Contact/Factory/findContactsByCustomFieldValue",
-        objects([{"id": "21", "objectName": "Contact", "customerNumber": "1001"}]),
-        {"customFieldName": "knotum_api_party", "value": "party-0001"},
-        [21],
-    ),
     _read("parts", lambda c: c.parts(), "/Part", page([PART]), LISTING, [31]),
     _read(
         "invoice numbering",
@@ -258,15 +216,6 @@ WRONG_TYPES = {
 def test_a_wrong_type_is_rejected(model: type[Part | Invoice], valid: dict[str, object], bad: dict[str, object]):
     with pytest.raises(ValueError):
         model.model_validate({**valid, **bad})
-
-
-def test_a_reference_typed_as_a_list_of_one_is_accepted():
-    field = ContactCustomField.model_validate({
-        **_field("1", "21"),
-        "contactCustomFieldSetting": [{"id": "13", "objectName": "ContactCustomFieldSetting"}],
-    })
-
-    assert field.contact_custom_field_setting.id == 13
 
 
 # --- reads: refused rather than guessed ---
@@ -456,8 +405,8 @@ async def test_no_id_appears_in_a_log_line_or_an_error_message(
     fake_sevdesk.on("GET", f"/Contact/{contact}", httpx.Response(500, json={"error": {"message": "x"}}))
     fake_sevdesk.on("GET", f"/SevUser/{contact}", objects([{"id": "1", "objectName": "SevUser"}]))
     fake_sevdesk.on("GET", f"/Unity/{contact}", objects([{"id": str(contact), "objectName": "Unity", "name": None}]))
-    fake_sevdesk.on("GET", f"/ContactCustomFieldSetting/{contact}", httpx.Response(401, json={}))
-    fake_sevdesk.on("GET", "/ContactCustomField", page([]))
+    fake_sevdesk.on("GET", f"/Invoice/{contact}", httpx.Response(401, json={}))
+    fake_sevdesk.on("GET", f"/Invoice/{contact}/getPositions", page([]))
     errors: list[Exception] = []
 
     async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
@@ -465,8 +414,8 @@ async def test_no_id_appears_in_a_log_line_or_an_error_message(
             client.get_contact(contact),
             client.get_user(contact),
             client.get_unity(contact),
-            client.get_custom_field_setting(contact),
-            client.contact_custom_fields(contact),
+            client.get_invoice(contact),
+            client.invoice_positions(contact),
         ):
             try:
                 await call
