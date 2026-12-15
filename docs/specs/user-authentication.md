@@ -106,8 +106,9 @@ express a ceiling, and a row kept without its `mode` would become the client's o
 a leak.
 
 `CLIENT_ONLY_SCOPES: frozenset[Scope]` in [`scopes.py`](../../app/core/auth/scopes.py) holds the scopes that only
-make sense for a client: `auth:users:login` in this arc (the bot arc adds `auth:users:exchange`). Granting one of
-them in `delegated` mode is refused with `invalid_scope` and grants nothing; no role's scopes contain one.
+make sense for a client: `auth:users:login` in this arc (the bot arc adds `auth:users:exchange`, billing's SF-PAY
+`billing:payment:read`, _amended 2026-12-15_). Granting one of them in `delegated` mode is refused with
+`invalid_scope` and grants nothing; no role's scopes contain one.
 
 Client API (all `auth:clients:manage`, as today):
 

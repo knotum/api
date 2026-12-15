@@ -110,6 +110,9 @@
 > **Amended 2026-12-13 by [`registration.md`](registration.md):** keeping a linked sevDesk contact's address in line
 > with the payer's CRM address (RG-P1-3, P1) is billing code owned by `registration.md` as well, a write on a row of
 > `billing.sevdesk_contact_write`; the address itself is the CRM's (`crm-api.md`, decision P).
+> **Amended 2026-12-15** (approved by the maintainer in the review of SF-PAY, #258): the payment-request lookup ignores
+> drafts outright (confirmed), `billing:payment:read` is client-only (decision X), and the request log redacts the
+> invoice number ([Payment-request lookup](#payment-request-lookup)).
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -222,7 +225,7 @@ it left to the spec, each with its reason; a row marked **pending approval** wai
 | **U - No opening balance** | A prepaid family moves to the knotum API when its running cycle in the time tracker is used up: it starts at balance 0 with a new top-up. Nothing is computed from the tracker. | No figure has to be verified per family. |
 | **V - Authorities** | Lessons an authority pays for (BuT) are billed by hand in v1: they show as "bill manually" and get no draft. | Rare, and an authority may ask for an e-invoice ([L2](#recorded-not-resolved)). |
 | **W - What families see** | Nothing new in v1 but, once the maintainer turns sending on, the invoice mail of [Invoice mail](#invoice-mail) (approved 2026-12-13, M13). The maintainer reads a balance from the statement when a family asks. | The admin app comes first. _Amended 2026-12-09: was "Nothing new in v1" and "The admin helper comes first"._ |
-| **X - Scopes** | `billing:read` and `billing:write` on `Scope`; the `admin` role holds both. `billing:payment:read` allows only the payment-request lookup (SF-PAY): an `application` grant of knotum Site's own client, not in the `admin` role and not in `VOUCHED_SCOPES`. | One permission system (sketch, principle 5); the page that answers families needs an invoice's payment state, not the billing data. _Amended 2026-11-25: `billing:payment:read`._ |
+| **X - Scopes** | `billing:read` and `billing:write` on `Scope`; the `admin` role holds both. `billing:payment:read` allows only the payment-request lookup (SF-PAY): an `application` grant of knotum Site's own client, not in the `admin` role and not in `VOUCHED_SCOPES`. It is in `CLIENT_ONLY_SCOPES`, so a `delegated` grant is refused and no person's token carries it. | One permission system (sketch, principle 5); the page that answers families needs an invoice's payment state, not the billing data. _Amended 2026-11-25: `billing:payment:read`._ _Amended 2026-12-15 by the maintainer in the review of SF-PAY: client-only, since no person ever asks - the page asks as knotum Site's server, as `registration.md`'s decision Y has it for `registration:submit`; was "an `application` grant of knotum Site's own client, not in the `admin` role and not in `VOUCHED_SCOPES`", which a `delegated` grant could still reach._ |
 | **Y - Testing** | Every write test against sevDesk runs on a synthetic trial account, through the two trial recipes only - `just contract-sevdesk` (SF1-3a) and `just sevdesk-spike` (SF1-3b) - and an agent runs either only after the maintainer's go in the session. The real account never gets a test object. Checks of the admin screens run only against a local knotum API with `just seed-demo` data (SF2-3). `httpx` becomes a direct runtime dependency with SF1-1 (it is already installed through `fastapi[standard]`); any other new runtime dependency is asked first. | ADR 0010; a draft cannot be deleted through the documented API. |
 | **Z - Cut-over** | The time tracker ends in a hard cut-over on the first day of a month, after one month in parallel and a full export. No import, no write-back. | One month side by side shows every difference while the old way still works; after it, a lesson has one system of record. The export keeps the old records. |
 | **AA - Unconfirmed** | A lesson is **unconfirmed** while no person has decided its outcome: `confirmed_at` is NULL. Every person's write that sets a status other than `planned`, or sets `billable`, stamps it - `PATCH /lessons/{lesson_id}`, the cancellation route, `POST /lessons` with `status` `held`; setting `planned` clears it; the import never sets it. The stamp is the caller's, not the status's: the import sets `cancelled` through the same `update_lesson`, so only a call that says it is a person's decision stamps (SF2-4). "Not confirmed yet" is `ended=true&confirmed=false`: a past `planned` lesson, or a `cancelled` one the import created from `Abgesagt`. | `cancelled` and not billable meant two things - imported and undecided, or the maintainer's goodwill (knotum Site's ask A-B3). A stamp tells them apart without a new status, and both devices show the same list. _Added 2026-12-09._ |
@@ -1263,7 +1266,9 @@ frontend's workflow: it keeps no state of knotum Site's, and any client granted 
   database - and works in `dry_run`, which sends reads.
 - **The answer.** `200` carries exactly four fields: `invoice_number`, `state` (`open` or `paid`),
   `open_amount_cents` (`int`) and `paypal` (`allowed` or `blocked`). Nothing else - no name, contact or customer
-  number - in the response or in a log line.
+  number - in the response or in a log line. The request log writes the path with `{invoice_number}` in place of
+  whatever follows `payment-requests` (`REDACTED_PATH_SEGMENTS`; a visitor may type a name there). _Added 2026-12-15
+  by the maintainer in review: a number points to a family through sevDesk._
 
   | sevDesk reports for the number | Answer |
   |---|---|
@@ -1280,10 +1285,12 @@ frontend's workflow: it keeps no state of knotum Site's, and any client granted 
   carries the `/zahlung` link too, and its number ends on knotum Site's "not found" page. `404` never says which case
   it was. Anything the table does not name - several invoices under one number, another status, an open amount
   below 0, a sum that does not parse - is `502 sevdesk_unavailable`: the page then fails closed and redirects
-  nobody. Drafts (status 100) are set aside first, as a draft can keep a number an issued invoice took (Q3,
-  `RE-1003` in `deleted-read-187`): only several invoices under one number that are no draft are ambiguous, exactly
-  one is answered by the table, and drafts alone are `404 invoice_not_payable`. _Decided 2026-11-25 by the session
-  lead under the maintainer's go to build SF-PAY; awaits the maintainer's confirmation in review._
+  nobody. Drafts (status 100) are ignored outright, as if sevDesk had not listed them: a draft is never sent and
+  never payable, and it can keep a number an issued invoice took (Q3, `RE-1003` in `deleted-read-187`). So only
+  several invoices under one number that are no draft are ambiguous, exactly one is answered by the table, and
+  drafts alone are `404 invoice_not_payable`, as no invoice is. _Decided 2026-11-25 by the session lead under the
+  maintainer's go to build SF-PAY; confirmed by the maintainer in review on 2026-12-15: the lookup never needs a
+  draft._
 - **PayPal blocked.** `paypal` is `blocked` when the contact's `customerNumber` is one of
   `BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS`, compared exactly; otherwise `allowed`. A contact without a customer
   number is `allowed`. The setting is never logged.
@@ -2399,7 +2406,8 @@ The route is a read of the billing domain - is an invoice open, how much is left
 by PayPal - not one frontend's workflow ([`AGENTS.md`](../../AGENTS.md)); confirmed by the maintainer on 2026-11-25._
 
 - _Technique:_ the [Payment-request lookup](#payment-request-lookup). `Scope.BILLING_PAYMENT_READ`
-  (`billing:payment:read`) in `scopes.py`, in no entry of `ROLE_SCOPES` and not in `VOUCHED_SCOPES` (decision X).
+  (`billing:payment:read`) in `scopes.py`, in no entry of `ROLE_SCOPES` and not in `VOUCHED_SCOPES` (decision X); in
+  `CLIENT_ONLY_SCOPES`, so the route guards with `require_application_scopes` (_amended 2026-12-15_).
   `InvoiceNotPayableError` joins `app/services/billing/errors.py`. No own limit on lookups in v1: no `429`, no new
   error category; revisit if sevDesk throttling is observed.
   `BillingSettings` gains `paypal_blocked_customer_numbers` (`BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS`), with its
@@ -2429,10 +2437,13 @@ by PayPal - not one frontend's workflow ([`AGENTS.md`](../../AGENTS.md)); confir
         setting empty.
   - [x] The `200` body holds the four fields only; no response, log line or error message holds a name, a contact
         id or a customer number (test on captured logs).
+  - [x] The request log shows the path with `{invoice_number}`, never the number nor anything else a visitor typed
+        (DP-5, rows of the logged-path table; added 2026-12-15).
   - [x] A failed read - a `429` of sevDesk's included - is `502 sevdesk_unavailable`, a refusal or a failed
         identity read `502 sevdesk_refused`; the transport sees reads only, and no row changes.
   - [x] `billing:read` or `billing:write` alone is `403`; the `admin` role does not hold `billing:payment:read`, and
-        a token from the Discord exchange never carries it.
+        a token from the Discord exchange never carries it. It is client-only: a `delegated` grant is refused, and no
+        person's token carries it (AUTH-7; added 2026-12-15).
   - [x] `--invoice-number` sends only the identity reads and `GET /Invoice` with the filter, and prints counts, the
         exact match, type and status - never a name, contact, customer number or amount (test on a synthetic
         response).

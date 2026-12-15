@@ -53,7 +53,11 @@ class Scope(StrEnum):
     )
 
 
-CLIENT_ONLY_SCOPES: frozenset[Scope] = frozenset({Scope.AUTH_USERS_LOGIN, Scope.AUTH_USERS_EXCHANGE})
+CLIENT_ONLY_SCOPES: frozenset[Scope] = frozenset({
+    Scope.AUTH_USERS_LOGIN,
+    Scope.AUTH_USERS_EXCHANGE,
+    Scope.BILLING_PAYMENT_READ,
+})
 """Scopes that only make sense for a client: grantable in ``application`` mode only, in no role's scopes."""
 
 VOUCHED_SCOPES: frozenset[Scope] = frozenset({Scope.CRM_READ, Scope.CRM_READ_OWN, Scope.CRM_WRITE})

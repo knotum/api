@@ -1,7 +1,8 @@
 from fastapi import APIRouter
 
 from app.api.v1.common import error_responses
-from app.core.auth import Scope, require_scopes
+from app.core.auth import Scope
+from app.core.auth.dependencies import require_application_scopes
 from app.services.billing import payment_requests as payment_requests_service
 from app.services.billing.errors import InvoiceNotPayableError, SevdeskRefusedError, SevdeskUnavailableError
 
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/payment-requests")
 
 @router.get(
     "/{invoice_number}",
-    dependencies=[require_scopes(Scope.BILLING_PAYMENT_READ)],
+    dependencies=[require_application_scopes(Scope.BILLING_PAYMENT_READ)],
     responses=error_responses(InvoiceNotPayableError, SevdeskUnavailableError, SevdeskRefusedError),
 )
 async def get_payment_request(
@@ -23,8 +24,8 @@ async def get_payment_request(
     PayPal is allowed. Writes nothing.
 
     A number without a payable invoice - none, a draft, a cancellation, a cancelled original, another document such as
-    a dunning letter - is `invoice_not_payable`, which never says which; a draft under the number of an issued
-    invoice is set aside. A sevDesk that cannot be read, or answers anything else - several invoices under one number
+    a dunning letter - is `invoice_not_payable`, which never says which; a draft is ignored, also under the number of an
+    issued invoice. A sevDesk that cannot be read, or answers anything else - several invoices under one number
     that are no draft, an unknown status - is `sevdesk_unavailable`; a configuration that is refused is
     `sevdesk_refused`.
     """

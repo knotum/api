@@ -87,8 +87,8 @@ class Route:
     json: dict[str, Any] | None = None
     reach: bool = False
     """Reach-aware (``require_access``): a person restricted to ``:own`` passes, an application with it does not."""
-    login_client: bool = False
-    """The login client's alone: an application principal, never a person's token."""
+    client_only: bool = False
+    """A client-only scope's route: an application principal alone, never a person's token."""
     declared: frozenset[str] = frozenset()
     """Error codes the route documents whose answers the DB tests drive; ``errors`` adds its own."""
     public: bool = False
@@ -312,16 +312,16 @@ ROUTES: dict[tuple[str, str], Route] = {
             ALREADY_LINKED,
         ),
         json={"token": "sf_ua_the-link-code", "discord_user_id": SNOWFLAKE},
-        login_client=True,
+        client_only=True,
     ),
     ("POST", "/api/v1/auth/password/redeem"): Route(
         Scope.AUTH_USERS_LOGIN,
-        login_client=True,
+        client_only=True,
         declared=frozenset({"invalid_action_token", "weak_password"}),
         json={"token": "sf_ua_the-reset-token", "new_password": "correct horse battery staple"},
     ),
     ("POST", "/api/v1/auth/revoke"): Route(
-        Scope.AUTH_USERS_LOGIN, login_client=True, json={"refresh_token": "sf_rt_the-refresh-token"}
+        Scope.AUTH_USERS_LOGIN, client_only=True, json={"refresh_token": "sf_rt_the-refresh-token"}
     ),
     # crm: reads need crm:read - the party reads admit a person restricted to their reach - and writes crm:write
     ("GET", "/api/v1/crm/parties"): Route(Scope.CRM_READ, reach=True),
@@ -539,6 +539,7 @@ ROUTES: dict[tuple[str, str], Route] = {
             "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed",
         ),
         scope=Scope.BILLING_PAYMENT_READ,
+        client_only=True,
     ),
     # calendar: every route needs calendar:manage, reads too
     ("GET", "/api/v1/calendar/mailboxes"): _mailboxes("list_mailboxes"),
@@ -625,7 +626,7 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
             response = await client.request(method, path, json=route.json, headers=headers)
             assert _passed_guard_and_validation(response.status_code), response.text
 
-        if route.login_client:
+        if route.client_only:
             app.dependency_overrides[auth_dependencies.get_current_principal] = _person_with_every_scope
             response = await client.request(method, path, json=route.json)
             assert (response.status_code, response.json()) == (
@@ -722,7 +723,7 @@ def _lacking(route: Route) -> list[dict[str, str]]:
         application_headers(*(set(Scope) - {route.scope})),
         person_headers(*(set(Scope) - CLIENT_ONLY_SCOPES - person_lacks)),
     ]
-    if route.login_client:
+    if route.client_only:
         lacking.append(person_headers(*VOUCHED_SCOPES, login=DiscordLogin(), client_id="knotum-bot"))
     return lacking
 
@@ -731,7 +732,7 @@ def _holding(route: Route) -> list[dict[str, str]]:
     if route.scope is None:
         return [application_headers(Scope.CRM_READ), person_headers(Scope.ACCOUNT_SELF)]
     holding = [application_headers(route.scope)]
-    if not route.login_client:
+    if not route.client_only:
         holding.append(person_headers(route.scope))
     if route.reach:
         holding.append(person_headers(Scope.ACCOUNT_SELF, Scope.CRM_READ_OWN))
