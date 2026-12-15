@@ -146,6 +146,7 @@ app/api/v1/common/
   responses.py                   error_responses(*error_types); legacy error_response stays until P1-1
   pagination.py                  PageParams, PageQuery, Page[T]                                      (new)
   openapi.py                     operation_id, OPENAPI_TAGS, customize_openapi                       (new)
+  plaintext.py                   PlaintextSecret, register_no_store              (user-authentication, #163)
 app/services/crm/errors.py       PartyNotFoundError and the CRM error catalog (crm-api.md)            (new)
 ```
 

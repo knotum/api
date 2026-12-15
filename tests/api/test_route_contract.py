@@ -1,18 +1,21 @@
 """One test per route the app serves: who may call it, and what each of its domain errors answers.
 
 AUTH-2, AUTH-3, BIL-1, CAL-10 and CRM-14 (the guard), API-2, API-3 and API-5 (the domain errors and their
-documentation). ``ROUTES`` names every route with the scope it demands, which must follow its domain's rule; a route
-added without a row fails here, one left out of `openapi.json` too unless ``HIDDEN`` names it. Each error row stubs
-the service function the route calls, raises the error with an internal message and pins the status, ``code`` and
-``detail`` a client sees; every route documents exactly the codes of its rows and its ``declared`` ones.
+documentation), AUTH-24 (no answer of a route that returns a secret is cached). ``ROUTES`` names every route with the
+scope it demands, which must follow its domain's rule; a route added without a row fails here, one left out of
+`openapi.json` too unless ``HIDDEN`` names it. Each error row stubs the service function the route calls, raises the
+error with an internal message and pins the status, ``code`` and ``detail`` a client sees; every route documents
+exactly the codes of its rows and its ``declared`` ones. Every answer obeys ``_caching_rule``.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.routing import APIRoute, iter_route_contexts
@@ -72,6 +75,9 @@ PATH_VALUES = {
 INTERNAL = "internal: row 7f3a of lessons.quokka@example.org"
 FORBIDDEN = {"detail": "Not enough permissions", "code": "forbidden"}
 DERIVED_CODES = {"validation_error", "missing_token", "invalid_token", "forbidden"}
+SECRET_PROPERTY = re.compile(r"(?:^|_)(?:token|secret)$")
+"""A string property so named in a success schema is a plaintext secret: `token`, `access_token`, `client_secret`."""
+NO_STORE = {"cache-control": "no-store", "pragma": "no-cache"}
 
 type Error = tuple[Exception, int, str, str]
 """A domain error a route answers: the raised error, the status, the ``code`` and the ``detail`` a client sees."""
@@ -611,6 +617,7 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
     assert _documented_scopes(operation) == _required_scopes(route)
 
     async with stubbed_client(raise_app_exceptions=False) as client:
+        client.event_hooks["response"].append(_caching_rule(operation))
         unauthenticated = await client.request(method, path)
         assert unauthenticated.status_code == 401
         assert unauthenticated.json()["code"] == "unauthorized"
@@ -758,6 +765,31 @@ def _documented_codes(operation: dict[str, Any]) -> set[str]:
         for response in operation["responses"].values()
         for code in response.get("content", {}).get("application/json", {}).get("examples", {})
     } - DERIVED_CODES
+
+
+def _caching_rule(operation: dict[str, Any]):
+    """Every answer of a route whose success schema returns a secret forbids caching, whatever its status; no answer
+    of another route says anything about caching. Read from the document, not from the code that sends the headers.
+    """
+    schemas = app.openapi()["components"]["schemas"]
+    properties = {
+        name: schema
+        for status, response in operation["responses"].items()
+        if status.startswith("2")
+        and (ref := response.get("content", {}).get("application/json", {}).get("schema", {}).get("$ref"))
+        for name, schema in schemas[ref.rpartition("/")[2]].get("properties", {}).items()
+    }
+    returns_secret = any(
+        SECRET_PROPERTY.search(name)
+        and "string" in {schema.get("type"), *(a.get("type") for a in schema.get("anyOf", []))}
+        for name, schema in properties.items()
+    )
+
+    async def check(response: httpx.Response) -> None:
+        sent = {name: response.headers[name] for name in NO_STORE if name in response.headers}
+        assert sent == (NO_STORE if returns_secret else {}), response.status_code
+
+    return check
 
 
 def _raises(error: Exception):

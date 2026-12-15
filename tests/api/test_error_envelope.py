@@ -1,4 +1,5 @@
-"""Every non-2xx response of the real app carries the error envelope (API-1, API-2, API-6; ADR 0006)."""
+"""Every non-2xx response of the real app carries the error envelope (API-1, API-2, API-6; ADR 0006); a 500 of a route
+that returns a secret forbids caching too (AUTH-24)."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from app.core.db.dependencies import get_db_session
 from app.core.db.models import Subject
 from app.core.errors import NotFoundError
 from app.main import app
+from app.services.auth import action_tokens as action_tokens_service
 from app.services.auth import users as users_service
 from tests.api.stubbed_app import application_headers, stubbed_client
 
@@ -80,15 +82,29 @@ async def test_error_body_is_the_envelope(case: Case, monkeypatch):
         assert "errors" not in response.json()
 
 
-async def test_unexpected_exception_is_a_500_envelope_without_internals(monkeypatch):
-    monkeypatch.setattr(users_service, "load_user_account", _raises(RuntimeError("connection string leaked: 7f3a")))
+@pytest.mark.parametrize(
+    ("method", "path", "service", "no_store"),
+    [
+        ("GET", f"{USERS}/{uuid4()}", (users_service, "load_user_account"), False),
+        # Built outside every middleware: the handler adds the no-store headers itself (AUTH-24).
+        ("POST", f"{USERS}/{uuid4()}/invitation", (action_tokens_service, "issue_action_token"), True),
+    ],
+    ids=["any_route", "a_route_that_returns_a_secret"],
+)
+async def test_unexpected_exception_is_a_500_envelope_without_internals(
+    method: str, path: str, service: tuple[object, str], no_store: bool, monkeypatch
+):
+    monkeypatch.setattr(*service, _raises(RuntimeError("connection string leaked: 7f3a")))
 
     async with stubbed_client(raise_app_exceptions=False) as client:
-        response = await client.get(f"{USERS}/{uuid4()}", headers=_headers((Scope.AUTH_USERS_MANAGE,)))
+        response = await client.request(method, path, headers=_headers((Scope.AUTH_USERS_MANAGE,)))
 
     assert response.status_code == 500
     assert response.json() == {"detail": "Internal server error", "code": "internal_error"}
     assert response.headers["x-request-id"]
+    assert (response.headers.get("cache-control"), response.headers.get("pragma")) == (
+        ("no-store", "no-cache") if no_store else (None, None)
+    )
 
 
 async def test_a_failing_commit_behind_a_write_is_the_500_envelope_not_a_2xx(monkeypatch):

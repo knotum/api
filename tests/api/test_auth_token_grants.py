@@ -1,6 +1,6 @@
 """The token endpoint without a database: parsing the form, dispatching on the grant, and turning a denial into its
-OAuth2 answer (AUTH-1, AUTH-5, AUTH-6, AUTH-18, AUTH-19; user-authentication spec, P0-8; the Discord-user grant:
-bot-decoupling spec, P0-7)."""
+OAuth2 answer (AUTH-1, AUTH-5, AUTH-6, AUTH-18, AUTH-19, AUTH-24; user-authentication spec, P0-8; the Discord-user
+grant: bot-decoupling spec, P0-7)."""
 
 import inspect
 from datetime import UTC, datetime, timedelta
@@ -64,8 +64,11 @@ class _Fakes:
 
 
 async def _post(data: dict[str, str], **kwargs: Any) -> httpx.Response:
+    """Every answer of the endpoint - token, denial or refused form - forbids caching (AUTH-24; RFC 6749, 5.1)."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
-        return await client.post("/api/v1/auth/token", data=data, **kwargs)
+        response = await client.post("/api/v1/auth/token", data=data, **kwargs)
+    assert (response.headers["cache-control"], response.headers["pragma"]) == ("no-store", "no-cache")
+    return response
 
 
 def _token(*, scope: str) -> CreatedAccessToken:

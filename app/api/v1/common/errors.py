@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.errors import ConflictError, DomainError, DomainValidationError, NotFoundError, UpstreamError
 from app.core.logging import REQUEST_ID_HEADER, get_request_id
 
+from .plaintext import no_store_headers
 from .schemas import ErrorResponse, FieldError
 
 STATUS_BY_ERROR: dict[type[DomainError], int] = {
@@ -123,10 +124,13 @@ def register_exception_handlers(app: FastAPI) -> None:
         # Runs in Starlette's outermost ServerErrorMiddleware, which re-raises after responding. The
         # request-logging middleware sits inside it and has logged the traceback by then, so this
         # only shapes the body - and never shows the exception's message. For the same reason the
-        # middleware cannot stamp this response, so the request id is added here.
+        # middleware cannot stamp this response, so the request id - and for a route that returns a plaintext
+        # secret, the no-store headers - are added here.
         request_id = get_request_id(request)
-        headers = {REQUEST_ID_HEADER: request_id} if request_id else None
-        return _envelope(500, ErrorResponse(detail=INTERNAL_ERROR_DETAIL, code=INTERNAL_ERROR_CODE), headers=headers)
+        headers = ({REQUEST_ID_HEADER: request_id} if request_id else {}) | no_store_headers(request.scope)
+        return _envelope(
+            500, ErrorResponse(detail=INTERNAL_ERROR_DETAIL, code=INTERNAL_ERROR_CODE), headers=headers or None
+        )
 
 
 def _phrase_for(status_code: int) -> str:

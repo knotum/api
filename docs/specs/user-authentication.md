@@ -9,6 +9,8 @@
 > live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
 > `tests/api/test_auth_token_grants.py`; the slices below name the tests they had then.
 > Tracking: [#85](https://github.com/knotum/api/issues/85)
+> Amended on 2026-12-15 ([#163](https://github.com/knotum/api/issues/163)): no response that carries a plaintext
+> secret is cached - see "Plaintext exists once" under [Security rules](#security-rules).
 > The bot parts are superseded by [`bot-decoupling.md`](bot-decoupling.md) (2026-09): the bot schema, the grant
 > engine and `bot:*` leave the knotum API; the token exchange and Discord links are built there, tutor reach in its own arc.
 > Builds on the [project sketch](../PROJECT.md), [`api-conventions.md`](api-conventions.md), goal 4 of
@@ -492,7 +494,17 @@ The catalog is closed: a requirement that seems to need another class or `code` 
   portal and the reverse proxy. Accepted trade-off: whoever knows an e-mail can keep its password login locked (15
   minutes per attempt); existing sessions are unaffected.
 - **Plaintext exists once.** Refresh and action tokens appear in the response that creates them and are stored as
-  digests only; never in logs, audit details or error messages.
+  digests only; never in logs, audit details or error messages. No cache keeps that response either: every answer
+  of a route that returns a plaintext secret - success, OAuth2 denial, taxonomy error and the catch-all 500 alike -
+  carries `Cache-Control: no-store` and `Pragma: no-cache` (RFC 6749, section 5.1, names both for the token
+  endpoint; the other routes get the same answer). No other route sends either header. A response model types such
+  a field `PlaintextSecret` ([`plaintext.py`](../../app/api/v1/common/plaintext.py)); that is the whole opt-in:
+  `register_no_store` stamps every response of its routes, and the catch-all 500 handler, which runs outside every
+  middleware, adds the headers itself. Today: `POST /auth/token` (`access_token`, `refresh_token`),
+  `POST /auth/clients/{client_id}/secrets` (`client_secret`) and the invitation, password reset and Discord link
+  code under `POST /auth/users/{user_id}/...` (`token`). `openapi.json` does not declare the headers - it declares
+  no response header at all. `test_route_contract.py` reads which routes return a secret from their success
+  schemas (a string property named `token`, `*_token` or `*_secret`), so a model that forgets the type fails there.
 - **Denials are returned** (decision O). `create_token` is the single place that turns a denial into an
   `ApiError` response, for all three grants.
 - **Client-only scopes never reach a person's token:** they are grantable in `application` mode only and are in no
