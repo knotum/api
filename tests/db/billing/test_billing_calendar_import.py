@@ -272,7 +272,12 @@ async def test_a_planned_lesson_follows_a_late_cancellation_and_is_then_touched(
 
     lesson = await _lesson_of(session, "lesson")
     assert counts.lessons_updated == 1
-    assert (lesson.status, lesson.billable, lesson.payer_party_id) == (LessonStatus.CANCELLED, False, None)
+    assert (lesson.status, lesson.billable, lesson.payer_party_id, lesson.confirmed_at) == (
+        LessonStatus.CANCELLED,
+        False,
+        None,
+        None,
+    )
 
 
 @pytest.mark.parametrize("minutes", [50, 0, 24 * 60 + 15], ids=["off-the-quarter-hour", "no-length", "over-a-day"])
@@ -477,10 +482,10 @@ async def test_a_late_cancellation_becomes_a_cancelled_lesson_that_is_not_billab
     counts = await run(dt.date(2026, 11, 30), dt.date(2026, 12, 6))
 
     assert counts == ImportCounts(occurrences=2, lessons_created=2)
-    assert [(lesson.status, lesson.billable, lesson.payer_party_id) for lesson in await _lessons(session)] == [
-        (LessonStatus.CANCELLED, False, None),
-        (LessonStatus.CANCELLED, False, None),
-    ]
+    assert [
+        (lesson.status, lesson.billable, lesson.payer_party_id, lesson.confirmed_at)
+        for lesson in await _lessons(session)
+    ] == [(LessonStatus.CANCELLED, False, None, None), (LessonStatus.CANCELLED, False, None, None)]
     assert {event.cancelled for event in await session.scalars(select(CalendarEvent))} == {True}
 
 

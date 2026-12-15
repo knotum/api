@@ -63,7 +63,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 - **`app/services/crm/`** - the CRM services (function modules, `session` first, no commits, no
   `app.api` imports): `parties.py` (`PARTY_GRAPH`, `load_party`, `saved`, list, delete), `persons.py`,
   `companies.py`, `roles.py`, `contact_infos.py`, `relations.py`, `subjects.py`, `payers.py` (`resolve_payer`, a
-  read for billing), `inputs.py` (enums, input dataclasses and `normalize_contact_value`, shared with the API),
+  read for billing), `names.py` (`display_name`, the one naming rule, and `display_names`, billing's batch read),
+  `inputs.py` (enums, input dataclasses and `normalize_contact_value`, shared with the API),
   `errors.py` (the error catalog). Imports no other domain.
 - **`app/services/billing/`** - the billing services, in the CRM's shape: `lessons.py`, `rates.py`, `payers.py` (the
   payer of a lesson, the one writer of `ext.sevdesk_contact` and of `billing.manual_payer`), `students.py` (the

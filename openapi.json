@@ -835,6 +835,17 @@
         "title": "CalendarRule",
         "type": "object"
       },
+      "CalendarState": {
+        "description": "Where a lesson stands with its appointment, from its occurrence's flags (billing spec, SF2-4).",
+        "enum": [
+          "none",
+          "in_calendar",
+          "changed",
+          "vanished"
+        ],
+        "title": "CalendarState",
+        "type": "string"
+      },
       "CompanyCreateRequest": {
         "description": "Body of `POST /companies`.",
         "properties": {
@@ -1320,7 +1331,7 @@
         "type": "string"
       },
       "LessonCreateRequest": {
-        "description": "Body of `POST /lessons`: a lesson added by hand. It starts `planned` and not billable.",
+        "description": "Body of `POST /lessons`: a lesson added by hand. It starts `planned` and not billable, or - with `status`\n`held` - ticked at once: billable, with its payer stored, and confirmed.",
         "properties": {
           "minutes": {
             "description": "The duration, a multiple of 15.",
@@ -1371,6 +1382,16 @@
             ],
             "format": "date-time",
             "title": "Starts At",
+            "type": "string"
+          },
+          "status": {
+            "default": "planned",
+            "description": "`planned` (the default), or `held` to add and tick the lesson in one call.",
+            "enum": [
+              "planned",
+              "held"
+            ],
+            "title": "Status",
             "type": "string"
           },
           "student_id": {
@@ -1450,10 +1471,33 @@
             "title": "Billable",
             "type": "boolean"
           },
+          "calendar_state": {
+            "$ref": "#/components/schemas/CalendarState",
+            "description": "`none` for a lesson added by hand; else its appointment: `in_calendar`, `changed` (the maintainer has to look)\nor `vanished` (gone from the calendar while the lesson stays)."
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a person first decided the lesson's outcome; `null` while nobody did. An ended lesson without it is \"not\nconfirmed yet\".",
+            "title": "Confirmed At"
+          },
           "created_at": {
             "description": "When the lesson was recorded.",
             "format": "date-time",
             "title": "Created At",
+            "type": "string"
+          },
+          "ends_at": {
+            "description": "When the lesson ends: `starts_at` plus `minutes`, in UTC.",
+            "format": "date-time",
+            "title": "Ends At",
             "type": "string"
           },
           "id": {
@@ -1478,6 +1522,44 @@
             ],
             "description": "Free-text note.",
             "title": "Note"
+          },
+          "payer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the payer stored when the lesson became billable; `null` on a lesson that is not billable - every\n`planned` one included - and on a billable one whose student had several payers.",
+            "title": "Payer Id"
+          },
+          "planned_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The appointment's length in whole minutes as the import last saw it; `null` for a lesson added by hand.",
+            "title": "Planned Minutes"
+          },
+          "planned_starts_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The appointment's start as the import last saw it, in UTC; `null` for a lesson added by hand.",
+            "title": "Planned Starts At"
           },
           "rate_cents_per_hour": {
             "anyOf": [
@@ -1507,6 +1589,11 @@
             "title": "Student Id",
             "type": "string"
           },
+          "student_name": {
+            "description": "The student's display name, as the CRM shows it.",
+            "title": "Student Name",
+            "type": "string"
+          },
           "subject": {
             "description": "The subject as a label (`Mathe`), as the calendar title names it.",
             "title": "Subject",
@@ -1522,11 +1609,18 @@
         "required": [
           "id",
           "student_id",
+          "student_name",
           "subject",
           "starts_at",
           "minutes",
+          "ends_at",
           "status",
           "billable",
+          "payer_id",
+          "confirmed_at",
+          "calendar_state",
+          "planned_starts_at",
+          "planned_minutes",
           "rate_cents_per_hour",
           "note",
           "created_at",
@@ -8158,6 +8252,79 @@
               "description": "Only lessons in this status.",
               "title": "Status"
             }
+          },
+          {
+            "description": "Only lessons whose stored payer is this party.",
+            "in": "query",
+            "name": "payer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only lessons whose stored payer is this party.",
+              "title": "Payer Id"
+            }
+          },
+          {
+            "description": "Only lessons that are billable (`true`) or are not (`false`).",
+            "in": "query",
+            "name": "billable",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only lessons that are billable (`true`) or are not (`false`).",
+              "title": "Billable"
+            }
+          },
+          {
+            "description": "Only lessons that have ended (`true`: start plus minutes is the request's time or earlier) or have not (`false`).",
+            "in": "query",
+            "name": "ended",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only lessons that have ended (`true`: start plus minutes is the request's time or earlier) or have not (`false`).",
+              "title": "Ended"
+            }
+          },
+          {
+            "description": "Only lessons a person decided (`true`) or nobody did (`false`). `ended=true&confirmed=false` is \"not confirmed yet\".",
+            "in": "query",
+            "name": "confirmed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only lessons a person decided (`true`) or nobody did (`false`). `ended=true&confirmed=false` is \"not confirmed yet\".",
+              "title": "Confirmed"
+            }
           }
         ],
         "responses": {
@@ -8251,7 +8418,7 @@
         ]
       },
       "post": {
-        "description": "Add a lesson by hand. It starts `planned`; tick it with `PATCH`. The `Location` header points to it.",
+        "description": "Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once.\nThe `Location` header points to it.",
         "operationId": "billing_create_lesson",
         "requestBody": {
           "content": {

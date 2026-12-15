@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -2689,19 +2689,19 @@ Needed before the release that lets SF2-7's write leave._
   `tests/db/billing/test_billing_lessons_api.py`, whose unknown parameter must not be one of the new filters.
 - _Tests:_ BIL-3, BIL-22, BIL-23, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] A tick, a status, `billable` and `POST /lessons` with `held` stamp `confirmed_at`; `planned` clears it; an
+  - [x] A tick, a status, `billable` and `POST /lessons` with `held` stamp `confirmed_at`; `planned` clears it; an
         import that creates, follows or cancels a lesson, and an assignment of an occurrence whose appointment is
         cancelled, never set it (DB tests).
-  - [ ] `ended=true&confirmed=false` returns exactly the past `planned` lessons and the imported `cancelled` ones
+  - [x] `ended=true&confirmed=false` returns exactly the past `planned` lessons and the imported `cancelled` ones
         nobody decided - one that ended a minute ago included, one that ends in a minute not; its `total` is the
         count.
-  - [ ] The revision's backfill leaves a `cancelled` lesson that is not billable unconfirmed and stamps the others;
+  - [x] The revision's backfill leaves a `cancelled` lesson that is not billable unconfirmed and stamps the others;
         upgrade, downgrade by one and upgrade again pass.
-  - [ ] A lesson's `calendar_state` follows its occurrence's flags; `planned_minutes` is the occurrence's length as
+  - [x] A lesson's `calendar_state` follows its occurrence's flags; `planned_minutes` is the occurrence's length as
         last seen.
-  - [ ] Names equal what `GET /crm/parties/{party_id}` shows; a page of 50 lessons costs a fixed number of
+  - [x] Names equal what `GET /crm/parties/{party_id}` shows; a page of 50 lessons costs a fixed number of
         statements (statement count test).
-  - [ ] Mutation probe: with the import's `update_lesson` call passing `decided=True`, a named test fails.
+  - [x] Mutation probe: with the import's `update_lesson` call passing `decided=True`, a named test fails.
 
 **SF2-5 - Cancellation details.** _Needs SF2-4._
 

@@ -11,7 +11,21 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Company, Lesson, Party, PartyType, Person
+from app.api.v1.crm.schemas import party_detail
+from app.core.db.models import (
+    CalendarEvent,
+    Company,
+    Lesson,
+    LessonStatus,
+    Party,
+    PartyType,
+    Person,
+    PreferredMeetingTool,
+)
+from app.services.billing import lessons
+from app.services.crm import persons
+from app.services.crm.inputs import StudentRoleData
+from app.services.crm.parties import load_party
 
 pytestmark = pytest.mark.db
 
@@ -59,11 +73,18 @@ async def test_a_lesson_added_by_hand_starts_planned_and_not_billable(client: As
     assert lesson == {
         "id": lesson["id"],
         "student_id": str(student),
+        "student_name": "Student B",
         "subject": "Mathe",
         "starts_at": "2026-11-02T15:00:00Z",
         "minutes": 45,
+        "ends_at": "2026-11-02T15:45:00Z",
         "status": "planned",
         "billable": False,
+        "payer_id": None,
+        "confirmed_at": None,
+        "calendar_state": "none",
+        "planned_starts_at": None,
+        "planned_minutes": None,
         "rate_cents_per_hour": None,
         "note": "extra",
         "created_at": lesson["created_at"],
@@ -378,6 +399,7 @@ async def test_a_patch_corrects_the_lessons_data_and_an_empty_one_changes_nothin
         "subject": "Physik",
         "starts_at": "2026-11-02T16:15:00Z",
         "minutes": 90,
+        "ends_at": "2026-11-02T17:45:00Z",
         "note": None,
         "updated_at": corrected.json()["updated_at"],
     }
@@ -452,3 +474,160 @@ async def test_the_list_filters_by_berlin_days_both_included(
     assert await _ids(client, **{"from": before, "to": after}) == [lesson["id"]]
     assert await _ids(client, to=before) == []
     assert await _ids(client, **{"from": after}) == []
+
+
+# --- confirmation, the read for the screens and its filters (SF2-4) ---
+
+
+async def _as_the_import_cancels(session: AsyncSession, lesson: dict[str, Any]) -> None:
+    """Cancel the lesson as the import does from `Abgesagt`: no person's decision."""
+    await lessons.update_lesson(session, uuid.UUID(lesson["id"]), status=LessonStatus.CANCELLED)
+
+
+async def _with_occurrence(session: AsyncSession, student: uuid.UUID, **flags: bool) -> Lesson:
+    """A lesson the import made from an occurrence of 50 minutes that starts a quarter hour before it."""
+    start = datetime(2026, 11, 2, 15, tzinfo=UTC)
+    event = CalendarEvent(
+        external_id=f"event-{uuid.uuid4()}",
+        starts_at=start - timedelta(minutes=15),
+        ends_at=start + timedelta(minutes=35),
+        cancelled=False,
+        last_seen_at=start,
+        **flags,
+    )
+    session.add(event)
+    await session.flush()
+    return await lessons.create_lesson(
+        session, student_id=student, subject="Mathe", starts_at=start, minutes=60, calendar_event_id=event.id
+    )
+
+
+@pytest.mark.parametrize(
+    ("imported_as", "change", "confirmed"),
+    [
+        (None, {"status": "held"}, True),
+        (None, {"status": "not_held"}, True),
+        (None, {"status": "cancelled"}, True),
+        (None, {"billable": False}, False),
+        ("cancelled", {"billable": False}, True),
+        ("cancelled", {"billable": True}, True),
+    ],
+    ids=["tick", "not-held", "cancelled", "billable-on-planned", "free-as-imported", "billable-as-imported"],
+)
+async def test_a_persons_decision_stamps_confirmed_at_and_planned_clears_it(
+    client: AsyncClient,
+    session: AsyncSession,
+    student: uuid.UUID,
+    imported_as: str | None,
+    change: dict[str, Any],
+    confirmed: bool,
+):
+    """Sending the stored `billable` of an imported cancellation decides it too (decision AA); a planned lesson stays
+    unconfirmed whatever is sent."""
+    lesson = await _add(client, student)
+    if imported_as is not None:
+        await _as_the_import_cancels(session, lesson)
+    undecided = (await client.get(f"/lessons/{lesson['id']}")).json()
+
+    decided = (await _patch(client, lesson, **change)).json()
+    replanned = (await _patch(client, lesson, status="planned")).json()
+
+    assert undecided["confirmed_at"] is None
+    assert decided["confirmed_at"] == (decided["updated_at"] if confirmed else None)
+    assert replanned["confirmed_at"] is None
+
+
+async def test_a_lesson_added_as_held_is_ticked_with_its_payer_and_confirmed(client: AsyncClient, student: uuid.UUID):
+    held = await _add(client, student, status="held")
+    cancelled = await client.post(
+        "/lessons", json=_body(student, status="cancelled", starts_at=START.replace("16", "17"))
+    )
+
+    assert (held["status"], held["billable"], held["payer_id"], held["confirmed_at"]) == (
+        "held",
+        True,
+        str(student),
+        held["updated_at"],
+    )
+    assert cancelled.status_code == 422
+
+
+async def test_the_filters_find_not_confirmed_yet_and_the_billable_lessons_of_a_payer(
+    client: AsyncClient, session: AsyncSession, student: uuid.UUID
+):
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+
+    async def started(minutes_ago: int, **fields: Any) -> str:
+        lesson = await _add(client, student, starts_at=(now - timedelta(minutes=minutes_ago)).isoformat(), **fields)
+        return lesson["id"]
+
+    free = await started(300)
+    imported = await started(240)
+    held = await started(180, status="held")
+    ended = await started(61)
+    running = await started(59)
+    for lesson_id in (free, imported):
+        await _as_the_import_cancels(session, {"id": lesson_id})
+    await _patch(client, {"id": free}, billable=False)
+
+    not_confirmed = (await client.get("/lessons", params={"ended": "true", "confirmed": "false"})).json()
+
+    assert [lesson["id"] for lesson in not_confirmed["items"]] == [imported, ended]
+    assert not_confirmed["total"] == 2
+    assert await _ids(client, ended="false") == [running]
+    assert await _ids(client, confirmed="true") == [free, held]
+    assert await _ids(client, billable="true", payer_id=str(student)) == [held]
+    assert await _ids(client, payer_id=str(uuid.uuid4())) == []
+
+
+@pytest.mark.parametrize(
+    ("flags", "state"),
+    [({}, "in_calendar"), ({"changed": True}, "changed"), ({"changed": True, "vanished": True}, "vanished")],
+    ids=["in-calendar", "changed", "vanished"],
+)
+async def test_a_lessons_calendar_state_follows_its_occurrence_as_last_seen(
+    client: AsyncClient, session: AsyncSession, student: uuid.UUID, flags: dict[str, bool], state: str
+):
+    lesson = await _with_occurrence(session, student, **flags)
+
+    read = (await client.get(f"/lessons/{lesson.id}")).json()
+
+    assert (read["calendar_state"], read["planned_starts_at"], read["planned_minutes"]) == (
+        state,
+        "2026-11-02T14:45:00Z",
+        50,
+    )
+
+
+async def test_a_page_of_lessons_names_its_students_at_a_fixed_number_of_statements(
+    client: AsyncClient, session: AsyncSession, statements: list[str]
+):
+    async def new_student() -> uuid.UUID:
+        role = StudentRoleData(preferred_meeting_tool=PreferredMeetingTool.DISCORD)
+        lastname = f"{chr(ord('A') + len(names_given))}"
+        names_given.append(lastname)
+        return (await persons.create_person(session, firstname="Student", lastname=lastname, student=role)).id
+
+    names_given: list[str] = []
+    first = await new_student()
+    await _with_occurrence(session, first)
+
+    async def measured() -> tuple[list[dict[str, Any]], int]:
+        statements.clear()
+        response = await client.get("/lessons", params={"limit": 50})
+        return response.json()["items"], len(statements)
+
+    _, alone = await measured()
+    student = first
+    for day in range(49):
+        student = await new_student() if day % 7 == 0 else student
+        await _add(client, student, starts_at=f"2026-12-{day % 28 + 1:02d}T{8 + day // 28:02d}:00:00+01:00")
+        if day == 0:
+            await _with_occurrence(session, student)
+    items, full = await measured()
+
+    assert (len(items), full) == (50, alone)
+    students = {uuid.UUID(item["student_id"]) for item in items}
+    names = {party_id: party_detail(await load_party(session, party_id)).display_name for party_id in students}
+    assert len(students) == 8
+    assert [item["student_name"] for item in items] == [names[uuid.UUID(item["student_id"])] for item in items]

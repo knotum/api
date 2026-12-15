@@ -80,3 +80,8 @@ class Lesson(TimestampMixin, BillingBase):
     rate_cents_per_hour: Mapped[int | None] = mapped_column(nullable=True)
     """The lesson's own rate (PD3); ``None`` resolves the student's rate or the default."""
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    """When a person first decided the lesson's outcome (decision AA): a write that says it is a person's decision and
+    sets a status other than ``planned`` or sets ``billable``. ``None`` while nobody decided - and again once the
+    lesson returns to ``planned``; the import never sets it."""

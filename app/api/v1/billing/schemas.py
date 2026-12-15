@@ -5,8 +5,8 @@ sentinel, as the CRM's do: an unset field is absent from ``model_dump()``, so th
 """
 
 import uuid
-from datetime import UTC, date, datetime
-from typing import Annotated, Self
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Literal, Self
 
 from pydantic import MISSING, AfterValidator, AwareDatetime, Field, StringConstraints, model_validator
 
@@ -14,6 +14,7 @@ from app.api.v1.common import ApiModel
 from app.core.db.models import CalendarAlias, Lesson, LessonStatus, ManualPayer, Rate, SevdeskContact
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
+from app.services.billing.lessons import CalendarState, LessonRead
 from app.services.billing.payers import StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
 from app.services.crm.inputs import require_storable_text
@@ -99,18 +100,35 @@ class LessonResponse(ApiModel):
     """ID of the lesson."""
     student_id: uuid.UUID
     """ID of the student's party."""
+    student_name: str
+    """The student's display name, as the CRM shows it."""
     subject: str
     """The subject as a label (`Mathe`), as the calendar title names it."""
     starts_at: datetime
     """When the lesson starts, in UTC. Lessons are billed by its day in `Europe/Berlin`."""
     minutes: int
     """The billed duration, a multiple of 15."""
+    ends_at: datetime
+    """When the lesson ends: `starts_at` plus `minutes`, in UTC."""
     status: LessonStatus
     """`planned` until the maintainer confirms it: `held` (the tick), `cancelled` (late or not attended) or
     `not_held` (costs nothing)."""
     billable: bool
     """Whether the lesson is billed: set by the tick, switched off on a `held` lesson as goodwill or on for a
     `cancelled` one; never on a `planned` or `not_held` lesson."""
+    payer_id: uuid.UUID | None
+    """ID of the payer stored when the lesson became billable; `null` on a lesson that is not billable - every
+    `planned` one included - and on a billable one whose student had several payers."""
+    confirmed_at: datetime | None
+    """When a person first decided the lesson's outcome; `null` while nobody did. An ended lesson without it is "not
+    confirmed yet"."""
+    calendar_state: CalendarState
+    """`none` for a lesson added by hand; else its appointment: `in_calendar`, `changed` (the maintainer has to look)
+    or `vanished` (gone from the calendar while the lesson stays)."""
+    planned_starts_at: datetime | None
+    """The appointment's start as the import last saw it, in UTC; `null` for a lesson added by hand."""
+    planned_minutes: int | None
+    """The appointment's length in whole minutes as the import last saw it; `null` for a lesson added by hand."""
     rate_cents_per_hour: int | None
     """The lesson's own rate in cents per hour, or `null` for the student's rate or the default."""
     note: str | None
@@ -121,15 +139,25 @@ class LessonResponse(ApiModel):
     """When the lesson last changed."""
 
     @classmethod
-    def from_model(cls, lesson: Lesson) -> Self:
+    def from_model(cls, read: LessonRead) -> Self:
+        lesson, occurrence = read.lesson, read.occurrence
         return cls(
             id=lesson.id,
             student_id=lesson.student_party_id,
+            student_name=read.student_name,
             subject=lesson.subject,
             starts_at=lesson.starts_at,
             minutes=lesson.minutes,
+            ends_at=lesson.starts_at + timedelta(minutes=lesson.minutes),
             status=lesson.status,
             billable=lesson.billable,
+            payer_id=lesson.payer_party_id,
+            confirmed_at=lesson.confirmed_at,
+            calendar_state=read.calendar_state,
+            planned_starts_at=occurrence.starts_at if occurrence is not None else None,
+            planned_minutes=(
+                (occurrence.ends_at - occurrence.starts_at) // timedelta(minutes=1) if occurrence is not None else None
+            ),
             rate_cents_per_hour=lesson.rate_cents_per_hour,
             note=lesson.note,
             created_at=lesson.created_at,
@@ -138,10 +166,13 @@ class LessonResponse(ApiModel):
 
 
 class LessonCreateRequest(ApiModel):
-    """Body of `POST /lessons`: a lesson added by hand. It starts `planned` and not billable."""
+    """Body of `POST /lessons`: a lesson added by hand. It starts `planned` and not billable, or - with `status`
+    `held` - ticked at once: billable, with its payer stored, and confirmed."""
 
     student_id: uuid.UUID
     """ID of a party holding the student role."""
+    status: Literal[LessonStatus.PLANNED, LessonStatus.HELD] = LessonStatus.PLANNED
+    """`planned` (the default), or `held` to add and tick the lesson in one call."""
     subject: SubjectLabel
     """The subject as a label (`Mathe`). Surrounding whitespace is stripped."""
     starts_at: StartsAt
