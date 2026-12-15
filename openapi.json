@@ -846,6 +846,135 @@
         "title": "CalendarState",
         "type": "string"
       },
+      "CancellationChannel": {
+        "description": "How a cancellation reached the maintainer (decision AC).",
+        "enum": [
+          "whatsapp",
+          "phone",
+          "email"
+        ],
+        "title": "CancellationChannel",
+        "type": "string"
+      },
+      "CancellationKind": {
+        "description": "Who cancelled a lesson (decision AC). The kind fixes the status a cancellation may have.",
+        "enum": [
+          "family",
+          "maintainer",
+          "no_show"
+        ],
+        "title": "CancellationKind",
+        "type": "string"
+      },
+      "CancellationPreview": {
+        "description": "What a cancellation would show before it is saved. Nothing is stored.",
+        "properties": {
+          "minutes_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whole minutes from `cancelled_at` to the start, negative after it; `null` without a time.",
+            "title": "Minutes Before"
+          }
+        },
+        "required": [
+          "minutes_before"
+        ],
+        "title": "CancellationPreview",
+        "type": "object"
+      },
+      "CancellationPreviewRequest": {
+        "description": "Body of `POST /lessons/{lesson_id}/cancellation/preview`: the cancellation not yet saved.",
+        "properties": {
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-11-01T18:30:00+01:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the cancellation reached the maintainer, on a whole minute: required for `maintainer`, never for\n`no_show`.",
+            "title": "Cancelled At"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CancellationKind",
+            "description": "Who cancelled: `family`, `maintainer` or `no_show`."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "CancellationPreviewRequest",
+        "type": "object"
+      },
+      "CancellationRequest": {
+        "description": "Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, status and `billable` in one write.\n\n| `kind` | `status` | `cancelled_at` | `channel` | `billable` |\n|---|---|---|---|---|\n| `family` | `cancelled` (late) or `not_held` (in time) | optional | optional | as sent; only with `cancelled` |\n| `maintainer` | `not_held` | required | optional | `false` |\n| `no_show` | `cancelled` | none | none | as sent |\n\nA combination off the table is a `422`. Recording the same cancellation again changes nothing.",
+        "properties": {
+          "billable": {
+            "default": false,
+            "description": "Whether the lesson is billed; only with status `cancelled`. A late cancellation or a no-show is never\nbillable by itself: what is sent is what is stored.",
+            "title": "Billable",
+            "type": "boolean"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-11-01T18:30:00+01:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the cancellation reached the maintainer, with its UTC offset, on a whole minute. Required for\n`maintainer`, optional for `family` (omit it when the time was not recorded), never for `no_show`.",
+            "title": "Cancelled At"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CancellationChannel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it came: `whatsapp`, `phone` or `email`; never for `no_show`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CancellationKind",
+            "description": "Who cancelled: `family`, `maintainer` or `no_show`."
+          },
+          "status": {
+            "description": "`cancelled` for a late family cancellation or a no-show, `not_held` for one in time or the maintainer's.",
+            "enum": [
+              "cancelled",
+              "not_held"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "status"
+        ],
+        "title": "CancellationRequest",
+        "type": "object"
+      },
       "CompanyCreateRequest": {
         "description": "Body of `POST /companies`.",
         "properties": {
@@ -1330,6 +1459,59 @@
         "title": "HealthStatus",
         "type": "string"
       },
+      "LessonCancellation": {
+        "description": "A recorded cancellation: who cancelled, when and how it reached the maintainer.",
+        "properties": {
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the cancellation reached the maintainer, in UTC; `null` for a `no_show` and for a family's cancellation\nrecorded without a time.",
+            "title": "Cancelled At"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CancellationChannel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How it came: `whatsapp`, `phone` or `email`; `null` when not recorded."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CancellationKind",
+            "description": "`family`, `maintainer` or `no_show`."
+          },
+          "minutes_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` without a\ntime.",
+            "title": "Minutes Before"
+          }
+        },
+        "required": [
+          "kind",
+          "cancelled_at",
+          "channel",
+          "minutes_before"
+        ],
+        "title": "LessonCancellation",
+        "type": "object"
+      },
       "LessonCreateRequest": {
         "description": "Body of `POST /lessons`: a lesson added by hand. It starts `planned` and not billable, or - with `status`\n`held` - ticked at once: billable, with its payer stored, and confirmed.",
         "properties": {
@@ -1475,6 +1657,17 @@
             "$ref": "#/components/schemas/CalendarState",
             "description": "`none` for a lesson added by hand; else its appointment: `in_calendar`, `changed` (the maintainer has to look)\nor `vanished` (gone from the calendar while the lesson stays)."
           },
+          "cancellation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LessonCancellation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The recorded cancellation (`PUT /lessons/{lesson_id}/cancellation`); `null` when none is recorded. A status set\nthrough `PATCH` clears it."
+          },
           "confirmed_at": {
             "anyOf": [
               {
@@ -1616,6 +1809,7 @@
           "ends_at",
           "status",
           "billable",
+          "cancellation",
           "payer_id",
           "confirmed_at",
           "calendar_state",
@@ -1640,7 +1834,7 @@
         "type": "string"
       },
       "LessonUpdateRequest": {
-        "description": "Body of `PATCH /lessons/{lesson_id}`: only the fields that are sent change; an empty body changes nothing.\n\nChanging `status` sets the default `billable` of the new status: `held` (the tick) makes the lesson billable,\nevery other status does not. A `billable` sent along wins; `true` is `lesson_not_billable` for a `planned` or\n`not_held` lesson. A `status` other than `planned`, or a `billable`, confirms the lesson even when it is the value\nthe lesson already has - `{\"billable\": false}` keeps an ended lesson free and confirms it; `planned` takes the\nconfirmation back.",
+        "description": "Body of `PATCH /lessons/{lesson_id}`: only the fields that are sent change; an empty body changes nothing.\n\nChanging `status` sets the default `billable` of the new status: `held` (the tick) makes the lesson billable,\nevery other status does not. A `billable` sent along wins; `true` is `lesson_not_billable` for a `planned` or\n`not_held` lesson. A `status` other than `planned`, or a `billable`, confirms the lesson even when it is the value\nthe lesson already has - `{\"billable\": false}` keeps an ended lesson free and confirms it; `planned` takes the\nconfirmation back. A `status` sent with a new value takes a recorded cancellation back; a `billable` sent alone\nkeeps it.",
         "properties": {
           "billable": {
             "description": "Whether the lesson is billed: `false` on a `held` lesson is goodwill, `true` on a `cancelled` one bills it.",
@@ -8858,6 +9052,286 @@
           }
         ],
         "summary": "Update Lesson",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/lessons/{lesson_id}/cancellation": {
+      "put": {
+        "description": "Record a cancellation: who cancelled, when and through which channel, with the status and `billable`, in one\nwrite. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is never billable by\nitself. Recording the same cancellation again changes nothing; setting the status through `PATCH` takes it back.",
+        "operationId": "billing_record_cancellation",
+        "parameters": [
+          {
+            "description": "ID of the lesson.",
+            "in": "path",
+            "name": "lesson_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the lesson.",
+              "examples": [
+                "5c1e7a2b-3d4f-4a6b-8c9d-0e1f2a3b4c5d"
+              ],
+              "format": "uuid",
+              "title": "Lesson Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancellationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "lesson_not_found": {
+                    "value": {
+                      "code": "lesson_not_found",
+                      "detail": "Lesson not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Lesson not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Record Cancellation",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/lessons/{lesson_id}/cancellation/preview": {
+      "post": {
+        "description": "What a cancellation would show before it is saved: `minutes_before`. Stores nothing.",
+        "operationId": "billing_preview_cancellation",
+        "parameters": [
+          {
+            "description": "ID of the lesson.",
+            "in": "path",
+            "name": "lesson_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the lesson.",
+              "examples": [
+                "5c1e7a2b-3d4f-4a6b-8c9d-0e1f2a3b4c5d"
+              ],
+              "format": "uuid",
+              "title": "Lesson Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancellationPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancellationPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "lesson_not_found": {
+                    "value": {
+                      "code": "lesson_not_found",
+                      "detail": "Lesson not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Lesson not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "Preview Cancellation",
         "tags": [
           "billing"
         ]

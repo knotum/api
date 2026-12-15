@@ -313,7 +313,7 @@ async def test_no_route_deletes_a_lesson():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         statuses = [(await client.delete(path)).status_code for path in (LESSONS, f"{LESSONS}/{LESSON_ID}")]
 
-    assert documented == {"get", "post", "patch"}
+    assert documented == {"get", "post", "patch", "put"}
     assert statuses == [405, 405]
 
 

@@ -80,6 +80,7 @@ async def test_a_lesson_added_by_hand_starts_planned_and_not_billable(client: As
         "ends_at": "2026-11-02T15:45:00Z",
         "status": "planned",
         "billable": False,
+        "cancellation": None,
         "payer_id": None,
         "confirmed_at": None,
         "calendar_state": "none",
