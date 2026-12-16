@@ -1275,7 +1275,7 @@ async def test_a_lesson_ticked_or_corrected_by_hand_is_touched_and_never_follows
     await new_student(session, MAX)
     first_read = fixture_events("g2-series-first-read")
     answer_view(fake, first_read)
-    await run(*G2_DAYS)
+    await run(*G2_DAYS, now=BEFORE_START)
     planned_id = (await _lesson_of(session, G2_MOVED)).id
     await lessons.update_lesson(session, planned_id, **CORRECTIONS[correction])
     row = await _row(session, planned_id)
@@ -1284,7 +1284,7 @@ async def test_a_lesson_ticked_or_corrected_by_hand_is_touched_and_never_follows
         answer_view(fake, fixture_events("g2-series-second-read"))
     else:
         answer_view(fake, [event for event in first_read if event["id"] != G2_MOVED])
-    counts = await run(*G2_DAYS)
+    counts = await run(*G2_DAYS, now=BEFORE_START)
 
     assert await _row(session, planned_id) == row
     assert (counts.lessons_updated, counts.lessons_removed, counts.changed) == (0, 0, 1)

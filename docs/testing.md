@@ -49,7 +49,7 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-7 $ | A student's rate applies from its day on; setting it again changes nothing; a former student's rates stay. | DB |
 | BIL-8 $ | A lesson's payer is frozen when it becomes billable and resolved afresh only on billable again, a new student or day, or `resolve-payer`; several payers store none. A sevDesk contact is linked one-to-one, and only `payers.py` writes the link. | DB |
 | BIL-9 $ | Importing a range twice changes nothing; an untouched planned lesson follows its appointment (moved, resized, cancelled, vanished before it starts). | DB |
-| BIL-10 $ | The import never changes a ticked, charged or hand-corrected lesson; it flags `changed` until the maintainer settles it. | DB |
+| BIL-10 $ | The import never changes a ticked, charged or hand-corrected lesson; it flags `changed` until the maintainer settles it (a `not_held` lesson's vanishing: BIL-28). | DB |
 | BIL-11 | The title rules, first match wins: all-day, phone, first meeting, no pattern, duration or off-minute, unmatched, ambiguous (never guessed), late cancellation (cancelled, not billable), else planned. An alias wins, for a current student only. | Unit |
 | BIL-12 $ | A calendar name is kept only while its occurrence waits; an occurrence without a lesson goes 90 Berlin days after its start, never because a read failed. | DB |
 | BIL-13 $ | A failed or cut calendar read answers `502 calendar_unavailable` and changes no row; a partial listing never reaches the import. | DB |
