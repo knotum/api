@@ -76,6 +76,18 @@ class LessonListParams(PageParams):
     )
     student_id: uuid.UUID | None = Field(None, description="Only lessons of this student party.")
     status: LessonStatus | None = Field(None, description="Only lessons in this status.")
+    payer_id: uuid.UUID | None = Field(None, description="Only lessons whose stored payer is this party.")
+    billable: bool | None = Field(None, description="Only lessons that are billable (`true`) or are not (`false`).")
+    ended: bool | None = Field(
+        None,
+        description="Only lessons that have ended (`true`: start plus minutes is the request's time or earlier) or "
+        "have not (`false`).",
+    )
+    confirmed: bool | None = Field(
+        None,
+        description="Only lessons a person decided (`true`) or nobody did (`false`). `ended=true&confirmed=false` is "
+        '"not confirmed yet".',
+    )
 
 
 type LessonListQuery = Annotated[LessonListParams, Query()]

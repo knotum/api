@@ -319,7 +319,13 @@ async def test_assign_of_a_cancelled_occurrence_creates_a_cancelled_lesson(
         json={"student_id": str(student), "subject": "Mathe", "minutes": 60},
     )
 
-    assert (response.status_code, response.json()["status"], response.json()["billable"]) == (201, "cancelled", False)
+    lesson = response.json()
+    assert (response.status_code, lesson["status"], lesson["billable"], lesson["confirmed_at"]) == (
+        201,
+        "cancelled",
+        False,
+        None,
+    )
 
 
 async def test_a_second_assign_is_calendar_event_already_assigned(

@@ -6,6 +6,7 @@ from app.api.v1.common import DBSession, Page, PageQuery, error_responses
 from app.core.auth import Scope, require_scopes
 from app.services.billing import calendar as calendar_service
 from app.services.billing import calendar_aliases as aliases_service
+from app.services.billing import lessons as lessons_service
 from app.services.billing.errors import (
     CalendarAliasAlreadyExistsError,
     CalendarAliasNotFoundError,
@@ -84,7 +85,7 @@ async def assign_calendar_event(
     assigned. The `Location` header points to the lesson."""
     lesson = await calendar_service.assign_event(session, event_id, **request.model_dump())
     response.headers["Location"] = LESSON_LOCATION.format(lesson_id=lesson.id)
-    return LessonResponse.from_model(lesson)
+    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
 
 
 @router.post(

@@ -19,7 +19,6 @@ from app.core.db.models import (
     Party,
     PartyRelationType,
     PartyType,
-    Person,
     PreferredMeetingTool,
     Student,
     Subject,
@@ -35,6 +34,7 @@ from app.services.crm.inputs import (
     normalize_contact_value,
     require_storable_text,
 )
+from app.services.crm.names import display_name
 from app.services.crm.relations import PartyRelationView
 
 from .params import MAX_SUBJECT_ID
@@ -174,7 +174,7 @@ class PartyListItem(ApiModel):
         return cls(
             id=party.id,
             type=party.type,
-            display_name=_display_name(party),
+            display_name=display_name(party),
             roles=_roles(party),
             updated_at=party.updated_at,
         )
@@ -260,7 +260,7 @@ class PersonDetail(ApiModel):
         return cls(
             type=PartyType.PERSON,
             id=party.id,
-            display_name=_person_display_name(person),
+            display_name=display_name(party),
             firstname=person.firstname,
             lastname=person.lastname,
             student=StudentRole.from_model(person.student) if person.student is not None else None,
@@ -317,22 +317,6 @@ def party_detail(party: Party) -> PersonDetail | CompanyDetail:
             return PersonDetail.from_model(party)
         case PartyType.COMPANY:
             return CompanyDetail.from_model(party)
-        case _:
-            assert_never(party.type)
-
-
-def _person_display_name(person: Person) -> str:
-    return f"{person.firstname} {person.lastname}"
-
-
-def _display_name(party: Party) -> str:
-    match party.type:
-        case PartyType.PERSON:
-            assert party.person is not None, "a party of type person has a person row"
-            return _person_display_name(party.person)
-        case PartyType.COMPANY:
-            assert party.company is not None, "a party of type company has a company row"
-            return party.company.name
         case _:
             assert_never(party.type)
 

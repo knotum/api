@@ -177,7 +177,10 @@ async def _ensure_lesson(session: AsyncSession, student_id: uuid.UUID, lesson: D
     except LessonAlreadyExistsError:
         return False
 
-    await lessons.update_lesson(session, created.id, status=lesson.status, billable=lesson.billable)
+    # As the maintainer would have decided them - but a cancelled lesson that is not billable, which stays as the
+    # import makes it from `Abgesagt`: "not confirmed yet" (decision AA).
+    decided = lesson.status is not LessonStatus.CANCELLED or bool(lesson.billable)
+    await lessons.update_lesson(session, created.id, status=lesson.status, billable=lesson.billable, decided=decided)
     return True
 
 

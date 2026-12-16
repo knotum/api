@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Response, status
 
 from app.api.v1.common import DBSession, Page, error_responses
@@ -29,8 +31,14 @@ async def list_lessons(params: LessonListQuery, session: DBSession) -> Page[Less
         to_day=params.to,
         student_id=params.student_id,
         status=params.status,
+        payer_id=params.payer_id,
+        billable=params.billable,
+        ended=params.ended,
+        confirmed=params.confirmed,
+        now=datetime.now(UTC),
     )
-    return Page.of([LessonResponse.from_model(lesson) for lesson in lessons], total=total, params=params)
+    reads = await lessons_service.lesson_reads(session, lessons)
+    return Page.of([LessonResponse.from_model(read) for read in reads], total=total, params=params)
 
 
 @router.post(
@@ -40,10 +48,11 @@ async def list_lessons(params: LessonListQuery, session: DBSession) -> Page[Less
     responses=error_responses(UnknownStudentError, RateNotQuarterHourError, LessonAlreadyExistsError),
 )
 async def create_lesson(request: LessonCreateRequest, response: Response, session: DBSession) -> LessonResponse:
-    """Add a lesson by hand. It starts `planned`; tick it with `PATCH`. The `Location` header points to it."""
-    lesson = await lessons_service.create_lesson(session, **request.model_dump())
+    """Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once.
+    The `Location` header points to it."""
+    lesson = await lessons_service.create_lesson(session, decided=True, **request.model_dump())
     response.headers["Location"] = LESSON_LOCATION.format(lesson_id=lesson.id)
-    return LessonResponse.from_model(lesson)
+    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
 
 
 @router.get(
@@ -53,7 +62,8 @@ async def create_lesson(request: LessonCreateRequest, response: Response, sessio
 )
 async def get_lesson(lesson_id: LessonId, session: DBSession) -> LessonResponse:
     """Read a lesson."""
-    return LessonResponse.from_model(await lessons_service.get_lesson(session, lesson_id))
+    lesson = await lessons_service.get_lesson(session, lesson_id)
+    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
 
 
 @router.patch(
@@ -70,7 +80,8 @@ async def get_lesson(lesson_id: LessonId, session: DBSession) -> LessonResponse:
 async def update_lesson(lesson_id: LessonId, request: LessonUpdateRequest, session: DBSession) -> LessonResponse:
     """Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.
 
-    Only the fields that are sent change; an empty body changes nothing.
+    Only the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a
+    `billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back.
     """
-    lesson = await lessons_service.update_lesson(session, lesson_id, **request.model_dump())
-    return LessonResponse.from_model(lesson)
+    lesson = await lessons_service.update_lesson(session, lesson_id, decided=True, **request.model_dump())
+    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
