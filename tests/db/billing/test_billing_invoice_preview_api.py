@@ -43,6 +43,12 @@ REFUSED = {
 }
 
 _NOW = datetime.now(UTC).replace(second=0, microsecond=0)
+"""The anchor of lessons days in the past; a running lesson starts from ``_started_half_an_hour_ago`` instead."""
+
+
+def _started_half_an_hour_ago() -> datetime:
+    """A start that leaves an hour's lesson running at the request, however long after collection the test runs."""
+    return datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=30)
 
 
 def _recorded_parts() -> list[dict[str, Any]]:
@@ -228,7 +234,7 @@ async def _charged(client: AsyncClient, session: AsyncSession, student: uuid.UUI
 
 async def _running(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
     await _payer(client, session, student)
-    return await _held(client, student, _NOW - timedelta(minutes=30))
+    return await _held(client, student, _started_half_an_hour_ago())
 
 
 async def _two_payers_now(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
@@ -262,6 +268,13 @@ async def _unmapped(client: AsyncClient, session: AsyncSession, student: uuid.UU
     return await _held(client, student, _NOW - timedelta(days=3), subject="Physik")
 
 
+async def _no_part_ids_configured(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    """A `dry_run` sevDesk without `SEVDESK__PART_IDS`: the fake's parts stand in only in `fake` mode."""
+    app.dependency_overrides[get_part_ids] = lambda: part_ids(_settings())
+    await _payer(client, session, student)
+    return await _held(client, student, _NOW - timedelta(days=3))
+
+
 @pytest.mark.parametrize(
     ("setup", "code"),
     [
@@ -273,6 +286,7 @@ async def _unmapped(client: AsyncClient, session: AsyncSession, student: uuid.UU
         (_unlinked, "no_sevdesk_contact"),
         (_by_hand, "manual_payer"),
         (_unmapped, "subject_without_part"),
+        (_no_part_ids_configured, "subject_without_part"),
     ],
     ids=[
         "not billable",
@@ -283,6 +297,7 @@ async def _unmapped(client: AsyncClient, session: AsyncSession, student: uuid.UU
         "no contact",
         "manual payer",
         "subject without part",
+        "no part ids outside fake",
     ],
 )
 async def test_each_blocker_is_reported_with_its_lesson_and_plans_nothing(
@@ -293,7 +308,8 @@ async def test_each_blocker_is_reported_with_its_lesson_and_plans_nothing(
     setup: Callable[[AsyncClient, AsyncSession, uuid.UUID], Awaitable[str]],
     code: str,
 ):
-    """A blocked selection answers its blockers and no invoice and no fingerprint, and reads no sevDesk."""
+    """A blocked selection answers its blockers and no invoice and no fingerprint, and reads no sevDesk. No row
+    warns: a stored payer while the CRM resolves several is `payer_ambiguous` alone (the PR's Decide 1)."""
     lesson_id = await setup(client, session, student)
 
     response = await _preview(client, lesson_id)
@@ -301,6 +317,7 @@ async def test_each_blocker_is_reported_with_its_lesson_and_plans_nothing(
     assert response.status_code == 200, response.text
     preview = response.json()
     assert preview["blockers"] == [{"code": code, "lesson_ids": [lesson_id]}]
+    assert preview["warnings"] == []
     assert (preview["invoice"], preview["fingerprint"]) == (None, None)
     assert fake.sent() == []
 
@@ -311,7 +328,7 @@ async def test_every_blocker_is_reported_at_once_in_the_order_of_the_closed_list
     await _payer(client, session, student, contact=None)
     charged = await _held(client, student, _NOW - timedelta(days=4))
     await charge(session, uuid.UUID(charged))
-    running = await _held(client, student, _NOW - timedelta(minutes=30), subject="Physik")
+    running = await _held(client, student, _started_half_an_hour_ago(), subject="Physik")
 
     preview = (await _preview(client, running, charged)).json()
 

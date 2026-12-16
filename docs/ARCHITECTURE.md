@@ -150,10 +150,11 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   the knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11)
   with its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float;
   a position keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4).
-  `SEVDESK__PART_IDS` maps a subject label to its part, as JSON. `SEVDESK__MODE=fake` selects `FakeSevdeskClient`
-  (`fake.py`): the reads the billing services make, answered in-process from a synthetic catalog - parts for the
-  demo subjects, contacts for the demo payers - with no token, no identity check and nothing sent; `SevdeskSettings`
-  refuses it with `SEVDESK__ACCOUNT=live`, and the fake refuses a live account itself.
+  `SEVDESK__PART_IDS` maps a subject label to its part, as JSON; a label named twice once stripped is refused.
+  `SEVDESK__MODE=fake` selects `FakeSevdeskClient` (`fake.py`): the reads the billing services make, answered
+  in-process from a synthetic catalog - parts for the demo subjects, contacts for the demo payers - with no token, no
+  identity check and nothing sent; `SevdeskSettings` refuses it with `SEVDESK__ACCOUNT=live`, and the fake refuses a
+  live account itself.
 - **Microsoft Graph** (`graph/`): the read of billing's lesson calendar, and the events, subscription, category
   list and delta of a lesson mailbox row. Settings `GRAPH__*` (`GraphSettings`, all optional; the certificate and its
   key are PEM texts base64-encoded into one line, as secrets; `GRAPH__NOTIFICATION_BASE_URL` loads only as an https
@@ -521,7 +522,9 @@ payment page's client, in no role and never vouched.
   (`PreviewBlocker`: `lesson_not_open`, `lesson_not_ended`, `payer_ambiguous` - the CRM resolves several payers now -,
   `payer_missing`, `no_sevdesk_contact`, `manual_payer`, `prepaid_payer` from SFP-1a, `subject_without_part`), each
   with its lessons, and the warning `payer_changed` (`PreviewWarning`: a stored payer the CRM no longer resolves),
-  which blocks nothing. Only without a blocker does it read sevDesk - the parts, for their names (PD4); a configured
+  which blocks nothing. It shares its rules with the billable-lessons list: `active_charge` and `lesson_end`, the
+  predicates of `is_open`, split into `lesson_not_open` and `lesson_not_ended`, and `route_lesson` for
+  `manual_payer`. Only without a blocker does it read sevDesk - the parts, for their names (PD4); a configured
   part sevDesk does not list is `sevdesk_unavailable` - and plan the invoice with `build_invoice` at the request's
   time; its `fingerprint` (SHA-256 over the canonical JSON of `FINGERPRINT_VERSION`, the payer, its sevDesk contact
   id and the whole `PlannedInvoice`) is what the create will compare (PD2). A blocked preview has no invoice and no
@@ -536,7 +539,9 @@ payment page's client, in no role and never vouched.
   `paidAmount` through `Money`, one at 1000 with a paid amount `paid`; none, a draft, another type and a cancelled
   original are `invoice_not_payable`; anything else is `sevdesk_unavailable`, a refusal `sevdesk_refused`. `paypal`
   is `blocked` exactly for a customer number in `BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS` (`paypal_permission`),
-  which stays out of `repr` and every log line, as do names, contact ids and customer numbers.
+  which stays out of `repr` and every log line, as do names, contact ids and customer numbers. With
+  `SEVDESK__MODE=fake` the lookup gets the fake client too, which lists no invoice: every number is
+  `invoice_not_payable`.
 - **Demo data.** `just seed-demo` ([`app/cli/seed_demo.py`](../app/cli/seed_demo.py)) writes a synthetic family
   with two siblings at different rates, a student who pays for themselves, and lessons in every status, through the
   CRM and billing services; it links both payers to contacts of the fake sevDesk client, so a local API with
