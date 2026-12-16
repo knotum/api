@@ -34,7 +34,7 @@ _UNIQUE_START = "uq_lesson_student_start"
 
 
 class CalendarState(enum.StrEnum):
-    """Where a lesson stands with its appointment, from its occurrence's flags (billing spec, SF2-4)."""
+    """Where a lesson stands with its appointment, from its occurrence's flags."""
 
     NONE = "none"
     """Added by hand: no appointment."""

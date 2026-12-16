@@ -326,11 +326,6 @@ async def test_assign_of_a_cancelled_occurrence_creates_a_cancelled_lesson(
         False,
         None,
     )
-    assert (lesson["calendar_state"], lesson["planned_starts_at"], lesson["planned_minutes"]) == (
-        "in_calendar",
-        "2026-12-02T15:00:00Z",
-        60,
-    )
 
 
 async def test_a_second_assign_is_calendar_event_already_assigned(

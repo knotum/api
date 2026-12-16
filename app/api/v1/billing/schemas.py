@@ -120,8 +120,8 @@ class LessonResponse(ApiModel):
     """ID of the payer stored when the lesson became billable; `null` on a lesson that is not billable - every
     `planned` one included - and on a billable one whose student had several payers."""
     confirmed_at: datetime | None
-    """When a person first decided the lesson's outcome; `null` while nobody did. An ended lesson without it is "not
-    confirmed yet"."""
+    """When a person first decided the lesson's outcome; `null` while nobody did, or after the lesson returned to
+    `planned`. An ended lesson without it is "not confirmed yet"."""
     calendar_state: CalendarState
     """`none` for a lesson added by hand; else its appointment: `in_calendar`, `changed` (the maintainer has to look)
     or `vanished` (gone from the calendar while the lesson stays)."""
@@ -190,8 +190,10 @@ class LessonUpdateRequest(ApiModel):
     """Body of `PATCH /lessons/{lesson_id}`: only the fields that are sent change; an empty body changes nothing.
 
     Changing `status` sets the default `billable` of the new status: `held` (the tick) makes the lesson billable,
-    every other status does not. Sending the status the lesson already has changes nothing. A `billable` sent along
-    wins; `true` is `lesson_not_billable` for a `planned` or `not_held` lesson.
+    every other status does not. A `billable` sent along wins; `true` is `lesson_not_billable` for a `planned` or
+    `not_held` lesson. A `status` other than `planned`, or a `billable`, confirms the lesson even when it is the value
+    the lesson already has - `{"billable": false}` keeps an ended lesson free and confirms it; `planned` takes the
+    confirmation back.
     """
 
     status: LessonStatus | MISSING = MISSING

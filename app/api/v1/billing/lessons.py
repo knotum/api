@@ -80,7 +80,8 @@ async def get_lesson(lesson_id: LessonId, session: DBSession) -> LessonResponse:
 async def update_lesson(lesson_id: LessonId, request: LessonUpdateRequest, session: DBSession) -> LessonResponse:
     """Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.
 
-    Only the fields that are sent change; an empty body changes nothing.
+    Only the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a
+    `billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back.
     """
     lesson = await lessons_service.update_lesson(session, lesson_id, decided=True, **request.model_dump())
     return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))

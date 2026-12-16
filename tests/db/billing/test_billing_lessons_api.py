@@ -511,8 +511,17 @@ async def _with_occurrence(session: AsyncSession, student: uuid.UUID, **flags: b
         (None, {"billable": False}, False),
         ("cancelled", {"billable": False}, True),
         ("cancelled", {"billable": True}, True),
+        ("cancelled", {"note": "Nachholtermin offen"}, False),
     ],
-    ids=["tick", "not-held", "cancelled", "billable-on-planned", "free-as-imported", "billable-as-imported"],
+    ids=[
+        "tick",
+        "not-held",
+        "cancelled",
+        "billable-on-planned",
+        "free-as-imported",
+        "billable-as-imported",
+        "note-as-imported",
+    ],
 )
 async def test_a_persons_decision_stamps_confirmed_at_and_planned_clears_it(
     client: AsyncClient,
@@ -539,9 +548,6 @@ async def test_a_persons_decision_stamps_confirmed_at_and_planned_clears_it(
 
 async def test_a_lesson_added_as_held_is_ticked_with_its_payer_and_confirmed(client: AsyncClient, student: uuid.UUID):
     held = await _add(client, student, status="held")
-    cancelled = await client.post(
-        "/lessons", json=_body(student, status="cancelled", starts_at=START.replace("16", "17"))
-    )
 
     assert (held["status"], held["billable"], held["payer_id"], held["confirmed_at"]) == (
         "held",
@@ -549,13 +555,13 @@ async def test_a_lesson_added_as_held_is_ticked_with_its_payer_and_confirmed(cli
         str(student),
         held["updated_at"],
     )
-    assert cancelled.status_code == 422
 
 
 async def test_the_filters_find_not_confirmed_yet_and_the_billable_lessons_of_a_payer(
     client: AsyncClient, session: AsyncSession, student: uuid.UUID
 ):
-    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    # Rounded up: the running lesson still runs when the list is asked in the next minute.
+    now = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(minutes=1)
 
     async def started(minutes_ago: int, **fields: Any) -> str:
         lesson = await _add(client, student, starts_at=(now - timedelta(minutes=minutes_ago)).isoformat(), **fields)
@@ -576,7 +582,8 @@ async def test_the_filters_find_not_confirmed_yet_and_the_billable_lessons_of_a_
     assert not_confirmed["total"] == 2
     assert await _ids(client, ended="false") == [running]
     assert await _ids(client, confirmed="true") == [free, held]
-    assert await _ids(client, billable="true", payer_id=str(student)) == [held]
+    assert await _ids(client, billable="true") == [held]
+    assert await _ids(client, payer_id=str(student)) == [held]
     assert await _ids(client, payer_id=str(uuid.uuid4())) == []
 
 

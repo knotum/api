@@ -836,7 +836,7 @@
         "type": "object"
       },
       "CalendarState": {
-        "description": "Where a lesson stands with its appointment, from its occurrence's flags (billing spec, SF2-4).",
+        "description": "Where a lesson stands with its appointment, from its occurrence's flags.",
         "enum": [
           "none",
           "in_calendar",
@@ -1485,7 +1485,7 @@
                 "type": "null"
               }
             ],
-            "description": "When a person first decided the lesson's outcome; `null` while nobody did. An ended lesson without it is \"not\nconfirmed yet\".",
+            "description": "When a person first decided the lesson's outcome; `null` while nobody did, or after the lesson returned to\n`planned`. An ended lesson without it is \"not confirmed yet\".",
             "title": "Confirmed At"
           },
           "created_at": {
@@ -1640,7 +1640,7 @@
         "type": "string"
       },
       "LessonUpdateRequest": {
-        "description": "Body of `PATCH /lessons/{lesson_id}`: only the fields that are sent change; an empty body changes nothing.\n\nChanging `status` sets the default `billable` of the new status: `held` (the tick) makes the lesson billable,\nevery other status does not. Sending the status the lesson already has changes nothing. A `billable` sent along\nwins; `true` is `lesson_not_billable` for a `planned` or `not_held` lesson.",
+        "description": "Body of `PATCH /lessons/{lesson_id}`: only the fields that are sent change; an empty body changes nothing.\n\nChanging `status` sets the default `billable` of the new status: `held` (the tick) makes the lesson billable,\nevery other status does not. A `billable` sent along wins; `true` is `lesson_not_billable` for a `planned` or\n`not_held` lesson. A `status` other than `planned`, or a `billable`, confirms the lesson even when it is the value\nthe lesson already has - `{\"billable\": false}` keeps an ended lesson free and confirms it; `planned` takes the\nconfirmation back.",
         "properties": {
           "billable": {
             "description": "Whether the lesson is billed: `false` on a `held` lesson is goodwill, `true` on a `cancelled` one bills it.",
@@ -8685,7 +8685,7 @@
         ]
       },
       "patch": {
-        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing.",
+        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back.",
         "operationId": "billing_update_lesson",
         "parameters": [
           {
