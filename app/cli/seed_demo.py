@@ -20,7 +20,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.db import Database
 from app.core.db.local_host import NotLocalError, local_host_class
-from app.core.db.models import ContactInfo, ContactInfoType, LessonStatus, PartyRelationType, PreferredMeetingTool
+from app.core.db.models import (
+    CancellationChannel,
+    CancellationKind,
+    ContactInfo,
+    ContactInfoType,
+    LessonStatus,
+    PartyRelationType,
+    PreferredMeetingTool,
+)
 from app.core.errors import DomainError
 from app.services.billing import lessons, rates
 from app.services.billing.errors import LessonAlreadyExistsError
@@ -61,6 +69,9 @@ class DemoLesson:
     billable: bool | None = None
     """``None``: the status's default - the tick makes a lesson billable."""
     rate_cents_per_hour: int | None = None
+    cancellation: CancellationKind | None = None
+    """Recorded as the maintainer records a cancellation (SF2-5): a family's late one, reaching the maintainer at
+    20:00 Berlin the evening before, or a no-show."""
 
 
 PERSONS = {
@@ -86,12 +97,15 @@ RATES = (
 LESSONS = (
     DemoLesson("B", True, 3, 16, 60, "Mathe", LessonStatus.HELD),
     DemoLesson("B", True, 10, 16, 45, "Mathe", LessonStatus.HELD, billable=False),
-    DemoLesson("B", True, 17, 16, 60, "Mathe", LessonStatus.CANCELLED, billable=True),
+    DemoLesson(
+        "B", True, 17, 16, 60, "Mathe", LessonStatus.CANCELLED, billable=True, cancellation=CancellationKind.FAMILY
+    ),
     DemoLesson("C", True, 4, 15, 90, "Englisch", LessonStatus.HELD),
     DemoLesson("C", True, 11, 15, 60, "Englisch", LessonStatus.CANCELLED),
     DemoLesson("C", True, 18, 15, 60, "Englisch", LessonStatus.NOT_HELD),
     DemoLesson("D", True, 5, 18, 60, "Physik", LessonStatus.HELD, rate_cents_per_hour=2000),
     DemoLesson("D", True, 12, 18, 30, "Physik", LessonStatus.HELD),
+    DemoLesson("D", True, 19, 18, 60, "Physik", LessonStatus.CANCELLED, cancellation=CancellationKind.NO_SHOW),
     DemoLesson("B", False, 24, 16, 60, "Mathe"),
     DemoLesson("C", False, 25, 15, 60, "Englisch"),
     DemoLesson("D", False, 26, 18, 60, "Physik"),
@@ -176,6 +190,20 @@ async def _ensure_lesson(session: AsyncSession, student_id: uuid.UUID, lesson: D
         )
     except LessonAlreadyExistsError:
         return False
+
+    if lesson.cancellation is not None:
+        late = lesson.cancellation is CancellationKind.FAMILY
+        cancelled_at = datetime.combine(starts_at.date() - timedelta(days=1), time(20), tzinfo=starts_at.tzinfo)
+        await lessons.record_cancellation(
+            session,
+            created.id,
+            kind=lesson.cancellation,
+            status=lesson.status,
+            cancelled_at=cancelled_at if late else None,
+            channel=CancellationChannel.WHATSAPP if late else None,
+            billable=bool(lesson.billable),
+        )
+        return True
 
     # As the maintainer would have decided them - but a cancelled lesson that is not billable, which stays as the
     # import makes it from `Abgesagt`: "not confirmed yet" (decision AA).

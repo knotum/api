@@ -14,7 +14,14 @@ from app.services.billing.errors import (
 )
 
 from .params import LESSON_LOCATION, LessonId, LessonListQuery
-from .schemas import LessonCreateRequest, LessonResponse, LessonUpdateRequest
+from .schemas import (
+    CancellationPreview,
+    CancellationPreviewRequest,
+    CancellationRequest,
+    LessonCreateRequest,
+    LessonResponse,
+    LessonUpdateRequest,
+)
 
 # There is no delete route (money rule 14): "remove" is the status `not_held`.
 router = APIRouter(prefix="/lessons")
@@ -85,3 +92,29 @@ async def update_lesson(lesson_id: LessonId, request: LessonUpdateRequest, sessi
     """
     lesson = await lessons_service.update_lesson(session, lesson_id, decided=True, **request.model_dump())
     return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
+
+
+@router.put(
+    "/{lesson_id}/cancellation",
+    dependencies=[require_scopes(Scope.BILLING_WRITE)],
+    responses=error_responses(LessonNotFoundError),
+)
+async def record_cancellation(lesson_id: LessonId, request: CancellationRequest, session: DBSession) -> LessonResponse:
+    """Record a cancellation: who cancelled, when and through which channel, with the status and `billable`, in one
+    write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is never billable by
+    itself. Recording the same cancellation again changes nothing; setting the status through `PATCH` takes it back."""
+    lesson = await lessons_service.record_cancellation(session, lesson_id, **request.model_dump())
+    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
+
+
+@router.post(
+    "/{lesson_id}/cancellation/preview",
+    dependencies=[require_scopes(Scope.BILLING_READ)],
+    responses=error_responses(LessonNotFoundError),
+)
+async def preview_cancellation(
+    lesson_id: LessonId, request: CancellationPreviewRequest, session: DBSession
+) -> CancellationPreview:
+    """What a cancellation would show before it is saved: `minutes_before`. Stores nothing."""
+    minutes = await lessons_service.preview_cancellation(session, lesson_id, cancelled_at=request.cancelled_at)
+    return CancellationPreview(minutes_before=minutes)

@@ -17,6 +17,8 @@ from .auth import (
 from .billing import (
     CalendarAlias,
     CalendarEvent,
+    CancellationChannel,
+    CancellationKind,
     Lesson,
     LessonStatus,
     ManualPayer,
@@ -73,6 +75,8 @@ __all__ = [
     "CalendarEvent",
     "Lesson",
     "LessonStatus",
+    "CancellationChannel",
+    "CancellationKind",
     "ManualPayer",
     "Rate",
     "Mailbox",

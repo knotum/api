@@ -11,10 +11,19 @@ from typing import Annotated, Literal, Self
 from pydantic import MISSING, AfterValidator, AwareDatetime, Field, StringConstraints, model_validator
 
 from app.api.v1.common import ApiModel
-from app.core.db.models import CalendarAlias, Lesson, LessonStatus, ManualPayer, Rate, SevdeskContact
+from app.core.db.models import (
+    CalendarAlias,
+    CancellationChannel,
+    CancellationKind,
+    Lesson,
+    LessonStatus,
+    ManualPayer,
+    Rate,
+    SevdeskContact,
+)
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
-from app.services.billing.lessons import CalendarState, LessonRead
+from app.services.billing.lessons import CalendarState, LessonRead, minutes_before
 from app.services.billing.payers import StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
 from app.services.crm.inputs import require_storable_text
@@ -74,6 +83,12 @@ StartsAt = Annotated[
     AfterValidator(_whole_minute),
     Field(examples=["2026-11-02T16:00:00+01:00"]),
 ]
+CancelledAt = Annotated[
+    AwareDatetime,
+    AfterValidator(_in_utc),
+    AfterValidator(_whole_minute),
+    Field(examples=["2026-11-01T18:30:00+01:00"]),
+]
 Minutes = Annotated[int, Field(gt=0, le=MAX_LESSON_MINUTES, multiple_of=15, examples=[60])]
 # Strict: lax parsing would take a rate written as euros (`"32.00"`) as 32 cents, and `true` as 1.
 CentsPerHour = Annotated[int, Field(strict=True, ge=0, le=MAX_CENTS_PER_HOUR, examples=[3000])]
@@ -91,6 +106,32 @@ SevdeskContactId = Annotated[
     StringConstraints(strip_whitespace=True, min_length=1, max_length=64, pattern=r"^[1-9][0-9]*$"),
     Field(examples=["1234567"]),
 ]
+
+
+class LessonCancellation(ApiModel):
+    """A recorded cancellation: who cancelled, when and how it reached the maintainer."""
+
+    kind: CancellationKind
+    """`family`, `maintainer` or `no_show`."""
+    cancelled_at: datetime | None
+    """When the cancellation reached the maintainer, in UTC; `null` for a `no_show` and for a family's cancellation
+    recorded without a time."""
+    channel: CancellationChannel | None
+    """How it came: `whatsapp`, `phone` or `email`; `null` when not recorded."""
+    minutes_before: int | None
+    """Whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` without a
+    time."""
+
+    @classmethod
+    def from_model(cls, lesson: Lesson) -> Self | None:
+        if lesson.cancellation_kind is None:
+            return None
+        return cls(
+            kind=lesson.cancellation_kind,
+            cancelled_at=lesson.cancelled_at,
+            channel=lesson.cancellation_channel,
+            minutes_before=minutes_before(lesson.starts_at, lesson.cancelled_at),
+        )
 
 
 class LessonResponse(ApiModel):
@@ -116,6 +157,9 @@ class LessonResponse(ApiModel):
     billable: bool
     """Whether the lesson is billed: set by the tick, switched off on a `held` lesson as goodwill or on for a
     `cancelled` one; never on a `planned` or `not_held` lesson."""
+    cancellation: LessonCancellation | None
+    """The recorded cancellation (`PUT /lessons/{lesson_id}/cancellation`); `null` when none is recorded. A status set
+    through `PATCH` clears it."""
     payer_id: uuid.UUID | None
     """ID of the payer stored when the lesson became billable; `null` on a lesson that is not billable - every
     `planned` one included - and on a billable one whose student had several payers."""
@@ -151,6 +195,7 @@ class LessonResponse(ApiModel):
             ends_at=lesson.starts_at + timedelta(minutes=lesson.minutes),
             status=lesson.status,
             billable=lesson.billable,
+            cancellation=LessonCancellation.from_model(lesson),
             payer_id=lesson.payer_party_id,
             confirmed_at=lesson.confirmed_at,
             calendar_state=read.calendar_state,
@@ -193,7 +238,8 @@ class LessonUpdateRequest(ApiModel):
     every other status does not. A `billable` sent along wins; `true` is `lesson_not_billable` for a `planned` or
     `not_held` lesson. A `status` other than `planned`, or a `billable`, confirms the lesson even when it is the value
     the lesson already has - `{"billable": false}` keeps an ended lesson free and confirms it; `planned` takes the
-    confirmation back.
+    confirmation back. A `status` sent with a new value takes a recorded cancellation back; a `billable` sent alone
+    keeps it.
     """
 
     status: LessonStatus | MISSING = MISSING
@@ -213,6 +259,80 @@ class LessonUpdateRequest(ApiModel):
     default."""
     note: Note | None | MISSING = MISSING
     """Free-text note; `null` clears it."""
+
+
+def _check_cancellation_time(kind: CancellationKind, cancelled_at: datetime | None) -> None:
+    if kind is CancellationKind.MAINTAINER and cancelled_at is None:
+        raise ValueError("A cancellation by the maintainer needs cancelled_at")
+    if kind is CancellationKind.NO_SHOW and cancelled_at is not None:
+        raise ValueError("A no-show has no cancelled_at")
+
+
+# The statuses each kind of cancellation may have (the table of the billing spec's "Cancellations").
+_CANCELLATION_STATUSES = {
+    CancellationKind.FAMILY: {LessonStatus.CANCELLED, LessonStatus.NOT_HELD},
+    CancellationKind.MAINTAINER: {LessonStatus.NOT_HELD},
+    CancellationKind.NO_SHOW: {LessonStatus.CANCELLED},
+}
+
+
+class CancellationRequest(ApiModel):
+    """Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, status and `billable` in one write.
+
+    | `kind` | `status` | `cancelled_at` | `channel` | `billable` |
+    |---|---|---|---|---|
+    | `family` | `cancelled` (late) or `not_held` (in time) | optional | optional | as sent; only with `cancelled` |
+    | `maintainer` | `not_held` | required | optional | `false` |
+    | `no_show` | `cancelled` | none | none | as sent |
+
+    A combination off the table is a `422`. Recording the same cancellation again changes nothing.
+    """
+
+    kind: CancellationKind
+    """Who cancelled: `family`, `maintainer` or `no_show`."""
+    status: Literal[LessonStatus.CANCELLED, LessonStatus.NOT_HELD]
+    """`cancelled` for a late family cancellation or a no-show, `not_held` for one in time or the maintainer's."""
+    cancelled_at: CancelledAt | None = None
+    """When the cancellation reached the maintainer, with its UTC offset, on a whole minute. Required for
+    `maintainer`, optional for `family` (omit it when the time was not recorded), never for `no_show`."""
+    channel: CancellationChannel | None = None
+    """How it came: `whatsapp`, `phone` or `email`; never for `no_show`."""
+    billable: bool = False
+    """Whether the lesson is billed; only with status `cancelled`. A late cancellation or a no-show is never
+    billable by itself: what is sent is what is stored."""
+
+    @model_validator(mode="after")
+    def _fits_the_table(self) -> Self:
+        if self.status not in _CANCELLATION_STATUSES[self.kind]:
+            raise ValueError(f"A cancellation of kind {self.kind} cannot have status {self.status}")
+        _check_cancellation_time(self.kind, self.cancelled_at)
+        if self.kind is CancellationKind.NO_SHOW and self.channel is not None:
+            raise ValueError("A no-show has no channel")
+        if self.billable and self.status is not LessonStatus.CANCELLED:
+            raise ValueError("Only a cancelled lesson can be billable")
+        return self
+
+
+class CancellationPreviewRequest(ApiModel):
+    """Body of `POST /lessons/{lesson_id}/cancellation/preview`: the cancellation not yet saved."""
+
+    kind: CancellationKind
+    """Who cancelled: `family`, `maintainer` or `no_show`."""
+    cancelled_at: CancelledAt | None = None
+    """When the cancellation reached the maintainer, on a whole minute: required for `maintainer`, never for
+    `no_show`."""
+
+    @model_validator(mode="after")
+    def _fits_the_table(self) -> Self:
+        _check_cancellation_time(self.kind, self.cancelled_at)
+        return self
+
+
+class CancellationPreview(ApiModel):
+    """What a cancellation would show before it is saved. Nothing is stored."""
+
+    minutes_before: int | None
+    """Whole minutes from `cancelled_at` to the start, negative after it; `null` without a time."""
 
 
 class RateResponse(ApiModel):

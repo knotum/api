@@ -5,7 +5,7 @@ import uuid
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,7 +13,7 @@ from sqlalchemy import ColumnElement, Interval, func, select, type_coerce
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import CalendarEvent, Lesson, LessonStatus
+from app.core.db.models import CalendarEvent, CancellationChannel, CancellationKind, Lesson, LessonStatus
 from app.core.unset import UNSET, Unset
 from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.names import display_names
@@ -192,6 +192,10 @@ async def create_lesson(
     return lesson
 
 
+# The columns of a recorded cancellation (decision AC): a status set through `update_lesson` clears them all.
+CANCELLATION_DETAILS = ("cancellation_kind", "cancelled_at", "cancellation_channel")
+
+
 async def update_lesson(
     session: AsyncSession,
     lesson_id: uuid.UUID,
@@ -242,6 +246,9 @@ async def update_lesson(
         sent["note"] = note
 
     changes = {name: value for name, value in sent.items() if getattr(lesson, name) != value}
+    if "status" in changes:
+        # A status set here takes a recorded cancellation back; `record_cancellation` writes it again after this.
+        changes.update(dict.fromkeys(CANCELLATION_DETAILS))
     if changes.get("status", lesson.status) == LessonStatus.PLANNED:
         if lesson.confirmed_at is not None:
             changes["confirmed_at"] = None
@@ -262,6 +269,52 @@ async def update_lesson(
 
     await session.refresh(lesson)
     return lesson
+
+
+async def record_cancellation(
+    session: AsyncSession,
+    lesson_id: uuid.UUID,
+    *,
+    kind: CancellationKind,
+    status: LessonStatus,
+    cancelled_at: datetime | None = None,
+    channel: CancellationChannel | None = None,
+    billable: bool,
+) -> Lesson:
+    """Record who cancelled a lesson, when and how, with its status and ``billable``, in one write (billing spec,
+    "Cancellations"). A person's decision, so it confirms the lesson (decision AA). ``billable`` is what was sent:
+    a late cancellation or a no-show is never billable by itself (decision M); a billable one stores its payer (PD1).
+    Idempotent: the same request again changes nothing.
+
+    The combination is the caller's to check against the table (``CancellationRequest``); the database refuses one
+    off it (``ck_lesson_cancellation``).
+    """
+    lesson = await update_lesson(session, lesson_id, status=status, billable=billable, decided=True)
+    details = dict(zip(CANCELLATION_DETAILS, (kind, cancelled_at, channel), strict=True))
+    if any(getattr(lesson, name) != value for name, value in details.items()):
+        for name, value in details.items():
+            setattr(lesson, name, value)
+        await session.flush()
+        await session.refresh(lesson)
+    return lesson
+
+
+async def preview_cancellation(
+    session: AsyncSession, lesson_id: uuid.UUID, *, cancelled_at: datetime | None
+) -> int | None:
+    """What a cancellation reaching the maintainer at ``cancelled_at`` would show before it is saved:
+    ``minutes_before``. Reads the lesson and stores nothing."""
+    lesson = await get_lesson(session, lesson_id)
+    return minutes_before(lesson.starts_at, cancelled_at)
+
+
+def minutes_before(starts_at: datetime, cancelled_at: datetime | None) -> int | None:
+    """The whole minutes from ``cancelled_at`` to the start, negative when the cancellation came after it; ``None``
+    without a time. Both are whole minutes, so the division is exact across both clock changes."""
+    if cancelled_at is None:
+        return None
+    # In UTC: two datetimes that share a zone subtract by wall clock, which is off by an hour across a clock change.
+    return (starts_at.astimezone(UTC) - cancelled_at.astimezone(UTC)) // timedelta(minutes=1)
 
 
 def billable_after(lesson: Lesson, *, status: LessonStatus | None, billable: bool | None) -> bool:
