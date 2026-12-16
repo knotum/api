@@ -74,8 +74,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `jobs.py` (billing's job handlers: `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py`
   (`record_sync`, the one writer of `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges
   allow: `active_charge`, `require_not_charged`, `with_charge_history`), `invoices.py` (`route_lesson`, the open
-  lessons), `texts.py` (every family-visible German text), `money.py` and `builder.py` (the planned invoice; pure),
-  `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
+  lessons), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned
+  invoice; pure), `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
   `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
@@ -385,8 +385,7 @@ payment page's client, in no role and never vouched.
   categories it read plus `Abgesagt` once; a repeat reads again, so it never writes twice, and in `dry_run` it logs
   the planned write by the lesson's id. Nothing removes the category.
 - **No delete route.** "Remove" is `not_held`; a lesson keeps its history.
-- **Times** are stored in UTC and filtered by days in `Europe/Berlin` (`BILLING_TIME_ZONE` and `berlin_day` in
-  `builder.py`, `berlin_midnight` in `lessons.py`):
+- **Times** are stored in UTC and filtered by days in `Europe/Berlin` (`BILLING_TIME_ZONE`, `berlin_midnight`):
   `from` and `to` of `GET /billing/lessons` are Berlin days, both included.
 - **Uniqueness by constraint.** One lesson per student and start (`uq_lesson_student_start`), translated to
   `lesson_already_exists` inside a SAVEPOINT (`_unique_start`), as the CRM does.
@@ -495,7 +494,7 @@ payment page's client, in no role and never vouched.
   route run rolls back and records nothing); a run that started before the recorded success changes nothing.
   `GET /billing/sync-status` answers both sources, one that never ran with `null` times; no message, id or name.
 - **The planned invoice.** `build_invoice` in `builder.py` plans one payer's selection from plain data and a moment
-  the caller passes (`as_of`): one position per lesson, priced by `resolve_rate` (the lesson's own rate, the
+  the caller passes (`as_of`), with Berlin days from `berlin.py`: one position per lesson, priced by `resolve_rate` (the lesson's own rate, the
   student's valid on the lesson's Berlin day, the default) and `amount_cents` in `money.py`, its description from
   `texts.py` with the Berlin start and end, the child's first name only when the invoice holds several children;
   the delivery days and the invoice date are Berlin days. It reads no session, no integration and no clock; the

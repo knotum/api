@@ -14,13 +14,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from . import texts
+from .berlin import BILLING_TIME_ZONE, berlin_day
 from .money import amount_cents, quantity
 
-BILLING_TIME_ZONE = ZoneInfo("Europe/Berlin")
-"""Lessons are stored in UTC and billed by the Berlin calendar, daylight saving included (money rule 9)."""
 TIME_TO_PAY_DAYS = 14
 """The payment term, the same for everyone (decision L)."""
 
@@ -59,6 +57,11 @@ class BillableLesson:
     minutes: int
     rate_cents_per_hour: int | None = None
     """The lesson's own rate (PD3); 0 is a rate, ``None`` none."""
+
+    def __post_init__(self) -> None:
+        # Aware arithmetic adds on the wall clock of its zone: only in UTC is the start plus the minutes the end.
+        if self.starts_at.utcoffset() != timedelta(0):
+            raise ValueError("a lesson starts at a time in UTC, as billing stores it")
 
     @property
     def ends_at(self) -> datetime:
@@ -107,10 +110,6 @@ class PlannedInvoice:
     @property
     def total_cents(self) -> int:
         return sum(position.amount_cents for position in self.positions)
-
-
-def berlin_day(instant: datetime) -> date:
-    return instant.astimezone(BILLING_TIME_ZONE).date()
 
 
 def resolve_rate(lesson: BillableLesson, rates: Iterable[StudentRate], default_cents_per_hour: int) -> ResolvedRate:
@@ -202,10 +201,10 @@ def build_invoice(
     )
 
 
-def _billing_order(lesson: BillableLesson, first_name: str | None) -> tuple[datetime, str, UUID]:
+def _billing_order(lesson: BillableLesson, first_name: str | None) -> tuple[datetime, str, str]:
     """By start, children interleaved; equal starts by the child's first name (Decide 1 of #450, its proposal). The
-    lesson id only fixes the order of what nothing else tells apart."""
-    return lesson.starts_at, first_name or "", lesson.lesson_id
+    student id only fixes the order of two children with one first name; one student has one lesson per start."""
+    return lesson.starts_at, first_name or "", str(lesson.student_id)
 
 
 def _delivery_range(days: set[date]) -> tuple[date, date | None]:

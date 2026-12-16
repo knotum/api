@@ -2244,7 +2244,9 @@ write (`invoices.py`)._
   (`amount_cents`, `quantity`), `builder.py` (`resolve_rate`, `position_description`,
   `build_invoice` returning a frozen `PlannedInvoice`). A nested `app/services/billing/AGENTS.md` carries the
   [money rules](#money-rules) verbatim, with a `CLAUDE.md` that holds `@AGENTS.md`.
-- _Tests that change:_ none - and no scenario or golden file.
+- _Tests that change:_ `tests/test_architecture.py`: the purity table gains rows for the new pure modules, and
+  `test_the_payment_request_lookup_holds_no_float` becomes `test_a_money_module_holds_no_float`, one row per money
+  module - no scenario or golden file. _Slip corrected with SF5-2 (2026-12-16): the line said "none"._
 - _Tests:_ BIL-46, BIL-16, OPS-4.
 - _Acceptance criteria:_
   - [x] Every scenario of SF5-1 passes exactly.

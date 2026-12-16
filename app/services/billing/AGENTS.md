@@ -6,8 +6,9 @@ services are described in [`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md
 
 - **`texts.py` is the one home of family-visible German text**, each constant verbatim from the spec's
   [Family-visible texts](../../../docs/specs/billing.md#family-visible-texts) (`test_texts_match_the_spec`).
-- **`money.py` and `builder.py` are pure**: plain data in and out, no session, no integration, no clock, no `float`
-  (`tests/test_architecture.py`). A price comes only from `amount_cents` over `resolve_rate`.
+- **`texts.py`, `money.py`, `berlin.py` and `builder.py` are pure**: plain data in and out, no session, no
+  integration, no clock; `money.py` and `builder.py` hold no `float` (`tests/test_architecture.py`). A price comes
+  only from `amount_cents` over `resolve_rate`.
 
 ## Money rules
 

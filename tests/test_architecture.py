@@ -183,6 +183,12 @@ FORBIDDEN_NAMES = {
             id="billing-calendar-rules",
         ),
         pytest.param("app/services/billing/money.py", set(), id="billing-money"),
+        pytest.param("app/services/billing/texts.py", set(), id="billing-texts"),
+        pytest.param(
+            "app/services/billing/berlin.py",
+            {"datetime.date", "datetime.datetime", "zoneinfo.ZoneInfo"},
+            id="billing-berlin",
+        ),
         pytest.param(
             "app/services/billing/builder.py",
             {
@@ -195,8 +201,9 @@ FORBIDDEN_NAMES = {
                 "datetime.timedelta",
                 "enum.StrEnum",
                 "uuid.UUID",
-                "zoneinfo.ZoneInfo",
                 "app.services.billing.texts",
+                "app.services.billing.berlin.BILLING_TIME_ZONE",
+                "app.services.billing.berlin.berlin_day",
                 "app.services.billing.money.amount_cents",
                 "app.services.billing.money.quantity",
             },
