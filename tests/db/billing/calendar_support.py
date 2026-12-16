@@ -119,12 +119,13 @@ async def new_student(session: AsyncSession, name: tuple[str, str]) -> uuid.UUID
 
 
 async def snapshot(session: AsyncSession) -> list[tuple[str, str, str]]:
-    """Every lesson and occurrence, byte for byte: its whole row as JSON and its ``ctid``, which every write - an
-    ``UPDATE`` to the same values included - moves."""
+    """Every lesson, occurrence and sync state, byte for byte: its whole row as JSON and its ``ctid``, which every
+    write - an ``UPDATE`` to the same values included - moves."""
     rows = await session.execute(
         text(
             "SELECT 'lesson', ctid::text, to_jsonb(l)::text FROM billing.lesson l "
             "UNION ALL SELECT 'event', ctid::text, to_jsonb(e)::text FROM billing.calendar_event e "
+            "UNION ALL SELECT 'sync', ctid::text, to_jsonb(s)::text FROM billing.sync_state s "
             "ORDER BY 1, 3"
         )
     )

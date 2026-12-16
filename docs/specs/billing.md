@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF3-1, SF3-2, SF4-1 to SF4-4 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -2837,13 +2837,13 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   `GET /sync-status`.
 - _Tests:_ BIL-9, BIL-13, BIL-27, JOB-8, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] A run imports the window of decision AE and stores exactly one successor, due `IMPORT_INTERVAL` later.
-  - [ ] A calendar that cannot be read stores a successor, records the failure's class, changes no lesson, and
+  - [x] A run imports the window of decision AE and stores exactly one successor, due `IMPORT_INTERVAL` later.
+  - [x] A calendar that cannot be read stores a successor, records the failure's class, changes no lesson, and
         returns `CalendarImportFailing` only on the first failing run after a success.
-  - [ ] A successful route run updates `succeeded_at` and the counts; a failing route run changes no row.
-  - [ ] Two runs at once, or a run beside the route, change nothing twice (DB test with two sessions).
-  - [ ] Without the calendar settings the start stores no import, and a stored one ends without a successor.
-  - [ ] `GET /sync-status` holds exactly the fields of [Sync status](#sync-status) - no message, id or name (test
+  - [x] A successful route run updates `succeeded_at` and the counts; a failing route run changes no row.
+  - [x] Two runs at once, or a run beside the route, change nothing twice (DB test with two sessions).
+  - [x] Without the calendar settings the start stores no import, and a stored one ends without a successor.
+  - [x] `GET /sync-status` holds exactly the fields of [Sync status](#sync-status) - no message, id or name (test
         on its answer).
 
 **SF4-5 - Deletions show.** _Needs SF4-4 and SF2-4._

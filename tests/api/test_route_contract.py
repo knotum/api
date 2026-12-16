@@ -523,6 +523,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ),
     ("POST", "/api/v1/billing/calendar/events/{event_id}/dismiss"): _billing("calendar.dismiss_event", EVENT_NOT_FOUND),
     ("GET", "/api/v1/billing/calendar/aliases"): Route(Scope.BILLING_READ),
+    ("GET", "/api/v1/billing/sync-status"): Route(Scope.BILLING_READ),
     ("POST", "/api/v1/billing/calendar/aliases"): _billing(
         "calendar_aliases.create_alias",
         UNKNOWN_STUDENT,
