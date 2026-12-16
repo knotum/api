@@ -94,7 +94,7 @@ class Lesson(TimestampMixin, BillingBase):
             LessonStatus,
             name="lesson_status",
             schema="billing",
-            values_callable=lambda enum_type: [item.value for item in enum_type],
+            values_callable=_enum_values,
         ),
         nullable=False,
         default=LessonStatus.PLANNED,

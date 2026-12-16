@@ -5,7 +5,7 @@ import uuid
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -192,6 +192,10 @@ async def create_lesson(
     return lesson
 
 
+# The columns of a recorded cancellation (decision AC): a status set through `update_lesson` clears them all.
+CANCELLATION_DETAILS = ("cancellation_kind", "cancelled_at", "cancellation_channel")
+
+
 async def update_lesson(
     session: AsyncSession,
     lesson_id: uuid.UUID,
@@ -267,10 +271,6 @@ async def update_lesson(
     return lesson
 
 
-# The columns of a recorded cancellation (decision AC): a status set through `update_lesson` clears them all.
-CANCELLATION_DETAILS = ("cancellation_kind", "cancelled_at", "cancellation_channel")
-
-
 async def record_cancellation(
     session: AsyncSession,
     lesson_id: uuid.UUID,
@@ -279,7 +279,7 @@ async def record_cancellation(
     status: LessonStatus,
     cancelled_at: datetime | None = None,
     channel: CancellationChannel | None = None,
-    billable: bool = False,
+    billable: bool,
 ) -> Lesson:
     """Record who cancelled a lesson, when and how, with its status and ``billable``, in one write (billing spec,
     "Cancellations"). A person's decision, so it confirms the lesson (decision AA). ``billable`` is what was sent:
@@ -310,10 +310,11 @@ async def preview_cancellation(
 
 def minutes_before(starts_at: datetime, cancelled_at: datetime | None) -> int | None:
     """The whole minutes from ``cancelled_at`` to the start, negative when the cancellation came after it; ``None``
-    without a time. Both are whole minutes, so the division is exact across both clock changes (UTC instants)."""
+    without a time. Both are whole minutes, so the division is exact across both clock changes."""
     if cancelled_at is None:
         return None
-    return (starts_at - cancelled_at) // timedelta(minutes=1)
+    # In UTC: two datetimes that share a zone subtract by wall clock, which is off by an hour across a clock change.
+    return (starts_at.astimezone(UTC) - cancelled_at.astimezone(UTC)) // timedelta(minutes=1)
 
 
 def billable_after(lesson: Lesson, *, status: LessonStatus | None, billable: bool | None) -> bool:

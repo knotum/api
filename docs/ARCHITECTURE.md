@@ -352,6 +352,11 @@ payment page's client, in no role and never vouched.
   `cancelled` one only after the maintainer switches it on - and a `billable` sent along wins; `billable` on a
   `planned` or `not_held` lesson is `lesson_not_billable` (`billable_after` in `lessons.py`), so
   `ck_lesson_billable_status` never answers. A `PATCH` locks the lesson first.
+- **Cancellations.** `PUT /billing/lessons/{lesson_id}/cancellation` records who cancelled, when and through which
+  channel with the status and `billable` in one write (`record_cancellation` in `lessons.py`); `billable` is only
+  what is sent. `CancellationRequest` checks the table of kinds, `ck_lesson_cancellation` the same in the database. A
+  `PATCH` that changes the status clears the details (`CANCELLATION_DETAILS`); `minutes_before` is computed on read
+  and by the preview, which stores nothing.
 - **No delete route.** "Remove" is `not_held`; a lesson keeps its history.
 - **Times** are stored in UTC and filtered by days in `Europe/Berlin` (`BILLING_TIME_ZONE`, `berlin_midnight`):
   `from` and `to` of `GET /billing/lessons` are Berlin days, both included.
