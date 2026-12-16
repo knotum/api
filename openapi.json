@@ -595,7 +595,7 @@
             "type": "boolean"
           },
           "changed": {
-            "description": "The maintainer has to look: the title names another student or subject than the lesson's (flagged at every\nimport until the lesson, the title or an alias settles it; a dismiss then clears it); the rules give no lesson;\nthe appointment of a lesson the import does not change moved, was resized, cancelled or vanished; a lesson could\nnot follow; or the occurrence could not get its lesson. Dismissing acknowledges all but another student or\nsubject, until the occurrence changes again.",
+            "description": "The maintainer has to look: the title names another student or subject than the lesson's (flagged at every\nimport until the lesson, the title or an alias settles it; a dismiss then clears it); the rules give no lesson;\nthe appointment of a lesson the import does not change moved, was resized, cancelled or vanished; a lesson could\nnot follow; or the occurrence could not get its lesson. A `not_held` lesson's vanished appointment is only\n`vanished`, never `changed`. Dismissing acknowledges all but another student or subject, until the occurrence\nchanges again.",
             "title": "Changed",
             "type": "boolean"
           },

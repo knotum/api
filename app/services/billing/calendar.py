@@ -12,7 +12,8 @@ invents, moves, duplicates or drops a lesson a person may have looked at.
   a ``not_held`` lesson's occurrence is only marked ``vanished`` (decision AF).
 - Flagged: the title names another student or subject - by the rules' answer, or by its name where the rules stop
   before it (a subject only in a lesson title) - at every import, until the lesson, the title or an alias settles
-  it; the rules give no lesson; a touched lesson's appointment changed or vanished; a lesson that cannot follow.
+  it; the rules give no lesson; a touched lesson's appointment changed or vanished; a started lesson's appointment
+  vanished (a ``not_held`` lesson's occurrence is only marked ``vanished``); a lesson that cannot follow.
   ``dismiss`` - and an assignment - acknowledges the occurrence as last seen: a "no lesson" answer and a change
   already seen stay quiet until start, end, cancellation, subject, a new no-lesson reason or presence changes.
   Another student or subject is never acknowledged; a name that matches nobody or several cannot be compared (PD13
