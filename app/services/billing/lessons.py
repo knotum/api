@@ -13,7 +13,14 @@ from sqlalchemy import ColumnElement, Interval, func, select, type_coerce
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import CalendarEvent, CancellationChannel, CancellationKind, Lesson, LessonStatus
+from app.core.db.models import (
+    CalendarEvent,
+    CancellationChannel,
+    CancellationKind,
+    CancellationReason,
+    Lesson,
+    LessonStatus,
+)
 from app.core.unset import UNSET, Unset
 from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.names import display_names
@@ -193,7 +200,7 @@ async def create_lesson(
 
 
 # The columns of a recorded cancellation (decision AC): a status set through `update_lesson` clears them all.
-CANCELLATION_DETAILS = ("cancellation_kind", "cancelled_at", "cancellation_channel")
+CANCELLATION_DETAILS = ("cancellation_kind", "cancelled_at", "cancellation_channel", "cancellation_reason")
 
 
 async def update_lesson(
@@ -279,18 +286,20 @@ async def record_cancellation(
     status: LessonStatus,
     cancelled_at: datetime | None = None,
     channel: CancellationChannel | None = None,
+    reason: CancellationReason | None = None,
     billable: bool,
 ) -> Lesson:
     """Record who cancelled a lesson, when and how, with its status and ``billable``, in one write (billing spec,
     "Cancellations"). A person's decision, so it confirms the lesson (decision AA). ``billable`` is what was sent:
     a late cancellation or a no-show is never billable by itself (decision M); a billable one stores its payer (PD1).
+    ``reason`` is stored as sent, so a request without one clears it (M21); nothing reads it to decide anything.
     Idempotent: the same request again changes nothing.
 
     The combination is the caller's to check against the table (``CancellationRequest``); the database refuses one
-    off it (``ck_lesson_cancellation``).
+    off it (``ck_lesson_cancellation``, ``ck_lesson_cancellation_reason``).
     """
     lesson = await update_lesson(session, lesson_id, status=status, billable=billable, decided=True)
-    details = dict(zip(CANCELLATION_DETAILS, (kind, cancelled_at, channel), strict=True))
+    details = dict(zip(CANCELLATION_DETAILS, (kind, cancelled_at, channel, reason), strict=True))
     if any(getattr(lesson, name) != value for name, value in details.items()):
         for name, value in details.items():
             setattr(lesson, name, value)

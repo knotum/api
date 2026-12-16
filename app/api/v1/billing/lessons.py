@@ -100,9 +100,10 @@ async def update_lesson(lesson_id: LessonId, request: LessonUpdateRequest, sessi
     responses=error_responses(LessonNotFoundError),
 )
 async def record_cancellation(lesson_id: LessonId, request: CancellationRequest, session: DBSession) -> LessonResponse:
-    """Record a cancellation: who cancelled, when and through which channel, with the status and `billable`, in one
-    write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is never billable by
-    itself. Recording the same cancellation again changes nothing; setting the status through `PATCH` takes it back."""
+    """Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and
+    `billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is
+    never billable by itself. Recording the same cancellation again changes nothing; setting the status through
+    `PATCH` takes it back."""
     lesson = await lessons_service.record_cancellation(session, lesson_id, **request.model_dump())
     return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
 

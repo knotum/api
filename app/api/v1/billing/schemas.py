@@ -15,6 +15,7 @@ from app.core.db.models import (
     CalendarAlias,
     CancellationChannel,
     CancellationKind,
+    CancellationReason,
     Lesson,
     LessonStatus,
     ManualPayer,
@@ -118,6 +119,8 @@ class LessonCancellation(ApiModel):
     recorded without a time."""
     channel: CancellationChannel | None
     """How it came: `whatsapp`, `phone` or `email`; `null` when not recorded."""
+    reason: CancellationReason | None
+    """The reason given for a cancelled lesson: `emergency`, `school` or `other`; `null` when none was given."""
     minutes_before: int | None
     """Whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` without a
     time."""
@@ -130,6 +133,7 @@ class LessonCancellation(ApiModel):
             kind=lesson.cancellation_kind,
             cancelled_at=lesson.cancelled_at,
             channel=lesson.cancellation_channel,
+            reason=lesson.cancellation_reason,
             minutes_before=minutes_before(lesson.starts_at, lesson.cancelled_at),
         )
 
@@ -277,15 +281,19 @@ _CANCELLATION_STATUSES = {
 
 
 class CancellationRequest(ApiModel):
-    """Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, status and `billable` in one write.
+    """Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, reason, status and `billable` in one
+    write.
 
-    | `kind` | `status` | `cancelled_at` | `channel` | `billable` |
-    |---|---|---|---|---|
-    | `family` | `cancelled` (late) or `not_held` (in time) | optional | optional | as sent; only with `cancelled` |
-    | `maintainer` | `not_held` | required | optional | `false` |
-    | `no_show` | `cancelled` | none | none | as sent |
+    | `kind` | `status` | `cancelled_at` | `channel` | `billable` | `reason` |
+    |---|---|---|---|---|---|
+    | `family` | `cancelled` or `not_held` | optional | optional | as sent; only `cancelled` | only `cancelled` |
+    | `maintainer` | `not_held` | required | optional | `false` | none |
+    | `no_show` | `cancelled` | none | none | as sent | optional |
 
-    A combination off the table is a `422`. Recording the same cancellation again changes nothing.
+    A family's late cancellation is `cancelled`, one in time `not_held`.
+
+    A combination off the table is a `422`. Recording the same cancellation again changes nothing; one sent without
+    `reason` clears a stored reason.
     """
 
     kind: CancellationKind
@@ -297,6 +305,9 @@ class CancellationRequest(ApiModel):
     `maintainer`, optional for `family` (omit it when the time was not recorded), never for `no_show`."""
     channel: CancellationChannel | None = None
     """How it came: `whatsapp`, `phone` or `email`; never for `no_show`."""
+    reason: CancellationReason | None = None
+    """The reason given for a cancelled lesson: `emergency`, `school` or `other`; only with status `cancelled`.
+    Recorded for the maintainer's overview; it changes neither `billable` nor the status."""
     billable: bool = False
     """Whether the lesson is billed; only with status `cancelled`. A late cancellation or a no-show is never
     billable by itself: what is sent is what is stored."""
@@ -310,6 +321,8 @@ class CancellationRequest(ApiModel):
             raise ValueError("A no-show has no channel")
         if self.billable and self.status is not LessonStatus.CANCELLED:
             raise ValueError("Only a cancelled lesson can be billable")
+        if self.reason is not None and self.status is not LessonStatus.CANCELLED:
+            raise ValueError("Only a cancelled lesson can have a reason")
         return self
 
 
