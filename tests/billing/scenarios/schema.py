@@ -5,7 +5,7 @@ it must plan - positions with their descriptions, quantities, prices and amounts
 and the ``saveInvoice`` request (``docs/specs/billing.md``, SF5-1). Every expected value was worked out by hand from
 the spec, never by code: a lesson's ``notes`` give its Berlin time and weekday, a position's ``notes`` its rate and
 arithmetic in integer cents. These models check the shape, rule G and that the parts of a scenario agree with each
-other; they compute nothing.
+other - copies equal, dates in order, the total the sum of its amounts; they compute no expected value.
 
 A scenario changes only in a PR of its own, never together with money logic (money rule 11). A field named in
 ``pending`` holds the proposal of an open question of the PR that brought it, and is not signed off.
@@ -56,7 +56,8 @@ CentsPerHour = Annotated[int, Field(ge=0, multiple_of=4)]
 Minutes = Annotated[int, Field(gt=0, multiple_of=15)]
 """Rule G: a lesson's minutes come in quarter hours."""
 Hours = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]*)(\.[0-9]*[1-9])?$")]
-"""Minutes / 60 as an exact decimal without trailing zeros, as the sevDesk client sends it (``1``, ``1.5``)."""
+"""Minutes / 60 as an exact decimal without trailing zeros, as the sevDesk client sends it (``1``, ``1.5``). The
+spec's examples show two decimals (``1.50``); a scenario names its quantities in ``pending`` while that is open."""
 Euros = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]*)\.[0-9]{2}$")]
 """Cents per hour as the sevDesk client sends a price (``30.00``)."""
 IsoDay = Annotated[str, AfterValidator(_iso_day)]
@@ -130,7 +131,7 @@ class Lesson(_Strict):
 
 class Input(_Strict):
     now: Utc
-    """When the preview runs; the invoice date is its Berlin day."""
+    """When the preview or the create runs; the invoice date is its Berlin day."""
     default_rate_cents_per_hour: CentsPerHour
     """``BILLING__DEFAULT_RATE_CENTS_PER_HOUR``."""
     sevdesk: Sevdesk
@@ -239,6 +240,8 @@ class SaveInvoiceRequest(_Strict):
 
     method: Literal["POST"]
     path: Literal["/Invoice/Factory/saveInvoice"]
+    """Relative to the client's ``BASE_URL``, as ``SevdeskClient`` writes it; a ``PlannedRequest``'s ``url`` is
+    absolute."""
     body: SaveInvoiceBody
 
 
@@ -259,7 +262,8 @@ class Expected(_Strict):
 
 class Pending(_Strict):
     field: Text
-    """A dotted path into the scenario, such as ``expected.delivery_until``."""
+    """A dotted path into the scenario, such as ``expected.delivery_until``; ``*`` stands for every item of a list
+    (``expected.positions.*.quantity``)."""
     question: Text
 
 
@@ -285,6 +289,8 @@ class Scenario(_Strict):
         for lesson in given.lessons:
             if lesson.subject not in given.sevdesk.parts:
                 raise ValueError(f"lesson {lesson.key}: subject {lesson.subject} has no part")
+            if lesson.starts_at + timedelta(minutes=lesson.minutes) > given.now:
+                raise ValueError(f"lesson {lesson.key} has not ended at now; it is never billed (decision L)")
         if sorted(_unique("position", [position.lesson for position in expected.positions])) != sorted(lessons):
             raise ValueError("the invoice holds one position per lesson of the selection (decision H)")
         body = expected.save_invoice.body
@@ -303,6 +309,13 @@ class Scenario(_Strict):
                 given.sevdesk.hour_unit_id,
             ):
                 raise ValueError(f"the request's position of lesson {position.lesson} differs from the invoice's")
+            if _cents(sent.price) != position.rate_cents_per_hour:
+                raise ValueError(f"the request's price of lesson {position.lesson} differs from the position's rate")
+        if expected.total_cents != sum(position.amount_cents for position in expected.positions):
+            raise ValueError("the total is not the sum of the positions' amounts")
+        last_day = expected.delivery_until or expected.delivery_from
+        if not expected.delivery_from <= last_day <= expected.invoice_date:
+            raise ValueError("the delivery dates run from first to last and end on or before the invoice date")
         invoice = body.invoice
         until = expected.delivery_until and expected.delivery_until.isoformat()
         if (invoice.invoiceDate, invoice.deliveryDate, invoice.deliveryDateUntil) != (
@@ -335,8 +348,20 @@ def _unique(kind: str, keys: list[str]) -> list[str]:
     return keys
 
 
+def _cents(price: Euros) -> int:
+    """A price's cents: ``Euros`` has exactly two decimals, so ``"30.00"`` reads as ``3000``."""
+    return int(price.replace(".", ""))
+
+
 def _resolve(dumped: object, path: str) -> None:
+    nodes: list[object] = [dumped]
     for part in path.split("."):
-        if not isinstance(dumped, dict) or part not in dumped:
-            raise ValueError(f"pending field {path} is not in the scenario")
-        dumped = dumped[part]
+        found: list[object] = []
+        for node in nodes:
+            if part == "*" and isinstance(node, list) and node:
+                found.extend(node)
+            elif part != "*" and isinstance(node, dict) and part in node:
+                found.append(node[part])
+            else:
+                raise ValueError(f"pending field {path} is not in the scenario (* stands for the items of a list)")
+        nodes = found
