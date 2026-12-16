@@ -107,7 +107,9 @@ async def record_cancellation(lesson_id: LessonId, request: CancellationRequest,
 
     A `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly
     after and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation
-    back leaves the category: it is removed in Outlook, and until then the calendar import flags the lesson."""
+    back leaves the category, which is removed in Outlook. Until then the calendar import flags a lesson set to
+    `held`, or set to `planned` with a note, its own rate or another start or length than its appointment; one set
+    back to `planned` as the import made it is not flagged."""
     lesson = await lessons_service.record_cancellation(session, lesson_id, **request.model_dump())
     return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
 

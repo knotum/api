@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, assert_never
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Interval, func, select, type_coerce
+from sqlalchemy import ColumnElement, Interval, func, select, type_coerce, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -203,6 +203,9 @@ async def create_lesson(
 # The columns of a recorded cancellation (decision AC): a status set through `update_lesson` clears them all.
 CANCELLATION_DETAILS = ("cancellation_kind", "cancelled_at", "cancellation_channel", "cancellation_reason")
 
+_TAKING_BACK = frozenset({LessonStatus.PLANNED, LessonStatus.HELD})
+"""The statuses that take a ``cancelled`` lesson's cancellation back while its occurrence may stay cancelled."""
+
 MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"
 """The job that adds ``Abgesagt`` to the appointment of a lesson recorded ``cancelled`` (decision AD); its payload and
 key are the lesson's id. Its handler, ``mark_cancelled_category``, is in ``jobs.py``, which imports this module: the
@@ -234,6 +237,10 @@ async def update_lesson(
     confirms a lesson that ends up in another status than ``planned`` - also when the value equals the stored one,
     since deciding to keep it is a decision. A lesson that ends up ``planned`` is unconfirmed, whoever moves it. The
     import never passes ``decided``.
+
+    A ``cancelled`` lesson set to ``planned`` or ``held`` takes its cancellation back: if its occurrence is cancelled,
+    what was acknowledged of it ends (``dismissed`` cleared), so the next import flags the occurrence until the
+    category goes or the maintainer dismisses it again (billing spec, "``Abgesagt`` in the calendar").
     """
     lesson = await _get_lesson_for_update(session, lesson_id)
     if student_id is not None and student_id != lesson.student_party_id:
@@ -276,9 +283,17 @@ async def update_lesson(
             billable=changes.get("billable", lesson.billable),
         )
 
+    taken_back = lesson.status is LessonStatus.CANCELLED and changes.get("status") in _TAKING_BACK
     async with _unique_start(session):
         for name, value in changes.items():
             setattr(lesson, name, value)
+    if taken_back and lesson.calendar_event_id is not None:
+        # An acknowledgment made before the cancellation - an assignment, a dismissed change - must not silence it.
+        await session.execute(
+            update(CalendarEvent)
+            .where(CalendarEvent.id == lesson.calendar_event_id, CalendarEvent.cancelled)
+            .values(dismissed=False)
+        )
 
     await session.refresh(lesson)
     return lesson

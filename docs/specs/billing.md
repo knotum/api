@@ -1,7 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF2-7 (its write leaves only
-after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -121,8 +120,11 @@ after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5 done
 > **Amended 2026-12-16 (SF2-7):** slip - `MARK_CANCELLED_CATEGORY` lives in `lessons.py` beside `record_cancellation`,
 > which stores it, and `jobs.py` imports it with its handler: `jobs.py` imports `lessons.py` through the import, so the
 > kind in `jobs.py` would be an import cycle. M27's ADR is [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md),
-> `Proposed` until the maintainer accepts it. `set_lesson_event_categories` refuses an `etag` until SP-2 showed Graph
-> honours `If-Match`, so the parameter cannot be passed by mistake.
+> `Proposed` until the maintainer accepts it, and scoped to this write: the categories of an event in the lesson
+> calendar of `GRAPH__MAILBOX`. `set_lesson_event_categories` refuses an `etag` until SP-2 showed Graph honours
+> `If-Match`, so the parameter cannot be passed by mistake. Slip, found in review: a dismiss or an assignment made
+> before the cancellation would have silenced the taken-back flag, so taking a cancellation back clears the
+> acknowledgment of a cancelled occurrence (`update_lesson`).
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -344,7 +346,7 @@ are in the design sections below.
 | `ImportCounts` (`app/services/billing/calendar.py`), `CalendarImportResponse` | reuse | Stored as JSONB in `billing.sync_state.counts` and returned by `GET /sync-status`: counts only, no names. |
 | `LATE_CANCELLATION_CATEGORY` (`app/services/billing/calendar_rules.py`) | reuse | The category billing writes is the one the import reads. |
 | `GraphClient` (`app/integrations/graph/client.py`): `get_event`, `set_categories`, `_require_mailbox_row`, `_event_segment`, `EVENT_TEMPLATE` | reuse | Untouched: they stay a mailbox row's and mailbox-wide, so `test_billing_s_client_reaches_no_event` (`test_billing_s_client_reaches_nothing_but_its_calendar` after the test-budget stack) keeps holding. |
-| `GraphClient` (`app/integrations/graph/client.py`): the lesson-calendar client's event paths | change | SF2-7 adds `lesson_event_categories` and `set_lesson_event_categories` on the calendar-scoped `CALENDAR_EVENT_TEMPLATE` (`/users/{mailbox}/calendars/{calendar_id}/events/{event_id}`) under `_require_lesson_calendar` - the guard and template `calendar-week.md`'s CW-3 brings for the same client; whichever slice lands first adds them. A calendar-scoped path cannot reach another calendar of the mailbox. |
+| `GraphClient` (`app/integrations/graph/client.py`): the lesson-calendar client's event paths | change | SF2-7 adds `lesson_event_categories` and `set_lesson_event_categories` on the calendar-scoped `CALENDAR_EVENT_TEMPLATE` (`/users/{mailbox}/calendars/{calendar_id}/events/{event_id}`) under `_require_lesson_calendar` - the guard and template `calendar-week.md`'s CW-3 brings for the same client; whichever slice lands first adds them. The path names the confirmed calendar; its ids come from that calendar's `calendarView` (whether Graph refuses an id of another calendar on it is a check of SP-CAL2's run). |
 | `DEFAULT_CALENDAR_CATEGORIES` with `Abgesagt` as `manual` (`app/core/config.py`) | reuse | No rule of the calendar arc sets it; billing's write is no rule. |
 | `HANDLERS`, `store_start_jobs`, `REPORT_LABEL` (`app/workers/jobs.py`) | change | Register `billing.import_calendar`, `billing.mark_cancelled_category` and `billing.refresh_invoices`; the start stores the two recurring ones. `REPORT_LABEL` as it is: the findings `CalendarImportFailing` and `InvoiceRefreshFailing` match it. |
 | `enqueue`, `enqueue_many`, `NewJob` (`app/services/jobs/queue.py`), `Handler`, `JobContext` (`app/services/jobs/handler.py`) | reuse | A running job is no dedupe conflict, so a handler stores its successor under its own key - the pattern of `renew_subscription`. Billing's handlers open their own sessions and are idempotent. |
@@ -747,7 +749,8 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   Until then the import flags the lesson: a touched lesson that is `planned` or `held` while its occurrence is
   cancelled is flagged `changed` at every import until the status or the category agrees, or the maintainer
   dismisses it - a dismiss acknowledges the cancelled occurrence as it is, until it changes again (as for any
-  acknowledged occurrence). Today `_check` compares an occurrence only with its last-seen state (`differs`), so
+  acknowledged occurrence). Taking the cancellation back ends an acknowledgment made before it - an assignment, an
+  earlier dismiss: `update_lesson` clears `dismissed` of the cancelled occurrence. Today `_check` compares an occurrence only with its last-seen state (`differs`), so
   without this rule the occurrence the job marked, unchanged at the next import, would never be flagged.
 - **An occurrence of a series** is written like a single event: the `PATCH` on its id makes it an exception, as the
   maintainer's own marking does. Whether Graph does exactly that through the app's grant is Q29 and Q30 (SP-CAL2),
@@ -769,7 +772,10 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` - reaches an event only on the calendar-scoped path
   `/users/{mailbox}/calendars/{calendar_id}/events/{event_id}` (`CALENDAR_EVENT_TEMPLATE`, under
   `_require_lesson_calendar`, shared with `calendar-week.md`'s CW-3); billing's code calls only
-  `lesson_event_categories` and `set_lesson_event_categories` of it. The mailbox-row
+  `lesson_event_categories` and `set_lesson_event_categories` of it. The path names the confirmed calendar; its ids
+  come from that calendar's `calendarView`. Whether Graph refuses an id of another calendar of the mailbox on it, and
+  whether an occurrence keeps its id once the `PATCH` makes it an exception, are checks of SP-CAL2's run. The
+  mailbox-row
   methods (`get_event`, `set_categories`, subscriptions, the category list, the delta) keep `_require_mailbox_row`
   untouched.
 
@@ -2807,7 +2813,8 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
         title.
   - [x] An import after the write flags nothing for the cancelled lesson. A cancellation taken back - the lesson
         set to `held` while its occurrence keeps `Abgesagt` - is flagged at the next import and at every one after,
-        until the category goes or the maintainer dismisses it (one test each).
+        until the category goes or the maintainer dismisses it after the take-back - an assignment or a dismissed
+        move from before the cancellation does not silence it (one test each).
   - [x] `lesson_event_categories` and `set_lesson_event_categories` reach only the confirmed calendar's event path,
         and of an event only its categories; billing's code calls no other lesson-calendar method that writes; the
         client still reaches no subscription, category list, delta or mailbox-wide event path.

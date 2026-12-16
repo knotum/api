@@ -5,8 +5,8 @@ its ``calendarView/delta`` - nothing else of Microsoft 365.
 A client comes from ``GraphClient.connect``: it takes the app's token (``credential.py``) and confirms its calendar
 (``identity.py``); until then it reads no calendar. Without ``mailbox`` it is billing's client: the calendar named
 ``GRAPH__CALENDAR_NAME`` in ``GRAPH__MAILBOX``. It reads ``calendarView`` and - only on the calendar-scoped path
-``CALENDAR_EVENT_TEMPLATE``, which cannot reach another calendar of the mailbox - an event's categories
-(``lesson_event_categories``) and replaces them (``set_lesson_event_categories``); nothing else
+``CALENDAR_EVENT_TEMPLATE``, which names the confirmed calendar; its ids come from that calendar's ``calendarView`` - an
+event's categories (``lesson_event_categories``) and replaces them (``set_lesson_event_categories``); nothing else
 (``_require_lesson_calendar``). With ``mailbox`` - the address of a ``calendar.mailbox`` row - it confirms that
 mailbox's default calendar and reads no ``GRAPH__MAILBOX``; only such a client reads an event on the mailbox-wide path
 (``get_event``), sets its categories (``set_categories``), reads or extends the category list (``master_categories``,
