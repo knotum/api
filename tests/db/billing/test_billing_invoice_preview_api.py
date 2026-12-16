@@ -1,0 +1,417 @@
+"""The invoice preview on Postgres (billing spec, SF5-4; BIL-48): blockers, warnings, the fingerprint, sevDesk's
+errors and the fake mode. Every name is synthetic.
+
+sevDesk is a synthetic one behind ``httpx.MockTransport`` (``FakeSevdesk``): its parts are SP-SD's recorded listing
+(``discovery-07``, never edited). A charge is written directly (``charge_support``): the create is SF6-1's.
+"""
+
+import uuid
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from httpx import AsyncClient
+from pydantic import SecretStr
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.v1.billing.params import get_billing_settings, get_part_ids, get_sevdesk
+from app.core.config import BillingSettings
+from app.core.db.models import PartyRelationType
+from app.core.db.models.base import Base
+from app.integrations.config import IntegrationAccount, IntegrationMode
+from app.integrations.sevdesk.config import SevdeskSettings
+from app.integrations.sevdesk.fake import FAKE_CONTACTS
+from app.main import app
+from app.services.billing.sevdesk import part_ids, sevdesk_connect
+from app.services.crm import persons, relations
+from tests.db.billing.charge_support import charge
+from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, page, recorded
+
+pytestmark = pytest.mark.db
+
+MATHE_PART = 58956695
+"""``Mathe-Online`` in the recorded listing."""
+PART_IDS = {"Mathe": MATHE_PART, "Informatik": 58956697}
+CONTACT = "1234567"
+UNAVAILABLE = {"detail": "sevDesk could not be read", "code": "sevdesk_unavailable"}
+REFUSED = {
+    "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed",
+    "code": "sevdesk_refused",
+}
+
+_NOW = datetime.now(UTC).replace(second=0, microsecond=0)
+"""The anchor of lessons days in the past; a running lesson starts from ``_started_half_an_hour_ago`` instead."""
+
+
+def _started_half_an_hour_ago() -> datetime:
+    """A start that leaves an hour's lesson running at the request, however long after collection the test runs."""
+    return datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=30)
+
+
+def _recorded_parts() -> list[dict[str, Any]]:
+    return recorded("discovery-07")["response"]["body"]["objects"]
+
+
+def _settings(**fields: Any) -> SevdeskSettings:
+    settings = SevdeskSettings(
+        _env_file=None,
+        mode=IntegrationMode.DRY_RUN,
+        account=IntegrationAccount.TRIAL,
+        token=SecretStr(TOKEN),
+        expected_account_id=ACCOUNT_ID,
+    )
+    return settings.model_copy(update=fields)
+
+
+@pytest.fixture
+def fake(client: AsyncClient) -> FakeSevdesk:
+    """sevDesk for the routes of ``client``, whose teardown clears the overrides."""
+    fake = FakeSevdesk()
+    fake.on("GET", "/Part", page(_recorded_parts()))
+    _use(fake, _settings())
+    return fake
+
+
+def _use(fake: FakeSevdesk, settings: SevdeskSettings, parts: Mapping[str, int] = PART_IDS) -> None:
+    app.dependency_overrides[get_sevdesk] = lambda: sevdesk_connect(settings, transport=fake.transport)
+    app.dependency_overrides[get_part_ids] = lambda: parts
+    app.dependency_overrides[get_billing_settings] = lambda: BillingSettings(_env_file=None)
+
+
+async def _snapshot(session: AsyncSession) -> dict[str, list[tuple[Any, ...]]]:
+    """Every row of every table with its physical place, which every write moves."""
+    snapshot = {}
+    for table in Base.metadata.sorted_tables:
+        rows = await session.execute(text(f"SELECT ctid::text AS ctid, * FROM {table.fullname} ORDER BY ctid"))
+        snapshot[table.fullname] = [tuple(row) for row in rows]
+    return snapshot
+
+
+async def _person(session: AsyncSession, lastname: str) -> uuid.UUID:
+    return (await persons.create_person(session, firstname="Parent", lastname=lastname)).id
+
+
+async def _payer(client: AsyncClient, session: AsyncSession, child: uuid.UUID, *, contact: str | None = CONTACT):
+    """A parent who pays for ``child``, linked to a sevDesk contact unless ``contact`` is ``None``."""
+    parent = await _person(session, "A")
+    await relations.put_relation(session, parent, PartyRelationType.PAYS_FOR, child)
+    if contact is not None:
+        response = await client.put(f"/parties/{parent}/sevdesk-contact", json={"sevdesk_contact_id": contact})
+        assert response.status_code == 200, response.text
+    return parent
+
+
+async def _held(client: AsyncClient, student: uuid.UUID, starts_at: datetime, **fields: Any) -> str:
+    body = {"student_id": str(student), "subject": "Mathe", "starts_at": starts_at.isoformat(), "minutes": 60}
+    response = await client.post("/lessons", json={**body, "status": "held", **fields})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _preview(client: AsyncClient, *lesson_ids: str) -> httpx.Response:
+    return await client.post("/invoices/preview", json={"lesson_ids": list(lesson_ids)})
+
+
+async def test_a_ready_selection_is_planned_once_read_and_changes_no_row(
+    client: AsyncClient, session: AsyncSession, fake: FakeSevdesk, student: uuid.UUID
+):
+    """The planned invoice with the part's name read from sevDesk, the rates frozen on the positions and a
+    fingerprint; the same state previewed again gives the same fingerprint. Nothing is written - not a row moves -
+    and sevDesk is only read: the identity, then the parts."""
+    payer = await _payer(client, session, student)
+    second = await _held(client, student, _NOW - timedelta(days=2), minutes=45)
+    first = await _held(client, student, _NOW - timedelta(days=9), rate_cents_per_hour=2000)
+    before = await _snapshot(session)
+
+    response = await _preview(client, second, first)
+    again = await _preview(client, first, second)
+
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert (preview["lesson_ids"], preview["payer_id"], preview["payer_name"]) == (
+        [first, second],
+        str(payer),
+        "Parent A",
+    )
+    assert (preview["blockers"], preview["warnings"]) == ([], [])
+    positions = preview["invoice"]["positions"]
+    assert [
+        (item["lesson_id"], item["part_name"], item["quantity"], item["rate_cents_per_hour"], item["rate_source"])
+        for item in positions
+    ] == [(first, "Mathe-Online", "1", 2000, "lesson"), (second, "Mathe-Online", "0.75", 3000, "default")]
+    assert [item["amount_cents"] for item in positions] == [2000, 2250]
+    assert preview["invoice"]["total_cents"] == 4250
+    assert len(preview["fingerprint"]) == 64
+    assert again.json() == preview
+    assert await _snapshot(session) == before
+    assert fake.sent() == ["GET /SevClient", "GET /Part"] * 2
+
+
+async def _change_rate(client: AsyncClient, fake: FakeSevdesk, student: uuid.UUID, lesson_id: str) -> None:
+    response = await client.put(f"/students/{student}/rates/2000-01-01", json={"cents_per_hour": 3200})
+    assert response.status_code == 200, response.text
+
+
+async def _change_minutes(client: AsyncClient, fake: FakeSevdesk, student: uuid.UUID, lesson_id: str) -> None:
+    assert (await client.patch(f"/lessons/{lesson_id}", json={"minutes": 90})).status_code == 200
+
+
+async def _rename_part(client: AsyncClient, fake: FakeSevdesk, student: uuid.UUID, lesson_id: str) -> None:
+    parts = [
+        {**part, "name": "Mathematik-Online"} if part["id"] == str(MATHE_PART) else part for part in _recorded_parts()
+    ]
+    fake.on("GET", "/Part", page(parts))
+
+
+async def _relink_contact(client: AsyncClient, fake: FakeSevdesk, student: uuid.UUID, lesson_id: str) -> None:
+    payer = (await client.get(f"/lessons/{lesson_id}")).json()["payer_id"]
+    assert (await client.delete(f"/parties/{payer}/sevdesk-contact")).status_code == 204
+    response = await client.put(f"/parties/{payer}/sevdesk-contact", json={"sevdesk_contact_id": "7654321"})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize(
+    "change",
+    [_change_rate, _change_minutes, _rename_part, _relink_contact],
+    ids=["rate", "duration", "part name", "contact"],
+)
+async def test_a_changed_rate_duration_part_name_or_contact_gives_another_fingerprint(
+    client: AsyncClient,
+    session: AsyncSession,
+    fake: FakeSevdesk,
+    student: uuid.UUID,
+    change: Callable[[AsyncClient, FakeSevdesk, uuid.UUID, str], Awaitable[None]],
+):
+    """Money rule 2: what the create would freeze is what the fingerprint covers (PD2)."""
+    await _payer(client, session, student)
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+    before = (await _preview(client, lesson_id)).json()
+
+    await change(client, fake, student, lesson_id)
+    after = (await _preview(client, lesson_id)).json()
+
+    assert after["blockers"] == [] and after["fingerprint"] is not None
+    assert after["fingerprint"] != before["fingerprint"]
+
+
+async def test_a_changed_payer_warns_blocks_nothing_and_a_kept_payer_fingerprints_apart_from_a_resolved_one(
+    client: AsyncClient, session: AsyncSession, fake: FakeSevdesk, student: uuid.UUID
+):
+    """PD1: the CRM's payer changed after the tick - `payer_changed`, nothing blocked, the stored payer planned.
+    Once `resolve-payer` stores the new one, the warning is gone and the fingerprint differs."""
+    kept = await _payer(client, session, student)
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+    await relations.remove_relation(session, kept, PartyRelationType.PAYS_FOR, student)
+    other = await _payer(client, session, student, contact="7654321")
+
+    warned = (await _preview(client, lesson_id)).json()
+    assert (await client.post(f"/lessons/{lesson_id}/resolve-payer")).status_code == 200
+    resolved = (await _preview(client, lesson_id)).json()
+
+    assert warned["warnings"] == [{"code": "payer_changed", "lesson_ids": [lesson_id]}]
+    assert (warned["blockers"], warned["payer_id"]) == ([], str(kept))
+    assert warned["fingerprint"] is not None
+    assert (resolved["warnings"], resolved["blockers"], resolved["payer_id"]) == ([], [], str(other))
+    assert resolved["fingerprint"] != warned["fingerprint"]
+
+
+async def _goodwill(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    await _payer(client, session, student)
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+    assert (await client.patch(f"/lessons/{lesson_id}", json={"billable": False})).status_code == 200
+    return lesson_id
+
+
+async def _charged(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    await _payer(client, session, student)
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+    await charge(session, uuid.UUID(lesson_id))
+    return lesson_id
+
+
+async def _running(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    await _payer(client, session, student)
+    return await _held(client, student, _started_half_an_hour_ago())
+
+
+async def _two_payers_now(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    await _payer(client, session, student)
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+    await _payer(client, session, student, contact=None)
+    return lesson_id
+
+
+async def _two_payers_at_the_tick(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    first = await _payer(client, session, student)
+    await _payer(client, session, student, contact=None)
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+    await relations.remove_relation(session, first, PartyRelationType.PAYS_FOR, student)
+    return lesson_id
+
+
+async def _unlinked(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    await _payer(client, session, student, contact=None)
+    return await _held(client, student, _NOW - timedelta(days=3))
+
+
+async def _by_hand(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    payer = await _payer(client, session, student)
+    assert (await client.put(f"/parties/{payer}/manual-billing", json={})).status_code == 200
+    return await _held(client, student, _NOW - timedelta(days=3))
+
+
+async def _unmapped(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    await _payer(client, session, student)
+    return await _held(client, student, _NOW - timedelta(days=3), subject="Physik")
+
+
+async def _no_part_ids_configured(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    """A `dry_run` sevDesk without `SEVDESK__PART_IDS`: the fake's parts stand in only in `fake` mode."""
+    app.dependency_overrides[get_part_ids] = lambda: part_ids(_settings())
+    await _payer(client, session, student)
+    return await _held(client, student, _NOW - timedelta(days=3))
+
+
+@pytest.mark.parametrize(
+    ("setup", "code"),
+    [
+        (_goodwill, "lesson_not_open"),
+        (_charged, "lesson_not_open"),
+        (_running, "lesson_not_ended"),
+        (_two_payers_now, "payer_ambiguous"),
+        (_two_payers_at_the_tick, "payer_missing"),
+        (_unlinked, "no_sevdesk_contact"),
+        (_by_hand, "manual_payer"),
+        (_unmapped, "subject_without_part"),
+        (_no_part_ids_configured, "subject_without_part"),
+    ],
+    ids=[
+        "not billable",
+        "charged",
+        "not ended",
+        "payer ambiguous",
+        "payer missing",
+        "no contact",
+        "manual payer",
+        "subject without part",
+        "no part ids outside fake",
+    ],
+)
+async def test_each_blocker_is_reported_with_its_lesson_and_plans_nothing(
+    client: AsyncClient,
+    session: AsyncSession,
+    fake: FakeSevdesk,
+    student: uuid.UUID,
+    setup: Callable[[AsyncClient, AsyncSession, uuid.UUID], Awaitable[str]],
+    code: str,
+):
+    """A blocked selection answers its blockers and no invoice and no fingerprint, and reads no sevDesk. No row
+    warns: a stored payer while the CRM resolves several is `payer_ambiguous` alone (the PR's Decide 1)."""
+    lesson_id = await setup(client, session, student)
+
+    response = await _preview(client, lesson_id)
+
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["blockers"] == [{"code": code, "lesson_ids": [lesson_id]}]
+    assert preview["warnings"] == []
+    assert (preview["invoice"], preview["fingerprint"]) == (None, None)
+    assert fake.sent() == []
+
+
+async def test_every_blocker_is_reported_at_once_in_the_order_of_the_closed_list(
+    client: AsyncClient, session: AsyncSession, fake: FakeSevdesk, student: uuid.UUID
+):
+    await _payer(client, session, student, contact=None)
+    charged = await _held(client, student, _NOW - timedelta(days=4))
+    await charge(session, uuid.UUID(charged))
+    running = await _held(client, student, _started_half_an_hour_ago(), subject="Physik")
+
+    preview = (await _preview(client, running, charged)).json()
+
+    assert preview["blockers"] == [
+        {"code": "lesson_not_open", "lesson_ids": [charged]},
+        {"code": "lesson_not_ended", "lesson_ids": [running]},
+        {"code": "no_sevdesk_contact", "lesson_ids": [charged, running]},
+        {"code": "subject_without_part", "lesson_ids": [running]},
+    ]
+    assert preview["invoice"] is None
+
+
+async def test_lessons_of_two_payers_are_mixed_payers_and_an_unknown_lesson_is_not_found(
+    client: AsyncClient, session: AsyncSession, fake: FakeSevdesk, new_student
+):
+    first, second = await new_student(), await new_student()
+    await _payer(client, session, first)
+    await _payer(client, session, second, contact="7654321")
+    lessons = [await _held(client, child, _NOW - timedelta(days=3)) for child in (first, second)]
+
+    mixed = await _preview(client, *lessons)
+    unknown = await _preview(client, lessons[0], str(uuid.uuid4()))
+
+    assert (mixed.status_code, mixed.json()) == (
+        422,
+        {"detail": "The lessons belong to more than one payer", "code": "mixed_payers"},
+    )
+    assert (unknown.status_code, unknown.json()["code"]) == (404, "lesson_not_found")
+    assert fake.sent() == []
+
+
+def _read_fails(fake: FakeSevdesk) -> None:
+    fake.on("GET", "/Part", httpx.ConnectError("synthetic: the read failed"))
+
+
+def _part_unknown(fake: FakeSevdesk) -> None:
+    fake.on("GET", "/Part", page([part for part in _recorded_parts() if part["id"] != str(MATHE_PART)]))
+
+
+def _no_token(fake: FakeSevdesk) -> None:
+    _use(fake, _settings(token=None))
+
+
+def _another_account(fake: FakeSevdesk) -> None:
+    _use(fake, _settings(expected_account_id=ACCOUNT_ID + 1))
+
+
+@pytest.mark.parametrize(
+    ("break_sevdesk", "answer"),
+    [(_read_fails, UNAVAILABLE), (_part_unknown, UNAVAILABLE), (_no_token, REFUSED), (_another_account, REFUSED)],
+    ids=["read fails", "configured part unknown", "no token", "another account"],
+)
+async def test_a_failed_sevdesk_read_is_unavailable_a_refusal_refused_and_neither_stores_anything(
+    client: AsyncClient,
+    session: AsyncSession,
+    fake: FakeSevdesk,
+    student: uuid.UUID,
+    break_sevdesk: Callable[[FakeSevdesk], None],
+    answer: dict[str, str],
+):
+    await _payer(client, session, student)
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+    break_sevdesk(fake)
+    before = await _snapshot(session)
+
+    response = await _preview(client, lesson_id)
+
+    assert (response.status_code, response.json()) == (502, answer)
+    assert await _snapshot(session) == before
+
+
+async def test_the_fake_mode_plans_against_the_fake_client_and_sends_nothing(
+    client: AsyncClient, session: AsyncSession, fake: FakeSevdesk, student: uuid.UUID
+):
+    """`SEVDESK__MODE=fake` without a token: the fake's parts and contacts, through the production choice of client
+    and parts - and not one request on the transport the real client would use."""
+    settings = SevdeskSettings(_env_file=None, mode=IntegrationMode.FAKE)
+    _use(fake, settings, part_ids(settings))
+    await _payer(client, session, student, contact=str(FAKE_CONTACTS[0].id))
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+
+    preview = (await _preview(client, lesson_id)).json()
+
+    assert preview["blockers"] == [] and preview["fingerprint"] is not None
+    assert [item["part_name"] for item in preview["invoice"]["positions"]] == ["Mathe-Online"]
+    assert fake.sent() == []

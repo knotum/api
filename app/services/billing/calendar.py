@@ -59,6 +59,7 @@ from app.services.crm.inputs import PartyRole
 from app.services.crm.parties import list_parties
 
 from . import calendar_aliases, charges, lessons
+from .berlin import berlin_day, berlin_midnight
 from .calendar_rules import (
     LessonProposal,
     NoLesson,
@@ -82,7 +83,6 @@ from .errors import (
     LessonAlreadyExistsError,
     UnknownStudentError,
 )
-from .lessons import BILLING_TIME_ZONE, berlin_midnight
 
 type CalendarReader = Callable[[datetime, datetime], Awaitable[list[GraphEvent]]]
 """Every occurrence of the lesson calendar from one instant to another; raises an ``IntegrationError``."""
@@ -527,7 +527,7 @@ def _agrees(before: _Seen, after: _Seen, lesson: Lesson) -> bool:
 
 async def _expire(session: AsyncSession, now: datetime) -> int:
     """Delete every occurrence without a lesson that started ``RETENTION_DAYS`` Berlin days ago or earlier (PD13)."""
-    today = now.astimezone(BILLING_TIME_ZONE).date()
+    today = berlin_day(now)
     cutoff = berlin_midnight(today - timedelta(days=RETENTION_DAYS - 1))
     expired = await session.scalars(
         delete(CalendarEvent)

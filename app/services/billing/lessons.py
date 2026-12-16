@@ -5,9 +5,8 @@ import uuid
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, assert_never
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, Interval, func, select, type_coerce, update
 from sqlalchemy.exc import IntegrityError
@@ -27,12 +26,10 @@ from app.services.crm.names import display_names
 from app.services.jobs import queue
 
 from . import charges, payers
+from .berlin import berlin_day, berlin_midnight
 from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError, UnknownStudentError
 from .rates import require_quarter_hour_rate
 from .students import require_student
-
-# Lessons are stored in UTC and billed by the Berlin calendar, daylight saving included (money rule 9).
-BILLING_TIME_ZONE = ZoneInfo("Europe/Berlin")
 
 # Only these statuses admit `billable` (ck_lesson_billable_status); of them only the tick makes a lesson billable by
 # itself - a late cancellation becomes billable only when the maintainer says so (decision M).
@@ -424,17 +421,8 @@ def _resolves_payer(lesson: Lesson, changes: Mapping[str, Any]) -> bool:
     if not lesson.billable:
         return False
 
-    moved_day = "starts_at" in changes and _berlin_day(changes["starts_at"]) != _berlin_day(lesson.starts_at)
+    moved_day = "starts_at" in changes and berlin_day(changes["starts_at"]) != berlin_day(lesson.starts_at)
     return moved_day or "student_party_id" in changes
-
-
-def _berlin_day(instant: datetime) -> date:
-    return instant.astimezone(BILLING_TIME_ZONE).date()
-
-
-def berlin_midnight(day: date) -> datetime:
-    """The instant ``day`` begins in Berlin. Midnight exists on every day: the clocks change at 2 and 3 a.m."""
-    return datetime.combine(day, time(), tzinfo=BILLING_TIME_ZONE)
 
 
 async def _get_lesson_for_update(session: AsyncSession, lesson_id: uuid.UUID) -> Lesson:

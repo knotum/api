@@ -1,5 +1,9 @@
 """`just seed-demo`: synthetic families, students, payers, rates and lessons for local screens (billing spec, SF2-3).
 
+Its payers are linked to the contacts of the fake sevDesk client, whose parts name its subjects
+(``app/integrations/sevdesk/fake.py``): a local API with ``SEVDESK__MODE=fake`` previews and plans their invoices
+without a token and without reaching sevDesk.
+
 It writes only to a local database: the configured URL must use the app's driver (`postgresql+asyncpg`), carry no
 query parameters, and name `localhost` or a loopback address (`local_host_class` in `app/core/db/local_host.py`).
 Anything else is refused before a connection opens. It writes through the CRM and billing services. Its lessons fall
@@ -30,7 +34,9 @@ from app.core.db.models import (
     PreferredMeetingTool,
 )
 from app.core.errors import DomainError
-from app.services.billing import lessons, rates
+from app.integrations.sevdesk.fake import FAKE_CONTACTS
+from app.services.billing import lessons, payers, rates
+from app.services.billing.berlin import BILLING_TIME_ZONE
 from app.services.billing.errors import LessonAlreadyExistsError
 from app.services.crm import persons, relations
 from app.services.crm.inputs import NewContactInfo, StudentRoleData, normalize_contact_value
@@ -88,6 +94,10 @@ RELATIONS = (
     ("A", PartyRelationType.PAYS_FOR, "C"),
 )
 
+SEVDESK_CONTACTS = {"A": str(FAKE_CONTACTS[0].id), "D": str(FAKE_CONTACTS[1].id)}
+"""Each payer's sevDesk contact: one of the fake's (``SEVDESK__MODE=fake``), so a preview of the demo data plans an
+invoice against the fake client and never names a real contact."""
+
 RATES = (
     DemoRate("B", date(2026, 1, 1), 3200),
     DemoRate("C", date(2026, 1, 1), 2800),
@@ -118,12 +128,14 @@ class SeedReport:
     lessons_created: int
     relations: int
     rates: int
+    sevdesk_contacts: int
 
     def lines(self) -> list[str]:
         return [
             f"persons: {self.persons_created} created, {len(PERSONS) - self.persons_created} already there",
             f"relations: {self.relations} in place",
             f"rates: {self.rates} in place",
+            f"sevdesk contacts: {self.sevdesk_contacts} in place, the fake's",
             f"lessons: {self.lessons_created} created, {len(LESSONS) - self.lessons_created} already there",
         ]
 
@@ -144,6 +156,9 @@ async def seed(session: AsyncSession, *, today: date) -> SeedReport:
             session, party_ids[rate.student], rate.valid_from, cents_per_hour=rate.cents_per_hour, note=rate.note
         )
 
+    for key, contact_id in SEVDESK_CONTACTS.items():
+        await payers.link_sevdesk_contact(session, party_ids[key], contact_id)
+
     current_month = today.replace(day=1)
     previous_month = (current_month - timedelta(days=1)).replace(day=1)
     lessons_created = 0
@@ -151,7 +166,13 @@ async def seed(session: AsyncSession, *, today: date) -> SeedReport:
         month = previous_month if lesson.previous_month else current_month
         lessons_created += await _ensure_lesson(session, party_ids[lesson.student], lesson, month=month)
 
-    return SeedReport(persons_created, lessons_created, relations=len(RELATIONS), rates=len(RATES))
+    return SeedReport(
+        persons_created,
+        lessons_created,
+        relations=len(RELATIONS),
+        rates=len(RATES),
+        sevdesk_contacts=len(SEVDESK_CONTACTS),
+    )
 
 
 async def _ensure_person(session: AsyncSession, person: DemoPerson) -> tuple[uuid.UUID, bool]:
@@ -178,7 +199,7 @@ async def _ensure_person(session: AsyncSession, person: DemoPerson) -> tuple[uui
 
 async def _ensure_lesson(session: AsyncSession, student_id: uuid.UUID, lesson: DemoLesson, *, month: date) -> bool:
     """Create the lesson and bring it to its status; an existing one at that start is left as it is."""
-    starts_at = datetime.combine(month.replace(day=lesson.day), time(lesson.hour), tzinfo=lessons.BILLING_TIME_ZONE)
+    starts_at = datetime.combine(month.replace(day=lesson.day), time(lesson.hour), tzinfo=BILLING_TIME_ZONE)
     try:
         created = await lessons.create_lesson(
             session,
@@ -227,7 +248,7 @@ async def seed_demo(*, today: date | None = None) -> None:
     db = Database.from_url(url)
     try:
         async with db.session() as session:
-            report = await seed(session, today=today or datetime.now(lessons.BILLING_TIME_ZONE).date())
+            report = await seed(session, today=today or datetime.now(BILLING_TIME_ZONE).date())
     except DomainError as exc:
         raise SystemExit(f"{exc.code}: {exc}") from None
     finally:

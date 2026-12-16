@@ -49,10 +49,11 @@ from app.integrations.transport import InnerTransport
 from app.services.jobs import queue
 from app.services.jobs.handler import JobContext
 
+from .berlin import berlin_day
 from .calendar import graph_calendar, import_calendar
 from .calendar_rules import LATE_CANCELLATION_CATEGORY, carries_category
 from .errors import CalendarUnavailableError
-from .lessons import BILLING_TIME_ZONE, MARK_CANCELLED_CATEGORY
+from .lessons import MARK_CANCELLED_CATEGORY
 from .sync_state import record_sync
 
 IMPORT_CALENDAR = "billing.import_calendar"
@@ -111,7 +112,7 @@ async def import_calendar_job(
         return None
     read = graph_calendar(settings.graph, transport=transport, tokens=tokens, sleep=sleep, clock=clock)
     started = now()
-    today = started.astimezone(BILLING_TIME_ZONE).date()
+    today = berlin_day(started)
     try:
         async with context.database.session() as session:
             counts = await import_calendar(

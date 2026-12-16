@@ -185,6 +185,9 @@ class IntegrationHttp:
         transport: InnerTransport | None = None,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
+        if mode is IntegrationMode.FAKE:
+            # The fake mode answers in-process: a real client built in it would treat a write as `live`.
+            raise IntegrationRefusedError(f"{name}: the fake mode sends nothing")
         if mode is IntegrationMode.LIVE:
             ensure_live_allowed(account, mock_transport=_is_mock(transport))
         self._name = name
