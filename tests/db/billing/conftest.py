@@ -24,8 +24,8 @@ _AUTH_SETTINGS = AuthSettings(secret_key=SecretStr("test-signing-secret-with-at-
 
 @pytest.fixture
 async def client(session: AsyncSession) -> AsyncIterator[AsyncClient]:
-    """An API client holding both billing scopes whose requests run on the test's ``session``, with the default
-    billing settings.
+    """An API client holding both billing scopes whose requests run on the test's ``session``, with a default rate
+    of 3000 cents per hour.
 
     Every request is wrapped in a SAVEPOINT that is rolled back when the request fails, which mirrors the
     request-scoped transaction of ``get_db_session``: a failed request writes nothing.
@@ -37,8 +37,9 @@ async def client(session: AsyncSession) -> AsyncIterator[AsyncClient]:
 
     app.dependency_overrides[get_db_session] = request_session
     app.dependency_overrides[get_auth_settings] = lambda: _AUTH_SETTINGS
-    # The defaults, whatever the environment sets: a price on a read uses the default rate of 3000 cents per hour.
-    app.dependency_overrides[get_billing_settings] = lambda: BillingSettings(_env_file=None)
+    # Whatever the environment sets: a price on a read uses the default rate of 3000 cents per hour.
+    billing = BillingSettings(_env_file=None, default_rate_cents_per_hour=3000)
+    app.dependency_overrides[get_billing_settings] = lambda: billing
     token = create_application_access_token(
         _AUTH_SETTINGS,
         principal_id=UUID("00000000-0000-0000-0000-000000000001"),

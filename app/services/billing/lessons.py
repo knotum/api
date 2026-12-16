@@ -55,7 +55,7 @@ class CalendarState(enum.StrEnum):
 @dataclass(frozen=True)
 class LessonRead:
     """A lesson with what its read shows beside it: its occurrence as last seen, its student's and its stored payer's
-    names, its price at the time of the read (decision AL), its route and the invoice of its active charge."""
+    names, its price, its route and the invoice of its active charge."""
 
     lesson: Lesson
     occurrence: CalendarEvent | None
@@ -63,7 +63,8 @@ class LessonRead:
     payer_name: str | None
     """The stored payer's display name; ``None`` without a stored payer."""
     price: builder.Price
-    """What the preview would freeze for the lesson now: ``amount_cents`` over ``resolve_rate`` (``builder.price``)."""
+    """The price frozen on the lesson's active charge (decisions F and O, money rule 2); without one, what the preview
+    would freeze now: ``amount_cents`` over ``resolve_rate`` (``builder.price``, decision AL)."""
     route: LessonRoute
     invoice_id: uuid.UUID | None
     """The invoice of the lesson's active charge; ``None`` without one."""
@@ -96,8 +97,9 @@ async def lesson_reads(
 ) -> list[LessonRead]:
     """Return the reads of ``lessons``, in their order, at a fixed number of statements for any number of them: their
     occurrences, the names of their students and stored payers (decision AI), their students' rates, the payers'
-    manual marks and the active charges. Each price comes from ``builder.price`` over the rates read now, as the
-    preview's (decision AL); ``default_cents_per_hour`` is ``BILLING__DEFAULT_RATE_CENTS_PER_HOUR``."""
+    manual marks and the active charges. A charged lesson shows the price its charge froze; every other lesson the
+    price ``builder.price`` gives over the rates read now, as the preview's (decision AL). ``default_cents_per_hour`` is
+    ``BILLING__DEFAULT_RATE_CENTS_PER_HOUR``."""
     event_ids = {lesson.calendar_event_id for lesson in lessons if lesson.calendar_event_id is not None}
     events: dict[uuid.UUID, CalendarEvent] = {}
     if event_ids:
@@ -108,19 +110,21 @@ async def lesson_reads(
     names = await display_names(session, students | payer_ids)
     rates = await student_rates(session, students)
     manual = await payers.manual_payers(session, payer_ids)
-    invoices = await charges.active_invoices(session, [lesson.id for lesson in lessons])
-    return [
-        LessonRead(
+    charged = await charges.active_charges(session, [lesson.id for lesson in lessons])
+
+    def read(lesson: Lesson) -> LessonRead:
+        charge = charged.get(lesson.id)
+        return LessonRead(
             lesson,
             events[lesson.calendar_event_id] if lesson.calendar_event_id is not None else None,
             names[lesson.student_party_id],
             names[lesson.payer_party_id] if lesson.payer_party_id is not None else None,
-            builder.price(as_billable(lesson), rates, default_cents_per_hour),
+            charge.price if charge is not None else builder.price(as_billable(lesson), rates, default_cents_per_hour),
             payers.route_lesson(lesson.payer_party_id, manual),
-            invoices.get(lesson.id),
+            charge.invoice_id if charge is not None else None,
         )
-        for lesson in lessons
-    ]
+
+    return [read(lesson) for lesson in lessons]
 
 
 async def lesson_read(session: AsyncSession, lesson: Lesson, *, default_cents_per_hour: int) -> LessonRead:
@@ -416,11 +420,11 @@ async def preview_cancellation(
     session: AsyncSession, lesson_id: uuid.UUID, *, cancelled_at: datetime | None, default_cents_per_hour: int
 ) -> tuple[int | None, builder.Price]:
     """What a cancellation reaching the maintainer at ``cancelled_at`` would show before it is saved:
-    ``minutes_before`` and the lesson's price now (decision AL). Reads the lesson and stores nothing."""
+    ``minutes_before`` and the lesson's price as its read shows it (``lesson_read``). Reads the lesson and stores
+    nothing."""
     lesson = await get_lesson(session, lesson_id)
-    rates = await student_rates(session, [lesson.student_party_id])
-    price = builder.price(as_billable(lesson), rates, default_cents_per_hour)
-    return minutes_before(lesson.starts_at, cancelled_at), price
+    read = await lesson_read(session, lesson, default_cents_per_hour=default_cents_per_hour)
+    return minutes_before(lesson.starts_at, cancelled_at), read.price
 
 
 LATE_NOTICE_HOURS = 24

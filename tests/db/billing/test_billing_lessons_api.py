@@ -90,6 +90,7 @@ async def test_a_lesson_added_by_hand_starts_planned_and_not_billable(client: As
         "rate_cents_per_hour": 3000,
         "rate_source": "default",
         "amount_cents": 2250,
+        "own_rate_cents_per_hour": None,
         "route": "invoice",
         "invoice_id": None,
         "prepaid_account_id": None,
@@ -175,8 +176,8 @@ async def test_a_quarter_hour_rate_is_accepted_as_a_lessons_own_rate_and_null_cl
     other = await _add(client, student, starts_at="2026-11-03T16:00:00+01:00")
     patched = await _patch(client, other, rate_cents_per_hour=cents)
 
-    assert added["rate_cents_per_hour"] == cents
-    assert (patched.status_code, patched.json()["rate_cents_per_hour"]) == (200, cents)
+    assert added["own_rate_cents_per_hour"] == cents
+    assert (patched.status_code, patched.json()["own_rate_cents_per_hour"]) == (200, cents)
     stored = await session.scalars(
         select(Lesson.rate_cents_per_hour)
         .where(Lesson.student_party_id == student)
@@ -184,7 +185,11 @@ async def test_a_quarter_hour_rate_is_accepted_as_a_lessons_own_rate_and_null_cl
     )
     assert list(stored) == [cents, cents]
     cleared = (await _patch(client, other, rate_cents_per_hour=None)).json()
-    assert (cleared["rate_cents_per_hour"], cleared["rate_source"]) == (3000, "default")
+    assert (cleared["own_rate_cents_per_hour"], cleared["rate_cents_per_hour"], cleared["rate_source"]) == (
+        None,
+        3000,
+        "default",
+    )
 
 
 @pytest.mark.parametrize("cents", [3001, 3002])

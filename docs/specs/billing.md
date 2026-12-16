@@ -2938,7 +2938,9 @@ SP-CAL2 answered Q29 and Q30 and `GRAPH__MODE` is `live`. Its PR carries M27's A
   - [x] `GET /subjects` lists exactly the configured labels.
   - [x] `lesson_id` answers exactly the open lessons among its ids - those of a block without a payer included - and
         101 ids are `422`.
-  - [x] Mutation probe: with the student's rate resolved before the lesson's own rate, a named test fails.
+  - [x] Mutation probe: with the student's rate resolved before the lesson's own rate, a named test fails
+        (`test_the_builders_plan_a_golden_scenario_exactly[lesson-own-rate]`; BIL-29's rows compare with the preview,
+        which shares `resolve_rate`, so they cannot see it).
 
 **SF5-6 - Payer blocks and deferrals.** _Needs SF5-5._
 

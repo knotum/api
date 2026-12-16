@@ -97,7 +97,8 @@ type LessonListQuery = Annotated[LessonListParams, Query()]
 
 
 class BillableLessonListParams(PageParams):
-    """Filters of `GET /billable-lessons`. They never fail: an id nothing matches is an empty page."""
+    """Filters of `GET /billable-lessons`. An id nothing matches is an empty page; more than 100 `lesson_id` are a
+    `422`."""
 
     payer_id: uuid.UUID | None = Field(None, description="Only open lessons whose stored payer is this party.")
     lesson_id: list[uuid.UUID] | None = Field(

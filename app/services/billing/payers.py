@@ -71,14 +71,8 @@ async def get_student_payer(session: AsyncSession, student_id: uuid.UUID) -> Stu
     if resolution.payer_id is None:
         return StudentPayer(resolution, sevdesk_contact_linked=False, manual_billing=False)
 
-    linked, manual = (
-        await session.execute(
-            select(
-                exists().where(SevdeskContact.party_id == resolution.payer_id),
-                exists().where(ManualPayer.party_id == resolution.payer_id),
-            )
-        )
-    ).one()
+    linked = bool(await session.scalar(select(exists().where(SevdeskContact.party_id == resolution.payer_id))))
+    manual = resolution.payer_id in await manual_payers(session, [resolution.payer_id])
     return StudentPayer(resolution, sevdesk_contact_linked=linked, manual_billing=manual)
 
 

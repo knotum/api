@@ -1,6 +1,6 @@
 """The invoice preview on Postgres (billing spec, SF5-4; BIL-48): blockers, warnings, the fingerprint, sevDesk's
 errors and the fake mode - and the prices of the lesson reads, the open lessons and the quote, which equal it
-(SF5-5; BIL-29), and the subjects. Every name is synthetic.
+(SF5-5; BIL-29). Every name is synthetic.
 
 sevDesk is a synthetic one behind ``httpx.MockTransport`` (``FakeSevdesk``): its parts are SP-SD's recorded listing
 (``discovery-07``, never edited). A charge is written directly (``charge_support``): the create is SF6-1's.
@@ -83,7 +83,9 @@ def fake(client: AsyncClient) -> FakeSevdesk:
 def _use(fake: FakeSevdesk, settings: SevdeskSettings, parts: Mapping[str, int] = PART_IDS) -> None:
     app.dependency_overrides[get_sevdesk] = lambda: sevdesk_connect(settings, transport=fake.transport)
     app.dependency_overrides[get_part_ids] = lambda: parts
-    app.dependency_overrides[get_billing_settings] = lambda: BillingSettings(_env_file=None)
+    app.dependency_overrides[get_billing_settings] = lambda: BillingSettings(
+        _env_file=None, default_rate_cents_per_hour=3000
+    )
 
 
 async def _snapshot(session: AsyncSession) -> dict[str, list[tuple[Any, ...]]]:
@@ -504,29 +506,6 @@ async def test_a_golden_scenarios_prices_on_the_read_the_open_lessons_and_the_qu
     assert fake.sent() == ["GET /SevClient", "GET /Part"]
 
 
-async def test_an_own_rate_is_lesson_a_students_rate_student_and_else_default_on_the_read_and_the_quote(
-    client: AsyncClient, new_student: Callable[[], Awaitable[uuid.UUID]]
-):
-    """Decision E, PD3: the source of each rate, with a student's rate beside the own one."""
-    rated, unrated = await new_student(), await new_student()
-    response = await client.put(f"/students/{rated}/rates/2000-01-01", json={"cents_per_hour": 3200})
-    assert response.status_code == 200, response.text
-    starts_at = _NOW - timedelta(days=3)
-    asked = [(rated, 2000), (rated, None), (unrated, None)]
-
-    reads, quotes = [], []
-    for student, own in asked:
-        fields = {} if own is None else {"rate_cents_per_hour": own}
-        lesson_id = await _held(client, student, starts_at - timedelta(minutes=60 * len(reads)), **fields)
-        reads.append((await client.get(f"/lessons/{lesson_id}")).json())
-        body = {"student_id": str(student), "starts_at": starts_at.isoformat(), "minutes": 60, **fields}
-        quotes.append((await client.post("/lessons/quote", json=body)).json())
-
-    expected = [(2000, "lesson", 2000), (3200, "student", 3200), (3000, "default", 3000)]
-    assert list(_prices(reads).values()) == expected
-    assert [(quote["rate_cents_per_hour"], quote["rate_source"], quote["amount_cents"]) for quote in quotes] == expected
-
-
 async def test_the_open_lessons_filter_by_ids_also_without_a_payer_and_by_payer_and_101_ids_are_refused(
     client: AsyncClient, session: AsyncSession, student: uuid.UUID, new_student: Callable[[], Awaitable[uuid.UUID]]
 ):
@@ -556,29 +535,3 @@ async def test_the_open_lessons_filter_by_ids_also_without_a_payer_and_by_payer_
     assert listed["total"] == 2
     assert [item["id"] for item in of_payer["items"]] == [paid, not_asked]
     assert (refused.status_code, refused.json()["code"]) == (422, "validation_error")
-
-
-@pytest.mark.parametrize(
-    ("settings", "labels"),
-    [
-        (_settings(part_ids={"Mathe": 1, "Informatik": 2, "Deutsch": 3}), ["Deutsch", "Informatik", "Mathe"]),
-        (SevdeskSettings(_env_file=None, mode=IntegrationMode.FAKE), ["Englisch", "Mathe", "Physik"]),
-        (_settings(), []),
-    ],
-    ids=["configured", "fake without part ids", "none outside fake"],
-)
-async def test_the_subjects_are_exactly_the_labels_the_preview_has_parts_for(
-    client: AsyncClient, settings: SevdeskSettings, labels: list[str]
-):
-    """`SEVDESK__PART_IDS`, alphabetically - in the mode `fake` without it, the fake's, as the preview takes them."""
-    app.dependency_overrides[get_part_ids] = lambda: part_ids(settings)
-
-    response = await client.get("/subjects")
-
-    assert response.status_code == 200, response.text
-    assert response.json() == {
-        "items": [{"label": label} for label in labels],
-        "total": len(labels),
-        "limit": 50,
-        "offset": 0,
-    }
