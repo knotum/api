@@ -7,6 +7,7 @@ from app.core.auth import Scope, require_scopes
 from app.services.billing import lessons as lessons_service
 from app.services.billing.errors import (
     LessonAlreadyExistsError,
+    LessonChargedError,
     LessonNotBillableError,
     LessonNotFoundError,
     RateNotQuarterHourError,
@@ -82,13 +83,15 @@ async def get_lesson(lesson_id: LessonId, session: DBSession) -> LessonResponse:
         RateNotQuarterHourError,
         LessonNotBillableError,
         LessonAlreadyExistsError,
+        LessonChargedError,
     ),
 )
 async def update_lesson(lesson_id: LessonId, request: LessonUpdateRequest, session: DBSession) -> LessonResponse:
     """Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.
 
     Only the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a
-    `billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back.
+    `billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an
+    invoice cannot be changed until its invoice is discarded or cancelled.
     """
     lesson = await lessons_service.update_lesson(session, lesson_id, decided=True, **request.model_dump())
     return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
@@ -97,13 +100,14 @@ async def update_lesson(lesson_id: LessonId, request: LessonUpdateRequest, sessi
 @router.put(
     "/{lesson_id}/cancellation",
     dependencies=[require_scopes(Scope.BILLING_WRITE)],
-    responses=error_responses(LessonNotFoundError),
+    responses=error_responses(LessonNotFoundError, LessonChargedError),
 )
 async def record_cancellation(lesson_id: LessonId, request: CancellationRequest, session: DBSession) -> LessonResponse:
     """Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and
     `billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is
     never billable by itself. Recording the same cancellation again changes nothing; setting the status through
-    `PATCH` takes it back.
+    `PATCH` takes it back. A lesson charged on an invoice cannot be changed until its invoice is discarded or
+    cancelled.
 
     A `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly
     after and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation

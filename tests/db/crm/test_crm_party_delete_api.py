@@ -15,7 +15,10 @@ from app.core.db.models import (
     Company,
     ContactInfo,
     DiscordAccount,
+    Invoice,
+    InvoiceState,
     Lesson,
+    LessonCharge,
     LessonStatus,
     ManualPayer,
     MicrosoftAccount,
@@ -23,9 +26,11 @@ from app.core.db.models import (
     Party,
     PartyRelation,
     PartyRelationType,
+    PartyType,
     Person,
     PreferredMeetingTool,
     Rate,
+    RateSource,
     SevdeskContact,
     Student,
     StudentSubject,
@@ -35,6 +40,27 @@ from app.core.db.models import (
 )
 
 pytestmark = pytest.mark.db
+
+START = datetime(2026, 11, 2, 15, tzinfo=UTC)
+# A charge needs its lesson and its invoice; they belong to another party, so only the charge names the one deleted.
+OTHER_PARTY_ID, OTHER_LESSON_ID, OTHER_INVOICE_ID = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+
+def _invoice(invoice_id: uuid.UUID, payer_id: uuid.UUID) -> Invoice:
+    return Invoice(
+        id=invoice_id,
+        payer_party_id=payer_id,
+        state=InvoiceState.CREATED,
+        sevdesk_contact_id="1",
+        invoice_date=date(2026, 11, 3),
+        delivery_from=date(2026, 11, 2),
+        head_text="Synthetic head",
+        foot_text="Synthetic foot",
+        total_cents=3000,
+        principal_type="application",
+        principal_id="operator",
+    )
+
 
 # Every kind of row that holds a party (``EXTERNAL_LINKS``): the ext links cascade, billing's are RESTRICT (billing
 # spec, PD9) - either way the guard must answer before the database does.
@@ -51,6 +77,28 @@ LINKS = {
     ),
     "rate": lambda party_id: Rate(student_party_id=party_id, cents_per_hour=3200, valid_from=date(2026, 11, 1)),
     "calendar_alias": lambda party_id: CalendarAlias(student_party_id=party_id, name_normalized="student b"),
+    "invoice": lambda party_id: _invoice(uuid.uuid4(), party_id),
+    "lesson_charge": lambda party_id: LessonCharge(
+        lesson_id=OTHER_LESSON_ID,
+        invoice_id=OTHER_INVOICE_ID,
+        student_party_id=party_id,
+        minutes=60,
+        rate_cents_per_hour=3000,
+        rate_source=RateSource.DEFAULT,
+        amount_cents=3000,
+        description="Synthetic position",
+        part_name="Mathe-Online",
+        principal_type="application",
+        principal_id="operator",
+    ),
+}
+# The rows a link needs before it can be written, each flushed in turn: nothing orders unrelated models.
+NEEDS = {
+    "lesson_charge": lambda: [
+        Party(id=OTHER_PARTY_ID, type=PartyType.PERSON),
+        Lesson(id=OTHER_LESSON_ID, student_party_id=OTHER_PARTY_ID, subject="Mathe", starts_at=START, minutes=60),
+        _invoice(OTHER_INVOICE_ID, OTHER_PARTY_ID),
+    ],
 }
 
 
@@ -71,8 +119,9 @@ async def test_delete_is_409_party_in_use_while_a_link_exists_and_names_its_kind
     person = await _person(client)
     party_id = uuid.UUID(person["id"])
     link = LINKS[kind](party_id)
-    session.add(link)
-    await session.flush()
+    for row in [*NEEDS.get(kind, list)(), link]:
+        session.add(row)
+        await session.flush()
 
     response = await client.delete(f"/parties/{party_id}")
 

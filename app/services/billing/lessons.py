@@ -26,7 +26,7 @@ from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.names import display_names
 from app.services.jobs import queue
 
-from . import payers
+from . import charges, payers
 from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError, UnknownStudentError
 from .rates import require_quarter_hour_rate
 from .students import require_student
@@ -230,8 +230,9 @@ async def update_lesson(
     whose ``None`` clears them. A field sent with its current value changes nothing, and neither does an empty body.
 
     The lesson is locked first: two overlapping changes of one lesson - a tick and a move to ``planned`` - must not
-    combine into a row ``ck_lesson_billable_status`` refuses. A change that makes the lesson billable stores its
-    payer (PD1, ``_resolves_payer``).
+    combine into a row ``ck_lesson_billable_status`` refuses. A lesson with an active charge on an invoice is
+    ``LessonChargedError``, whatever is sent: its invoice is discarded or cancelled first. A change that makes the
+    lesson billable stores its payer (PD1, ``_resolves_payer``).
 
     ``decided`` says the change is a person's decision (decision AA): a ``status`` or a ``billable`` sent then
     confirms a lesson that ends up in another status than ``planned`` - also when the value equals the stored one,
@@ -245,6 +246,7 @@ async def update_lesson(
     it the calendar agrees (billing spec, "``Abgesagt`` in the calendar").
     """
     lesson = await _get_lesson_for_update(session, lesson_id)
+    await charges.require_not_charged(session, lesson.id)
     if student_id is not None and student_id != lesson.student_party_id:
         await _require_student(session, student_id)
 
@@ -311,7 +313,8 @@ async def record_cancellation(
     "Cancellations"). A person's decision, so it confirms the lesson (decision AA). ``billable`` is what was sent:
     a late cancellation or a no-show is never billable by itself (decision M); a billable one stores its payer (PD1).
     ``reason`` is stored as sent, so a request without one clears it (M21); nothing reads it to decide anything.
-    Idempotent: the same request again changes nothing in the lesson.
+    Idempotent: the same request again changes nothing in the lesson. A lesson with an active charge on an invoice is
+    ``LessonChargedError``, as for every edit (``update_lesson``).
 
     A ``cancelled`` lesson with an occurrence stores ``MARK_CANCELLED_CATEGORY`` in the same transaction, one pending
     job per lesson: its handler adds ``Abgesagt`` to the appointment, reading first (billing spec, "``Abgesagt`` in the
