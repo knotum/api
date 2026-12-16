@@ -1,4 +1,4 @@
-"""Charges and open lessons on Postgres (billing spec, SF5-3; BIL-46): which lessons are open and how each is
+"""Charges and open lessons on Postgres (billing spec, SF5-3; BIL-47): which lessons are open and how each is
 billed, and what an active charge on an invoice forbids. Every name is synthetic.
 
 A charge is written directly (``charge_support``): the invoice create that stores charges is SF6-1's.
@@ -13,6 +13,8 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.models import PartyRelationType
+from app.services.crm import persons, relations
 from tests.db.billing.charge_support import charge
 
 pytestmark = pytest.mark.db
@@ -54,10 +56,15 @@ async def test_every_open_lesson_is_listed_once_with_its_route(
     client: AsyncClient, session: AsyncSession, student: uuid.UUID, new_student
 ):
     """Open: billable, ended and without an active charge - a voided charge frees the lesson. A payer billed by hand
-    routes `manual`, every other payer `invoice`. Each open lesson appears once, across pages too, as its lesson read
-    with its route."""
+    routes `manual` - a student paying for itself or a parent paying for one - every other payer `invoice`. Each
+    open lesson appears once, across pages too, as its lesson read with its route."""
     by_hand = await new_student()
-    assert (await client.put(f"/parties/{by_hand}/manual-billing", json={})).status_code == 200
+    child = await new_student()
+    parent = (await persons.create_person(session, firstname="Parent", lastname="A")).id
+    await relations.put_relation(session, parent, PartyRelationType.PAYS_FOR, child)
+    for payer in (by_hand, parent):
+        assert (await client.put(f"/parties/{payer}/manual-billing", json={})).status_code == 200
+    parents = await _lesson(client, child, _days_ago(8), status="held")
     held = await _lesson(client, student, _days_ago(6), status="held")
     manual = await _lesson(client, by_hand, _days_ago(5), status="held")
     late = await _lesson(client, student, _days_ago(4))
@@ -72,19 +79,24 @@ async def test_every_open_lesson_is_listed_once_with_its_route(
     await client.patch(f"/lessons/{goodwill['id']}", json={"billable": False})
     await _lesson(client, student, _days_ago(7))  # planned
     await _lesson(client, student, (_TODAY + timedelta(days=1)).isoformat(), status="held")  # not ended
+    running = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=30)
+    await _lesson(client, student, running.isoformat(), status="held")  # started, not ended
 
     response = await client.get("/billable-lessons")
-    pages = [(await client.get("/billable-lessons", params={"limit": 2, "offset": offset})).json() for offset in (0, 2)]
+    pages = [
+        (await client.get("/billable-lessons", params={"limit": 2, "offset": offset})).json() for offset in (0, 2, 4)
+    ]
 
     assert response.status_code == 200
     listed = response.json()
     assert [(item["id"], item["route"]) for item in listed["items"]] == [
+        (parents["id"], "manual"),
         (held["id"], "invoice"),
         (manual["id"], "manual"),
         (late["id"], "invoice"),
         (voided["id"], "invoice"),
     ]
-    assert listed["total"] == 4
+    assert listed["total"] == 5
     assert [item["id"] for page in pages for item in page["items"]] == [item["id"] for item in listed["items"]]
     for item in listed["items"]:
         assert {**item, "route": None} == {**(await client.get(f"/lessons/{item['id']}")).json(), "route": None}
@@ -128,7 +140,7 @@ async def test_a_rate_set_again_or_deleted_changes_no_charge(
     await charge(session, uuid.UUID(lesson["id"]), rate_cents_per_hour=3000)
     before = await _row(session, "lesson_charge", "lesson_id", lesson["id"])
 
-    await client.put(f"/students/{student}/rates/{day}", json={"cents_per_hour": 4000})
+    assert (await client.put(f"/students/{student}/rates/{day}", json={"cents_per_hour": 4000})).status_code == 200
     assert (await client.delete(f"/students/{student}/rates/{day}")).status_code == 204
 
     assert await _row(session, "lesson_charge", "lesson_id", lesson["id"]) == before
