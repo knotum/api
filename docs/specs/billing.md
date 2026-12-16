@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF3-1, SF3-2, SF4-1 to SF4-4 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF3-1, SF3-2, SF4-1 to SF4-5 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -2857,9 +2857,9 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   `tests/db/billing/test_billing_calendar_import.py` takes a lesson that has not started.
 - _Tests:_ BIL-9, BIL-10, BIL-28.
 - _Acceptance criteria:_
-  - [ ] One test per row of the table in [Deletions show](#deletions-show).
-  - [ ] A kept lesson is unconfirmed and its `calendar_state` is `vanished`; a second import changes nothing.
-  - [ ] Mutation probe: with the start check removed, a named test fails.
+  - [x] One test per row of the table in [Deletions show](#deletions-show).
+  - [x] A kept lesson is unconfirmed and its `calendar_state` is `vanished`; a second import changes nothing.
+  - [x] Mutation probe: with the start check removed, a named test fails.
 
 **SF5-5 - Prices on the reads, the quote and the subjects.** _Needs SF5-4 and SF2-4._
 
