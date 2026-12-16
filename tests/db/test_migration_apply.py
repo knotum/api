@@ -671,6 +671,17 @@ _ROUND_TRIPS = [
             VALUES ('calendar_import', now(), now(), NULL, '{"occurrences": 3, "lessons_created": 3}');
         """,
     ),
+    # An occurrence the rules gave a lesson turns tentative; the downgrade sets only `tentative` back to no reason, so
+    # the narrower check fits again and the all-day occurrence keeps its reason.
+    _RoundTrip(
+        "0027_billing_tentative_reason",
+        before="""
+        INSERT INTO billing.calendar_event (id, external_id, starts_at, ends_at, cancelled, reason, last_seen_at) VALUES
+            (gen_random_uuid(), 'event-a', '2026-11-02 15:00+00', '2026-11-02 16:00+00', false, NULL, now()),
+            (gen_random_uuid(), 'event-b', '2026-11-03 00:00+00', '2026-11-04 00:00+00', false, 'all_day', now());
+        """,
+        after="UPDATE billing.calendar_event SET reason = 'tentative' WHERE external_id = 'event-a';",
+    ),
 ]
 
 
