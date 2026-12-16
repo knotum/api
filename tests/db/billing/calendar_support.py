@@ -76,6 +76,7 @@ def graph_event(
     categories: Iterable[str] = (),
     all_day: bool = False,
     location: str = "",
+    show_as: str = "busy",
 ) -> dict[str, Any]:
     """A ``calendarView`` item in the shape of the fixtures, times in UTC with seven fractional digits."""
 
@@ -93,6 +94,7 @@ def graph_event(
         "isOnlineMeeting": False,
         "categories": list(categories),
         "location": {"displayName": location},
+        "showAs": show_as,
     }
 
 

@@ -47,6 +47,7 @@ from app.integrations.graph.client import Clock, GraphClient, Sleep
 from app.integrations.graph.config import GraphSettings
 from app.integrations.graph.credential import TOKENS, TokenCache
 from app.integrations.graph.models import CalendarEvent as GraphEvent
+from app.integrations.graph.models import ShowAs
 from app.integrations.transport import InnerTransport
 from app.services.crm.inputs import PartyRole
 from app.services.crm.parties import list_parties
@@ -456,8 +457,9 @@ class _Named:
 
 def _named(proposal: Proposal, occurrence: Occurrence, roster: Roster) -> _Named | None:
     """Whom the title names: the rules' lesson, or - where they stop before the name (a duration or a time no lesson
-    can have, a phone call, an all-day entry, a first meeting) - the one student its name matches. ``None`` for a name
-    that matches nobody or several: PD13 keeps no name, so there is nothing to compare it with."""
+    can have, a phone call, an all-day entry, a tentative appointment, a first meeting) - the one student its name
+    matches. ``None`` for a name that matches nobody or several: PD13 keeps no name, so there is nothing to compare it
+    with."""
     match proposal:
         case LessonProposal(student_id=student_id, subject=subject):
             return _Named(student_id, subject)
@@ -467,7 +469,8 @@ def _named(proposal: Proposal, occurrence: Occurrence, roster: Roster) -> _Named
                 return None
             # Only a lesson title refused for its times (`duration`: an odd length or a time off the minute) has a
             # subject: before a phone call's, an all-day entry's or a first meeting's ` mit ` stands any word
-            # ("Telefonat", "Ferien"; `Kennenlernen` is never read as a subject).
+            # ("Telefonat", "Ferien"; `Kennenlernen` is never read as a subject), and a tentative appointment is any
+            # of them, read before its title.
             return _Named(student_id, title.subject if reason is NoLessonReason.DURATION else None)
 
 
@@ -525,6 +528,7 @@ def _occurrence(event: GraphEvent) -> Occurrence:
         starts_at=event.start,
         ends_at=event.end,
         all_day=event.is_all_day,
+        tentative=event.show_as is ShowAs.TENTATIVE,
         cancelled=event.is_cancelled,
         categories=event.categories,
         location=event.location,

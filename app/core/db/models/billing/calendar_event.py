@@ -21,7 +21,8 @@ class CalendarEvent(TimestampMixin, BillingBase):
     __table_args__ = BillingBase.extend_table_args(
         # The values of `NoLessonReason` in `calendar_rules.py`.
         CheckConstraint(
-            "reason IN ('all_day', 'phone', 'first_meeting', 'no_title_pattern', 'duration', 'unmatched', 'ambiguous')",
+            "reason IN ('all_day', 'tentative', 'phone', 'first_meeting', 'no_title_pattern', 'duration', 'unmatched',"
+            " 'ambiguous')",
             name="ck_calendar_event_reason",
         ),
         CheckConstraint(

@@ -1364,3 +1364,57 @@ async def test_a_title_with_a_nul_character_is_read_as_no_title(session: AsyncSe
     assert (counts.lessons_created, counts.unassigned) == (0, 1)
     event = await _event(session, "nul")
     assert (event.reason, event.title_subject, event.title_name) == (NoLessonReason.NO_TITLE_PATTERN, None, None)
+
+
+# --- SCH-2: a tentative appointment is no lesson (calendar-week spec, decision K) ---
+
+TENTATIVE_DAY = dt.date(2026, 12, 2)
+TENTATIVE_START = dt.datetime(2026, 12, 2, 15, tzinfo=dt.UTC)
+
+
+async def test_a_tentative_appointment_gets_no_lesson_until_the_next_import_reads_it_busy(
+    session: AsyncSession, fake: FakeGraph, run
+):
+    await new_student(session, MAX)
+    answer_view(fake, [graph_event("offered", "Mathe mit Max Mustermann", TENTATIVE_START, show_as="tentative")])
+
+    assert await run(TENTATIVE_DAY, TENTATIVE_DAY) == ImportCounts(occurrences=1)
+    event = await _event(session, "offered")
+    assert (event.reason, event.title_name, event.changed) == (NoLessonReason.TENTATIVE, None, False)
+    assert await _lessons(session) == []
+
+    answer_view(fake, [graph_event("offered", "Mathe mit Max Mustermann", TENTATIVE_START, show_as="busy")])
+
+    assert await run(TENTATIVE_DAY, TENTATIVE_DAY) == ImportCounts(occurrences=1, lessons_created=1)
+    lesson = await _lesson_of(session, "offered")
+    assert (lesson.subject, lesson.minutes, lesson.status) == ("Mathe", 60, LessonStatus.PLANNED)
+    assert (await _event(session, "offered")).reason is None
+
+
+async def test_a_vanished_tentative_appointment_leaves_no_row(session: AsyncSession, fake: FakeGraph, run):
+    await new_student(session, MAX)
+    answer_view(fake, [graph_event("offered", "Mathe mit Max Mustermann", TENTATIVE_START, show_as="tentative")])
+    await run(TENTATIVE_DAY, TENTATIVE_DAY)
+
+    answer_view(fake, [])
+
+    assert await run(TENTATIVE_DAY, TENTATIVE_DAY) == ImportCounts(deleted=1)
+    assert await snapshot(session) == []
+
+
+async def test_a_lesson_whose_appointment_turns_tentative_stays_unchanged_and_is_flagged(
+    session: AsyncSession, fake: FakeGraph, run
+):
+    """A tentative appointment made by hand that the import made a lesson of before it read `showAs`."""
+    await new_student(session, MAX)
+    answer_view(fake, [graph_event("by-hand", "Mathe mit Max Mustermann", TENTATIVE_START)])
+    await run(TENTATIVE_DAY, TENTATIVE_DAY)
+    lesson_id = (await _lesson_of(session, "by-hand")).id
+    row = await _row(session, lesson_id)
+
+    answer_view(fake, [graph_event("by-hand", "Mathe mit Max Mustermann", TENTATIVE_START, show_as="tentative")])
+
+    assert await run(TENTATIVE_DAY, TENTATIVE_DAY) == ImportCounts(occurrences=1, changed=1)
+    assert await _row(session, lesson_id) == row
+    event = await _event(session, "by-hand")
+    assert (event.reason, event.changed) == (NoLessonReason.TENTATIVE, True)

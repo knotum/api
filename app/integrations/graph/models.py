@@ -75,6 +75,25 @@ class EventType(StrEnum):
     SERIES_MASTER = "seriesMaster"
 
 
+class ShowAs(StrEnum):
+    """An event's free/busy status, Graph's ``showAs``."""
+
+    FREE = "free"
+    TENTATIVE = "tentative"
+    BUSY = "busy"
+    OOF = "oof"
+    WORKING_ELSEWHERE = "workingElsewhere"
+    UNKNOWN = "unknown"
+
+
+def _show_as(value: object) -> ShowAs:
+    """A value outside Graph's six - one Graph adds later, or ``null`` - reads as ``unknown``: never a failed read."""
+    try:
+        return ShowAs(value)
+    except ValueError:
+        return ShowAs.UNKNOWN
+
+
 class CalendarEvent(GraphModel):
     """One occurrence of ``calendarView``: what the import needs of it."""
 
@@ -93,6 +112,8 @@ class CalendarEvent(GraphModel):
     categories: Annotated[tuple[str, ...], BeforeValidator(lambda value: () if value is None else value)] = ()
     location: Annotated[str, BeforeValidator(_display_name)] = Field(default="", repr=False)
     """The location's display name."""
+    show_as: Annotated[ShowAs, BeforeValidator(_show_as)] = ShowAs.UNKNOWN
+    """``tentative`` for an appointment that is not settled yet; a missing value reads as ``unknown``."""
 
 
 class EventException(GraphModel):
