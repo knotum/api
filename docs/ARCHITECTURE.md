@@ -424,28 +424,27 @@ payment page's client, in no role and never vouched.
   no integration error (architecture test). Then a transaction-level advisory lock serializes the import with assign
   and dismiss, so overlapping imports wait for each other. Each occurrence is upserted by Graph's `id` into
   `billing.calendar_event`, a snapshot of start, end, cancellation and subject; one without a lesson gets
-  `propose`'s result - a lesson linked by `lesson.calendar_event_id`, or its reason. When in doubt the import flags
-  `changed` and changes nothing: an occurrence with a lesson is judged by `propose` again at every import, and only
-  while it still gives this student and this subject does an untouched lesson - `planned`, no note, no own rate, at
-  the start and length of its occurrence as last seen - follow a change; an untouched lesson that has not started
-  goes with its vanished occurrence, whatever the title said (decision AF). Any other difference is flagged, a
+  `propose`'s result - a lesson linked by `lesson.calendar_event_id`, or its reason; a tentative appointment (Graph's
+  `showAs`, `ShowAs` in `app/integrations/graph/models.py`) is no lesson until an import reads it busy. When in doubt
+  the import flags `changed` and changes nothing: an occurrence with a lesson is judged by `propose` again at every
+  import, and only while it still gives this student and this subject does an untouched lesson - `planned`, no note, no
+  own rate, at the start and length of its occurrence as last seen - follow a change; an untouched lesson that has not
+  started goes with its vanished occurrence, whatever the title said (decision AF). Any other difference is flagged, a
   vanishing once (`vanished`): an untouched lesson that started stays, unconfirmed, and shows its calendar state; a
-  `not_held` lesson's occurrence is only marked `vanished`, not `changed`; a lesson that outlived its appointment is
-  not removed. A dismiss or an assignment acknowledges a
-  "no lesson" answer of the rules and a change already seen, until start, end, cancellation, subject, the no-lesson
-  reason (`reason`, kept for an occurrence with a lesson too) or presence changes again. A title
-  naming another student or subject - by the rules' answer, or by its name where the rules stop before it (`_named`; the
-  subject only of a lesson title, not of a phone call, an all-day entry or a first meeting) - is never acknowledged:
-  flagged at every import until the lesson, the title or an alias settles it, then cleared by a dismiss. A name that
-  matches nobody or several cannot be compared, as no name is kept.
-  An occurrence that could not get its lesson - its student has one at that start - stays flagged and is not
-  proposed again; a student who lost the role is `unmatched`. A title with a NUL
-  character is read as no title. The roster is read through the CRM's `list_parties`.
-  `GET /billing/calendar/events` lists the occurrences that wait or are flagged; `.../{event_id}/assign` creates the
-  lesson (optionally storing an alias) and `.../{event_id}/dismiss` takes an occurrence off the list. PD13:
-  `title_name` is kept only for the reasons that wait for an assignment (`ck_calendar_event_title_name`) and is
-  cleared on assign and dismiss; occurrences without a lesson are deleted 90 Berlin days after their start, with the
-  next import. No log line holds a title or a name.
+  `not_held` lesson's occurrence is only marked `vanished`, not `changed`; a lesson that outlived its appointment is not
+  removed. A dismiss or an assignment acknowledges a "no lesson" answer of the rules and a change already seen, until
+  start, end, cancellation, subject, the no-lesson reason (`reason`, kept for an occurrence with a lesson too) or
+  presence changes again. A title naming another student or subject - by the rules' answer, or by its name where the
+  rules stop before it (`_named`; the subject only of a lesson title, not of a phone call, an all-day entry, a tentative
+  appointment or a first meeting) - is never acknowledged: flagged at every import until the lesson, the title or an
+  alias settles it, then cleared by a dismiss. A name that matches nobody or several cannot be compared, as no name is
+  kept. An occurrence that could not get its lesson - its student has one at that start - stays flagged and is not
+  proposed again; a student who lost the role is `unmatched`. A title with a NUL character is read as no title. The
+  roster is read through the CRM's `list_parties`. `GET /billing/calendar/events` lists the occurrences that wait or are
+  flagged; `.../{event_id}/assign` creates the lesson (optionally storing an alias) and `.../{event_id}/dismiss` takes
+  an occurrence off the list. PD13: `title_name` is kept only for the reasons that wait for an assignment
+  (`ck_calendar_event_title_name`) and is cleared on assign and dismiss; occurrences without a lesson are deleted 90
+  Berlin days after their start, with the next import. No log line holds a title or a name.
 - **The import as a job.** `billing.import_calendar` (`import_calendar_job` in `jobs.py`, decision AE) imports 28
   Berlin days back to 63 ahead (`IMPORT_DAYS_BEFORE`, `IMPORT_DAYS_AFTER`) on its own session and, in the
   transaction of its result, stores its successor `IMPORT_INTERVAL` (15 min) later under the fixed key

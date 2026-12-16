@@ -50,7 +50,7 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-8 $ | A lesson's payer is frozen when it becomes billable and resolved afresh only on billable again, a new student or day, or `resolve-payer`; several payers store none. A sevDesk contact is linked one-to-one, and only `payers.py` writes the link. | DB |
 | BIL-9 $ | Importing a range twice changes nothing; an untouched planned lesson follows its appointment (moved, resized, cancelled, vanished before it starts). | DB |
 | BIL-10 $ | The import never changes a ticked, charged or hand-corrected lesson; it flags `changed` until the maintainer settles it (a `not_held` lesson's vanishing: BIL-28). | DB |
-| BIL-11 | The title rules, first match wins: all-day, phone, first meeting, no pattern, duration or off-minute, unmatched, ambiguous (never guessed), late cancellation (cancelled, not billable), else planned. An alias wins, for a current student only. | Unit |
+| BIL-11 | The title rules, first match wins: all-day, tentative, phone, first meeting, no pattern, duration or off-minute, unmatched, ambiguous (never guessed), late cancellation (cancelled, not billable), else planned. An alias wins, for a current student only. | Unit |
 | BIL-12 $ | A calendar name is kept only while its occurrence waits; an occurrence without a lesson goes 90 Berlin days after its start, never because a read failed. | DB |
 | BIL-13 $ | A failed or cut calendar read answers `502 calendar_unavailable` and changes no row; a partial listing never reaches the import. | DB |
 | BIL-14 $ | sevDesk outcomes are proven, never guessed: `dry_run` sends no write; a write is sent once; a 4xx is rejected; a transit error, a 5xx or an unreadable 2xx is unknown; a read that is incomplete or names another object is an error. | Integrations |
@@ -159,6 +159,15 @@ From [`calendar-categories.md`](specs/calendar-categories.md) and
 | CAL-16 | Delta sync continues from the stored link and starts a new round on age or a refused link, at most once per run; a failing round keeps the old link; an inactive mailbox is not read. | DB |
 | CAL-17 $ | Nothing from Graph redirects a request: next and delta links go only to this mailbox's delta on Graph; an id is one percent-encoded path segment of Graph's alphabet. | Integrations |
 | CAL-18 $ | No log line, error, `repr`, `last_error`, alert or answer holds a title, location, address, event or subscription id, `clientState` or delta link. | Each layer that logs |
+
+### Scheduling
+
+From [`calendar-week.md`](specs/calendar-week.md). A row joins this table with the slice that builds it, from the
+spec's "Test contract".
+
+| Id | Contract | Layer |
+|---|---|---|
+| SCH-2 $ | A tentative occurrence never gets a lesson; once busy, the next import proposes its lesson; a vanished tentative occurrence leaves no row. | DB |
 
 ### Jobs
 

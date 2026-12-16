@@ -1,6 +1,6 @@
 # Spec: Calendar week (the schedule of the lesson calendar, busy times, free slots and offered slots)
 
-> Status: Draft, 2026-12-09 - no slice started; `GRAPH__MODE=live` with offers waits for the maintainer's run of
+> Status: Draft, 2026-12-09 - CW-1 done (2026-12-16); `GRAPH__MODE=live` with offers waits for the maintainer's run of
 > CW-SP1 and the acceptance of the ADR of `billing.md`'s M27; `CALCOM__MODE=live` for the maintainer's run of CW-SP3
 > | Arc `scheduling`
 > **Amended 2026-12-13, round 2** (approved by the maintainer in the session): OQ-1 to OQ-9 are answered as proposed
@@ -156,7 +156,7 @@ it, not read again for this spec. Nothing here was run against Graph or Cal.com 
 | `_require_mailbox_row`, `_event_segment`, `get_event`, `set_categories`, `EVENT_TEMPLATE` | **reuse**, unchanged | Mailbox-row only and mailbox-wide; the new calendar-scoped templates and `_require_lesson_calendar` sit beside them. |
 | `_Deadline.run_write`, `_write`, `_written`, `id_segment`, `GRAPH_ID` | **reuse** | The write discipline (sent once, `OutcomeUnknownError` on a cut or an unreadable answer) and the id check of every new method; `_written` parses `create_event`'s answer into `CreatedEvent`. |
 | `CalendarEvent` (`app/integrations/graph/models.py`) | **change** (CW-1) | Gains `show_as`; today the value is dropped. |
-| `graph_event` (`tests/integrations/graph/fake_graph.py`) | **change** (CW-1, CW-3, CW-4) | Tentative test events are built with `graph_event(showAs=...)`, since Graph's fixtures are never patched (`app/integrations/AGENTS.md`); the fake gains answers for `POST`, `GET`, `PATCH` and `DELETE` on the calendar-scoped event paths and the extended-property filter. |
+| `graph_event` (`tests/integrations/graph/fake_graph.py`; for the import, `graph_event` in `tests/db/billing/calendar_support.py`) | **change** (CW-1, CW-3, CW-4) | Tentative test events are built with `graph_event(showAs=...)`, for the import with `graph_event(..., show_as=...)` (CW-1), since Graph's fixtures are never patched (`app/integrations/AGENTS.md`); the fake gains answers for `POST`, `GET`, `PATCH` and `DELETE` on the calendar-scoped event paths and the extended-property filter. |
 | `IntegrationHttp.write`, `WriteMethod`, `PlannedRequest` (`app/integrations/transport.py`) | **reuse** | `POST`, `PATCH`, `DELETE` and the `dry_run` plan exist. The Cal.com client also builds an `IntegrationHttp`; its one write, `create_booking`, goes through `write` under `CALCOM__MODE` (decision R). |
 | `GraphSettings` (`GRAPH__MODE`, `GRAPH__MAILBOX`, `GRAPH__CALENDAR_NAME`) | **reuse** | No new Graph setting (decision J). The mode is shared: `live` also sends the categories arc's writes and billing's `Abgesagt` job (decision AD of `billing.md`). |
 | `scripts/graph/probe_notifications.py` (`series_body`, `_series_lookup`), `record_calendar.py` | **reuse** as the shape of CW-SP1 | Already create with `transactionId`, find again, and sign in from an env file outside the repository. |
@@ -199,7 +199,7 @@ it, not read again for this spec. Nothing here was run against Graph or Cal.com 
 | `test_the_rule_modules_import_only_their_allowlist_and_read_no_clock` (`tests/test_architecture.py`) | **change** (CW-10) | Gains `app/services/scheduling/schedule_rules.py`. |
 | `docs/specs/billing.md` "Calendar import" | **change** (this spec's PR) | The `tentative` row of the import table and an **Amended** line in its status block; the Cancellations bullet already names offers only (`billing.md`'s own amendment). |
 | `AGENTS.md` "Data and secrets", the sentence on `just worker-jobs` | **change** (CW-8, CW-9) | `scheduling.*` jobs call Microsoft Graph with the configured `GRAPH__*` settings (CW-8) and write the lesson calendar of `GRAPH__MAILBOX` (CW-9); `billing.md`'s SF4-4 names `billing.*`. |
-| `docs/testing.md` | **change** (CW-1) | Not on `main` yet: the test-budget stack creates it, and CW-1 waits for it. Then the scheduling area and BIL-11. |
+| `docs/testing.md` | **change** (CW-1) | The scheduling area and BIL-11 (CW-1); each later slice adds its rows. |
 | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `AGENTS.md`, `app/integrations/AGENTS.md`, `.env.example` | **change** (the slice that changes what they describe) | Standing criterion. |
 
 ## Offers
@@ -704,22 +704,26 @@ Standing criteria, for every slice:
   `propose`; `_occurrence` in `app/services/billing/calendar.py` maps `show_as`. One revision (the next free number
   in merge order) widens `ck_calendar_event_reason`; its downgrade sets `tentative` to `NULL`. `openapi.json`
   regenerated (`NoLessonReason` gains `tentative`) and `just test-clients` green. The "Test contract" area in
-  `docs/testing.md` (which the test-budget stack creates; CW-1 waits for it) with BIL-11 changed; this spec's PR
-  adds the row to `billing.md`'s import table. Tentative test events come from
-  `graph_event(showAs=...)` in `tests/integrations/graph/fake_graph.py`; Graph's fixtures are not patched.
+  `docs/testing.md` with BIL-11 changed; this spec's PR adds the row to `billing.md`'s import table. Tentative test
+  events of the import come from `graph_event(..., show_as=...)` in `tests/db/billing/calendar_support.py`, the
+  builder of its `calendarView` items; Graph's fixtures are not patched. _Amended 2026-12-16 (CW-1): the builder was
+  named as `graph_event(showAs=...)` in `tests/integrations/graph/fake_graph.py`, which builds a single event without
+  times; CW-3 and CW-4 use that one._
 - _Tests that change:_ `test_the_first_matching_row_wins` in `tests/test_billing_calendar_rules.py` gains the
   tentative rows (the existing row tests keep their names); `tests/db/billing/test_billing_calendar_import.py` gains
-  cases only.
+  cases only. _Amended 2026-12-16 (CW-1):_ `test_only_waiting_occurrences_carry_their_title` gains a tentative
+  occurrence and `test_every_occurrence_of_the_fixtures_is_read` (`tests/integrations/graph/test_graph_client.py`)
+  compares `showAs`.
 - _Tests:_ BIL-11, SCH-2, MIG-1, MIG-2, MIG-4.
 - _Acceptance criteria:_
-  - [ ] A tentative occurrence titled like a lesson gets `reason = tentative` and no lesson; an all-day one keeps
+  - [x] A tentative occurrence titled like a lesson gets `reason = tentative` and no lesson; an all-day one keeps
         `all_day`.
-  - [ ] The same occurrence read as `busy` at the next import gets its `planned` lesson.
-  - [ ] A tentative occurrence that vanishes leaves no `calendar_event` row; one whose lesson exists - a hand-made
+  - [x] The same occurrence read as `busy` at the next import gets its `planned` lesson.
+  - [x] A tentative occurrence that vanishes leaves no `calendar_event` row; one whose lesson exists - a hand-made
         tentative appointment the old import made a lesson of - is flagged `changed`, the lesson unchanged.
-  - [ ] A `showAs` outside Graph's six values never fails the import.
-  - [ ] The revision applies and reverses with a `tentative` row present.
-  - [ ] Mutation probe: without the new rule in `propose`, the first criterion's test fails.
+  - [x] A `showAs` outside Graph's six values never fails the import.
+  - [x] The revision applies and reverses with a `tentative` row present.
+  - [x] Mutation probe: without the new rule in `propose`, the first criterion's test fails.
 
 **CW-2 - Billing's title helpers for scheduling.** _Billing code; runs in Claude Code only._
 - _Technique:_ `is_first_meeting(title) -> bool` and `is_phone_call(occurrence) -> bool` (the phone category or a
