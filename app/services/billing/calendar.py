@@ -60,6 +60,7 @@ from app.integrations.graph.models import CalendarEvent as GraphEvent
 from app.integrations.graph.models import ShowAs
 from app.integrations.transport import InnerTransport
 from app.services.crm.inputs import PartyRole
+from app.services.crm.names import display_names
 from app.services.crm.parties import list_parties
 
 from . import calendar_aliases, charges, lessons
@@ -75,6 +76,7 @@ from .calendar_rules import (
     StudentName,
     is_cancelled,
     is_on_the_minute,
+    lesson_minutes,
     match_name,
     parse_title,
     propose,
@@ -125,8 +127,13 @@ class ImportCounts:
 
 @dataclass(frozen=True)
 class ListedEvent:
+    """An occurrence of the list, with its lesson's id and its student's name (decision AI) - ``None`` without a
+    lesson - and the appointment's length as a lesson's minutes (``appointment_minutes``)."""
+
     event: CalendarEvent
     lesson_id: uuid.UUID | None
+    student_name: str | None
+    minutes: int | None
 
 
 def graph_calendar(
@@ -220,18 +227,38 @@ async def import_calendar(
 
 
 async def list_events(session: AsyncSession, *, limit: int, offset: int) -> tuple[list[ListedEvent], int]:
-    """Return one page of the occurrences that wait for an assignment or differ from their lesson, by start."""
+    """Return one page of the occurrences that wait for an assignment or differ from their lesson, by start, at a
+    fixed number of statements: the count, the page, and the names of its lessons' students."""
     listed = or_(CalendarEvent.changed, _waiting())
     total = await session.scalar(select(func.count()).select_from(CalendarEvent).where(listed))
-    rows = await session.execute(
-        select(CalendarEvent, Lesson.id)
-        .outerjoin(Lesson, Lesson.calendar_event_id == CalendarEvent.id)
-        .where(listed)
-        .order_by(CalendarEvent.starts_at, CalendarEvent.id)
-        .limit(limit)
-        .offset(offset)
-    )
-    return [ListedEvent(event, lesson_id) for event, lesson_id in rows], total or 0
+    rows = (
+        await session.execute(
+            select(CalendarEvent, Lesson.id, Lesson.student_party_id)
+            .outerjoin(Lesson, Lesson.calendar_event_id == CalendarEvent.id)
+            .where(listed)
+            .order_by(CalendarEvent.starts_at, CalendarEvent.id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    names = await display_names(session, {student_id for _, _, student_id in rows if student_id is not None})
+    return [
+        ListedEvent(
+            event,
+            lesson_id,
+            names[student_id] if student_id is not None else None,
+            appointment_minutes(event),
+        )
+        for event, lesson_id, student_id in rows
+    ], total or 0
+
+
+def appointment_minutes(event: CalendarEvent) -> int | None:
+    """The appointment's length as last seen, as the import measures a lesson's (``lesson_minutes``); ``None`` where
+    no lesson can last that long, and for an all-day entry, whose length is none of a lesson."""
+    if event.reason == NoLessonReason.ALL_DAY:
+        return None
+    return lesson_minutes(event.starts_at, event.ends_at)
 
 
 async def assign_event(

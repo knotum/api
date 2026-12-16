@@ -645,6 +645,18 @@
             "description": "ID of the occurrence's lesson, if it has one.",
             "title": "Lesson Id"
           },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The appointment's length as last seen, in minutes, as the import measures a lesson's: a multiple of 15 from\n15 to 1440. `null` for an all-day entry, and for a length no lesson can have - not a multiple of 15, not\npositive, longer than 1440 minutes, or a start or end off the whole minute (the reason `duration` for a lesson\ntitle). It is the appointment's, not the lesson's: a lesson may have been corrected since.",
+            "title": "Minutes"
+          },
           "reason": {
             "anyOf": [
               {
@@ -661,6 +673,18 @@
             "format": "date-time",
             "title": "Starts At",
             "type": "string"
+          },
+          "student_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The display name of the lesson's student - first and last name, as the CRM shows it - for an occurrence with a\nlesson; `null` without one. Never the name from the title: that is `title_name`.",
+            "title": "Student Name"
           },
           "title_name": {
             "anyOf": [
@@ -703,6 +727,8 @@
           "changed",
           "vanished",
           "lesson_id",
+          "student_name",
+          "minutes",
           "last_seen_at"
         ],
         "title": "CalendarEventResponse",
