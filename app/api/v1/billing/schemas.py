@@ -566,7 +566,7 @@ class CalendarImportResponse(ApiModel):
     lessons_updated: int
     """`planned` lessons that followed their appointment: moved, resized or cancelled."""
     lessons_removed: int
-    """`planned` lessons whose appointment vanished from the range."""
+    """Untouched `planned` lessons whose appointment vanished from the range before they started."""
     changed: int
     """Occurrences of the range flagged `changed` (see `GET /calendar/events`): listed until dismissed - except one
     whose title names another student or subject, which is flagged again at every import until it is settled."""
