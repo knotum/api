@@ -21,6 +21,8 @@
 > and [`api-conventions.md`](api-conventions.md).
 > The screens are knotum Site's (its admin specs); this spec holds no UI.
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
+> **Moved 2026-12-16** (billing's SF5-4): `berlin_midnight` and `BILLING_TIME_ZONE` left
+> `app/services/billing/lessons.py` for `app/services/billing/berlin.py`, their one home; the table below names it.
 
 ## Problem statement
 
@@ -156,7 +158,7 @@ this spec.
 | `billing.calendar_event` (`CalendarEvent.starts_at`, `Lesson.calendar_event_id`) | **reuse**, read only through `vanish_effects` | The last-seen start of a lesson's occurrence (decision J). |
 | `import_calendar`, `_propose` | **reuse**, unchanged | Makes lessons of series occurrences and of single appointments taken up again; removes or flags as "Deletions show" says. |
 | `IMPORT_DAYS_AFTER` (`app/services/billing/jobs.py`, SF4-4) | **reuse** | The check's window and step 2's horizon (decision O). |
-| `berlin_midnight`, `BILLING_TIME_ZONE` (`app/services/billing/lessons.py`) | **reuse** | Berlin day boundaries for occurrences, pauses and the check. |
+| `berlin_midnight`, `BILLING_TIME_ZONE` (`app/services/billing/berlin.py`) | **reuse** | Berlin day boundaries for occurrences, pauses and the check. |
 | `Lesson`, `uq_lesson_student_start`, `confirmed_at`, `billing.lesson_charge` | **reuse**, read only through `vanish_effects` | Decisions J and M. |
 | `record_cancellation`, `mark_cancelled_category` (SF2-5, SF2-7) | **reuse**, unchanged | `Abgesagt` makes an occurrence an exception: decision N keeps it. B4's series pause is a second request after the cancellation (CS-12); an in-time cancellation is `not_held`, so its occurrence goes (decision L). |
 | `require_named_student` (`app/services/billing/students.py`), `display_names` (`app/services/crm/names.py`, SF2-4) | **reuse** | The series' student; names in reads. |

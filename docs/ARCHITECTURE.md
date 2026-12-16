@@ -122,7 +122,8 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   `PlannedRequest` it would have sent; `live` sends both. Under pytest `live` on a real transport is refused except
   in the contract run (`KNOTUM_API_CONTRACT_RUN=1`) against a `trial` account (`IntegrationAccount`); on an
   `httpx.MockTransport`, which reaches no network, it is allowed
-  ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 8).
+  ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 8). `fake` is sevDesk's alone:
+  every other integration's settings refuse it (`RealMode`), and `IntegrationHttp` refuses to open in it.
 - **No retry.** A failed read is `IntegrationUnavailableError` and may be repeated by its caller; a write that may
   have reached the remote system is `OutcomeUnknownError` and is never repeated - the service reconciles it. A
   4xx is `IntegrationRejectedError`; an error carries the response's `Retry-After` for a caller that repeats a
@@ -149,6 +150,10 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   the knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11)
   with its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float;
   a position keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4).
+  `SEVDESK__PART_IDS` maps a subject label to its part, as JSON. `SEVDESK__MODE=fake` selects `FakeSevdeskClient`
+  (`fake.py`): the reads the billing services make, answered in-process from a synthetic catalog - parts for the
+  demo subjects, contacts for the demo payers - with no token, no identity check and nothing sent; `SevdeskSettings`
+  refuses it with `SEVDESK__ACCOUNT=live`, and the fake refuses a live account itself.
 - **Microsoft Graph** (`graph/`): the read of billing's lesson calendar, and the events, subscription, category
   list and delta of a lesson mailbox row. Settings `GRAPH__*` (`GraphSettings`, all optional; the certificate and its
   key are PEM texts base64-encoded into one line, as secrets; `GRAPH__NOTIFICATION_BASE_URL` loads only as an https
@@ -385,7 +390,8 @@ payment page's client, in no role and never vouched.
   categories it read plus `Abgesagt` once; a repeat reads again, so it never writes twice, and in `dry_run` it logs
   the planned write by the lesson's id. Nothing removes the category.
 - **No delete route.** "Remove" is `not_held`; a lesson keeps its history.
-- **Times** are stored in UTC and filtered by days in `Europe/Berlin` (`BILLING_TIME_ZONE`, `berlin_midnight`):
+- **Times** are stored in UTC and filtered and billed by days in `Europe/Berlin`: `berlin.py` is the one home of
+  `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight`, pure, for the builders and the lesson services alike.
   `from` and `to` of `GET /billing/lessons` are Berlin days, both included.
 - **Uniqueness by constraint.** One lesson per student and start (`uq_lesson_student_start`), translated to
   `lesson_already_exists` inside a SAVEPOINT (`_unique_start`), as the CRM does.
@@ -499,6 +505,24 @@ payment page's client, in no role and never vouched.
   `texts.py` with the Berlin start and end, the child's first name only when the invoice holds several children;
   the delivery days and the invoice date are Berlin days. It reads no session, no integration and no clock; the
   golden scenarios of `tests/billing/scenarios/` pin its output.
+- **sevDesk for billing.** `get_sevdesk` in `app/api/v1/billing/params.py` is the one place the billing services get
+  sevDesk, through `sevdesk_connect` in `sevdesk.py`: the fake client in `SEVDESK__MODE=fake`, else the real one,
+  which refuses without a token - so a missing token selects nothing - and confirms the account on every connect.
+  `part_ids` reads `SEVDESK__PART_IDS`, in the fake mode without one the fake's parts. `translated` is the one
+  mapping of "Errors from an integration": a refusal (`IntegrationRefusedError`, the identity check's included) is
+  `sevdesk_refused`, every other integration error of a read `sevdesk_unavailable` (`502`, `UpstreamError`); the log
+  line holds the error's class and status only. No endpoint names an integration error (architecture test).
+- **Invoice preview.** `POST /billing/invoices/preview` (`preview_invoice` in `preview.py`, `billing:read`) takes the
+  ids of one payer's lessons (1 to 100, each once) and stores nothing. Lessons of two stored payers are
+  `mixed_payers`, an unknown id `lesson_not_found`. It reports every blocker of the closed list at once
+  (`PreviewBlocker`: `lesson_not_open`, `lesson_not_ended`, `payer_ambiguous` - the CRM resolves several payers now -,
+  `payer_missing`, `no_sevdesk_contact`, `manual_payer`, `prepaid_payer` from SFP-1a, `subject_without_part`), each
+  with its lessons, and the warning `payer_changed` (`PreviewWarning`: a stored payer the CRM no longer resolves),
+  which blocks nothing. Only without a blocker does it read sevDesk - the parts, for their names (PD4); a configured
+  part sevDesk does not list is `sevdesk_unavailable` - and plan the invoice with `build_invoice` at the request's
+  time; its `fingerprint` (SHA-256 over the canonical JSON of `FINGERPRINT_VERSION`, the payer, its sevDesk contact
+  id and the whole `PlannedInvoice`) is what the create will compare (PD2). A blocked preview has no invoice and no
+  fingerprint.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no
@@ -512,7 +536,8 @@ payment page's client, in no role and never vouched.
   which stays out of `repr` and every log line, as do names, contact ids and customer numbers.
 - **Demo data.** `just seed-demo` ([`app/cli/seed_demo.py`](../app/cli/seed_demo.py)) writes a synthetic family
   with two siblings at different rates, a student who pays for themselves, and lessons in every status, through the
-  CRM and billing services. The lessons fall in the current Berlin month and the one before: a second run in the
+  CRM and billing services; it links both payers to contacts of the fake sevDesk client, so a local API with
+  `SEVDESK__MODE=fake` previews their invoices against the fake. The lessons fall in the current Berlin month and the one before: a second run in the
   same month changes no row, a run in a later month adds that month's lessons. It checks the configured database URL
   before it connects (`local_host_class` in [`app/core/db/local_host.py`](../app/core/db/local_host.py)): only
   `postgresql+asyncpg` without query parameters, and only `localhost` or a loopback address pass. In an agent

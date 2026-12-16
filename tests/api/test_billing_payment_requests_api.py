@@ -25,7 +25,7 @@ from app.core.logging import LogFormat, LoggingSettings, LogLevel, configure_log
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.sevdesk.config import SevdeskSettings
 from app.main import app
-from app.services.billing.payment_requests import sevdesk_connect
+from app.services.billing.sevdesk import sevdesk_connect
 from tests.integrations.sevdesk.fake_sevdesk import (
     ACCOUNT_ID,
     TOKEN,

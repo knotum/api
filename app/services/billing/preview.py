@@ -1,0 +1,264 @@
+"""The invoice preview: what one payer's selection of lessons would make, with its blockers, its warnings and its
+fingerprint (billing spec, "Pricing, charges and invoices", PD2, PD4; SF5-4).
+
+The preview stores nothing and changes no row. It reads the lessons, their charges, the CRM's payers now, the
+payer's sevDesk contact and manual mark, the students' rates and first names. Every blocker of the closed list is
+reported at once (``PreviewBlocker``); a warning blocks nothing (``PreviewWarning``). Only a selection without a
+blocker is planned: then sevDesk is read for the parts' names (PD4) - through ``translated``, so a failed read is
+``sevdesk_unavailable`` and a refusal ``sevdesk_refused`` - and ``build_invoice`` plans the invoice at ``now``. Its
+fingerprint covers everything the create would send and store: the payer, its contact and the planned invoice with
+every position's rate, minutes, amount, description and part name (decision F).
+
+Lessons of more than one stored payer are ``MixedPayersError``; an id that names no lesson ``LessonNotFoundError``.
+"""
+
+import hashlib
+import json
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, timedelta
+from enum import StrEnum
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db.models import Lesson, LessonCharge, ManualPayer, Person, Rate, SevdeskContact
+from app.core.logging import get_logger
+from app.services.crm.names import display_names
+from app.services.crm.payers import PayerResolution, resolve_payer
+
+from . import builder
+from .errors import LessonNotFoundError, MixedPayersError, SevdeskUnavailableError
+from .sevdesk import SevdeskConnect, translated
+
+FINGERPRINT_VERSION = 1
+"""Part of every fingerprint: a change of what it covers changes the version, so no old preview passes for new."""
+
+logger = get_logger(__name__)
+
+
+class PreviewBlocker(StrEnum):
+    """The closed list of what stops a selection from becoming an invoice; reported all at once, in this order."""
+
+    LESSON_NOT_OPEN = "lesson_not_open"
+    """The lesson is not billable or already has an active charge."""
+    LESSON_NOT_ENDED = "lesson_not_ended"
+    """The lesson ends after now."""
+    PAYER_AMBIGUOUS = "payer_ambiguous"
+    """The student has more than one payer in the CRM now."""
+    PAYER_MISSING = "payer_missing"
+    """The lesson is billable and has no stored payer (PD1)."""
+    NO_SEVDESK_CONTACT = "no_sevdesk_contact"
+    """The payer has no sevDesk contact (decision J)."""
+    MANUAL_PAYER = "manual_payer"
+    """The payer is billed by hand (PD5)."""
+    PREPAID_PAYER = "prepaid_payer"
+    """The lesson belongs to a credit account; reported from SFP-1a, which brings the accounts."""
+    SUBJECT_WITHOUT_PART = "subject_without_part"
+    """No sevDesk part is configured for the lesson's subject (PD4)."""
+
+
+class PreviewWarning(StrEnum):
+    """The closed list of what the maintainer should see before creating; a warning blocks nothing."""
+
+    PAYER_CHANGED = "payer_changed"
+    """The payer stored on the lesson is not the one the CRM resolves now (PD1): creating keeps the stored payer,
+    ``resolve-payer`` takes the CRM's."""
+
+
+@dataclass(frozen=True, slots=True)
+class Finding[Code: StrEnum]:
+    """A blocker or a warning, with the lessons of the selection it concerns."""
+
+    code: Code
+    lesson_ids: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class InvoicePreview:
+    lesson_ids: tuple[uuid.UUID, ...]
+    """The selection, by start."""
+    payer_id: uuid.UUID | None
+    """The lessons' stored payer; ``None`` when none of them has one."""
+    payer_name: str | None
+    blockers: tuple[Finding[PreviewBlocker], ...]
+    warnings: tuple[Finding[PreviewWarning], ...]
+    invoice: builder.PlannedInvoice | None
+    """The planned invoice; ``None`` while a blocker is reported."""
+    fingerprint: str | None
+    """What the create compares (PD2); ``None`` while a blocker is reported."""
+
+
+async def preview_invoice(
+    session: AsyncSession,
+    connect: SevdeskConnect,
+    lesson_ids: Sequence[uuid.UUID],
+    *,
+    part_ids: Mapping[str, int],
+    default_cents_per_hour: int,
+    now: datetime,
+) -> InvoicePreview:
+    """Preview the invoice for ``lesson_ids``, one payer's lessons, at ``now``; reads only."""
+    lessons = await _lessons(session, lesson_ids)
+    payers = {lesson.payer_party_id for lesson in lessons if lesson.payer_party_id is not None}
+    if len(payers) > 1:
+        raise MixedPayersError(f"{len(lesson_ids)} lessons name {len(payers)} payers")
+    payer_id = next(iter(payers), None)
+
+    charged = set(
+        await session.scalars(
+            select(LessonCharge.lesson_id).where(
+                LessonCharge.lesson_id.in_([lesson.id for lesson in lessons]), LessonCharge.voided_at.is_(None)
+            )
+        )
+    )
+    students = {lesson.student_party_id for lesson in lessons}
+    resolutions = {student: await resolve_payer(session, student) for student in sorted(students)}
+    contact_id, manual = await _payer_marks(session, payer_id)
+
+    blockers: dict[PreviewBlocker, list[uuid.UUID]] = {code: [] for code in PreviewBlocker}
+    warnings: dict[PreviewWarning, list[uuid.UUID]] = {code: [] for code in PreviewWarning}
+    for lesson in lessons:
+        for code in _lesson_blockers(lesson, resolutions[lesson.student_party_id], charged, part_ids, now):
+            blockers[code].append(lesson.id)
+        if lesson.payer_party_id is not None:
+            if contact_id is None:
+                blockers[PreviewBlocker.NO_SEVDESK_CONTACT].append(lesson.id)
+            if manual:
+                blockers[PreviewBlocker.MANUAL_PAYER].append(lesson.id)
+            if _payer_changed(lesson.payer_party_id, resolutions[lesson.student_party_id]):
+                warnings[PreviewWarning.PAYER_CHANGED].append(lesson.id)
+
+    names = await display_names(session, [payer_id] if payer_id is not None else [])
+    preview = InvoicePreview(
+        lesson_ids=tuple(lesson.id for lesson in lessons),
+        payer_id=payer_id,
+        payer_name=names.get(payer_id) if payer_id is not None else None,
+        blockers=_findings(blockers),
+        warnings=_findings(warnings),
+        invoice=None,
+        fingerprint=None,
+    )
+    if preview.blockers:
+        return preview
+
+    # No blocker: every lesson is open and ended, its payer stored, linked and billed by invoice, its subject mapped.
+    assert payer_id is not None and contact_id is not None
+    parts = await _parts(connect, {lesson.subject: part_ids[lesson.subject] for lesson in lessons})
+    invoice = builder.build_invoice(
+        [_billable(lesson) for lesson in lessons],
+        rates=await _rates(session, students),
+        default_cents_per_hour=default_cents_per_hour,
+        first_names=await _first_names(session, students),
+        parts=parts,
+        as_of=now,
+    )
+    return InvoicePreview(
+        lesson_ids=preview.lesson_ids,
+        payer_id=payer_id,
+        payer_name=preview.payer_name,
+        blockers=(),
+        warnings=preview.warnings,
+        invoice=invoice,
+        fingerprint=fingerprint(invoice, payer_id=payer_id, sevdesk_contact_id=contact_id),
+    )
+
+
+def fingerprint(invoice: builder.PlannedInvoice, *, payer_id: uuid.UUID, sevdesk_contact_id: str) -> str:
+    """The fingerprint of what a create would send and store (PD2): the payer, its contact and the whole planned
+    invoice - dates, texts and every position with its frozen rate, minutes, amount, description and part name."""
+    covered = {
+        "version": FINGERPRINT_VERSION,
+        "payer_id": str(payer_id),
+        "sevdesk_contact_id": sevdesk_contact_id,
+        "invoice": asdict(invoice),
+    }
+    canonical = json.dumps(covered, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=_plain)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _plain(value: object) -> str:
+    """A value JSON has no form for, as a string: a day, an id; a ``RateSource`` is a ``str`` already."""
+    if isinstance(value, date | uuid.UUID):
+        return str(value)
+    raise TypeError(f"{type(value).__name__} is not part of a fingerprint")
+
+
+async def _lessons(session: AsyncSession, lesson_ids: Sequence[uuid.UUID]) -> list[Lesson]:
+    """The lessons by start; an id without a lesson is ``LessonNotFoundError``."""
+    lessons = list(
+        await session.scalars(select(Lesson).where(Lesson.id.in_(lesson_ids)).order_by(Lesson.starts_at, Lesson.id))
+    )
+    if len(lessons) != len(set(lesson_ids)):
+        raise LessonNotFoundError(f"{len(set(lesson_ids)) - len(lessons)} of the lessons do not exist")
+    return lessons
+
+
+async def _payer_marks(session: AsyncSession, payer_id: uuid.UUID | None) -> tuple[str | None, bool]:
+    """The payer's sevDesk contact id, if linked, and whether it is billed by hand."""
+    if payer_id is None:
+        return None, False
+    contact_id = await session.scalar(select(SevdeskContact.sevdesk_id).where(SevdeskContact.party_id == payer_id))
+    manual = await session.scalar(select(ManualPayer.party_id).where(ManualPayer.party_id == payer_id))
+    return contact_id, manual is not None
+
+
+def _lesson_blockers(
+    lesson: Lesson, resolution: PayerResolution, charged: set[uuid.UUID], part_ids: Mapping[str, int], now: datetime
+) -> list[PreviewBlocker]:
+    """The blockers that belong to the lesson itself; the payer's own come from its marks."""
+    found = []
+    if not lesson.billable or lesson.id in charged:
+        found.append(PreviewBlocker.LESSON_NOT_OPEN)
+    if lesson.starts_at + timedelta(minutes=lesson.minutes) > now:
+        found.append(PreviewBlocker.LESSON_NOT_ENDED)
+    if resolution.ambiguous:
+        found.append(PreviewBlocker.PAYER_AMBIGUOUS)
+    if lesson.billable and lesson.payer_party_id is None:
+        found.append(PreviewBlocker.PAYER_MISSING)
+    if lesson.subject not in part_ids:
+        found.append(PreviewBlocker.SUBJECT_WITHOUT_PART)
+    return found
+
+
+def _payer_changed(stored: uuid.UUID, resolution: PayerResolution) -> bool:
+    """The CRM resolves one payer now, and another than the stored one; an ambiguous one is ``payer_ambiguous``."""
+    return resolution.payer_id is not None and resolution.payer_id != stored
+
+
+def _findings[Code: StrEnum](found: Mapping[Code, list[uuid.UUID]]) -> tuple[Finding[Code], ...]:
+    return tuple(Finding(code, tuple(lesson_ids)) for code, lesson_ids in found.items() if lesson_ids)
+
+
+async def _parts(connect: SevdeskConnect, wanted: Mapping[str, int]) -> dict[str, builder.Part]:
+    """Each subject's part with the name sevDesk holds now (PD4). A configured part sevDesk does not list is
+    ``sevdesk_unavailable``: sevDesk answered what the preview cannot use."""
+    async with translated("invoice_preview"), connect() as client:
+        listed = {part.id: part.name for part in await client.parts()}
+    if missing := set(wanted.values()) - listed.keys():
+        logger.warning("invoice_preview_part_unknown", count=len(missing))
+        raise SevdeskUnavailableError(f"{len(missing)} configured parts are not in sevDesk")
+    return {subject: builder.Part(part_id, listed[part_id]) for subject, part_id in wanted.items()}
+
+
+async def _rates(session: AsyncSession, students: set[uuid.UUID]) -> list[builder.StudentRate]:
+    rates = await session.scalars(select(Rate).where(Rate.student_party_id.in_(students)))
+    return [builder.StudentRate(rate.student_party_id, rate.valid_from, rate.cents_per_hour) for rate in rates]
+
+
+async def _first_names(session: AsyncSession, students: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Each student's CRM first name, whole: a description names the child when the invoice holds several."""
+    found = await session.execute(select(Person.party_id, Person.firstname).where(Person.party_id.in_(students)))
+    return {party_id: firstname for party_id, firstname in found}
+
+
+def _billable(lesson: Lesson) -> builder.BillableLesson:
+    return builder.BillableLesson(
+        lesson_id=lesson.id,
+        student_id=lesson.student_party_id,
+        subject=lesson.subject,
+        starts_at=lesson.starts_at,
+        minutes=lesson.minutes,
+        rate_cents_per_hour=lesson.rate_cents_per_hour,
+    )

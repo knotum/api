@@ -4,7 +4,11 @@ import pytest
 
 from app.core.config import Settings
 from app.integrations.config import IntegrationAccount, IntegrationMode
+from app.integrations.errors import IntegrationRefusedError
+from app.integrations.graph.config import GraphSettings
+from app.integrations.sevdesk.client import ALLOWED_HOSTS, BASE_URL
 from app.integrations.sevdesk.config import SevdeskSettings
+from app.integrations.transport import IntegrationHttp
 
 FIELDS = ("MODE", "ACCOUNT", "TOKEN", "EXPECTED_ACCOUNT_ID", "CONTACT_PERSON_ID", "HOUR_UNIT_ID")
 
@@ -62,3 +66,33 @@ def test_an_empty_or_spaced_token_is_refused(clean_env, token: str):
         with pytest.raises(ValueError, match="SEVDESK__TOKEN") as raised:
             load()
         assert token.strip() == "" or token not in str(raised.value)
+
+
+def _graph_in_fake_mode() -> object:
+    return GraphSettings(_env_file=None, mode="fake")
+
+
+def _http_in_fake_mode() -> object:
+    return IntegrationHttp(
+        name="sevdesk",
+        base_url=BASE_URL,
+        allowed_hosts=ALLOWED_HOSTS,
+        mode=IntegrationMode.FAKE,
+        account=IntegrationAccount.TRIAL,
+    )
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: SevdeskSettings(_env_file=None, mode="fake", account="live"),
+        _graph_in_fake_mode,
+        _http_in_fake_mode,
+    ],
+    ids=["sevdesk with the live account", "graph", "a real client"],
+)
+def test_the_fake_mode_is_refused_where_it_could_stand_in_for_a_real_account(clean_env, build):
+    """BIL-15 (billing spec, "sevDesk in `dry_run` and without a token"): `fake` never meets the live account,
+    belongs to sevDesk alone, and a real client refuses to open in it - so the fake is used only with it."""
+    with pytest.raises((ValueError, IntegrationRefusedError)):
+        build()
