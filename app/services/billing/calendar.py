@@ -7,11 +7,13 @@ invents, moves, duplicates or drops a lesson a person may have looked at.
 
 - An occurrence with a lesson is judged by the rules again at every import. Only while they still give this student
   and this subject, and the lesson is untouched - ``planned``, no note, no own rate, at the start and length of its
-  occurrence as last seen - does it follow a moved, resized or cancelled appointment. An untouched lesson goes
-  with a vanished appointment, whatever its title said.
+  occurrence as last seen - does it follow a moved, resized or cancelled appointment. An untouched lesson that has
+  not started goes with a vanished appointment, whatever its title said; one that started stays and is flagged, and
+  a ``not_held`` lesson's occurrence is only marked ``vanished`` (decision AF).
 - Flagged: the title names another student or subject - by the rules' answer, or by its name where the rules stop
   before it (a subject only in a lesson title) - at every import, until the lesson, the title or an alias settles
-  it; the rules give no lesson; a touched lesson's appointment changed or vanished; a lesson that cannot follow.
+  it; the rules give no lesson; a touched lesson's appointment changed or vanished; a started lesson's appointment
+  vanished (a ``not_held`` lesson's occurrence is only marked ``vanished``); a lesson that cannot follow.
   ``dismiss`` - and an assignment - acknowledges the occurrence as last seen: a "no lesson" answer and a change
   already seen stay quiet until start, end, cancellation, subject, a new no-lesson reason or presence changes.
   Another student or subject is never acknowledged; a name that matches nobody or several cannot be compared (PD13
@@ -138,7 +140,7 @@ async def import_calendar(
     session: AsyncSession, read: CalendarReader, *, first_day: date, last_day: date, now: datetime
 ) -> ImportCounts:
     """Import the occurrences of the Berlin days ``first_day`` to ``last_day``, both included; ``now`` stamps
-    ``last_seen_at`` and decides PD13's retention."""
+    ``last_seen_at``, decides PD13's retention and whether a lesson whose appointment vanished has started."""
     start, end = berlin_midnight(first_day), berlin_midnight(last_day + timedelta(days=1))
     read_events = await _read(read, start, end)
     await _lock_calendar(session)
@@ -178,7 +180,7 @@ async def import_calendar(
     # Of the stored occurrences only those that start in the range can be missing from the read (`stored`'s query).
     for event in stored.values():
         if event.external_id not in returned:
-            await _vanished(session, event, linked.get(event.id), counts)
+            await _vanished(session, event, linked.get(event.id), counts, now=now)
     await session.flush()
 
     counts.deleted += await _expire(session, now)
@@ -407,10 +409,18 @@ async def _propose(
             counts.lessons_created += 1
 
 
-async def _vanished(session: AsyncSession, event: CalendarEvent, lesson: Lesson | None, counts: ImportCounts) -> None:
-    """The occurrence is gone from the range: so is an untouched lesson with it, and an occurrence without one. A
-    touched lesson stays and its occurrence is flagged - once: an acknowledged vanishing is not flagged again."""
-    if lesson is not None and not _untouched(lesson, event):
+async def _vanished(
+    session: AsyncSession, event: CalendarEvent, lesson: Lesson | None, counts: ImportCounts, *, now: datetime
+) -> None:
+    """The occurrence is gone from the range (billing spec, "Deletions show", decision AF). An occurrence without a
+    lesson goes, and so does an untouched lesson that has not started yet, with its occurrence: a cancellation in
+    time or a move. A lesson that started - it may have taken place - or a touched one stays, and its occurrence is
+    flagged ``vanished`` and ``changed`` - once: an acknowledged vanishing is not flagged again. A ``not_held``
+    lesson's occurrence is only marked ``vanished``: nothing is left to decide."""
+    if lesson is not None and lesson.status is LessonStatus.NOT_HELD:
+        event.vanished = True
+        return
+    if lesson is not None and (not _untouched(lesson, event) or lesson.starts_at <= now):
         if not event.vanished:
             event.vanished, event.dismissed, event.changed = True, False, True
         return

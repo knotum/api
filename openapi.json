@@ -595,7 +595,7 @@
             "type": "boolean"
           },
           "changed": {
-            "description": "The maintainer has to look: the title names another student or subject than the lesson's (flagged at every\nimport until the lesson, the title or an alias settles it; a dismiss then clears it); the rules give no lesson;\nthe appointment of a lesson the import does not change moved, was resized, cancelled or vanished; a lesson could\nnot follow; or the occurrence could not get its lesson. Dismissing acknowledges all but another student or\nsubject, until the occurrence changes again.",
+            "description": "The maintainer has to look: the title names another student or subject than the lesson's (flagged at every\nimport until the lesson, the title or an alias settles it; a dismiss then clears it); the rules give no lesson;\nthe appointment of a lesson the import does not change moved, was resized, cancelled or vanished; a lesson could\nnot follow; or the occurrence could not get its lesson. A `not_held` lesson's vanished appointment is only\n`vanished`, never `changed`. Dismissing acknowledges all but another student or subject, until the occurrence\nchanges again.",
             "title": "Changed",
             "type": "boolean"
           },
@@ -741,7 +741,7 @@
             "type": "integer"
           },
           "lessons_removed": {
-            "description": "`planned` lessons whose appointment vanished from the range.",
+            "description": "Untouched `planned` lessons whose appointment vanished from the range before they started.",
             "title": "Lessons Removed",
             "type": "integer"
           },
@@ -8471,7 +8471,7 @@
     },
     "/api/v1/billing/calendar/import": {
       "post": {
-        "description": "Import the lesson calendar for a range of Berlin days: the calendar proposes, a person confirms.\n\nA new occurrence becomes a `planned` lesson, a `cancelled` one for a late cancellation, or none: a phone call, an\nall-day entry or a first meeting is kept with its reason and not listed; any other occurrence without a lesson\nwaits for an assignment. An untouched lesson - `planned`, no note, no own rate, at the start and length of its\noccurrence as last seen - goes when its occurrence vanishes, and follows a moved, resized or cancelled appointment\nonly while the title rules still give this student and this subject. Otherwise the lesson never changes and its\noccurrence is flagged `changed`. Importing an unchanged\nrange again changes nothing. Answers with counts only; a calendar that cannot be read is `calendar_unavailable`,\nand nothing is imported. A successful import counts as the calendar's last sync (`GET /sync-status`); a failing\none changes nothing there - the import job runs by itself every 15 minutes and records an outage.",
+        "description": "Import the lesson calendar for a range of Berlin days: the calendar proposes, a person confirms.\n\nA new occurrence becomes a `planned` lesson, a `cancelled` one for a late cancellation, or none: a phone call, an\nall-day entry or a first meeting is kept with its reason and not listed; any other occurrence without a lesson\nwaits for an assignment. An untouched lesson - `planned`, no note, no own rate, at the start and length of its\noccurrence as last seen - goes when its occurrence vanishes before the lesson starts, and follows a moved, resized\nor cancelled appointment only while the title rules still give this student and this subject. Otherwise the lesson\nnever changes and its occurrence is flagged `changed`; a vanished one is flagged `vanished` too, and only marked\n`vanished` for a `not_held` lesson. Importing an unchanged\nrange again changes nothing. Answers with counts only; a calendar that cannot be read is `calendar_unavailable`,\nand nothing is imported. A successful import counts as the calendar's last sync (`GET /sync-status`); a failing\none changes nothing there - the import job runs by itself every 15 minutes and records an outage.",
         "operationId": "billing_import_calendar",
         "requestBody": {
           "content": {

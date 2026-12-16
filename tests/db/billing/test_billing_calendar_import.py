@@ -20,6 +20,7 @@ from app.services.billing import calendar, calendar_aliases, lessons
 from app.services.billing.calendar import ImportCounts
 from app.services.billing.calendar_rules import NoLessonReason, Roster, StudentName
 from app.services.billing.errors import CalendarUnavailableError
+from app.services.billing.lessons import CalendarState
 from app.services.crm import persons, roles
 from tests.db.billing.calendar_support import (
     ERIKA,
@@ -44,6 +45,8 @@ G2_DAYS = (dt.date(2026, 11, 23), dt.date(2026, 12, 13))
 ASSIGNED_START = dt.datetime(2026, 12, 2, 15, tzinfo=dt.UTC)
 # An hour after G2's occurrence of 2026-12-01.
 START_LATER = dt.datetime(2026, 12, 1, 16, tzinfo=dt.UTC)
+# A day before G2's occurrence of 2026-12-01 starts.
+BEFORE_START = dt.datetime(2026, 11, 30, 15, tzinfo=dt.UTC)
 G2_MOVED = next(
     event["id"] for event in fixture_events("g2-series-first-read") if "2026-12-01" in event["start"]["dateTime"]
 )
@@ -243,13 +246,14 @@ async def test_a_dismissed_difference_stays_dismissed_until_the_appointment_chan
 async def test_a_planned_lesson_nobody_touched_goes_with_its_vanished_appointment(
     session: AsyncSession, fake: FakeGraph, run
 ):
+    """Before the lesson starts: a cancellation in time or a move (decision AF)."""
     await new_student(session, MAX)
     first_read = fixture_events("g2-series-first-read")
     answer_view(fake, first_read)
-    await run(*G2_DAYS)
+    await run(*G2_DAYS, now=BEFORE_START)
 
     answer_view(fake, [event for event in first_read if event["id"] != G2_MOVED])
-    counts = await run(*G2_DAYS)
+    counts = await run(*G2_DAYS, now=BEFORE_START)
 
     assert (counts.lessons_removed, counts.deleted) == (1, 1)
     assert [_berlin(lesson).date() for lesson in await _lessons(session)] == [
@@ -257,6 +261,37 @@ async def test_a_planned_lesson_nobody_touched_goes_with_its_vanished_appointmen
         dt.date(2026, 12, 8),
     ]
     assert G2_MOVED not in set(await session.scalars(select(CalendarEvent.external_id)))
+
+
+@pytest.mark.parametrize(
+    ("status", "flagged"), [(None, True), (LessonStatus.NOT_HELD, False)], ids=["started-planned", "not-held"]
+)
+async def test_a_started_or_not_held_lesson_stays_when_its_appointment_vanishes(
+    session: AsyncSession, fake: FakeGraph, run, status: LessonStatus | None, flagged: bool
+):
+    """BIL-28, decision AF: a lesson that may have taken place never goes unseen - its occurrence is flagged
+    `vanished` and `changed` once, and the unconfirmed lesson shows its calendar state; a `not_held` lesson's
+    occurrence is only marked, nothing is left to decide. A second import changes nothing."""
+    await new_student(session, MAX)
+    first_read = fixture_events("g2-series-first-read")
+    answer_view(fake, first_read)
+    await run(*G2_DAYS)
+    lesson_id = (await _lesson_of(session, G2_MOVED)).id
+    if status is not None:
+        await lessons.update_lesson(session, lesson_id, status=status, decided=True)
+    row = await _row(session, lesson_id)
+
+    answer_view(fake, [event for event in first_read if event["id"] != G2_MOVED])
+    counts = await run(*G2_DAYS)
+    after = await snapshot(session)
+    again = await run(*G2_DAYS)
+
+    event = await _event(session, G2_MOVED)
+    read = await lessons.lesson_read(session, await _lesson_of(session, G2_MOVED))
+    assert await _row(session, lesson_id) == row
+    assert (counts.lessons_removed, counts.changed, event.vanished, event.changed) == (0, int(flagged), True, flagged)
+    assert (read.calendar_state, read.lesson.confirmed_at is None) == (CalendarState.VANISHED, status is None)
+    assert (again.lessons_removed, await snapshot(session)) == (0, after)
 
 
 async def test_a_planned_lesson_follows_a_late_cancellation_and_is_then_touched(
@@ -1240,7 +1275,7 @@ async def test_a_lesson_ticked_or_corrected_by_hand_is_touched_and_never_follows
     await new_student(session, MAX)
     first_read = fixture_events("g2-series-first-read")
     answer_view(fake, first_read)
-    await run(*G2_DAYS)
+    await run(*G2_DAYS, now=BEFORE_START)
     planned_id = (await _lesson_of(session, G2_MOVED)).id
     await lessons.update_lesson(session, planned_id, **CORRECTIONS[correction])
     row = await _row(session, planned_id)
@@ -1249,7 +1284,7 @@ async def test_a_lesson_ticked_or_corrected_by_hand_is_touched_and_never_follows
         answer_view(fake, fixture_events("g2-series-second-read"))
     else:
         answer_view(fake, [event for event in first_read if event["id"] != G2_MOVED])
-    counts = await run(*G2_DAYS)
+    counts = await run(*G2_DAYS, now=BEFORE_START)
 
     assert await _row(session, planned_id) == row
     assert (counts.lessons_updated, counts.lessons_removed, counts.changed) == (0, 0, 1)
