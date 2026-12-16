@@ -196,7 +196,14 @@ async def _occurrence_of_cancelled(context: JobContext, lesson_id: uuid.UUID) ->
             )
         ).one_or_none()
     if row is None or row.status is not LessonStatus.CANCELLED or row.external_id is None:
-        _left(lesson_id, "lesson_gone" if row is None else "not_cancelled" if row.external_id else "no_occurrence")
+        _left(
+            lesson_id,
+            "lesson_gone"
+            if row is None
+            else "not_cancelled"
+            if row.status is not LessonStatus.CANCELLED
+            else "no_occurrence",
+        )
         return None
     return row.external_id
 

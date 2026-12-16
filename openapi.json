@@ -9319,7 +9319,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/cancellation": {
       "put": {
-        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself. Recording the same cancellation again changes nothing; setting the status through\n`PATCH` takes it back.\n\nA `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly\nafter and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation\nback leaves the category: it is removed in Outlook, and until then the calendar import flags the lesson.",
+        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself. Recording the same cancellation again changes nothing; setting the status through\n`PATCH` takes it back.\n\nA `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly\nafter and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation\nback leaves the category, which is removed in Outlook. Until then the calendar import flags a lesson set to\n`held`, or set to `planned` with a note, its own rate or another start or length than its appointment; one set\nback to `planned` as the import made it is not flagged.",
         "operationId": "billing_record_cancellation",
         "parameters": [
           {

@@ -216,55 +216,86 @@ async def test_a_cancelled_lesson_the_import_created_does_not_follow_a_removed_c
     assert (await _event(session, "late")).changed is True
 
 
-@pytest.mark.parametrize(
-    ("moved_too", "flagged"), [(False, False), (True, True)], ids=["abgesagt", "abgesagt-and-moved"]
-)
-async def test_an_import_after_billing_s_abgesagt_write_flags_nothing_for_the_cancelled_lesson(
-    session: AsyncSession, fake: FakeGraph, run, moved_too: bool, flagged: bool
-):
-    """BIL-26: the cancellation alone, toward a lesson that is already `cancelled`, is no difference; any other
-    difference beside it is judged as before."""
-    await new_student(session, MAX)
-    answer_view(fake, [graph_event("lesson", "Mathe mit Max Mustermann", ASSIGNED_START)])
-    await run(dt.date(2026, 12, 2), dt.date(2026, 12, 2))
+ONE_DAY = (dt.date(2026, 12, 2), dt.date(2026, 12, 2))
+LATER = ASSIGNED_START + dt.timedelta(hours=1)
+
+
+async def _settled(session: AsyncSession, fake: FakeGraph, run, before: str) -> tuple[uuid.UUID, dt.datetime, str]:
+    """A lesson of `ONE_DAY` as the maintainer left it ``before`` the cancellation: imported, assigned to its waiting
+    occurrence (by an alias, or with the name left unmatched), or touched by a note with its moved appointment
+    dismissed. Returns the lesson, its appointment's start and title."""
+    student = await new_student(session, MAX)
+    title = "Mathe mit Student Z" if before.startswith("assigned") else "Mathe mit Max Mustermann"
+    answer_view(fake, [graph_event("lesson", title, ASSIGNED_START)])
+    await run(*ONE_DAY)
+    if before.startswith("assigned"):
+        alias = "Student Z" if before == "assigned" else None
+        event_id = (await _event(session, "lesson")).id
+        await calendar.assign_event(session, event_id, student_id=student, subject="Mathe", minutes=60, alias=alias)
     lesson_id = (await _lesson_of(session, "lesson")).id
-    await lessons.record_cancellation(
-        session, lesson_id, kind=CancellationKind.FAMILY, status=LessonStatus.CANCELLED, billable=False
-    )
+    if before != "dismissed-move":
+        return lesson_id, ASSIGNED_START, title
+    await lessons.update_lesson(session, lesson_id, note="Synthetic note")
+    answer_view(fake, [graph_event("lesson", title, LATER)])
+    await run(*ONE_DAY)
+    await calendar.dismiss_event(session, (await _event(session, "lesson")).id)
+    return lesson_id, LATER, title
+
+
+@pytest.mark.parametrize(
+    ("before", "status", "flagged"),
+    [
+        ("imported", LessonStatus.CANCELLED, False),
+        ("moved-too", LessonStatus.CANCELLED, True),
+        ("dismissed-move", LessonStatus.HELD, True),
+    ],
+    ids=["cancelled", "cancelled-and-moved", "ticked-after-a-dismissed-move"],
+)
+async def test_an_import_after_abgesagt_flags_only_a_lesson_that_does_not_agree_with_it(
+    session: AsyncSession, fake: FakeGraph, run, before: str, status: LessonStatus, flagged: bool
+):
+    """BIL-10, BIL-26: the cancellation alone, toward a lesson that is already `cancelled` - billing's own write - is
+    no difference; a move beside it is, and so is `Abgesagt` set by hand on a ticked lesson, whatever was dismissed
+    before."""
+    lesson_id, start, title = await _settled(session, fake, run, "imported" if before == "moved-too" else before)
+    if status is LessonStatus.CANCELLED:
+        await lessons.record_cancellation(
+            session, lesson_id, kind=CancellationKind.FAMILY, status=status, billable=False
+        )
+    else:
+        await lessons.update_lesson(session, lesson_id, status=status, decided=True)
     row = await _row(session, lesson_id)
 
-    start = ASSIGNED_START + dt.timedelta(hours=int(moved_too))
-    answer_view(fake, [graph_event("lesson", "Mathe mit Max Mustermann", start, categories=["Teams", "Abgesagt"])])
-    counts = await run(dt.date(2026, 12, 2), dt.date(2026, 12, 2))
+    start += dt.timedelta(hours=int(before == "moved-too"))
+    answer_view(fake, [graph_event("lesson", title, start, categories=["Teams", "Abgesagt"])])
+    counts = await run(*ONE_DAY)
 
     assert await _row(session, lesson_id) == row
     assert (counts.changed, (await _event(session, "lesson")).changed) == (int(flagged), flagged)
 
 
+@pytest.mark.parametrize("before", ["imported", "assigned", "assigned-unmatched", "dismissed-move"])
 async def test_a_cancellation_taken_back_is_flagged_at_every_import_while_its_occurrence_keeps_abgesagt(
-    session: AsyncSession, fake: FakeGraph, run
+    session: AsyncSession, fake: FakeGraph, run, before: str
 ):
     """BIL-26: the lesson set to `held` while the category stays is flagged until a dismiss acknowledges the
-    occurrence as it is; the category going is then a difference of the touched lesson, flagged once."""
-    await new_student(session, MAX)
-    day = (dt.date(2026, 12, 2), dt.date(2026, 12, 2))
-    answer_view(fake, [graph_event("lesson", "Mathe mit Max Mustermann", ASSIGNED_START)])
-    await run(*day)
-    lesson_id = (await _lesson_of(session, "lesson")).id
+    occurrence as it is - an acknowledgment from before the cancellation (an assignment, a dismissed move) does not
+    count; the category going is then a difference of the touched lesson, flagged once."""
+    lesson_id, start, title = await _settled(session, fake, run, before)
     await lessons.record_cancellation(
         session, lesson_id, kind=CancellationKind.NO_SHOW, status=LessonStatus.CANCELLED, billable=False
     )
-    answer_view(fake, [graph_event("lesson", "Mathe mit Max Mustermann", ASSIGNED_START, categories=["Abgesagt"])])
-    await run(*day)
+    answer_view(fake, [graph_event("lesson", title, start, categories=["Abgesagt"])])
+    await run(*ONE_DAY)
     await lessons.update_lesson(session, lesson_id, status=LessonStatus.HELD, decided=True)
 
-    flags = [(await run(*day)).changed for _ in range(2)]
+    flags = [(await run(*ONE_DAY)).changed for _ in range(2)]
     await calendar.dismiss_event(session, (await _event(session, "lesson")).id)
-    flags += [(await run(*day)).changed for _ in range(2)]
-    answer_view(fake, [graph_event("lesson", "Mathe mit Max Mustermann", ASSIGNED_START)])
-    flags.append((await run(*day)).changed)
+    flags += [(await run(*ONE_DAY)).changed for _ in range(2)]
+    answer_view(fake, [graph_event("lesson", title, start)])
+    flags.append((await run(*ONE_DAY)).changed)
     await calendar.dismiss_event(session, (await _event(session, "lesson")).id)
-    flags.append((await run(*day)).changed)
+    flags.append((await run(*ONE_DAY)).changed)
 
     assert flags == [1, 1, 0, 0, 1, 0]
     assert (await _lesson_of(session, "lesson")).status is LessonStatus.HELD

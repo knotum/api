@@ -1,15 +1,16 @@
-# ADR 0012 - Writes to the lesson calendar of `GRAPH__MAILBOX` use ADR 0011's group grant
+# ADR 0012 - Category writes to the lesson calendar of `GRAPH__MAILBOX` use ADR 0011's group grant
 
-Status: Proposed, 2026-12. Amends [0010](0010-outbound-integrations.md) (point 9), for writes to the lesson mailbox
-only. Records [`billing.md`](../specs/billing.md)'s M27 (approved by the maintainer on 2026-12-13).
+Status: Proposed, 2026-12. Amends [0010](0010-outbound-integrations.md) (point 9), for writes of an event's categories
+in the lesson calendar of `GRAPH__MAILBOX` only. Records [`billing.md`](../specs/billing.md)'s M27 (approved by the
+maintainer on 2026-12-13) for its first slice, SF2-7.
 
 ## Context
 
 Billing writes to the lesson calendar of `GRAPH__MAILBOX` - the calendar named `GRAPH__CALENDAR_NAME` its import
 reads: it adds the category `Abgesagt` to the appointment of a lesson whose late cancellation or no-show the maintainer
 records ([`billing.md`](../specs/billing.md), decision AD, SF2-7). [`calendar-week.md`](../specs/calendar-week.md)'s
-offers and [`calendar-series.md`](../specs/calendar-series.md)'s series will create, change and delete events in the
-same calendar.
+offers and [`calendar-series.md`](../specs/calendar-series.md)'s series are to create, change and delete events in the
+same calendar later; they are not decided here.
 
 Two records name the grant such a write runs under, and they do not agree:
 
@@ -26,17 +27,18 @@ second scope holding a mailbox the group can hold.
 
 ## Decision
 
-1. **A write to the lesson calendar of `GRAPH__MAILBOX` runs under ADR 0011 point 5's grant.** `GRAPH__MAILBOX` is a
-   direct member of that group, and `Application Calendars.ReadWrite` on the group scope covers it. No new role
-   assignment, no new management scope, and still no Entra application permission.
-2. **This amends ADR 0010 point 9 for writes to a lesson mailbox only.** A feature that writes to a lesson mailbox's
-   calendar reuses the group's grant. A feature that needs another role, another resource or another mailbox still
-   adds its own assignment with its own scope.
-3. **The code narrows what the role cannot.** Billing's lesson-calendar client reaches an event only on the
-   calendar-scoped path of the calendar it confirmed (`CALENDAR_EVENT_TEMPLATE`, `_require_lesson_calendar` in
-   `app/integrations/graph/client.py`), and billing calls only its categories read and write. A later slice that
-   writes there brings its methods under the same guard, in its own spec.
-4. **The writes keep ADR 0011 point 4.** Each reads first and finds its own effect; `GRAPH__MODE` defaults to
+1. **A write of an event's categories in the lesson calendar of `GRAPH__MAILBOX` runs under ADR 0011 point 5's
+   grant** - the purpose that point states, "the category of an event". `GRAPH__MAILBOX` is a direct member of that
+   group, and `Application Calendars.ReadWrite` on the group scope covers it. No new role assignment, no new
+   management scope, and still no Entra application permission.
+2. **This amends ADR 0010 point 9 for that write only.** Any other write - creating, changing or deleting an event in
+   that calendar (`calendar-week.md`, `calendar-series.md`), another resource or another mailbox - gets its own
+   decision on its grant.
+3. **The code narrows what the role cannot.** Billing's lesson-calendar client reaches an event only on a path that
+   names the calendar it confirmed (`CALENDAR_EVENT_TEMPLATE`, `_require_lesson_calendar` in
+   `app/integrations/graph/client.py`), with an id from that calendar's `calendarView`, and billing calls only its
+   categories read and write.
+4. **The write keeps ADR 0011 point 4.** It reads first and finds its own effect; `GRAPH__MODE` defaults to
    `dry_run`. Whether the grant reaches that calendar, and what a category write on an occurrence of a series does
    there, is answered by the maintainer's probe before `live` (`billing.md`, Q29 and Q30, SP-CAL2).
 
@@ -55,7 +57,5 @@ Deliberately _not_:
   member of the group.
 - Before the write leaves (`GRAPH__MODE=live`), the maintainer adds `GRAPH__MAILBOX` to the group if it is not a member
   and runs SP-CAL2; the write is built and tested with `httpx.MockTransport` and `dry_run` only.
-- `calendar-week.md`'s and `calendar-series.md`'s event writes need no record of their own for the grant; their writes
-  still need their own spec decisions.
 
 Implementation: [`billing.md`](../specs/billing.md), SF2-7.

@@ -190,7 +190,8 @@ async def test_a_mailbox_that_is_no_address_is_refused_before_anything_is_sent(s
 
 
 async def test_billing_s_client_reaches_nothing_but_its_calendar(settings, fake_graph: FakeGraph):
-    """Decision T: only a client for a mailbox row reaches an event, the category list, a subscription or the delta."""
+    """Decision T: only a client for a mailbox row reaches an event on the mailbox-wide path, the category list, a
+    subscription or the delta; the lesson calendar's own event path is in `test_graph_lesson_calendar_writes.py`."""
     subscribing = settings.model_copy(update={"notification_base_url": "https://knotum.example.org"})
     async with connect(subscribing, fake_graph, mailbox=None) as client:
         await client.calendar_view(*WINDOW)

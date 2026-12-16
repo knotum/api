@@ -70,9 +70,9 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   payer of a lesson, the one writer of `ext.sevdesk_contact` and of `billing.manual_payer`), `students.py` (the
   student check), `locks.py` (`hold_party`, the party lock every write takes before a row names a party),
   `calendar_rules.py` (what a calendar occurrence is; pure), `calendar.py` (the import), `calendar_aliases.py`,
-  `jobs.py` (billing's job handlers: `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one
-  writer of `billing.sync_state`, and `sync_status`), `errors.py` (the error catalog). Imports only `app.core`,
-  `app.integrations`, the CRM services, `app/services/jobs/` and itself.
+  `jobs.py` (billing's job handlers: `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py`
+  (`record_sync`, the one writer of `billing.sync_state`, and `sync_status`), `errors.py` (the error catalog).
+  Imports only `app.core`, `app.integrations`, the CRM services, `app/services/jobs/` and itself.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
@@ -167,8 +167,9 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   `connect(settings, mailbox=...)` is the client for a `calendar.mailbox` row: it reads neither `GRAPH__MAILBOX` nor
   `GRAPH__CALENDAR_NAME` and confirms that the mailbox's default calendar is owned by the row's address
   (`verify_default_calendar`; calendar-categories decision T), and only such a client reaches an event on the
-  mailbox-wide path. Billing's client reaches one thing besides `calendar_view`: an event's categories, on its confirmed
-  calendar's own path (`CALENDAR_EVENT_TEMPLATE`, refused for any other client by `_require_lesson_calendar`) -
+  mailbox-wide path. Billing's client reaches one thing besides `calendar_view`: an event's categories, on a path that names
+  its confirmed calendar, with ids from that calendar's `calendarView` (`CALENDAR_EVENT_TEMPLATE`, refused for any
+  other client by `_require_lesson_calendar`) -
   `lesson_event_categories` reads only `categories` (with the `@odata.etag`), answers a `404` with `None` and refuses
   an answer without them; `set_lesson_event_categories` replaces the list with a `PATCH` of only the categories, sent
   once and planned in `dry_run`, and sends no `If-Match` until calendar-categories' SP-2 showed Graph honours it
@@ -257,7 +258,7 @@ A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` ser
   cut-off as `HandlerTimeout`, also when the handler swallows it. After a job it looks again at once; idle, every
   `POLL_INTERVAL` (5 s). Each queue call commits in its own transaction under `QUEUE_CALL_TIMEOUT` (30 s), apart from
   what the handler writes. `HANDLERS` holds `calendar.tag_event` (`tag_event`), `calendar.sync` (`sync`),
-  `calendar.ensure_mailbox` (`ensure_mailbox`), `calendar.renew_subscription` (`renew_subscription`) and
+  `calendar.ensure_mailbox` (`ensure_mailbox`), `calendar.renew_subscription` (`renew_subscription`),
   `billing.import_calendar` (`import_calendar_job`) and `billing.mark_cancelled_category` (`mark_cancelled_category`,
   see [Billing](#billing)); a kind without a handler waits. A
   handler never blocks the event loop, lets `CancelledError` propagate and is safe to repeat (the `Handler` protocol
@@ -454,7 +455,8 @@ payment page's client, in no role and never vouched.
   kept. A difference in the
   cancellation alone, toward a lesson that is already `cancelled`, is no difference (`_agrees`: billing's `Abgesagt`
   write does not flag its own lesson); a touched `planned` or `held` lesson whose occurrence is cancelled - a
-  cancellation taken back - is flagged at every import unless dismissed. An occurrence that could not get its lesson - its student has one at that start - stays flagged and is not
+  cancellation taken back - is flagged at every import unless dismissed after it (`update_lesson` clears `dismissed` of
+  a cancelled occurrence when it takes a cancellation back, so an earlier assignment or dismiss does not silence it). An occurrence that could not get its lesson - its student has one at that start - stays flagged and is not
   proposed again; a student who lost the role is `unmatched`. A title with a NUL character is read as no title. The
   roster is read through the CRM's `list_parties`. `GET /billing/calendar/events` lists the occurrences that wait or are
   flagged; `.../{event_id}/assign` creates the lesson (optionally storing an alias) and `.../{event_id}/dismiss` takes
