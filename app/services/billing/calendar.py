@@ -6,10 +6,10 @@ and the import compares the calendar with that. When in doubt it flags ``changed
 invents, moves, duplicates or drops a lesson a person may have looked at.
 
 - An occurrence with a lesson is judged by the rules again at every import. Only while they still give this student
-  and this subject, and the lesson is untouched - ``planned``, no note, no own rate, at the start and length of its
-  occurrence as last seen - does it follow a moved, resized or cancelled appointment. An untouched lesson that has
-  not started goes with a vanished appointment, whatever its title said; one that started stays and is flagged, and
-  a ``not_held`` lesson's occurrence is only marked ``vanished`` (decision AF).
+  and this subject, and the lesson is untouched - ``planned``, no note, no own rate, no charge history, at the start
+  and length of its occurrence as last seen - does it follow a moved, resized or cancelled appointment. An untouched
+  lesson that has not started goes with a vanished appointment, whatever its title said; one that started stays and
+  is flagged, and a ``not_held`` lesson's occurrence is only marked ``vanished`` (decision AF).
 - Flagged: the title names another student or subject - by the rules' answer, or by its name where the rules stop
   before it (a subject only in a lesson title) - at every import, until the lesson, the title or an alias settles
   it; the rules give no lesson; a touched lesson's appointment changed or vanished; a started lesson's appointment
@@ -38,7 +38,7 @@ with the next import.
 import asyncio
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Set
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from typing import NamedTuple
@@ -58,7 +58,7 @@ from app.integrations.transport import InnerTransport
 from app.services.crm.inputs import PartyRole
 from app.services.crm.parties import list_parties
 
-from . import calendar_aliases, lessons
+from . import calendar_aliases, charges, lessons
 from .calendar_rules import (
     LessonProposal,
     NoLesson,
@@ -170,6 +170,9 @@ async def import_calendar(
             .execution_options(populate_existing=True)
         )
     }
+    # A lesson with charge history - a voided charge included - is touched: it never follows and never goes (money
+    # rule 14). The lessons are locked, and a charge takes `FOR KEY SHARE` on its lesson, so none appears meanwhile.
+    charged = await charges.with_charge_history(session, [lesson.id for lesson in linked.values()])
     roster = await _roster(session)
     counts = ImportCounts()
 
@@ -183,13 +186,15 @@ async def import_calendar(
                 id=uuid.uuid4(), external_id=graph_event.id, dismissed=False, changed=False, vanished=False
             )
             session.add(event)
-        await _take(session, event, linked.get(event.id), _occurrence(graph_event), roster, counts, now=now)
+        await _take(
+            session, event, linked.get(event.id), _occurrence(graph_event), roster, counts, charged=charged, now=now
+        )
         counts.occurrences += 1
 
     # Of the stored occurrences only those that start in the range can be missing from the read (`stored`'s query).
     for event in stored.values():
         if event.external_id not in returned:
-            await _vanished(session, event, linked.get(event.id), counts, now=now)
+            await _vanished(session, event, linked.get(event.id), counts, charged=charged, now=now)
     await session.flush()
 
     counts.deleted += await _expire(session, now)
@@ -289,10 +294,11 @@ async def _take(
     roster: Roster,
     counts: ImportCounts,
     *,
+    charged: Set[uuid.UUID],
     now: datetime,
 ) -> None:
     """Store a returned occurrence as seen, then judge it: against its lesson, or - waiting - by the rules."""
-    untouched = lesson is not None and _untouched(lesson, event)
+    untouched = lesson is not None and _untouched(lesson, event, charged)
     seen_before = _seen(event)
     title = parse_title(occurrence.title)
     event.starts_at, event.ends_at, event.cancelled = occurrence.starts_at, occurrence.ends_at, is_cancelled(occurrence)
@@ -428,7 +434,13 @@ async def _propose(
 
 
 async def _vanished(
-    session: AsyncSession, event: CalendarEvent, lesson: Lesson | None, counts: ImportCounts, *, now: datetime
+    session: AsyncSession,
+    event: CalendarEvent,
+    lesson: Lesson | None,
+    counts: ImportCounts,
+    *,
+    charged: Set[uuid.UUID],
+    now: datetime,
 ) -> None:
     """The occurrence is gone from the range (billing spec, "Deletions show", decision AF). An occurrence without a
     lesson goes, and so does an untouched lesson that has not started yet, with its occurrence: a cancellation in
@@ -438,7 +450,7 @@ async def _vanished(
     if lesson is not None and lesson.status is LessonStatus.NOT_HELD:
         event.vanished = True
         return
-    if lesson is not None and (not _untouched(lesson, event) or lesson.starts_at <= now):
+    if lesson is not None and (not _untouched(lesson, event, charged) or lesson.starts_at <= now):
         if not event.vanished:
             event.vanished, event.dismissed, event.changed = True, False, True
         return
@@ -451,11 +463,13 @@ async def _vanished(
     counts.deleted += 1
 
 
-def _untouched(lesson: Lesson, event: CalendarEvent) -> bool:
-    """Whether the lesson is still as the import made it: ``planned``, without a note or an own rate, at the start and
-    with the length of its occurrence as last seen. Any other lesson is touched: it never follows and never goes."""
+def _untouched(lesson: Lesson, event: CalendarEvent, charged: Set[uuid.UUID]) -> bool:
+    """Whether the lesson is still as the import made it: ``planned``, without a note, an own rate or charge history
+    (``charged``), at the start and with the length of its occurrence as last seen. Any other lesson is touched: it
+    never follows and never goes."""
     return (
         lesson.status is LessonStatus.PLANNED
+        and lesson.id not in charged
         and lesson.note is None
         and lesson.rate_cents_per_hour is None
         and lesson.starts_at == event.starts_at

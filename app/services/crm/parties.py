@@ -15,7 +15,9 @@ from app.core.db.models import (
     Company,
     ContactInfo,
     DiscordAccount,
+    Invoice,
     Lesson,
+    LessonCharge,
     ManualPayer,
     MicrosoftAccount,
     MicrosoftContact,
@@ -78,6 +80,8 @@ EXTERNAL_LINKS = (
     ExternalLink("lesson_payer", Lesson.payer_party_id, true()),
     ExternalLink("manual_payer", ManualPayer.party_id, true()),
     ExternalLink("calendar_alias", CalendarAlias.student_party_id, true()),
+    ExternalLink("invoice", Invoice.payer_party_id, true()),
+    ExternalLink("lesson_charge", LessonCharge.student_party_id, true()),
 )
 
 # Sorts persons ("Mustermann Max") and companies into one case-insensitive order.

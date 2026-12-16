@@ -36,6 +36,7 @@ from tests.db.billing.calendar_support import (
     reader,
     snapshot,
 )
+from tests.db.billing.charge_support import charge
 from tests.integrations.graph.fake_graph import VIEW_PATH, Credential, FakeGraph, fixture
 
 pytestmark = pytest.mark.db
@@ -1347,22 +1348,27 @@ CORRECTIONS: dict[str, dict[str, Any]] = {
     "note": {"note": "Synthetic note"},
     "own-rate": {"rate_cents_per_hour": 4000},
 }
+# A `planned` lesson whose charge was voided - its invoice failed - has charge history (money rule 14, SF5-3).
+VOIDED_CHARGE = "voided-charge"
 
 
 @pytest.mark.parametrize("change", ["moved", "vanished"])
-@pytest.mark.parametrize("correction", list(CORRECTIONS))
+@pytest.mark.parametrize("correction", [*CORRECTIONS, VOIDED_CHARGE])
 async def test_a_lesson_ticked_or_corrected_by_hand_is_touched_and_never_follows_or_goes(
     session: AsyncSession, fake: FakeGraph, run, correction: str, change: str
 ):
-    """Untouched means as the import made it: `planned`, no note, no own rate, the start and length of its
-    occurrence as last seen. A tick or a hand correction is never reverted and never dropped with the lesson: the
-    occurrence is flagged instead."""
+    """Untouched means as the import made it: `planned`, no note, no own rate, no charge history, the start and
+    length of its occurrence as last seen. A tick, a hand correction or a charge - a voided one included - is never
+    reverted and never dropped with the lesson: the occurrence is flagged instead."""
     await new_student(session, MAX)
     first_read = fixture_events("g2-series-first-read")
     answer_view(fake, first_read)
     await run(*G2_DAYS, now=BEFORE_START)
     planned_id = (await _lesson_of(session, G2_MOVED)).id
-    await lessons.update_lesson(session, planned_id, **CORRECTIONS[correction])
+    if correction == VOIDED_CHARGE:
+        await charge(session, planned_id, voided=True)
+    else:
+        await lessons.update_lesson(session, planned_id, **CORRECTIONS[correction])
     row = await _row(session, planned_id)
 
     if change == "moved":

@@ -45,7 +45,7 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-3 $ | A lesson's life: a tick makes it held and billable; only a held or cancelled lesson is billable, a cancelled one only when the maintainer says so; leaving held or cancelled clears billable. | DB |
 | BIL-4 $ | One lesson per student and start, also under concurrent writes; a start set by hand is on a whole minute; the list filters by Berlin day. | DB |
 | BIL-5 $ | No route deletes a lesson. | Unit |
-| BIL-6 $ | A party with billing rows (lesson, payer, rate, manual mark, alias) cannot be deleted: `409 party_in_use`, never a cascade and never a 500. | DB |
+| BIL-6 $ | A party with billing rows (lesson, payer, rate, manual mark, alias, invoice, charge) cannot be deleted: `409 party_in_use`, never a cascade and never a 500. | DB |
 | BIL-7 $ | A student's rate applies from its day on; setting it again changes nothing; a former student's rates stay. | DB |
 | BIL-8 $ | A lesson's payer is frozen when it becomes billable and resolved afresh only on billable again, a new student or day, or `resolve-payer`; several payers store none. A sevDesk contact is linked one-to-one, and only `payers.py` writes the link. | DB |
 | BIL-9 $ | Importing a range twice changes nothing; an untouched planned lesson follows its appointment (moved, resized, cancelled, vanished before it starts). | DB |
@@ -69,9 +69,9 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers |
 | BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision. | DB |
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB |
+| BIL-47 $ | A lesson has at most one active charge (`uq_lesson_charge_active`), and a voided charge frees it (money rule 5). A lesson is open while it is billable, has ended and has no active charge; `GET /billable-lessons` lists every open lesson once, with its route (`invoice`, or `manual` for a payer billed by hand); a lesson with an active charge on an invoice cannot be edited (`lesson_charged`); the import never changes or deletes a lesson with a charge, a voided one included; a rate change touches no charge. | DB |
 
-The money rules of the slices not yet built (SF5 and later: one active charge, an issued invoice is immutable, no
-stored balance) get their rows with the slice that builds them, before its first test.
+The money rules of the slices not yet built (SF5 and later: an issued invoice is immutable, no stored balance) get their rows with the slice that builds them, before its first test.
 
 ### Auth and rights
 
@@ -130,7 +130,7 @@ From [ADR 0002](decisions/0002-pooled-vs-migration-url.md), [ADR 0005](decisions
 |---|---|---|
 | MIG-1 $ | The chain has one head and applies from an empty database to head. | Unit, DB |
 | MIG-2 $ | The schema at head equals the models, including what `alembic check` cannot see: check expressions, server defaults, `ON DELETE` and enum labels. | DB |
-| MIG-3 $ | The database refuses what the domain rules forbid (rule G, billable status, `RESTRICT` on a party, one pending job per key, one mailbox per address). | DB |
+| MIG-3 $ | The database refuses what the domain rules forbid (rule G, billable status, `RESTRICT` on a party, one pending job per key, one mailbox per address, one active charge per lesson, `RESTRICT` on a lesson with charges). | DB |
 | MIG-4 $ | A downgrade restores the previous schema and keeps its data; the downgrade to base leaves no relation and no enum type. | DB |
 | MIG-5 $ | A failing upgrade changes nothing; a data-carrying revision moves exactly its rows and audits the grants it removes. | DB |
 | MIG-6 | `migrations/env.py` creates the schema of every model package; a retired schema is created and dropped by its revisions only. | DB |

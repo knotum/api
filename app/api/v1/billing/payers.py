@@ -3,7 +3,7 @@ from fastapi import APIRouter, status
 from app.api.v1.common import DBSession, error_responses
 from app.core.auth import Scope, require_scopes
 from app.services.billing import payers as payers_service
-from app.services.billing.errors import LessonNotFoundError, SevdeskContactAlreadyLinkedError
+from app.services.billing.errors import LessonChargedError, LessonNotFoundError, SevdeskContactAlreadyLinkedError
 from app.services.crm.errors import PartyNotFoundError
 
 from .params import LessonId, PartyId, StudentId
@@ -35,12 +35,13 @@ async def get_student_payer(party_id: StudentId, session: DBSession) -> StudentP
 @router.post(
     "/lessons/{lesson_id}/resolve-payer",
     dependencies=[require_scopes(Scope.BILLING_WRITE)],
-    responses=error_responses(LessonNotFoundError),
+    responses=error_responses(LessonNotFoundError, LessonChargedError),
 )
 async def resolve_lesson_payer(lesson_id: LessonId, session: DBSession) -> LessonPayerResponse:
     """Resolve the payer of a billable lesson afresh and store it, replacing the payer it got when it became billable.
 
-    A lesson that is not billable has no payer and stays as it is.
+    A lesson that is not billable has no payer and stays as it is. A lesson charged on an invoice keeps the payer it
+    was billed to.
     """
     return LessonPayerResponse.from_model(await payers_service.resolve_lesson_payer(session, lesson_id))
 
