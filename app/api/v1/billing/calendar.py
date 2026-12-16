@@ -21,7 +21,7 @@ from app.services.billing.errors import (
     UnknownStudentError,
 )
 
-from .params import LESSON_LOCATION, AliasId, CalendarSource, EventId
+from .params import LESSON_LOCATION, AliasId, BillingConfig, CalendarSource, EventId
 from .schemas import (
     CalendarAliasCreateRequest,
     CalendarAliasResponse,
@@ -85,14 +85,21 @@ async def list_calendar_events(params: PageQuery, session: DBSession) -> Page[Ca
     ),
 )
 async def assign_calendar_event(
-    event_id: EventId, request: CalendarEventAssignRequest, response: Response, session: DBSession
+    event_id: EventId,
+    request: CalendarEventAssignRequest,
+    response: Response,
+    session: DBSession,
+    settings: BillingConfig,
 ) -> LessonResponse:
     """Create the lesson of an occurrence without one - `cancelled` for a cancelled occurrence - and optionally store
     its name as the student's alias. The lesson starts at the occurrence's start: one off the whole minute cannot be
     assigned. The `Location` header points to the lesson."""
     lesson = await calendar_service.assign_event(session, event_id, **request.model_dump())
     response.headers["Location"] = LESSON_LOCATION.format(lesson_id=lesson.id)
-    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
+    read = await lessons_service.lesson_read(
+        session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour
+    )
+    return LessonResponse.from_model(read)
 
 
 @router.post(

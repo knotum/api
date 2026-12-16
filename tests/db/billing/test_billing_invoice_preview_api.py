@@ -1,5 +1,6 @@
 """The invoice preview on Postgres (billing spec, SF5-4; BIL-48): blockers, warnings, the fingerprint, sevDesk's
-errors and the fake mode. Every name is synthetic.
+errors and the fake mode - and the prices of the lesson reads, the open lessons and the quote, which equal it
+(SF5-5; BIL-29). Every name is synthetic.
 
 sevDesk is a synthetic one behind ``httpx.MockTransport`` (``FakeSevdesk``): its parts are SP-SD's recorded listing
 (``discovery-07``, never edited). A charge is written directly (``charge_support``): the create is SF6-1's.
@@ -8,6 +9,7 @@ sevDesk is a synthetic one behind ``httpx.MockTransport`` (``FakeSevdesk``): its
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -19,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.billing.params import get_billing_settings, get_part_ids, get_sevdesk
 from app.core.config import BillingSettings
-from app.core.db.models import PartyRelationType
+from app.core.db.models import PartyRelationType, PreferredMeetingTool
 from app.core.db.models.base import Base
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.sevdesk.config import SevdeskSettings
@@ -27,6 +29,9 @@ from app.integrations.sevdesk.fake import FAKE_CONTACTS
 from app.main import app
 from app.services.billing.sevdesk import part_ids, sevdesk_connect
 from app.services.crm import persons, relations
+from app.services.crm.inputs import StudentRoleData
+from tests.billing.scenarios.schema import Scenario
+from tests.billing.scenarios.test_billing_scenarios import SCENARIOS
 from tests.db.billing.charge_support import charge
 from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, page, recorded
 
@@ -78,7 +83,9 @@ def fake(client: AsyncClient) -> FakeSevdesk:
 def _use(fake: FakeSevdesk, settings: SevdeskSettings, parts: Mapping[str, int] = PART_IDS) -> None:
     app.dependency_overrides[get_sevdesk] = lambda: sevdesk_connect(settings, transport=fake.transport)
     app.dependency_overrides[get_part_ids] = lambda: parts
-    app.dependency_overrides[get_billing_settings] = lambda: BillingSettings(_env_file=None)
+    app.dependency_overrides[get_billing_settings] = lambda: BillingSettings(
+        _env_file=None, default_rate_cents_per_hour=3000
+    )
 
 
 async def _snapshot(session: AsyncSession) -> dict[str, list[tuple[Any, ...]]]:
@@ -415,3 +422,116 @@ async def test_the_fake_mode_plans_against_the_fake_client_and_sends_nothing(
     assert preview["blockers"] == [] and preview["fingerprint"] is not None
     assert [item["part_name"] for item in preview["invoice"]["positions"]] == ["Mathe-Online"]
     assert fake.sent() == []
+
+
+# --- the prices on the reads, the open lessons and the quote (SF5-5) ---
+
+
+async def _scenario_lessons(client: AsyncClient, session: AsyncSession, scenario: Scenario) -> dict[str, str]:
+    """The scenario's students, payer, rates and lessons through the API - each lesson ticked with its payer stored;
+    the lesson ids by key."""
+    given = scenario.input
+    payer = await _person(session, "A")
+    students = {}
+    for student in given.students:
+        role = StudentRoleData(preferred_meeting_tool=PreferredMeetingTool.DISCORD)
+        party = await persons.create_person(
+            session, firstname=student.firstname, lastname=student.lastname, student=role
+        )
+        await relations.put_relation(session, payer, PartyRelationType.PAYS_FOR, party.id)
+        students[student.key] = party.id
+    response = await client.put(f"/parties/{payer}/sevdesk-contact", json={"sevdesk_contact_id": CONTACT})
+    assert response.status_code == 200, response.text
+    for rate in given.rates:
+        path = f"/students/{students[rate.student]}/rates/{rate.valid_from}"
+        assert (await client.put(path, json={"cents_per_hour": rate.cents_per_hour})).status_code == 200
+
+    lessons = {}
+    for lesson in given.lessons:
+        own = {} if lesson.rate_cents_per_hour is None else {"rate_cents_per_hour": lesson.rate_cents_per_hour}
+        lesson_id = await _held(
+            client,
+            students[lesson.student],
+            lesson.starts_at,
+            subject=lesson.subject,
+            minutes=lesson.minutes,
+            **own,
+        )
+        if lesson.status == "cancelled":
+            cancellation = {"kind": lesson.cancellation_kind, "status": "cancelled", "billable": True}
+            response = await client.put(f"/lessons/{lesson_id}/cancellation", json=cancellation)
+            assert response.status_code == 200, response.text
+        lessons[lesson.key] = lesson_id
+    return lessons
+
+
+def _prices(items: list[dict[str, Any]], key: str = "id") -> dict[str, tuple[int, str, int]]:
+    return {item[key]: (item["rate_cents_per_hour"], item["rate_source"], item["amount_cents"]) for item in items}
+
+
+@pytest.mark.parametrize("path", SCENARIOS, ids=[path.stem for path in SCENARIOS])
+async def test_a_golden_scenarios_prices_on_the_read_the_open_lessons_and_the_quote_equal_the_previews(
+    client: AsyncClient, session: AsyncSession, fake: FakeSevdesk, path: Path
+):
+    """BIL-29, decision AL: rate, source and amount of every lesson of SF5-1's scenario are the preview's to the
+    cent, on the lesson read, on `GET /billable-lessons` by its ids and on the quote. None of them changes a row or
+    calls sevDesk: only the preview reads the identity and the parts."""
+    scenario = Scenario.model_validate_json(path.read_bytes())
+    default = BillingSettings(_env_file=None, default_rate_cents_per_hour=scenario.input.default_rate_cents_per_hour)
+    app.dependency_overrides[get_billing_settings] = lambda: default
+    lessons = await _scenario_lessons(client, session, scenario)
+    ids = list(lessons.values())
+
+    preview = (await _preview(client, *ids)).json()
+    before = await _snapshot(session)
+    reads = [(await client.get(f"/lessons/{lesson_id}")).json() for lesson_id in ids]
+    listed = (await client.get("/billable-lessons", params={"lesson_id": ids, "limit": len(ids)})).json()
+    quotes = {}
+    for read in reads:
+        body = {key: read[key] for key in ("student_id", "starts_at", "minutes")}
+        if read["rate_source"] == "lesson":
+            body["rate_cents_per_hour"] = read["rate_cents_per_hour"]
+        quotes[read["id"]] = (await client.post("/lessons/quote", json=body)).json()
+
+    assert preview["blockers"] == [], preview["blockers"]
+    expected = _prices(preview["invoice"]["positions"], key="lesson_id")
+    assert len(expected) == len(ids)
+    assert _prices(reads) == expected
+    assert (_prices(listed["items"]), listed["total"]) == (expected, len(ids))
+    assert _prices([{**quote, "id": lesson_id} for lesson_id, quote in quotes.items()]) == expected
+    assert {(quote["payer_id"], quote["payer_name"], quote["route"]) for quote in quotes.values()} == {
+        (preview["payer_id"], "Parent A", "invoice")
+    }
+    assert await _snapshot(session) == before
+    assert fake.sent() == ["GET /SevClient", "GET /Part"]
+
+
+async def test_the_open_lessons_filter_by_ids_also_without_a_payer_and_by_payer_and_101_ids_are_refused(
+    client: AsyncClient, session: AsyncSession, student: uuid.UUID, new_student: Callable[[], Awaitable[uuid.UUID]]
+):
+    """Knotum Site's ask A-B19: a block's rows by its `lesson_ids` - a block without a payer included - read with
+    their payer's name; an id of a lesson that is not open, or of none, answers nothing."""
+    payer = await _payer(client, session, student)
+    paid = await _held(client, student, _NOW - timedelta(days=5))
+    not_asked = await _held(client, student, _NOW - timedelta(days=4))
+    goodwill = await _held(client, student, _NOW - timedelta(days=3))
+    assert (await client.patch(f"/lessons/{goodwill}", json={"billable": False})).status_code == 200
+    charged = await _held(client, student, _NOW - timedelta(days=2))
+    await charge(session, uuid.UUID(charged))
+    unpaid_student = await new_student()
+    for _ in range(2):
+        await _payer(client, session, unpaid_student, contact=None)
+    unpaid = await _held(client, unpaid_student, _NOW - timedelta(days=6))
+    asked = [goodwill, paid, unpaid, charged, str(uuid.uuid4())]
+
+    listed = (await client.get("/billable-lessons", params={"lesson_id": asked, "limit": len(asked)})).json()
+    of_payer = (await client.get("/billable-lessons", params={"payer_id": str(payer)})).json()
+    refused = await client.get("/billable-lessons", params={"lesson_id": [str(uuid.uuid4()) for _ in range(101)]})
+
+    assert [(item["id"], item["payer_id"], item["payer_name"]) for item in listed["items"]] == [
+        (unpaid, None, None),
+        (paid, str(payer), "Parent A"),
+    ]
+    assert listed["total"] == 2
+    assert [item["id"] for item in of_payer["items"]] == [paid, not_asked]
+    assert (refused.status_code, refused.json()["code"]) == (422, "validation_error")

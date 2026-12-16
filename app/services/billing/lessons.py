@@ -21,15 +21,16 @@ from app.core.db.models import (
     LessonStatus,
 )
 from app.core.unset import UNSET, Unset
-from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.names import display_names
+from app.services.crm.payers import resolve_payer
 from app.services.jobs import queue
 
-from . import charges, payers
+from . import builder, charges, payers
 from .berlin import berlin_day, berlin_midnight
-from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError, UnknownStudentError
-from .rates import require_quarter_hour_rate
-from .students import require_student
+from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError
+from .payers import LessonRoute
+from .rates import require_quarter_hour_rate, student_rates
+from .students import require_named_student
 
 # Only these statuses admit `billable` (ck_lesson_billable_status); of them only the tick makes a lesson billable by
 # itself - a late cancellation becomes billable only when the maintainer says so (decision M).
@@ -53,11 +54,20 @@ class CalendarState(enum.StrEnum):
 
 @dataclass(frozen=True)
 class LessonRead:
-    """A lesson with what its read shows beside it: its occurrence as last seen and its student's name."""
+    """A lesson with what its read shows beside it: its occurrence as last seen, its student's and its stored payer's
+    names, its price, its route and the invoice of its active charge."""
 
     lesson: Lesson
     occurrence: CalendarEvent | None
     student_name: str
+    payer_name: str | None
+    """The stored payer's display name; ``None`` without a stored payer."""
+    price: builder.Price
+    """The price frozen on the lesson's active charge (decisions F and O, money rule 2); without one, what the preview
+    would freeze now: ``amount_cents`` over ``resolve_rate`` (``builder.price``, decision AL)."""
+    route: LessonRoute
+    invoice_id: uuid.UUID | None
+    """The invoice of the lesson's active charge; ``None`` without one."""
 
     @property
     def calendar_state(self) -> CalendarState:
@@ -70,28 +80,101 @@ class LessonRead:
         return CalendarState.IN_CALENDAR
 
 
-async def lesson_reads(session: AsyncSession, lessons: Sequence[Lesson]) -> list[LessonRead]:
-    """Return the reads of ``lessons``, in their order, at most two statements for any number of them: their occurrences
-    and their students' names (decision AI)."""
+def as_billable(lesson: Lesson) -> builder.BillableLesson:
+    """The lesson as the builders read it."""
+    return builder.BillableLesson(
+        lesson_id=lesson.id,
+        student_id=lesson.student_party_id,
+        subject=lesson.subject,
+        starts_at=lesson.starts_at,
+        minutes=lesson.minutes,
+        rate_cents_per_hour=lesson.rate_cents_per_hour,
+    )
+
+
+async def lesson_reads(
+    session: AsyncSession, lessons: Sequence[Lesson], *, default_cents_per_hour: int
+) -> list[LessonRead]:
+    """Return the reads of ``lessons``, in their order, at a fixed number of statements for any number of them: their
+    occurrences, the names of their students and stored payers (decision AI), their students' rates, the payers'
+    manual marks and the active charges. A charged lesson shows the price its charge froze; every other lesson the
+    price ``builder.price`` gives over the rates read now, as the preview's (decision AL). ``default_cents_per_hour`` is
+    ``BILLING__DEFAULT_RATE_CENTS_PER_HOUR``."""
     event_ids = {lesson.calendar_event_id for lesson in lessons if lesson.calendar_event_id is not None}
     events: dict[uuid.UUID, CalendarEvent] = {}
     if event_ids:
         found = await session.scalars(select(CalendarEvent).where(CalendarEvent.id.in_(event_ids)))
         events = {event.id: event for event in found}
-    names = await display_names(session, {lesson.student_party_id for lesson in lessons})
-    return [
-        LessonRead(
+    students = {lesson.student_party_id for lesson in lessons}
+    payer_ids = {lesson.payer_party_id for lesson in lessons if lesson.payer_party_id is not None}
+    names = await display_names(session, students | payer_ids)
+    rates = await student_rates(session, students)
+    manual = await payers.manual_payers(session, payer_ids)
+    charged = await charges.active_charges(session, [lesson.id for lesson in lessons])
+
+    def read(lesson: Lesson) -> LessonRead:
+        charge = charged.get(lesson.id)
+        return LessonRead(
             lesson,
             events[lesson.calendar_event_id] if lesson.calendar_event_id is not None else None,
             names[lesson.student_party_id],
+            names[lesson.payer_party_id] if lesson.payer_party_id is not None else None,
+            charge.price if charge is not None else builder.price(as_billable(lesson), rates, default_cents_per_hour),
+            payers.route_lesson(lesson.payer_party_id, manual),
+            charge.invoice_id if charge is not None else None,
         )
-        for lesson in lessons
-    ]
+
+    return [read(lesson) for lesson in lessons]
 
 
-async def lesson_read(session: AsyncSession, lesson: Lesson) -> LessonRead:
+async def lesson_read(session: AsyncSession, lesson: Lesson, *, default_cents_per_hour: int) -> LessonRead:
     """Return the read of one lesson."""
-    return (await lesson_reads(session, [lesson]))[0]
+    return (await lesson_reads(session, [lesson], default_cents_per_hour=default_cents_per_hour))[0]
+
+
+QUOTED = uuid.UUID(int=0)
+"""The lesson id of a quote, which names no lesson: ``builder.price`` reads neither the id nor the subject."""
+
+
+@dataclass(frozen=True)
+class Quote:
+    """What a lesson would have, were it added now (billing spec, "Open lessons per payer"): its price, the payer as
+    the CRM resolves it now, and its route. Nothing is stored."""
+
+    price: builder.Price
+    payer_id: uuid.UUID | None
+    """The CRM's payer now; ``None`` when the student has several (ambiguous)."""
+    payer_name: str | None
+    route: LessonRoute
+
+
+async def quote_lesson(
+    session: AsyncSession,
+    *,
+    student_id: uuid.UUID,
+    starts_at: datetime,
+    minutes: int,
+    rate_cents_per_hour: int | None = None,
+    default_cents_per_hour: int,
+) -> Quote:
+    """Quote a lesson of the student at ``starts_at`` for ``minutes``, with its own rate if given: the price, payer
+    and route a lesson added now would have, through the functions of the read and the preview. Reads only.
+
+    A party that is no student is ``UnknownStudentError``, an own rate off rule G ``RateNotQuarterHourError`` - as
+    for ``create_lesson``."""
+    await require_named_student(session, student_id)
+    if rate_cents_per_hour is not None:
+        require_quarter_hour_rate(rate_cents_per_hour)
+
+    payer_id = (await resolve_payer(session, student_id)).payer_id
+    quoted = builder.BillableLesson(QUOTED, student_id, "", starts_at, minutes, rate_cents_per_hour)
+    names = await display_names(session, [payer_id] if payer_id is not None else [])
+    return Quote(
+        price=builder.price(quoted, await student_rates(session, [student_id]), default_cents_per_hour),
+        payer_id=payer_id,
+        payer_name=names.get(payer_id) if payer_id is not None else None,
+        route=payers.route_lesson(payer_id, await payers.manual_payers(session, [payer_id])),
+    )
 
 
 def lesson_end() -> ColumnElement[datetime]:
@@ -172,7 +255,7 @@ async def create_lesson(
     assignment). It starts ``planned`` and not billable, or - added by hand as ``held`` - ticked: billable, with its
     payer stored (PD1). ``decided`` says that a person added it (decision AA): a lesson that starts in another status
     than ``planned`` is then confirmed at once."""
-    await _require_student(session, student_id)
+    await require_named_student(session, student_id)
     if rate_cents_per_hour is not None:
         require_quarter_hour_rate(rate_cents_per_hour)
 
@@ -243,7 +326,7 @@ async def update_lesson(
     lesson = await _get_lesson_for_update(session, lesson_id)
     await charges.require_not_charged(session, lesson.id)
     if student_id is not None and student_id != lesson.student_party_id:
-        await _require_student(session, student_id)
+        await require_named_student(session, student_id)
 
     sent: dict[str, Any] = {
         name: value
@@ -337,12 +420,14 @@ async def record_cancellation(
 
 
 async def preview_cancellation(
-    session: AsyncSession, lesson_id: uuid.UUID, *, cancelled_at: datetime | None
-) -> int | None:
+    session: AsyncSession, lesson_id: uuid.UUID, *, cancelled_at: datetime | None, default_cents_per_hour: int
+) -> tuple[int | None, builder.Price]:
     """What a cancellation reaching the maintainer at ``cancelled_at`` would show before it is saved:
-    ``minutes_before``. Reads the lesson and stores nothing."""
+    ``minutes_before`` and the lesson's price as its read shows it (``lesson_read``). Reads the lesson and stores
+    nothing."""
     lesson = await get_lesson(session, lesson_id)
-    return minutes_before(lesson.starts_at, cancelled_at)
+    read = await lesson_read(session, lesson, default_cents_per_hour=default_cents_per_hour)
+    return minutes_before(lesson.starts_at, cancelled_at), read.price
 
 
 LATE_NOTICE_HOURS = 24
@@ -433,14 +518,6 @@ async def _get_lesson_for_update(session: AsyncSession, lesson_id: uuid.UUID) ->
         raise LessonNotFoundError(f"No lesson with id {lesson_id}")
 
     return lesson
-
-
-async def _require_student(session: AsyncSession, party_id: uuid.UUID) -> None:
-    """A student named in a body: a party that does not exist is no student either (422, not 404)."""
-    try:
-        await require_student(session, party_id)
-    except PartyNotFoundError:
-        raise UnknownStudentError(f"No party with id {party_id}") from None
 
 
 @asynccontextmanager

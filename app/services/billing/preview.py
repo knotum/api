@@ -23,7 +23,7 @@ from enum import StrEnum
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Lesson, ManualPayer, Person, Rate, SevdeskContact
+from app.core.db.models import Lesson, Person, SevdeskContact
 from app.core.logging import get_logger
 from app.services.crm.names import display_names
 from app.services.crm.payers import PayerResolution, resolve_payer
@@ -31,8 +31,9 @@ from app.services.crm.payers import PayerResolution, resolve_payer
 from . import builder
 from .charges import active_charge
 from .errors import LessonNotFoundError, MixedPayersError, SevdeskUnavailableError
-from .invoices import LessonRoute, route_lesson
-from .lessons import lesson_end
+from .lessons import as_billable, lesson_end
+from .payers import LessonRoute, manual_payers, route_lesson
+from .rates import student_rates
 from .sevdesk import SevdeskConnect, translated
 
 FINGERPRINT_VERSION = 1
@@ -123,7 +124,7 @@ async def preview_invoice(
         if lesson.payer_party_id is not None:
             if contact_id is None:
                 blockers[PreviewBlocker.NO_SEVDESK_CONTACT].append(lesson.id)
-            if route_lesson(lesson, manual_payers) is LessonRoute.MANUAL:
+            if route_lesson(lesson.payer_party_id, manual_payers) is LessonRoute.MANUAL:
                 blockers[PreviewBlocker.MANUAL_PAYER].append(lesson.id)
             if _payer_changed(lesson.payer_party_id, resolutions[lesson.student_party_id]):
                 warnings[PreviewWarning.PAYER_CHANGED].append(lesson.id)
@@ -145,8 +146,8 @@ async def preview_invoice(
     assert payer_id is not None and contact_id is not None
     parts = await _parts(connect, {lesson.subject: part_ids[lesson.subject] for lesson in lessons})
     invoice = builder.build_invoice(
-        [_billable(lesson) for lesson in lessons],
-        rates=await _rates(session, students),
+        [as_billable(lesson) for lesson in lessons],
+        rates=await student_rates(session, students),
         default_cents_per_hour=default_cents_per_hour,
         first_names=await _first_names(session, students),
         parts=parts,
@@ -215,8 +216,7 @@ async def _payer_marks(session: AsyncSession, payer_id: uuid.UUID | None) -> tup
     if payer_id is None:
         return None, set()
     contact_id = await session.scalar(select(SevdeskContact.sevdesk_id).where(SevdeskContact.party_id == payer_id))
-    manual = set(await session.scalars(select(ManualPayer.party_id).where(ManualPayer.party_id == payer_id)))
-    return contact_id, manual
+    return contact_id, await manual_payers(session, [payer_id])
 
 
 def _lesson_blockers(
@@ -262,23 +262,7 @@ async def _parts(connect: SevdeskConnect, wanted: Mapping[str, int]) -> dict[str
     return {subject: builder.Part(part_id, listed[part_id]) for subject, part_id in wanted.items()}
 
 
-async def _rates(session: AsyncSession, students: set[uuid.UUID]) -> list[builder.StudentRate]:
-    rates = await session.scalars(select(Rate).where(Rate.student_party_id.in_(students)))
-    return [builder.StudentRate(rate.student_party_id, rate.valid_from, rate.cents_per_hour) for rate in rates]
-
-
 async def _first_names(session: AsyncSession, students: set[uuid.UUID]) -> dict[uuid.UUID, str]:
     """Each student's CRM first name, whole: a description names the child when the invoice holds several."""
     found = await session.execute(select(Person.party_id, Person.firstname).where(Person.party_id.in_(students)))
     return {party_id: firstname for party_id, firstname in found}
-
-
-def _billable(lesson: Lesson) -> builder.BillableLesson:
-    return builder.BillableLesson(
-        lesson_id=lesson.id,
-        student_id=lesson.student_party_id,
-        subject=lesson.subject,
-        starts_at=lesson.starts_at,
-        minutes=lesson.minutes,
-        rate_cents_per_hour=lesson.rate_cents_per_hour,
-    )

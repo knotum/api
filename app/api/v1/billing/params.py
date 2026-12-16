@@ -9,6 +9,7 @@ from fastapi import Depends, Path, Query
 from pydantic import Field
 
 from app.api.v1.common import PageParams
+from app.api.v1.common.pagination import MAX_PAGE_LIMIT
 from app.core.config import BillingSettings, get_settings
 from app.core.db.models import LessonStatus
 from app.services.billing.calendar import CalendarReader, graph_calendar
@@ -93,6 +94,23 @@ class LessonListParams(PageParams):
 
 
 type LessonListQuery = Annotated[LessonListParams, Query()]
+
+
+class BillableLessonListParams(PageParams):
+    """Filters of `GET /billable-lessons`. An id nothing matches is an empty page; more than 100 `lesson_id` are a
+    `422`."""
+
+    payer_id: uuid.UUID | None = Field(None, description="Only open lessons whose stored payer is this party.")
+    lesson_id: list[uuid.UUID] | None = Field(
+        None,
+        min_length=1,
+        max_length=MAX_PAGE_LIMIT,
+        description="Only the open lessons among these, at most 100; repeat the parameter for each id. With `limit` "
+        "set to their number, one call reads the rows of a block's `lesson_ids` - also of a block without a payer.",
+    )
+
+
+type BillableLessonListQuery = Annotated[BillableLessonListParams, Query()]
 
 
 def get_calendar_reader() -> CalendarReader:

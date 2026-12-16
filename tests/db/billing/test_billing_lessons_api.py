@@ -82,11 +82,18 @@ async def test_a_lesson_added_by_hand_starts_planned_and_not_billable(client: As
         "billable": False,
         "cancellation": None,
         "payer_id": None,
+        "payer_name": None,
         "confirmed_at": None,
         "calendar_state": "none",
         "planned_starts_at": None,
         "planned_minutes": None,
-        "rate_cents_per_hour": None,
+        "rate_cents_per_hour": 3000,
+        "rate_source": "default",
+        "amount_cents": 2250,
+        "own_rate_cents_per_hour": None,
+        "route": "invoice",
+        "invoice_id": None,
+        "prepaid_account_id": None,
         "note": "extra",
         "created_at": lesson["created_at"],
         "updated_at": lesson["updated_at"],
@@ -169,15 +176,20 @@ async def test_a_quarter_hour_rate_is_accepted_as_a_lessons_own_rate_and_null_cl
     other = await _add(client, student, starts_at="2026-11-03T16:00:00+01:00")
     patched = await _patch(client, other, rate_cents_per_hour=cents)
 
-    assert added["rate_cents_per_hour"] == cents
-    assert (patched.status_code, patched.json()["rate_cents_per_hour"]) == (200, cents)
+    assert added["own_rate_cents_per_hour"] == cents
+    assert (patched.status_code, patched.json()["own_rate_cents_per_hour"]) == (200, cents)
     stored = await session.scalars(
         select(Lesson.rate_cents_per_hour)
         .where(Lesson.student_party_id == student)
         .execution_options(populate_existing=True)
     )
     assert list(stored) == [cents, cents]
-    assert (await _patch(client, other, rate_cents_per_hour=None)).json()["rate_cents_per_hour"] is None
+    cleared = (await _patch(client, other, rate_cents_per_hour=None)).json()
+    assert (cleared["own_rate_cents_per_hour"], cleared["rate_cents_per_hour"], cleared["rate_source"]) == (
+        None,
+        3000,
+        "default",
+    )
 
 
 @pytest.mark.parametrize("cents", [3001, 3002])
@@ -401,6 +413,7 @@ async def test_a_patch_corrects_the_lessons_data_and_an_empty_one_changes_nothin
         "starts_at": "2026-11-02T16:15:00Z",
         "minutes": 90,
         "ends_at": "2026-11-02T17:45:00Z",
+        "amount_cents": 4500,
         "note": None,
         "updated_at": corrected.json()["updated_at"],
     }
@@ -607,9 +620,11 @@ async def test_a_lessons_calendar_state_follows_its_occurrence_as_last_seen(
     )
 
 
-async def test_a_page_of_lessons_names_its_students_at_a_fixed_number_of_statements(
+async def test_a_page_of_lessons_names_and_prices_its_rows_at_a_fixed_number_of_statements(
     client: AsyncClient, session: AsyncSession, statements: list[str]
 ):
+    """BIL-23, BIL-29: names, payers, rates, manual marks and charges are read once per page, not once per row."""
+
     async def new_student() -> uuid.UUID:
         role = StudentRoleData(preferred_meeting_tool=PreferredMeetingTool.DISCORD)
         lastname = f"{chr(ord('A') + len(names_given))}"
@@ -618,7 +633,8 @@ async def test_a_page_of_lessons_names_its_students_at_a_fixed_number_of_stateme
 
     names_given: list[str] = []
     first = await new_student()
-    await _with_occurrence(session, first)
+    ticked = await _with_occurrence(session, first)
+    assert (await _patch(client, {"id": str(ticked.id)}, status="held")).status_code == 200
 
     async def measured() -> tuple[list[dict[str, Any]], int]:
         statements.clear()
@@ -629,7 +645,8 @@ async def test_a_page_of_lessons_names_its_students_at_a_fixed_number_of_stateme
     student = first
     for day in range(49):
         student = await new_student() if day % 7 == 0 else student
-        await _add(client, student, starts_at=f"2026-12-{day % 28 + 1:02d}T{8 + day // 28:02d}:00:00+01:00")
+        starts_at = f"2026-12-{day % 28 + 1:02d}T{8 + day // 28:02d}:00:00+01:00"
+        await _add(client, student, starts_at=starts_at, status="held")
         if day == 0:
             await _with_occurrence(session, student)
     items, full = await measured()

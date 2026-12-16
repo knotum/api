@@ -14,12 +14,14 @@ from app.services.billing.errors import (
     UnknownStudentError,
 )
 
-from .params import LESSON_LOCATION, LessonId, LessonListQuery
+from .params import LESSON_LOCATION, BillingConfig, LessonId, LessonListQuery
 from .schemas import (
     CancellationPreview,
     CancellationPreviewRequest,
     CancellationRequest,
     LessonCreateRequest,
+    LessonQuote,
+    LessonQuoteRequest,
     LessonResponse,
     LessonUpdateRequest,
 )
@@ -29,8 +31,9 @@ router = APIRouter(prefix="/lessons")
 
 
 @router.get("", dependencies=[require_scopes(Scope.BILLING_READ)])
-async def list_lessons(params: LessonListQuery, session: DBSession) -> Page[LessonResponse]:
-    """List lessons by start. `from` and `to` are days in `Europe/Berlin`, both included."""
+async def list_lessons(params: LessonListQuery, session: DBSession, settings: BillingConfig) -> Page[LessonResponse]:
+    """List lessons by start, each priced at the time of the request. `from` and `to` are days in `Europe/Berlin`,
+    both included."""
     lessons, total = await lessons_service.list_lessons(
         session,
         limit=params.limit,
@@ -45,7 +48,9 @@ async def list_lessons(params: LessonListQuery, session: DBSession) -> Page[Less
         confirmed=params.confirmed,
         now=datetime.now(UTC),
     )
-    reads = await lessons_service.lesson_reads(session, lessons)
+    reads = await lessons_service.lesson_reads(
+        session, lessons, default_cents_per_hour=settings.default_rate_cents_per_hour
+    )
     return Page.of([LessonResponse.from_model(read) for read in reads], total=total, params=params)
 
 
@@ -55,12 +60,16 @@ async def list_lessons(params: LessonListQuery, session: DBSession) -> Page[Less
     dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(UnknownStudentError, RateNotQuarterHourError, LessonAlreadyExistsError),
 )
-async def create_lesson(request: LessonCreateRequest, response: Response, session: DBSession) -> LessonResponse:
+async def create_lesson(
+    request: LessonCreateRequest, response: Response, session: DBSession, settings: BillingConfig
+) -> LessonResponse:
     """Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once.
     The `Location` header points to it."""
     lesson = await lessons_service.create_lesson(session, decided=True, **request.model_dump())
     response.headers["Location"] = LESSON_LOCATION.format(lesson_id=lesson.id)
-    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
+    return LessonResponse.from_model(
+        await lessons_service.lesson_read(session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour)
+    )
 
 
 @router.get(
@@ -68,10 +77,12 @@ async def create_lesson(request: LessonCreateRequest, response: Response, sessio
     dependencies=[require_scopes(Scope.BILLING_READ)],
     responses=error_responses(LessonNotFoundError),
 )
-async def get_lesson(lesson_id: LessonId, session: DBSession) -> LessonResponse:
-    """Read a lesson."""
+async def get_lesson(lesson_id: LessonId, session: DBSession, settings: BillingConfig) -> LessonResponse:
+    """Read a lesson, with the price, the route and the active charge it has at the time of the request."""
     lesson = await lessons_service.get_lesson(session, lesson_id)
-    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
+    return LessonResponse.from_model(
+        await lessons_service.lesson_read(session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour)
+    )
 
 
 @router.patch(
@@ -86,7 +97,9 @@ async def get_lesson(lesson_id: LessonId, session: DBSession) -> LessonResponse:
         LessonChargedError,
     ),
 )
-async def update_lesson(lesson_id: LessonId, request: LessonUpdateRequest, session: DBSession) -> LessonResponse:
+async def update_lesson(
+    lesson_id: LessonId, request: LessonUpdateRequest, session: DBSession, settings: BillingConfig
+) -> LessonResponse:
     """Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.
 
     Only the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a
@@ -94,7 +107,9 @@ async def update_lesson(lesson_id: LessonId, request: LessonUpdateRequest, sessi
     invoice cannot be changed until its invoice is discarded or cancelled.
     """
     lesson = await lessons_service.update_lesson(session, lesson_id, decided=True, **request.model_dump())
-    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
+    return LessonResponse.from_model(
+        await lessons_service.lesson_read(session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour)
+    )
 
 
 @router.put(
@@ -102,7 +117,9 @@ async def update_lesson(lesson_id: LessonId, request: LessonUpdateRequest, sessi
     dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(LessonNotFoundError, LessonChargedError),
 )
-async def record_cancellation(lesson_id: LessonId, request: CancellationRequest, session: DBSession) -> LessonResponse:
+async def record_cancellation(
+    lesson_id: LessonId, request: CancellationRequest, session: DBSession, settings: BillingConfig
+) -> LessonResponse:
     """Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and
     `billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is
     never billable by itself. Recording the same cancellation again changes nothing; setting the status through
@@ -115,7 +132,9 @@ async def record_cancellation(lesson_id: LessonId, request: CancellationRequest,
     `held`, or set to `planned` with a note, its own rate or another start or length than its appointment; one set
     back to `planned` as the import made it is not flagged."""
     lesson = await lessons_service.record_cancellation(session, lesson_id, **request.model_dump())
-    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
+    return LessonResponse.from_model(
+        await lessons_service.lesson_read(session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour)
+    )
 
 
 @router.post(
@@ -124,12 +143,36 @@ async def record_cancellation(lesson_id: LessonId, request: CancellationRequest,
     responses=error_responses(LessonNotFoundError),
 )
 async def preview_cancellation(
-    lesson_id: LessonId, request: CancellationPreviewRequest, session: DBSession
+    lesson_id: LessonId, request: CancellationPreviewRequest, session: DBSession, settings: BillingConfig
 ) -> CancellationPreview:
-    """What a cancellation would show before it is saved: `minutes_before` and the 24-hour suggestion. Stores
-    nothing."""
-    minutes = await lessons_service.preview_cancellation(session, lesson_id, cancelled_at=request.cancelled_at)
+    """What a cancellation would show before it is saved: the lesson's amount, `minutes_before` and the 24-hour
+    suggestion. Stores nothing."""
+    minutes, price = await lessons_service.preview_cancellation(
+        session,
+        lesson_id,
+        cancelled_at=request.cancelled_at,
+        default_cents_per_hour=settings.default_rate_cents_per_hour,
+    )
     suggested = lessons_service.suggestion(request.kind, minutes)
     return CancellationPreview(
-        minutes_before=minutes, notice=suggested.notice, suggest_billable=suggested.suggest_billable
+        amount_cents=price.amount_cents,
+        minutes_before=minutes,
+        notice=suggested.notice,
+        suggest_billable=suggested.suggest_billable,
     )
+
+
+# A quote stores nothing, so it reads (`billing:read`), though it is a `POST`: its body is a lesson not yet added.
+@router.post(
+    "/quote",
+    dependencies=[require_scopes(Scope.BILLING_READ)],
+    responses=error_responses(UnknownStudentError, RateNotQuarterHourError),
+)
+async def quote_lesson(request: LessonQuoteRequest, session: DBSession, settings: BillingConfig) -> LessonQuote:
+    """What a lesson would have, were it added now: its rate with its source, its amount, the payer as the CRM
+    resolves it now and its route - through the rules of the lesson reads and the invoice preview. Stores nothing
+    and calls no sevDesk. The amount is shown, never sent back: an own rate is the only override."""
+    quote = await lessons_service.quote_lesson(
+        session, default_cents_per_hour=settings.default_rate_cents_per_hour, **request.model_dump()
+    )
+    return LessonQuote.from_model(quote)
