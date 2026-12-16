@@ -1,9 +1,12 @@
-"""BIL-46: the golden scenarios of billing (SF5-1) load, validate against their schema and cover SF5-1's set."""
+"""BIL-46: the golden scenarios of billing (SF5-1) load, validate against their schema and cover SF5-1's set; the
+builders plan each scenario's invoice exactly (SF5-2)."""
 
+import uuid
 from pathlib import Path
 
 import pytest
 
+from app.services.billing.builder import BillableLesson, Part, PlannedInvoice, StudentRate, build_invoice
 from tests.billing.scenarios.schema import CASES, Scenario
 
 SCENARIOS = sorted(Path(__file__).resolve().parent.glob("*.json"))
@@ -20,3 +23,64 @@ def test_the_golden_scenarios_cover_every_case_sf5_1_names():
     covered = {case for path in SCENARIOS for case in Scenario.model_validate_json(path.read_bytes()).covers}
 
     assert covered == CASES
+
+
+@pytest.mark.parametrize("path", SCENARIOS, ids=[path.stem for path in SCENARIOS])
+def test_the_builders_plan_a_golden_scenario_exactly(path: Path):
+    """Every field of ``expected`` but the notes and the request (SF6-1's). A ``pending`` field holds its question's
+    proposal, so this checks the builders against the proposals too."""
+    scenario = Scenario.model_validate_json(path.read_bytes())
+    given = scenario.input
+    ids = {key: uuid.uuid4() for key in [*(s.key for s in given.students), *(lesson.key for lesson in given.lessons)]}
+
+    planned = build_invoice(
+        [
+            BillableLesson(
+                ids[lesson.key],
+                ids[lesson.student],
+                lesson.subject,
+                lesson.starts_at,
+                lesson.minutes,
+                lesson.rate_cents_per_hour,
+            )
+            for lesson in given.lessons
+        ],
+        rates=[StudentRate(ids[rate.student], rate.valid_from, rate.cents_per_hour) for rate in given.rates],
+        default_cents_per_hour=given.default_rate_cents_per_hour,
+        first_names={ids[student.key]: student.firstname for student in given.students},
+        parts={subject: Part(part.id, part.name) for subject, part in given.sevdesk.parts.items()},
+        as_of=given.now,
+    )
+
+    expected = scenario.expected.model_dump(exclude={"total_notes", "save_invoice", "positions"})
+    expected["positions"] = [position.model_dump(exclude={"notes"}) for position in scenario.expected.positions]
+    assert _as_expected(planned, {value: key for key, value in ids.items()}) == expected
+
+
+def _as_expected(planned: PlannedInvoice, keys: dict[uuid.UUID, str]) -> dict[str, object]:
+    """The planned invoice in the scenario's terms: its keys instead of ids, and nothing the scenario does not name."""
+    return {
+        "invoice_date": planned.invoice_date,
+        "delivery_from": planned.delivery_from,
+        "delivery_until": planned.delivery_until,
+        "header": planned.header,
+        "head_text": planned.head_text,
+        "foot_text": planned.foot_text,
+        "tax_text": planned.tax_text,
+        "time_to_pay_days": planned.time_to_pay_days,
+        "total_cents": planned.total_cents,
+        "positions": [
+            {
+                "lesson": keys[position.lesson_id],
+                "student": keys[position.student_id],
+                "part_name": position.part_name,
+                "description": position.description,
+                "minutes": position.minutes,
+                "quantity": position.quantity,
+                "rate_cents_per_hour": position.rate_cents_per_hour,
+                "rate_source": position.rate_source,
+                "amount_cents": position.amount_cents,
+            }
+            for position in planned.positions
+        ],
+    }

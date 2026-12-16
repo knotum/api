@@ -74,8 +74,9 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `jobs.py` (billing's job handlers: `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py`
   (`record_sync`, the one writer of `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges
   allow: `active_charge`, `require_not_charged`, `with_charge_history`), `invoices.py` (`route_lesson`, the open
-  lessons), `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
-  `app/services/jobs/` and itself.
+  lessons), `texts.py` (every family-visible German text), `money.py` and `builder.py` (the planned invoice; pure),
+  `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
+  `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
@@ -385,7 +386,8 @@ payment page's client, in no role and never vouched.
   cancellation taken back meanwhile from being read as new (`abgesagt_written`); in `dry_run` it only logs the planned
   write by the lesson's id. Nothing removes the category.
 - **No delete route.** "Remove" is `not_held`; a lesson keeps its history.
-- **Times** are stored in UTC and filtered by days in `Europe/Berlin` (`BILLING_TIME_ZONE`, `berlin_midnight`):
+- **Times** are stored in UTC and filtered by days in `Europe/Berlin` (`BILLING_TIME_ZONE` and `berlin_day` in
+  `builder.py`, `berlin_midnight` in `lessons.py`):
   `from` and `to` of `GET /billing/lessons` are Berlin days, both included.
 - **Uniqueness by constraint.** One lesson per student and start (`uq_lesson_student_start`), translated to
   `lesson_already_exists` inside a SAVEPOINT (`_unique_start`), as the CRM does.
@@ -495,6 +497,12 @@ payment page's client, in no role and never vouched.
   writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
   route run rolls back and records nothing); a run that started before the recorded success changes nothing.
   `GET /billing/sync-status` answers both sources, one that never ran with `null` times; no message, id or name.
+- **The planned invoice.** `build_invoice` in `builder.py` plans one payer's selection from plain data and a moment
+  the caller passes (`as_of`): one position per lesson, priced by `resolve_rate` (the lesson's own rate, the
+  student's valid on the lesson's Berlin day, the default) and `amount_cents` in `money.py`, its description from
+  `texts.py` with the Berlin start and end, the child's first name only when the invoice holds several children;
+  the delivery days and the invoice date are Berlin days. It reads no session, no integration and no clock; the
+  golden scenarios of `tests/billing/scenarios/` pin its output.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no
