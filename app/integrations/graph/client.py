@@ -1,23 +1,26 @@
-"""The Graph client: a lesson calendar, read through ``calendarView``, and a lesson mailbox - its events, read one by
-one and given categories, its category list, its change-notification subscription and its ``calendarView/delta`` -
-nothing else of Microsoft 365.
+"""The Graph client: a lesson calendar, read through ``calendarView`` and given ``Abgesagt`` on an event, and a lesson
+mailbox - its events, read one by one and given categories, its category list, its change-notification subscription and
+its ``calendarView/delta`` - nothing else of Microsoft 365.
 
 A client comes from ``GraphClient.connect``: it takes the app's token (``credential.py``) and confirms its calendar
 (``identity.py``); until then it reads no calendar. Without ``mailbox`` it is billing's client: the calendar named
-``GRAPH__CALENDAR_NAME`` in ``GRAPH__MAILBOX``. With ``mailbox`` - the address of a ``calendar.mailbox`` row - it
-confirms that mailbox's default calendar and reads no ``GRAPH__MAILBOX``; only such a client reads an event
+``GRAPH__CALENDAR_NAME`` in ``GRAPH__MAILBOX``. It reads ``calendarView`` and - only on the calendar-scoped path
+``CALENDAR_EVENT_TEMPLATE``, which cannot reach another calendar of the mailbox - an event's categories
+(``lesson_event_categories``) and replaces them (``set_lesson_event_categories``); nothing else
+(``_require_lesson_calendar``). With ``mailbox`` - the address of a ``calendar.mailbox`` row - it confirms that
+mailbox's default calendar and reads no ``GRAPH__MAILBOX``; only such a client reads an event on the mailbox-wide path
 (``get_event``), sets its categories (``set_categories``), reads or extends the category list (``master_categories``,
 ``create_category``), lists, creates, renews or deletes a subscription, or reads the delta (``calendar_delta``). Graph
 pages with an absolute ``@odata.nextLink``, which is followed through the same guarded transport and so must stay on the
 Graph host; a delta link - followed, returned or stored - must also name this mailbox's ``calendarView/delta``. Times
-are asked for in UTC, and only the fields a caller uses (``EVENT_FIELDS``, ``TAGGING_FIELDS``) - never a body, attendees
-or an organizer. The delta cannot select (decision R): its items keep the fields of ``DeltaEvent`` and drop the rest in
-memory. An object id - an event's, a subscription's - is hostile input: only an id in ``GRAPH_ID``'s alphabet goes into
-a path, as exactly one percent-encoded segment (``id_segment``); any other is refused before anything is sent. A log
-line and an error name a path by its template (``CALENDAR_VIEW_TEMPLATE``, ``EVENT_TEMPLATE``,
-``SUBSCRIPTION_TEMPLATE``, ``CALENDAR_DELTA_TEMPLATE``), never the mailbox, a calendar, event or subscription id, a
-``clientState`` or a delta link. A ``410`` or ``syncStateNotFound`` of a round continued from a stored delta link is
-``DeltaExpiredError``: start a new round.
+are asked for in UTC, and only the fields a caller uses (``EVENT_FIELDS``, ``LESSON_EVENT_FIELDS``, ``TAGGING_FIELDS``)
+- never a body, attendees or an organizer. The delta cannot select (decision R): its items keep the fields of
+``DeltaEvent`` and drop the rest in memory. An object id - an event's, a subscription's - is hostile input: only an id
+in ``GRAPH_ID``'s alphabet goes into a path, as exactly one percent-encoded segment (``id_segment``); any other is
+refused before anything is sent. A log line and an error name a path by its template (``CALENDAR_VIEW_TEMPLATE``,
+``EVENT_TEMPLATE``, ``CALENDAR_EVENT_TEMPLATE``, ``SUBSCRIPTION_TEMPLATE``, ``CALENDAR_DELTA_TEMPLATE``), never the
+mailbox, a calendar, event or subscription id, a ``clientState`` or a delta link. A ``410`` or ``syncStateNotFound`` of
+a round continued from a stored delta link is ``DeltaExpiredError``: start a new round.
 
 A ``429`` is repeated as its ``Retry-After`` says - by this client, for reads only, at most ``MAX_ATTEMPTS`` times and
 never after a wait above ``MAX_RETRY_AFTER_SECONDS``; a ``Retry-After`` that is missing, no whole number of seconds or
@@ -27,13 +30,14 @@ repeated. One ``connect`` block - the token request, the identity check, and its
 is cut and ends as ``IntegrationUnavailableError``. A listing longer than ``MAX_PAGES`` is refused, never cut short, and
 so is a master's answer that pages its exceptions.
 
-The writes - ``set_categories``, ``create_category``, ``create_subscription``, ``renew_subscription`` and
-``delete_subscription`` - are sent in ``live`` only; in ``dry_run`` each returns the ``PlannedRequest``
-(``GRAPH__MODE``), a subscription's ``clientState`` redacted. A write is never repeated: a ``429`` reaches the caller
-as ``IntegrationRejectedError`` with its ``retry_after``, and a write that may have arrived - a transport failure, a
-``5xx``, a send cut at the deadline, an answer that cannot be read - is an ``OutcomeUnknownError``. A write starts
-only with time left on the block's deadline; without, it is not sent and ends as ``IntegrationUnavailableError``. A
-subscription's ``clientState`` (decision L) is taken as a ``SecretStr`` and never returned.
+The writes - ``set_categories``, ``set_lesson_event_categories``, ``create_category``, ``create_subscription``,
+``renew_subscription`` and ``delete_subscription`` - are sent in ``live`` only; in ``dry_run`` each returns the
+``PlannedRequest`` (``GRAPH__MODE``), a subscription's ``clientState`` redacted. A write is never repeated: a ``429``
+reaches the caller as ``IntegrationRejectedError`` with its ``retry_after``, and a write that may have arrived - a
+transport failure, a ``5xx``, a send cut at the deadline, an answer that cannot be read - is an ``OutcomeUnknownError``.
+A write starts only with time left on the block's deadline; without, it is not sent and ends as
+``IntegrationUnavailableError``. A subscription's ``clientState`` (decision L) is taken as a ``SecretStr`` and never
+returned.
 """
 
 import asyncio
@@ -72,6 +76,7 @@ from .models import (
     DeltaEvent,
     DeltaRound,
     GraphModel,
+    LessonEventCategories,
     MasterCategory,
     Subscription,
     TaggingEvent,
@@ -112,6 +117,9 @@ TAGGING_FIELDS = (
     "seriesMasterId",
 )
 """What the tagging reads of an event (``TaggingEvent``): the rules' inputs and the series master's id."""
+LESSON_EVENT_FIELDS = ("categories",)
+"""What billing's ``Abgesagt`` job reads of a lesson-calendar event (``LessonEventCategories``): its categories; Graph
+adds the ``@odata.etag`` itself."""
 EXCEPTION_OCCURRENCES = "exceptionOccurrences"
 EXCEPTION_FIELDS = ("id", "categories")
 """What a series master's read asks of each of its exceptions (decision P): nothing else."""
@@ -127,6 +135,7 @@ CALENDARS_TEMPLATE = "/users/{mailbox}/calendars"
 CALENDAR_VIEW_TEMPLATE = "/users/{mailbox}/calendars/{calendar_id}/calendarView"
 DEFAULT_CALENDAR_TEMPLATE = "/users/{mailbox}/calendar"
 EVENT_TEMPLATE = "/users/{mailbox}/events/{event_id}"
+CALENDAR_EVENT_TEMPLATE = "/users/{mailbox}/calendars/{calendar_id}/events/{event_id}"
 SUBSCRIPTIONS_TEMPLATE = "/subscriptions"
 SUBSCRIPTION_TEMPLATE = "/subscriptions/{subscription_id}"
 MASTER_CATEGORIES_TEMPLATE = "/users/{mailbox}/outlook/masterCategories"
@@ -222,8 +231,9 @@ class _Deadline:
 
 class GraphClient:
     """Billing's lesson calendar, or a lesson mailbox row - its events, category list, subscription and delta. Built by
-    ``connect``: a client whose calendar is not confirmed reads none (``IdentityCheckError``), and only a client for a
-    mailbox row reaches more than ``calendar_view``."""
+    ``connect``: a client whose calendar is not confirmed reads none (``IdentityCheckError``). Billing's client reaches
+    ``calendar_view`` and, on its calendar's own event path, an event's categories (``_require_lesson_calendar``); only
+    a client for a mailbox row reaches the rest (``_require_mailbox_row``)."""
 
     def __init__(
         self,
@@ -348,6 +358,38 @@ class GraphClient:
         sent = await self._deadline.run_write(
             lambda: self._http.write("PATCH", path, json=body, template=EVENT_TEMPLATE), f"PATCH {EVENT_TEMPLATE}"
         )
+        return sent if isinstance(sent, PlannedRequest) else None
+
+    async def lesson_event_categories(self, event_id: str) -> LessonEventCategories | None:
+        """The categories and ``@odata.etag`` of an event of billing's lesson calendar - asked for with
+        ``LESSON_EVENT_FIELDS`` only, on the confirmed calendar's own path - or ``None`` if Graph answers ``404`` (it is
+        gone). An answer without ``categories`` is refused, never read as none."""
+        path = self._lesson_event_path(event_id)
+        try:
+            reply = await self._read(path, {"$select": ",".join(LESSON_EVENT_FIELDS)}, CALENDAR_EVENT_TEMPLATE)
+        except IntegrationRejectedError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return _validated(LessonEventCategories, _json(reply, CALENDAR_EVENT_TEMPLATE), CALENDAR_EVENT_TEMPLATE)
+
+    async def set_lesson_event_categories(
+        self, event_id: str, categories: Sequence[str], *, etag: str | None = None
+    ) -> PlannedRequest | None:
+        """Replace the category list of an event of billing's lesson calendar with ``categories``, sending nothing
+        else, on the confirmed calendar's own path: the ``PATCH`` replaces the whole list, so the caller passes the
+        whole list it read. In ``dry_run`` return the planned request instead. Sent once, as ``set_categories``.
+
+        ``etag`` is the read's ``@odata.etag``, for an ``If-Match`` once calendar-categories' SP-2 showed that Graph
+        honours it; until then none is sent, and one passed is refused before anything is sent."""
+        if isinstance(categories, str) or not categories:
+            raise ValueError(
+                "set_lesson_event_categories takes a sequence of at least one category: it never clears the list"
+            )
+        if etag is not None:
+            raise ValueError("If-Match is not sent until calendar-categories' SP-2 showed that Graph honours it")
+        path = self._lesson_event_path(event_id)
+        sent = await self._write("PATCH", path, CALENDAR_EVENT_TEMPLATE, {"categories": list(categories)})
         return sent if isinstance(sent, PlannedRequest) else None
 
     async def list_subscriptions(self) -> list[Subscription]:
@@ -496,6 +538,23 @@ class GraphClient:
                 "the mailbox's default calendar is not confirmed: an event, a subscription, the category list and the "
                 "delta are reached only through GraphClient.connect with a mailbox"
             )
+
+    def _require_lesson_calendar(self) -> str:
+        """Refuse any client but billing's, confirmed for ``GRAPH__MAILBOX`` and ``GRAPH__CALENDAR_NAME``; return its
+        calendar's id. A mailbox row's client keeps its own methods and ``_require_mailbox_row``."""
+        if self._calendar_id is None or self._default_confirmed:
+            raise IdentityCheckError(
+                "billing's lesson calendar is not confirmed: its events are reached only through GraphClient.connect "
+                "without a mailbox"
+            )
+        return self._calendar_id
+
+    def _lesson_event_path(self, event_id: str) -> str:
+        """The event's path in billing's confirmed lesson calendar (``CALENDAR_EVENT_TEMPLATE``), its id one path
+        segment; refused for any other client and for an id outside ``GRAPH_ID``."""
+        calendar_id = self._require_lesson_calendar()
+        segment = id_segment(event_id, CALENDAR_EVENT_TEMPLATE)
+        return f"{self._user_path}/calendars/{quote(calendar_id, safe='')}/events/{segment}"
 
     def _event_segment(self, event_id: str) -> str:
         """The event id as one path segment; refused for a client not confirmed by decision T and for an id outside

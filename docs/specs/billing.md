@@ -1,6 +1,7 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF3-1, SF3-2, SF4-1 to SF4-5 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF2-7 (its write leaves only
+after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -117,6 +118,11 @@
 > `invoiceNumber` filter lists exactly the invoice that carries the number - and moves to
 > [Decided](#decided-formerly-open-questions) and [Verified behavior](#verified-behavior); the release that carries
 > SF-PAY no longer waits.
+> **Amended 2026-12-16 (SF2-7):** slip - `MARK_CANCELLED_CATEGORY` lives in `lessons.py` beside `record_cancellation`,
+> which stores it, and `jobs.py` imports it with its handler: `jobs.py` imports `lessons.py` through the import, so the
+> kind in `jobs.py` would be an import cycle. M27's ADR is [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md),
+> `Proposed` until the maintainer accepts it. `set_lesson_event_categories` refuses an `etag` until SP-2 showed Graph
+> honours `If-Match`, so the parameter cannot be passed by mistake.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -736,8 +742,8 @@ answer is not `flags` (its CS-1, billing code). _Added 2026-12-10._
 _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the lesson calendar.
 
 - **When.** A cancellation recorded with status `cancelled` - a late family cancellation or a no-show - stores the
-  job `MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"` with the lesson's id as payload and dedupe key,
-  in the transaction of the cancellation. A lesson without an occurrence (added by hand) stores none.
+  job `MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"` (in `lessons.py`) with the lesson's id as payload
+  and dedupe key, in the transaction of the cancellation. A lesson without an occurrence (added by hand) stores none.
 - **The handler** (`mark_cancelled_category` in `app/services/billing/jobs.py`) reads first and finds its own effect
   (ADR 0011 point 4): it loads the lesson and stops if it is no longer `cancelled` or has no occurrence; it reads the
   event's categories through the lesson-calendar client (`lesson_event_categories`) and stops if the event is gone
@@ -2784,8 +2790,8 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
 (approved 2026-12-13, as proposed), its PR carries the new ADR on the lesson mailbox's grant as `Proposed` unless
 `calendar-week.md`'s CW-3 brought it first, and the maintainer accepts that ADR before the merge._
 
-- _Technique:_ `MARK_CANCELLED_CATEGORY` and `mark_cancelled_category` in `app/services/billing/jobs.py`, registered
-  in `HANDLERS`; `record_cancellation` stores the job for a `cancelled` lesson with an occurrence
+- _Technique:_ `MARK_CANCELLED_CATEGORY` (in `app/services/billing/lessons.py`, amended 2026-12-16) and
+  `mark_cancelled_category` in `app/services/billing/jobs.py`, registered in `HANDLERS`; `record_cancellation` stores the job for a `cancelled` lesson with an occurrence
   ([`Abgesagt` in the calendar](#abgesagt-in-the-calendar)). `GraphClient`: `lesson_event_categories(event_id)` -
   the categories and `@odata.etag`, or `None` on a `404` - and `set_lesson_event_categories(event_id, categories,
   *, etag=None)`, both on `CALENDAR_EVENT_TEMPLATE` under `_require_lesson_calendar`; whichever of SF2-7 and
@@ -2801,24 +2807,24 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   test-budget stack) stays unchanged.
 - _Tests:_ BIL-10, BIL-26, CAL-7, CAL-8, CAL-18.
 - _Acceptance criteria:_
-  - [ ] A recorded `cancelled` with an occurrence stores one job; a `not_held` one, and a lesson added by hand,
+  - [x] A recorded `cancelled` with an occurrence stores one job; a `not_held` one, and a lesson added by hand,
         store none.
-  - [ ] The handler adds `Abgesagt` once and keeps the other categories; with `Abgesagt` present, a vanished event,
+  - [x] The handler adds `Abgesagt` once and keeps the other categories; with `Abgesagt` present, a vanished event,
         or a lesson no longer `cancelled`, it sends nothing (one test each, mock transport).
-  - [ ] A write with an unknown outcome raises and is not repeated by the client; the retry reads first and writes
+  - [x] A write with an unknown outcome raises and is not repeated by the client; the retry reads first and writes
         nothing once the category is there.
-  - [ ] In `dry_run` nothing is sent, no successor is stored, and the planned write is logged without an id or
+  - [x] In `dry_run` nothing is sent, no successor is stored, and the planned write is logged without an id or
         title.
-  - [ ] An import after the write flags nothing for the cancelled lesson. A cancellation taken back - the lesson
+  - [x] An import after the write flags nothing for the cancelled lesson. A cancellation taken back - the lesson
         set to `held` while its occurrence keeps `Abgesagt` - is flagged at the next import and at every one after,
         until the category goes or the maintainer dismisses it (one test each).
-  - [ ] `lesson_event_categories` and `set_lesson_event_categories` reach only the confirmed calendar's event path,
+  - [x] `lesson_event_categories` and `set_lesson_event_categories` reach only the confirmed calendar's event path,
         and of an event only its categories; billing's code calls no other lesson-calendar method that writes; the
         client still reaches no subscription, category list, delta or mailbox-wide event path.
-  - [ ] Mutation probe: with the handler writing without reading first, a named test fails.
-  - [ ] If this PR carries M27's ADR, it is `Proposed`, amends ADR 0010 point 9 for writes to the lesson mailbox
+  - [x] Mutation probe: with the handler writing without reading first, a named test fails.
+  - [x] If this PR carries M27's ADR, it is `Proposed`, amends ADR 0010 point 9 for writes to the lesson mailbox
         only, and the decisions index lists it.
-  - [ ] `calendar-categories.md`'s status block gains, with the merge date, the line "> **Amended YYYY-MM-DD:**
+  - [x] `calendar-categories.md`'s status block gains, with the merge date, the line "> **Amended YYYY-MM-DD:**
         billing sets `Abgesagt` on the appointment of a lesson whose late cancellation or no-show the maintainer
         records - a single event or an occurrence of a series - through its own job on the lesson calendar
         ([`billing.md`](billing.md), decision AD, SF2-7). Goal 3, the non-goals "Setting `Abgesagt`" and "Touching

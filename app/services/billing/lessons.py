@@ -24,6 +24,7 @@ from app.core.db.models import (
 from app.core.unset import UNSET, Unset
 from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.names import display_names
+from app.services.jobs import queue
 
 from . import payers
 from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError, UnknownStudentError
@@ -202,6 +203,11 @@ async def create_lesson(
 # The columns of a recorded cancellation (decision AC): a status set through `update_lesson` clears them all.
 CANCELLATION_DETAILS = ("cancellation_kind", "cancelled_at", "cancellation_channel", "cancellation_reason")
 
+MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"
+"""The job that adds ``Abgesagt`` to the appointment of a lesson recorded ``cancelled`` (decision AD); its payload and
+key are the lesson's id. Its handler, ``mark_cancelled_category``, is in ``jobs.py``, which imports this module: the
+kind lives here, beside the one write that stores it."""
+
 
 async def update_lesson(
     session: AsyncSession,
@@ -293,7 +299,11 @@ async def record_cancellation(
     "Cancellations"). A person's decision, so it confirms the lesson (decision AA). ``billable`` is what was sent:
     a late cancellation or a no-show is never billable by itself (decision M); a billable one stores its payer (PD1).
     ``reason`` is stored as sent, so a request without one clears it (M21); nothing reads it to decide anything.
-    Idempotent: the same request again changes nothing.
+    Idempotent: the same request again changes nothing in the lesson.
+
+    A ``cancelled`` lesson with an occurrence stores ``MARK_CANCELLED_CATEGORY`` in the same transaction, one pending
+    job per lesson: its handler adds ``Abgesagt`` to the appointment, reading first (billing spec, "``Abgesagt`` in the
+    calendar"). Every other cancellation, and a lesson added by hand, writes nothing to the calendar.
 
     The combination is the caller's to check against the table (``CancellationRequest``); the database refuses one
     off it (``ck_lesson_cancellation``, ``ck_lesson_cancellation_reason``).
@@ -305,6 +315,9 @@ async def record_cancellation(
             setattr(lesson, name, value)
         await session.flush()
         await session.refresh(lesson)
+    if lesson.status is LessonStatus.CANCELLED and lesson.calendar_event_id is not None:
+        key = str(lesson.id)
+        await queue.enqueue(session, MARK_CANCELLED_CATEGORY, {"lesson_id": key}, dedupe_key=key)
     return lesson
 
 

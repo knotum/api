@@ -19,6 +19,10 @@ invents, moves, duplicates or drops a lesson a person may have looked at.
   already seen stay quiet until start, end, cancellation, subject, a new no-lesson reason or presence changes.
   Another student or subject is never acknowledged; a name that matches nobody or several cannot be compared (PD13
   keeps no name). A vanishing is flagged once (``vanished``).
+- ``Abgesagt`` (decision AD, billing's own write): a difference in the cancellation alone, toward a lesson that is
+  already ``cancelled``, is no difference - the job's write does not flag its own lesson. A touched ``planned`` or
+  ``held`` lesson whose occurrence is cancelled - a cancellation taken back while the category stays - is flagged at
+  every import unless the maintainer acknowledged the occurrence as it is.
 - An occurrence without a lesson is proposed at every import until it gets one, unless it was dismissed or flagged
   because it could not get its lesson: then it waits for the maintainer. ``assign`` gives it its lesson through
   ``lessons.py``. Only an occurrence that starts inside the range can vanish.
@@ -37,6 +41,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
+from typing import NamedTuple
 
 from sqlalchemy import ColumnElement, Exists, and_, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -84,6 +89,8 @@ type CalendarReader = Callable[[datetime, datetime], Awaitable[list[GraphEvent]]
 
 RETENTION_DAYS = 90
 """An occurrence without a lesson is deleted this many Berlin days after its start (PD13)."""
+_AGAINST_A_CANCELLATION = frozenset({LessonStatus.PLANNED, LessonStatus.HELD})
+"""The statuses a touched lesson must not have while its occurrence is cancelled: a cancellation taken back."""
 WAITING = frozenset({
     NoLessonReason.NO_TITLE_PATTERN,
     NoLessonReason.DURATION,
@@ -306,7 +313,9 @@ async def _take(
     proposal = propose(occurrence, roster)
     event.reason = proposal.reason if isinstance(proposal, NoLesson) else None
     event.title_name = None
-    differs = seen_before != _seen(event) or event.reason not in (None, reason_before)
+    seen_now = _seen(event)
+    new_reason = event.reason not in (None, reason_before)
+    differs = new_reason or (seen_before != seen_now and not _agrees(seen_before, seen_now, lesson))
     await _check(
         session,
         event,
@@ -339,6 +348,8 @@ async def _check(
       acknowledged the occurrence as it is (``dismissed``: a dismiss, or the assignment - an assigned occurrence has
       no lesson by the rules). Any difference in start, end, cancellation, subject, the no-lesson reason or presence
       ends the acknowledgment.
+    - A touched ``planned`` or ``held`` lesson whose occurrence is cancelled - a cancellation taken back while
+      ``Abgesagt`` stays: flagged at every import until the status or the category agrees, unless acknowledged.
     - Otherwise - this student, this subject, an untouched lesson - it follows a changed appointment.
     """
     if differs:
@@ -354,6 +365,8 @@ async def _check(
                 event.changed = True
             return
     if not differs:
+        if event.cancelled and lesson.status in _AGAINST_A_CANCELLATION and not untouched and not event.dismissed:
+            event.changed = True
         return
     if not untouched:
         event.changed = True
@@ -479,9 +492,24 @@ def _named(proposal: Proposal, occurrence: Occurrence, roster: Roster) -> _Named
             return _Named(student_id, title.subject if reason is NoLessonReason.DURATION else None)
 
 
-def _seen(event: CalendarEvent) -> tuple[object, ...]:
+class _Seen(NamedTuple):
     """What a difference of an occurrence is measured on - never the name, which is not kept (PD13)."""
-    return (event.starts_at, event.ends_at, event.cancelled, event.title_subject, event.vanished)
+
+    starts_at: datetime
+    ends_at: datetime
+    cancelled: bool
+    title_subject: str | None
+    vanished: bool
+
+
+def _seen(event: CalendarEvent) -> _Seen:
+    return _Seen(event.starts_at, event.ends_at, event.cancelled, event.title_subject, event.vanished)
+
+
+def _agrees(before: _Seen, after: _Seen, lesson: Lesson) -> bool:
+    """Whether the occurrence only became cancelled while its lesson already is: billing's own ``Abgesagt`` write, or
+    the maintainer's marking after the cancellation was recorded - the calendar came to agree with the lesson."""
+    return lesson.status is LessonStatus.CANCELLED and not before.cancelled and after == before._replace(cancelled=True)
 
 
 async def _expire(session: AsyncSession, now: datetime) -> int:
