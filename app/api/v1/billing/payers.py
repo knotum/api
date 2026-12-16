@@ -1,13 +1,22 @@
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, status
 
 from app.api.v1.common import DBSession, error_responses
 from app.core.auth import Scope, require_scopes
 from app.services.billing import payers as payers_service
-from app.services.billing.errors import LessonChargedError, LessonNotFoundError, SevdeskContactAlreadyLinkedError
+from app.services.billing.errors import (
+    DeferralNotAfterTodayError,
+    LessonChargedError,
+    LessonNotFoundError,
+    SevdeskContactAlreadyLinkedError,
+)
 from app.services.crm.errors import PartyNotFoundError
 
-from .params import LessonId, PartyId, StudentId
+from .params import BillingWriter, LessonId, PartyId, StudentId
 from .schemas import (
+    DeferralPutRequest,
+    DeferralResponse,
     LessonPayerResponse,
     ManualBillingPutRequest,
     ManualBillingResponse,
@@ -96,3 +105,38 @@ async def put_manual_billing(
 async def delete_manual_billing(party_id: PartyId, session: DBSession) -> None:
     """Unmark the party; its lessons are billed by invoice again. Idempotent: an unmarked party answers 204 too."""
     await payers_service.delete_manual_payer(session, party_id)
+
+
+@router.put(
+    "/parties/{party_id}/deferral",
+    responses=error_responses(PartyNotFoundError, DeferralNotAfterTodayError),
+)
+async def put_deferral(
+    party_id: PartyId, request: DeferralPutRequest, session: DBSession, principal: BillingWriter
+) -> DeferralResponse:
+    """Defer the payer's block until a day, or move its deferral there. Idempotent.
+
+    `until` is a day in `Europe/Berlin` after today, else `deferral_not_after_today`. The block shows as `deferred`
+    until the day before and is `ready` again on that day; a new open lesson of the payer joins it meanwhile. A
+    deferral only groups: the invoice preview and the create ignore it. The deferral keeps the party from being
+    deleted until it is deleted."""
+    deferral = await payers_service.put_deferral(
+        session,
+        party_id,
+        until=request.until,
+        now=datetime.now(UTC),
+        principal_type=principal.principal_type,
+        principal_id=str(principal.principal_id),
+    )
+    return DeferralResponse.from_model(deferral)
+
+
+@router.delete(
+    "/parties/{party_id}/deferral",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[require_scopes(Scope.BILLING_WRITE)],
+    responses=error_responses(PartyNotFoundError),
+)
+async def delete_deferral(party_id: PartyId, session: DBSession) -> None:
+    """Release the payer's block ("bill now"). Idempotent: a party without a deferral answers 204 too."""
+    await payers_service.delete_deferral(session, party_id)

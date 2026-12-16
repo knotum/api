@@ -4,6 +4,7 @@ from .invoice import Invoice, InvoiceState
 from .lesson import CancellationChannel, CancellationKind, CancellationReason, Lesson, LessonStatus
 from .lesson_charge import LessonCharge, RateSource
 from .manual_payer import ManualPayer
+from .payer_deferral import PayerDeferral
 from .rate import Rate
 from .sync_state import SyncSource, SyncState
 
@@ -19,6 +20,7 @@ __all__ = [
     "LessonCharge",
     "LessonStatus",
     "ManualPayer",
+    "PayerDeferral",
     "Rate",
     "RateSource",
     "SyncSource",

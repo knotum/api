@@ -5,6 +5,8 @@ payer of its own.
 """
 
 import uuid
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -42,6 +44,28 @@ async def resolve_payer(session: AsyncSession, student_id: uuid.UUID) -> PayerRe
             .limit(2)
         )
     ).all()
+    return _resolution(student_id, payer_ids)
+
+
+async def resolve_payers(session: AsyncSession, student_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, PayerResolution]:
+    """Resolve the payer of each party among ``student_ids`` as ``resolve_payer`` does, in one statement for any
+    number of them. The parties are the caller's: rows it holds name them, so none is looked up."""
+    wanted = set(student_ids)
+    if not wanted:
+        return {}
+    payers: defaultdict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+    relations = await session.execute(
+        select(PartyRelation.to_party_id, PartyRelation.from_party_id).where(
+            PartyRelation.to_party_id.in_(wanted), PartyRelation.type == PartyRelationType.PAYS_FOR
+        )
+    )
+    for student_id, payer_id in relations:
+        payers[student_id].append(payer_id)
+    return {student_id: _resolution(student_id, payers[student_id]) for student_id in wanted}
+
+
+def _resolution(student_id: uuid.UUID, payer_ids: Sequence[uuid.UUID]) -> PayerResolution:
+    """The one rule: no ``pays_for`` - the party itself, exactly one - that party, several - ambiguous."""
     match payer_ids:
         case []:
             return PayerResolution(student_id=student_id, payer_id=student_id)

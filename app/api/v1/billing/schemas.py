@@ -20,11 +20,13 @@ from app.core.db.models import (
     Lesson,
     LessonStatus,
     ManualPayer,
+    PayerDeferral,
     Rate,
     RateSource,
     SevdeskContact,
     SyncSource,
 )
+from app.services.billing.blocks import BlockState, BlockStudent, BlockSummary, PayerBlock
 from app.services.billing.builder import PlannedInvoice, PlannedPosition
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
@@ -596,6 +598,38 @@ class ManualBillingResponse(ApiModel):
         return cls(party_id=payer.party_id, note=payer.note, created_at=payer.created_at, updated_at=payer.updated_at)
 
 
+class DeferralPutRequest(ApiModel):
+    """Body of `PUT /parties/{party_id}/deferral`: the day the payer's block is ready again. The same day again
+    changes nothing."""
+
+    until: date
+    """A day in `Europe/Berlin` after today: the block shows as `deferred` until the day before and is `ready` again
+    on this day by itself. To defer "until the next lesson", send the block's `until_next_lesson`."""
+
+
+class DeferralResponse(ApiModel):
+    """A payer's block held back until a day. From `until` on the deferral no longer holds the block; it stays until
+    it is deleted or replaced."""
+
+    party_id: uuid.UUID
+    """ID of the payer's party."""
+    until: date
+    """The day in `Europe/Berlin` the block is ready again."""
+    created_at: datetime
+    """When the party was first deferred."""
+    updated_at: datetime
+    """When `until` last changed."""
+
+    @classmethod
+    def from_model(cls, deferral: PayerDeferral) -> Self:
+        return cls(
+            party_id=deferral.payer_party_id,
+            until=deferral.until,
+            created_at=deferral.created_at,
+            updated_at=deferral.updated_at,
+        )
+
+
 class CalendarAliasCreateRequest(ApiModel):
     """Body of `POST /calendar/aliases`: a name as written in the lesson calendar, and the student it means."""
 
@@ -997,4 +1031,106 @@ class InvoicePreviewResponse(ApiModel):
             warnings=[PreviewWarningItem.from_model(finding) for finding in preview.warnings],
             invoice=PlannedInvoiceResponse.from_model(preview.invoice) if preview.invoice is not None else None,
             fingerprint=preview.fingerprint,
+        )
+
+
+class PayerBlockStudent(ApiModel):
+    """A student of a block."""
+
+    id: uuid.UUID
+    """ID of the student's party."""
+    name: str
+    """The student's display name, as the CRM shows it."""
+
+    @classmethod
+    def from_model(cls, student: BlockStudent) -> Self:
+        return cls(id=student.id, name=student.name)
+
+
+class PayerBlockResponse(ApiModel):
+    """One payer's open lessons on one route - one invoice - or the open lessons of one student without a stored
+    payer."""
+
+    payer_id: uuid.UUID | None
+    """ID of the lessons' stored payer; `null` for a block of lessons without one, which is `blocked` with
+    `payer_missing` until `resolve-payer` stores their payer, and then joins that payer's block."""
+    payer_name: str | None
+    """The payer's display name, as the CRM shows it; `null` without a payer."""
+    route: LessonRoute
+    """How the lessons are billed: `invoice`, or `manual` when the payer is billed by hand."""
+    students: list[PayerBlockStudent]
+    """The students of the block's lessons, by name."""
+    lesson_ids: list[uuid.UUID]
+    """IDs of the open lessons, by start: what `GET /billable-lessons?lesson_id=...` reads and
+    `POST /invoices/preview` previews."""
+    lesson_count: int
+    """The number of `lesson_ids`."""
+    total_cents: int
+    """The sum of the lessons' `amount_cents`, as `GET /billable-lessons` prices them."""
+    next_lesson_on: date | None
+    """The day in `Europe/Berlin` of the next `planned` lesson of any of the block's students that has not started;
+    `null` without one."""
+    until_next_lesson: date | None
+    """The `until` to send to defer the block "until the next lesson": `next_lesson_on`, at the earliest tomorrow -
+    a `PUT` with it on the day it was read is never refused. `null` without a next lesson or without a payer."""
+    deferred_until: date | None
+    """The `until` of the payer's deferral while it holds the block; `null` without one, and from its day on."""
+    prepaid_account_id: uuid.UUID | None
+    """ID of the open credit account a `prepaid` block is settled to; `null` on every other route - always, until
+    credit accounts exist."""
+    state: BlockState
+    """`ready` (route `invoice`, no blocker, not deferred), `deferred` (the payer's deferral holds it; its blockers
+    are still listed) or `blocked` (a blocker, or route `manual`)."""
+    blockers: list[PreviewBlockerItem]
+    """The blockers of the invoice preview that need no sevDesk read, with their lessons: `payer_ambiguous`,
+    `payer_missing`, `no_sevdesk_contact`, `manual_payer`, `prepaid_payer` or `subject_without_part`."""
+    warnings: list[PreviewWarningItem]
+    """The preview's warnings, with their lessons: `payer_changed`."""
+
+    @classmethod
+    def from_model(cls, block: PayerBlock) -> Self:
+        return cls(
+            payer_id=block.payer_id,
+            payer_name=block.payer_name,
+            route=block.route,
+            students=[PayerBlockStudent.from_model(student) for student in block.students],
+            lesson_ids=list(block.lesson_ids),
+            lesson_count=block.lesson_count,
+            total_cents=block.total_cents,
+            next_lesson_on=block.next_lesson_on,
+            until_next_lesson=block.until_next_lesson,
+            deferred_until=block.deferred_until,
+            prepaid_account_id=block.prepaid_account_id,
+            state=block.state,
+            blockers=[PreviewBlockerItem.from_model(finding) for finding in block.blockers],
+            warnings=[PreviewWarningItem.from_model(finding) for finding in block.warnings],
+        )
+
+
+class PayerBlockSummaryResponse(ApiModel):
+    """The numbers above the blocks. Every count counts blocks - one block is one invoice - except
+    `unconfirmed_count`, which counts lessons."""
+
+    ready_count: int
+    """The `ready` blocks: what "Create all" creates."""
+    ready_total_cents: int
+    """The sum of the `ready` blocks' `total_cents`."""
+    deferred_count: int
+    """The `deferred` blocks."""
+    deferred_total_cents: int
+    """The sum of the `deferred` blocks' `total_cents`."""
+    blocked_count: int
+    """The `blocked` blocks."""
+    unconfirmed_count: int
+    """The lessons not confirmed yet: ended, and nobody decided their outcome (`ended=true&confirmed=false`)."""
+
+    @classmethod
+    def from_model(cls, summary: BlockSummary) -> Self:
+        return cls(
+            ready_count=summary.ready_count,
+            ready_total_cents=summary.ready_total_cents,
+            deferred_count=summary.deferred_count,
+            deferred_total_cents=summary.deferred_total_cents,
+            blocked_count=summary.blocked_count,
+            unconfirmed_count=summary.unconfirmed_count,
         )
