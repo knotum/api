@@ -8,12 +8,14 @@ included - has charge history: the import never changes or deletes it (money rul
 
 import uuid
 from collections.abc import Collection
+from dataclasses import dataclass
 
 from sqlalchemy import Exists, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import Lesson, LessonCharge
 
+from . import builder
 from .errors import LessonChargedError
 
 
@@ -39,16 +41,34 @@ async def require_not_charged(session: AsyncSession, lesson_id: uuid.UUID) -> No
         raise LessonChargedError(f"Lesson {lesson_id} has an active charge on an invoice")
 
 
-async def active_invoices(session: AsyncSession, lesson_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
-    """The invoice of each lesson among ``lesson_ids`` that has an active charge, in one statement."""
+@dataclass(frozen=True, slots=True)
+class ActiveCharge:
+    """A lesson's active charge as a read shows it: its invoice and the price frozen on it (decisions F and O)."""
+
+    invoice_id: uuid.UUID
+    price: builder.Price
+
+
+async def active_charges(session: AsyncSession, lesson_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, ActiveCharge]:
+    """The active charge of each lesson among ``lesson_ids`` that has one, in one statement."""
     if not lesson_ids:
         return {}
     found = await session.execute(
-        select(LessonCharge.lesson_id, LessonCharge.invoice_id).where(
-            LessonCharge.lesson_id.in_(set(lesson_ids)), LessonCharge.voided_at.is_(None)
-        )
+        select(
+            LessonCharge.lesson_id,
+            LessonCharge.invoice_id,
+            LessonCharge.rate_cents_per_hour,
+            LessonCharge.rate_source,
+            LessonCharge.amount_cents,
+        ).where(LessonCharge.lesson_id.in_(set(lesson_ids)), LessonCharge.voided_at.is_(None))
     )
-    return {lesson_id: invoice_id for lesson_id, invoice_id in found}
+    return {
+        lesson_id: ActiveCharge(
+            invoice_id,
+            builder.Price(builder.ResolvedRate(rate, builder.RateSource(source.value)), amount),
+        )
+        for lesson_id, invoice_id, rate, source, amount in found
+    }
 
 
 async def with_charge_history(session: AsyncSession, lesson_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:

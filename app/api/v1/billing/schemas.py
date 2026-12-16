@@ -196,18 +196,24 @@ class LessonResponse(ApiModel):
     planned_minutes: int | None
     """The appointment's length in whole minutes as the import last saw it; `null` for a lesson added by hand."""
     rate_cents_per_hour: int
-    """The rate the lesson is priced at now, in cents per hour: its own rate, else its student's rate valid on its
-    Berlin day, else the default - as the invoice preview resolves it. The own rate is this one when `rate_source` is
-    `lesson`."""
+    """The rate the lesson is priced at, in cents per hour - a price to show, never to send back as the
+    `rate_cents_per_hour` of a write, which sets an own rate (see `own_rate_cents_per_hour`). With an active charge,
+    the rate frozen on it; else its own rate, its student's rate valid on its Berlin day, or the default, as the
+    invoice preview resolves it now."""
     rate_source: RateSource
     """Where the rate comes from: `lesson` (its own rate), `student` (the student's rate valid on the lesson's Berlin
     day) or `default`."""
     amount_cents: int
-    """What the lesson costs at that rate, in cents: `minutes // 15 * (rate_cents_per_hour // 4)` - the amount the
-    invoice preview would freeze now. Shown on every lesson, billable or not."""
+    """What the lesson costs at that rate, in cents: `minutes // 15 * (rate_cents_per_hour // 4)`. With an active
+    charge, the amount frozen on it; else the amount the invoice preview would freeze now. Shown on every lesson,
+    billable or not."""
+    own_rate_cents_per_hour: int | None
+    """The lesson's own rate in cents per hour, or `null` when it has none and takes the student's rate or the default.
+    This is what `rate_cents_per_hour` of `POST /lessons` and `PATCH /lessons/{lesson_id}` sets: seed an own-rate
+    input from it."""
     route: LessonRoute
-    """How the lesson is billed, by its stored payer: `invoice` (on an invoice the knotum API creates in sevDesk), or
-    `manual` (the payer is billed by hand, so it never reaches a draft)."""
+    """How the lesson is billed, by its stored payer: `invoice` (on an invoice the knotum API creates in sevDesk; also
+    a lesson without a stored payer), or `manual` (the payer is billed by hand, so it never reaches a draft)."""
     invoice_id: uuid.UUID | None
     """ID of the invoice the lesson's active charge is on; `null` while it has no active charge."""
     prepaid_account_id: uuid.UUID | None
@@ -245,6 +251,7 @@ class LessonResponse(ApiModel):
             rate_cents_per_hour=read.price.rate.cents_per_hour,
             rate_source=RateSource(read.price.rate.source.value),
             amount_cents=read.price.amount_cents,
+            own_rate_cents_per_hour=lesson.rate_cents_per_hour,
             route=read.route,
             invoice_id=read.invoice_id,
             prepaid_account_id=None,
@@ -270,7 +277,8 @@ class LessonCreateRequest(ApiModel):
     """The duration, a multiple of 15."""
     rate_cents_per_hour: CentsPerHour | None = None
     """The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the
-    default."""
+    default. A read's `rate_cents_per_hour` is the resolved price and is never sent here; a read's
+    `own_rate_cents_per_hour` is this value."""
     note: Note | None = None
     """Free-text note."""
 
@@ -300,7 +308,8 @@ class LessonUpdateRequest(ApiModel):
     """The duration, a multiple of 15 - corrected when a lesson ran differently."""
     rate_cents_per_hour: CentsPerHour | None | MISSING = MISSING
     """The lesson's own rate in cents per hour, divisible by 4; `null` falls back to the student's rate or the
-    default."""
+    default. A read's `rate_cents_per_hour` is the resolved price and must not be sent back here - it would freeze the
+    price as an own rate; seed this field from the read's `own_rate_cents_per_hour`."""
     note: Note | None | MISSING = MISSING
     """Free-text note; `null` clears it."""
 
@@ -408,7 +417,8 @@ class LessonQuoteRequest(ApiModel):
     """The duration, a multiple of 15."""
     rate_cents_per_hour: CentsPerHour | None = None
     """The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the
-    default."""
+    default. For a lesson that exists, send its read's `own_rate_cents_per_hour`, never its resolved
+    `rate_cents_per_hour`."""
 
 
 class LessonQuote(ApiModel):

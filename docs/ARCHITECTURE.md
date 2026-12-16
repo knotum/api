@@ -75,7 +75,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `calendar.py` (the import), `calendar_aliases.py`, `jobs.py` (billing's job handlers: `billing.import_calendar`,
   `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of `billing.sync_state`, and
   `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`, `require_not_charged`,
-  `with_charge_history`, `active_invoices`), `invoices.py` (`is_open`, the open lessons), `preview.py` (the invoice
+  `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the open lessons), `preview.py` (the invoice
   preview), `sevdesk.py` (sevDesk for billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py`
   and `builder.py` (the planned invoice; pure), `errors.py` (the error catalog). Imports only `app.core`,
   `app.integrations`, the CRM services, `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
@@ -501,14 +501,16 @@ payment page's client, in no role and never vouched.
 - **Prices on the reads.** Every `LessonResponse` - the lesson routes, the calendar assignment and the open lessons - is
   built by `lesson_reads` in `lessons.py` at a fixed number of statements per page: occurrences, the names of the
   students and stored payers (`display_names`), the students' rates (`student_rates` in `rates.py`), the payers' manual
-  marks (`manual_payers`) and the active charges (`active_invoices`). Its price is `builder.price` - `amount_cents` over
-  `resolve_rate`, the function `build_invoice` prices a position with - at the request's time and
-  `BILLING__DEFAULT_RATE_CENTS_PER_HOUR` (decision AL): `rate_cents_per_hour` with its `rate_source` and `amount_cents`,
-  beside the route and the active charge's `invoice_id` (`prepaid_account_id` stays `null` until SFP-1a). `POST
-  /billing/lessons/quote` (`quote_lesson`, `billing:read`) prices a lesson not yet added the same way, with the payer
-  the CRM resolves now and its route; the cancellation preview adds the lesson's amount. None of them stores anything or
-  calls sevDesk. `GET /billing/subjects` pages the labels of `part_ids` - the configuration the preview checks
-  `subject_without_part` against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
+  marks (`manual_payers`) and the active charges with their frozen price (`active_charges`). A lesson with an active
+  charge shows the charge's rate, source and amount (decisions F and O, money rule 2); every other lesson is priced by
+  `builder.price` - `amount_cents` over `resolve_rate`, the function `build_invoice` prices a position with - at the
+  request's time and `BILLING__DEFAULT_RATE_CENTS_PER_HOUR` (decision AL). The read carries `rate_cents_per_hour` with
+  its `rate_source` and `amount_cents`, the lesson's own rate apart as `own_rate_cents_per_hour` - what the writes'
+  `rate_cents_per_hour` sets -, the route and the active charge's `invoice_id` (`prepaid_account_id` stays `null` until
+  SFP-1a). `POST /billing/lessons/quote` (`quote_lesson`, `billing:read`) prices a lesson not yet added the same way,
+  with the payer the CRM resolves now and its route; the cancellation preview takes the lesson read's amount. None of
+  them stores anything or calls sevDesk. `GET /billing/subjects` pages the labels of `part_ids` - the configuration the
+  preview checks `subject_without_part` against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's error class and the last success's counts (decision AJ); `record_sync` is its one
   writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing

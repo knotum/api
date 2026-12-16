@@ -145,7 +145,9 @@ async def test_minutes_before_is_exact_across_the_clock_changes_and_the_preview_
     cancelled_at: str,
     expected: tuple[int, str, bool],
 ):
-    """The preview shows what the read shows once the same cancellation is recorded (BIL-24, BIL-25)."""
+    """The preview shows what the read shows once the same cancellation is recorded (BIL-24, BIL-25), the amount at
+    the student's rate included (BIL-29)."""
+    assert (await client.put(f"/students/{student}/rates/2026-01-01", json={"cents_per_hour": 3200})).status_code == 200
     lesson = await _lesson(client, student, starts_at=starts_at)
     before = await _stored(session, lesson)
 
@@ -157,7 +159,7 @@ async def test_minutes_before_is_exact_across_the_clock_changes_and_the_preview_
 
     minutes, notice, suggest_billable = expected
     assert preview.json() == {
-        "amount_cents": 3000,
+        "amount_cents": 3200,
         "minutes_before": minutes,
         "notice": notice,
         "suggest_billable": suggest_billable,

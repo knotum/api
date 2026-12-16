@@ -1910,7 +1910,7 @@
                 "type": "null"
               }
             ],
-            "description": "The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the\ndefault.",
+            "description": "The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the\ndefault. A read's `rate_cents_per_hour` is the resolved price and is never sent here; a read's\n`own_rate_cents_per_hour` is this value.",
             "title": "Rate Cents Per Hour"
           },
           "starts_at": {
@@ -2087,7 +2087,7 @@
                 "type": "null"
               }
             ],
-            "description": "The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the\ndefault.",
+            "description": "The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the\ndefault. For a lesson that exists, send its read's `own_rate_cents_per_hour`, never its resolved\n`rate_cents_per_hour`.",
             "title": "Rate Cents Per Hour"
           },
           "starts_at": {
@@ -2118,7 +2118,7 @@
         "description": "One appointment of one student.",
         "properties": {
           "amount_cents": {
-            "description": "What the lesson costs at that rate, in cents: `minutes // 15 * (rate_cents_per_hour // 4)` - the amount the\ninvoice preview would freeze now. Shown on every lesson, billable or not.",
+            "description": "What the lesson costs at that rate, in cents: `minutes // 15 * (rate_cents_per_hour // 4)`. With an active\ncharge, the amount frozen on it; else the amount the invoice preview would freeze now. Shown on every lesson,\nbillable or not.",
             "title": "Amount Cents",
             "type": "integer"
           },
@@ -2203,6 +2203,18 @@
             "description": "Free-text note.",
             "title": "Note"
           },
+          "own_rate_cents_per_hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lesson's own rate in cents per hour, or `null` when it has none and takes the student's rate or the default.\nThis is what `rate_cents_per_hour` of `POST /lessons` and `PATCH /lessons/{lesson_id}` sets: seed an own-rate\ninput from it.",
+            "title": "Own Rate Cents Per Hour"
+          },
           "payer_id": {
             "anyOf": [
               {
@@ -2267,7 +2279,7 @@
             "title": "Prepaid Account Id"
           },
           "rate_cents_per_hour": {
-            "description": "The rate the lesson is priced at now, in cents per hour: its own rate, else its student's rate valid on its\nBerlin day, else the default - as the invoice preview resolves it. The own rate is this one when `rate_source` is\n`lesson`.",
+            "description": "The rate the lesson is priced at, in cents per hour - a price to show, never to send back as the\n`rate_cents_per_hour` of a write, which sets an own rate (see `own_rate_cents_per_hour`). With an active charge,\nthe rate frozen on it; else its own rate, its student's rate valid on its Berlin day, or the default, as the\ninvoice preview resolves it now.",
             "title": "Rate Cents Per Hour",
             "type": "integer"
           },
@@ -2277,7 +2289,7 @@
           },
           "route": {
             "$ref": "#/components/schemas/LessonRoute",
-            "description": "How the lesson is billed, by its stored payer: `invoice` (on an invoice the knotum API creates in sevDesk), or\n`manual` (the payer is billed by hand, so it never reaches a draft)."
+            "description": "How the lesson is billed, by its stored payer: `invoice` (on an invoice the knotum API creates in sevDesk; also\na lesson without a stored payer), or `manual` (the payer is billed by hand, so it never reaches a draft)."
           },
           "starts_at": {
             "description": "When the lesson starts, in UTC. Lessons are billed by its day in `Europe/Berlin`.",
@@ -2332,6 +2344,7 @@
           "rate_cents_per_hour",
           "rate_source",
           "amount_cents",
+          "own_rate_cents_per_hour",
           "route",
           "invoice_id",
           "prepaid_account_id",
@@ -2408,7 +2421,7 @@
                 "type": "null"
               }
             ],
-            "description": "The lesson's own rate in cents per hour, divisible by 4; `null` falls back to the student's rate or the\ndefault.",
+            "description": "The lesson's own rate in cents per hour, divisible by 4; `null` falls back to the student's rate or the\ndefault. A read's `rate_cents_per_hour` is the resolved price and must not be sent back here - it would freeze the\nprice as an own rate; seed this field from the read's `own_rate_cents_per_hour`.",
             "title": "Rate Cents Per Hour"
           },
           "starts_at": {
