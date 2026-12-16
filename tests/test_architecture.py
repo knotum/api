@@ -182,6 +182,33 @@ FORBIDDEN_NAMES = {
             },
             id="billing-calendar-rules",
         ),
+        pytest.param("app/services/billing/money.py", set(), id="billing-money"),
+        pytest.param("app/services/billing/texts.py", set(), id="billing-texts"),
+        pytest.param(
+            "app/services/billing/berlin.py",
+            {"datetime.date", "datetime.datetime", "zoneinfo.ZoneInfo"},
+            id="billing-berlin",
+        ),
+        pytest.param(
+            "app/services/billing/builder.py",
+            {
+                "collections.abc.Iterable",
+                "collections.abc.Mapping",
+                "collections.abc.Sequence",
+                "dataclasses.dataclass",
+                "datetime.date",
+                "datetime.datetime",
+                "datetime.timedelta",
+                "enum.StrEnum",
+                "uuid.UUID",
+                "app.services.billing.texts",
+                "app.services.billing.berlin.BILLING_TIME_ZONE",
+                "app.services.billing.berlin.berlin_day",
+                "app.services.billing.money.amount_cents",
+                "app.services.billing.money.quantity",
+            },
+            id="billing-builder",
+        ),
         pytest.param(
             "app/services/calendar/rules.py",
             {
@@ -330,10 +357,18 @@ def test_the_contact_link_lookup_covers_every_unique_key_of_its_table():
     assert unique_keys == {(key.key,) for key in payers.SEVDESK_CONTACT_KEYS}
 
 
-def test_the_payment_request_lookup_holds_no_float():
-    """BIL-16, money rule 1: the open amount is ``int`` cents from ``Money`` - no ``float``, no float literal and no
-    true division in the lookup."""
-    (source,) = _sources("app/services/billing/payment_requests.py")
+@pytest.mark.parametrize(
+    "path",
+    [
+        "app/services/billing/payment_requests.py",
+        "app/services/billing/money.py",
+        "app/services/billing/builder.py",
+    ],
+)
+def test_a_money_module_holds_no_float(path: str):
+    """BIL-16, money rule 1: an amount is ``int`` cents - the lookup's open amount from ``Money``, the builders' from
+    rule G - with no ``float``, no float literal and no true division in the module."""
+    (source,) = _sources(path)
     tree = ast.parse(source.read_text())
     found = _mentions(tree, {"float"})
     found += [
