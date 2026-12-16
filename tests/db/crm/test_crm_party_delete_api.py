@@ -27,6 +27,7 @@ from app.core.db.models import (
     PartyRelation,
     PartyRelationType,
     PartyType,
+    PayerDeferral,
     Person,
     PreferredMeetingTool,
     Rate,
@@ -38,6 +39,7 @@ from app.core.db.models import (
     Tutor,
     TutorSubject,
 )
+from app.services.billing import payers
 
 pytestmark = pytest.mark.db
 
@@ -90,6 +92,9 @@ LINKS = {
         part_name="Mathe-Online",
         principal_type="application",
         principal_id="operator",
+    ),
+    "payer_deferral": lambda party_id: PayerDeferral(
+        payer_party_id=party_id, until=date(2026, 12, 24), principal_type="application", principal_id="operator"
     ),
 }
 # The rows a link needs before it can be written, each flushed in turn: nothing orders unrelated models.
@@ -176,6 +181,21 @@ async def test_delete_is_409_party_in_use_while_the_party_is_a_lessons_payer(
     assert await _count(session, Party, Party.id == payer_id) == 1
     assert await _count(session, Lesson, Lesson.payer_party_id == payer_id) == 1
     assert (await client.get(f"/parties/{payer_id}")).json() == payer
+
+
+async def test_a_deferred_party_can_be_deleted_once_its_deferral_is_released(
+    client: AsyncClient, session: AsyncSession
+):
+    """BIL-30: the deferral is the one row that keeps the payer, and `DELETE .../deferral` releases it."""
+    party_id = uuid.UUID((await _person(client))["id"])
+    session.add(LINKS["payer_deferral"](party_id))
+    await session.flush()
+
+    refused = await client.delete(f"/parties/{party_id}")
+    await payers.delete_deferral(session, party_id)
+
+    assert refused.json() == {"detail": "Party is still in use: payer_deferral", "code": "party_in_use"}
+    assert (await client.delete(f"/parties/{party_id}")).status_code == 204
 
 
 async def test_a_deactivated_discord_link_goes_with_its_party(client: AsyncClient, session: AsyncSession):

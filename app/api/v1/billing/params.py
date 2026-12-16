@@ -10,8 +10,10 @@ from pydantic import Field
 
 from app.api.v1.common import PageParams
 from app.api.v1.common.pagination import MAX_PAGE_LIMIT
+from app.core.auth import Principal, Scope, require_scopes
 from app.core.config import BillingSettings, get_settings
 from app.core.db.models import LessonStatus
+from app.services.billing.blocks import BlockState
 from app.services.billing.calendar import CalendarReader, graph_calendar
 from app.services.billing.payment_requests import INVOICE_NUMBER_PATTERN
 from app.services.billing.sevdesk import SevdeskConnect, part_ids, sevdesk_connect
@@ -111,6 +113,18 @@ class BillableLessonListParams(PageParams):
 
 
 type BillableLessonListQuery = Annotated[BillableLessonListParams, Query()]
+
+
+class PayerBlockListParams(PageParams):
+    """Filters of `GET /billable-payers`."""
+
+    state: BlockState | None = Field(None, description="Only blocks in this state: `ready`, `deferred` or `blocked`.")
+
+
+type PayerBlockListQuery = Annotated[PayerBlockListParams, Query()]
+
+# A billing write that stores who made it (`billing.payer_deferral`): the guard, and the principal it admits.
+BillingWriter = Annotated[Principal, require_scopes(Scope.BILLING_WRITE)]
 
 
 def get_calendar_reader() -> CalendarReader:

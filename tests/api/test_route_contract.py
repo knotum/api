@@ -520,6 +520,18 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("DELETE", "/api/v1/billing/parties/{party_id}/manual-billing"): _billing(
         "payers.delete_manual_payer", PARTY_NOT_FOUND
     ),
+    ("PUT", "/api/v1/billing/parties/{party_id}/deferral"): _billing(
+        "payers.put_deferral",
+        PARTY_NOT_FOUND,
+        (
+            billing.DeferralNotAfterTodayError(INTERNAL),
+            422,
+            "deferral_not_after_today",
+            "A deferral must end on a day after today",
+        ),
+        json={"until": "2026-12-24"},
+    ),
+    ("DELETE", "/api/v1/billing/parties/{party_id}/deferral"): _billing("payers.delete_deferral", PARTY_NOT_FOUND),
     ("POST", "/api/v1/billing/calendar/import"): _billing(
         "calendar.import_calendar",
         (
@@ -554,6 +566,8 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/billing/calendar/events/{event_id}/dismiss"): _billing("calendar.dismiss_event", EVENT_NOT_FOUND),
     ("GET", "/api/v1/billing/calendar/aliases"): Route(Scope.BILLING_READ),
     ("GET", "/api/v1/billing/billable-lessons"): Route(Scope.BILLING_READ),
+    ("GET", "/api/v1/billing/billable-payers"): Route(Scope.BILLING_READ),
+    ("GET", "/api/v1/billing/billable-payers/summary"): Route(Scope.BILLING_READ),
     ("POST", "/api/v1/billing/invoices/preview"): _billing(
         "preview.preview_invoice",
         LESSON_NOT_FOUND,
@@ -689,7 +703,8 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
             assert INTERNAL not in response.text
 
 
-# A body each request model refuses: the route reads its body through that model (BIL-2, BIL-8, BIL-13, BIL-48).
+# A body each request model refuses: the route reads its body through that model (BIL-2, BIL-8, BIL-13, BIL-30,
+# BIL-48).
 REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("PUT", "/api/v1/billing/students/{party_id}/rates/{valid_from}"): {"cents_per_hour": -4},
     ("POST", "/api/v1/billing/calendar/import"): {"first_day": "2026-11-08", "last_day": "2026-11-02"},
@@ -699,6 +714,7 @@ REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
         "minutes": 50,
     },
     ("PUT", "/api/v1/billing/parties/{party_id}/sevdesk-contact"): {"sevdesk_contact_id": "04711"},
+    ("PUT", "/api/v1/billing/parties/{party_id}/deferral"): {"until": "2026-12-24T10:00:00+01:00"},
     ("POST", "/api/v1/billing/invoices/preview"): {"lesson_ids": [ID, ID]},
     ("POST", "/api/v1/billing/lessons/quote"): {
         "student_id": ID,
@@ -835,6 +851,7 @@ BILLING_SPEC_CATALOG = {
     "PrepaidAccountStartsBeforeLastCloseError", "PrepaidEntryAlreadyVoidedError",
     "UnknownStudentError", "RateNotQuarterHourError", "LessonNotBillableError", "CalendarEventNotAssignableError",
     "MixedPayersError", "InvoiceBlockedError", "PrepaidEntryNotVoidableError", "TopupAmountOutOfRangeError",
+    "DeferralNotAfterTodayError",
     "SevdeskUnavailableError", "SevdeskRefusedError", "CalendarUnavailableError", "InvoiceNotPayableError",
 }  # fmt: skip
 

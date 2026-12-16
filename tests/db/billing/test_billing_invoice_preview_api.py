@@ -204,6 +204,23 @@ async def test_a_changed_rate_duration_part_name_or_contact_gives_another_finger
     assert after["fingerprint"] != before["fingerprint"]
 
 
+async def test_a_deferral_changes_neither_the_preview_nor_its_fingerprint(
+    client: AsyncClient, session: AsyncSession, fake: FakeSevdesk, student: uuid.UUID
+):
+    """BIL-30, decision AB: a deferral groups and never blocks - the preview, and the create that compares its
+    fingerprint, ignore it."""
+    payer = await _payer(client, session, student)
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+    before = (await _preview(client, lesson_id)).json()
+
+    until = (_NOW + timedelta(days=30)).date().isoformat()
+    assert (await client.put(f"/parties/{payer}/deferral", json={"until": until})).status_code == 200
+    deferred = (await _preview(client, lesson_id)).json()
+
+    assert before["fingerprint"] is not None
+    assert deferred == before
+
+
 async def test_a_changed_payer_warns_blocks_nothing_and_a_kept_payer_fingerprints_apart_from_a_resolved_one(
     client: AsyncClient, session: AsyncSession, fake: FakeSevdesk, student: uuid.UUID
 ):

@@ -1,4 +1,5 @@
-"""`just seed-demo`: synthetic families, students, payers, rates and lessons for local screens (billing spec, SF2-3).
+"""`just seed-demo`: synthetic families, students, payers, rates, lessons and a deferral for local screens (billing
+spec, SF2-3, SF5-6).
 
 Its payers are linked to the contacts of the fake sevDesk client, whose parts name its subjects
 (``app/integrations/sevdesk/fake.py``): a local API with ``SEVDESK__MODE=fake`` previews and plans their invoices
@@ -36,7 +37,7 @@ from app.core.db.models import (
 from app.core.errors import DomainError
 from app.integrations.sevdesk.fake import FAKE_CONTACTS
 from app.services.billing import lessons, payers, rates
-from app.services.billing.berlin import BILLING_TIME_ZONE
+from app.services.billing.berlin import BILLING_TIME_ZONE, berlin_midnight
 from app.services.billing.errors import LessonAlreadyExistsError
 from app.services.crm import persons, relations
 from app.services.crm.inputs import NewContactInfo, StudentRoleData, normalize_contact_value
@@ -98,6 +99,10 @@ SEVDESK_CONTACTS = {"A": str(FAKE_CONTACTS[0].id), "D": str(FAKE_CONTACTS[1].id)
 """Each payer's sevDesk contact: one of the fake's (``SEVDESK__MODE=fake``), so a preview of the demo data plans an
 invoice against the fake client and never names a real contact."""
 
+DEFERRED = "D"
+"""The payer whose block is deferred until the first day of the next Berlin month (decision AB): the same day all
+month, so a rerun changes nothing, and always after today."""
+
 RATES = (
     DemoRate("B", date(2026, 1, 1), 3200),
     DemoRate("C", date(2026, 1, 1), 2800),
@@ -129,6 +134,7 @@ class SeedReport:
     relations: int
     rates: int
     sevdesk_contacts: int
+    deferrals: int
 
     def lines(self) -> list[str]:
         return [
@@ -137,6 +143,7 @@ class SeedReport:
             f"rates: {self.rates} in place",
             f"sevdesk contacts: {self.sevdesk_contacts} in place, the fake's",
             f"lessons: {self.lessons_created} created, {len(LESSONS) - self.lessons_created} already there",
+            f"deferrals: {self.deferrals} in place",
         ]
 
 
@@ -166,12 +173,23 @@ async def seed(session: AsyncSession, *, today: date) -> SeedReport:
         month = previous_month if lesson.previous_month else current_month
         lessons_created += await _ensure_lesson(session, party_ids[lesson.student], lesson, month=month)
 
+    next_month = (current_month + timedelta(days=31)).replace(day=1)
+    await payers.put_deferral(
+        session,
+        party_ids[DEFERRED],
+        until=next_month,
+        now=berlin_midnight(today),
+        principal_type="cli",
+        principal_id="seed-demo",
+    )
+
     return SeedReport(
         persons_created,
         lessons_created,
         relations=len(RELATIONS),
         rates=len(RATES),
         sevdesk_contacts=len(SEVDESK_CONTACTS),
+        deferrals=1,
     )
 
 

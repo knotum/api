@@ -119,23 +119,25 @@ async def preview_invoice(
     warnings: dict[PreviewWarning, list[uuid.UUID]] = {code: [] for code in PreviewWarning}
     for state in selected:
         lesson = state.lesson
-        for code in _lesson_blockers(state, resolutions[lesson.student_party_id], part_ids):
+        lesson_blockers, lesson_warnings = lesson_findings(
+            lesson,
+            route=route_lesson(lesson.payer_party_id, manual_payers),
+            resolution=resolutions[lesson.student_party_id],
+            contact_linked=contact_id is not None,
+            part_ids=part_ids,
+        )
+        for code in [*_open_blockers(state), *lesson_blockers]:
             blockers[code].append(lesson.id)
-        if lesson.payer_party_id is not None:
-            if contact_id is None:
-                blockers[PreviewBlocker.NO_SEVDESK_CONTACT].append(lesson.id)
-            if route_lesson(lesson.payer_party_id, manual_payers) is LessonRoute.MANUAL:
-                blockers[PreviewBlocker.MANUAL_PAYER].append(lesson.id)
-            if _payer_changed(lesson.payer_party_id, resolutions[lesson.student_party_id]):
-                warnings[PreviewWarning.PAYER_CHANGED].append(lesson.id)
+        for code in lesson_warnings:
+            warnings[code].append(lesson.id)
 
     names = await display_names(session, [payer_id] if payer_id is not None else [])
     preview = InvoicePreview(
         lesson_ids=tuple(lesson.id for lesson in lessons),
         payer_id=payer_id,
         payer_name=names.get(payer_id) if payer_id is not None else None,
-        blockers=_findings(blockers),
-        warnings=_findings(warnings),
+        blockers=findings(blockers),
+        warnings=findings(warnings),
         invoice=None,
         fingerprint=None,
     )
@@ -219,27 +221,47 @@ async def _payer_marks(session: AsyncSession, payer_id: uuid.UUID | None) -> tup
     return contact_id, await manual_payers(session, [payer_id])
 
 
-def _lesson_blockers(
-    state: _LessonState, resolution: PayerResolution, part_ids: Mapping[str, int]
-) -> list[PreviewBlocker]:
-    """The blockers that belong to the lesson itself; the payer's own come from its marks.
+def _open_blockers(state: _LessonState) -> list[PreviewBlocker]:
+    """The blockers of a lesson that is not open.
 
     ``is_open`` is the conjunction billable, ended, uncharged - the same predicates the billable-lessons list uses.
     The closed list names two codes for it, so the preview splits it: not billable or charged is
     ``lesson_not_open``, not ended ``lesson_not_ended``; a lesson that fails both reports both."""
-    lesson = state.lesson
     found = []
-    if not lesson.billable or state.charged:
+    if not state.lesson.billable or state.charged:
         found.append(PreviewBlocker.LESSON_NOT_OPEN)
     if not state.ended:
         found.append(PreviewBlocker.LESSON_NOT_ENDED)
-    if resolution.ambiguous:
-        found.append(PreviewBlocker.PAYER_AMBIGUOUS)
-    if lesson.billable and lesson.payer_party_id is None:
-        found.append(PreviewBlocker.PAYER_MISSING)
-    if lesson.subject not in part_ids:
-        found.append(PreviewBlocker.SUBJECT_WITHOUT_PART)
     return found
+
+
+def lesson_findings(
+    lesson: Lesson,
+    *,
+    route: LessonRoute,
+    resolution: PayerResolution,
+    contact_linked: bool,
+    part_ids: Mapping[str, int],
+) -> tuple[list[PreviewBlocker], list[PreviewWarning]]:
+    """The blockers and warnings of a lesson that need no sevDesk read - the preview's and a payer block's
+    (``blocks.py``) alike: its student's payer now (``resolution``), its stored payer's sevDesk contact
+    (``contact_linked``) and route, and its subject's part. Whether the lesson is open is the preview's own check."""
+    blockers = []
+    warnings = []
+    if resolution.ambiguous:
+        blockers.append(PreviewBlocker.PAYER_AMBIGUOUS)
+    if lesson.billable and lesson.payer_party_id is None:
+        blockers.append(PreviewBlocker.PAYER_MISSING)
+    if lesson.payer_party_id is not None:
+        if not contact_linked:
+            blockers.append(PreviewBlocker.NO_SEVDESK_CONTACT)
+        if route is LessonRoute.MANUAL:
+            blockers.append(PreviewBlocker.MANUAL_PAYER)
+        if _payer_changed(lesson.payer_party_id, resolution):
+            warnings.append(PreviewWarning.PAYER_CHANGED)
+    if lesson.subject not in part_ids:
+        blockers.append(PreviewBlocker.SUBJECT_WITHOUT_PART)
+    return blockers, warnings
 
 
 def _payer_changed(stored: uuid.UUID, resolution: PayerResolution) -> bool:
@@ -247,7 +269,8 @@ def _payer_changed(stored: uuid.UUID, resolution: PayerResolution) -> bool:
     return resolution.payer_id is not None and resolution.payer_id != stored
 
 
-def _findings[Code: StrEnum](found: Mapping[Code, list[uuid.UUID]]) -> tuple[Finding[Code], ...]:
+def findings[Code: StrEnum](found: Mapping[Code, list[uuid.UUID]]) -> tuple[Finding[Code], ...]:
+    """The codes that concern a lesson, each with its lessons, in the order of ``found``."""
     return tuple(Finding(code, tuple(lesson_ids)) for code, lesson_ids in found.items() if lesson_ids)
 
 
