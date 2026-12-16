@@ -2,9 +2,9 @@
 
 The models declare only what the import, the tagging, the sync and the subscriptions use and ignore the rest. Times
 arrive in UTC (the client asks for it) with seven fractional digits; ``originalStart`` may be missing or ``null``,
-and an empty subject or location may be ``null`` too - each reads as its default. A name, a subject and a location
-stay out of ``repr``, and so does an id of the tagging's, the sync's and the subscriptions' models, a subscription's
-resource and a delta link.
+an empty subject or location may be ``null`` too, and so may ``showAs`` - each reads as its default (``showAs``:
+``unknown``, also for a value outside Graph's six). A name, a subject and a location stay out of ``repr``, and so
+does an id of the tagging's, the sync's and the subscriptions' models, a subscription's resource and a delta link.
 """
 
 from dataclasses import dataclass, field

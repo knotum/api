@@ -1372,9 +1372,11 @@ TENTATIVE_DAY = dt.date(2026, 12, 2)
 TENTATIVE_START = dt.datetime(2026, 12, 2, 15, tzinfo=dt.UTC)
 
 
-async def test_a_tentative_appointment_gets_no_lesson_until_the_next_import_reads_it_busy(
-    session: AsyncSession, fake: FakeGraph, run
+@pytest.mark.parametrize("show_as", ["busy", None], ids=["busy", "show-as-missing"])
+async def test_a_tentative_appointment_gets_no_lesson_until_an_import_reads_it_no_longer_tentative(
+    session: AsyncSession, fake: FakeGraph, run, show_as: str | None
 ):
+    """A `showAs` that is not `tentative` - `busy`, or one read as `unknown` - is judged by the rest of the rules."""
     await new_student(session, MAX)
     answer_view(fake, [graph_event("offered", "Mathe mit Max Mustermann", TENTATIVE_START, show_as="tentative")])
 
@@ -1383,7 +1385,7 @@ async def test_a_tentative_appointment_gets_no_lesson_until_the_next_import_read
     assert (event.reason, event.title_name, event.changed) == (NoLessonReason.TENTATIVE, None, False)
     assert await _lessons(session) == []
 
-    answer_view(fake, [graph_event("offered", "Mathe mit Max Mustermann", TENTATIVE_START, show_as="busy")])
+    answer_view(fake, [graph_event("offered", "Mathe mit Max Mustermann", TENTATIVE_START, show_as=show_as)])
 
     assert await run(TENTATIVE_DAY, TENTATIVE_DAY) == ImportCounts(occurrences=1, lessons_created=1)
     lesson = await _lesson_of(session, "offered")

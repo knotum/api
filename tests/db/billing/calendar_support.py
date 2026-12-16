@@ -76,14 +76,15 @@ def graph_event(
     categories: Iterable[str] = (),
     all_day: bool = False,
     location: str = "",
-    show_as: str = "busy",
+    show_as: str | None = "busy",
 ) -> dict[str, Any]:
-    """A ``calendarView`` item in the shape of the fixtures, times in UTC with seven fractional digits."""
+    """A ``calendarView`` item in the shape of the fixtures, times in UTC with seven fractional digits; ``show_as``
+    ``None`` leaves ``showAs`` out."""
 
     def utc(moment: dt.datetime) -> dict[str, str]:
         return {"dateTime": moment.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.0000000"), "timeZone": "UTC"}
 
-    return {
+    event = {
         "id": event_id,
         "type": "singleInstance",
         "subject": subject,
@@ -96,6 +97,7 @@ def graph_event(
         "location": {"displayName": location},
         "showAs": show_as,
     }
+    return event if show_as is not None else {key: value for key, value in event.items() if key != "showAs"}
 
 
 def moved(event: dict[str, Any], start: dt.datetime | None = None, minutes: int | None = None) -> dict[str, Any]:
