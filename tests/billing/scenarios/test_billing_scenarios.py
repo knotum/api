@@ -31,13 +31,14 @@ def test_the_builders_plan_a_golden_scenario_exactly(path: Path):
     proposal, so this checks the builders against the proposals too."""
     scenario = Scenario.model_validate_json(path.read_bytes())
     given = scenario.input
-    ids = {key: uuid.uuid4() for key in [*(s.key for s in given.students), *(lesson.key for lesson in given.lessons)]}
+    students = {student.key: uuid.uuid4() for student in given.students}
+    lessons = {lesson.key: uuid.uuid4() for lesson in given.lessons}
 
     planned = build_invoice(
         [
             BillableLesson(
-                ids[lesson.key],
-                ids[lesson.student],
+                lessons[lesson.key],
+                students[lesson.student],
                 lesson.subject,
                 lesson.starts_at,
                 lesson.minutes,
@@ -45,16 +46,17 @@ def test_the_builders_plan_a_golden_scenario_exactly(path: Path):
             )
             for lesson in given.lessons
         ],
-        rates=[StudentRate(ids[rate.student], rate.valid_from, rate.cents_per_hour) for rate in given.rates],
+        rates=[StudentRate(students[rate.student], rate.valid_from, rate.cents_per_hour) for rate in given.rates],
         default_cents_per_hour=given.default_rate_cents_per_hour,
-        first_names={ids[student.key]: student.firstname for student in given.students},
+        first_names={students[student.key]: student.firstname for student in given.students},
         parts={subject: Part(part.id, part.name) for subject, part in given.sevdesk.parts.items()},
         as_of=given.now,
     )
 
     expected = scenario.expected.model_dump(exclude={"total_notes", "save_invoice", "positions"})
     expected["positions"] = [position.model_dump(exclude={"notes"}) for position in scenario.expected.positions]
-    assert _as_expected(planned, {value: key for key, value in ids.items()}) == expected
+    keys = {value: key for key, value in [*students.items(), *lessons.items()]}
+    assert _as_expected(planned, keys) == expected
 
 
 def _as_expected(planned: PlannedInvoice, keys: dict[uuid.UUID, str]) -> dict[str, object]:
