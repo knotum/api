@@ -21,12 +21,14 @@ from app.core.db.models import (
     ManualPayer,
     Rate,
     SevdeskContact,
+    SyncSource,
 )
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
 from app.services.billing.lessons import CalendarState, LessonRead, Notice, minutes_before, suggestion
 from app.services.billing.payers import StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
+from app.services.billing.sync_state import SyncStatus
 from app.services.crm.inputs import require_storable_text
 
 # A lesson longer than a day is a typo. Rule G (minutes divisible by 15) is request validation: the catalog has no
@@ -670,4 +672,61 @@ class PaymentRequest(ApiModel):
             state=answer.state,
             open_amount_cents=answer.open_amount_cents,
             paypal=answer.paypal,
+        )
+
+
+class SyncSourceStatus(ApiModel):
+    """How current one of billing's copies is: times, an error's class and counts - no message, id or name."""
+
+    source: SyncSource
+    """The copy: `calendar_import` (the lesson calendar) or `invoice_refresh` (the invoices' state in sevDesk)."""
+    succeeded_at: AwareDatetime | None
+    """The last run that read everything; `null` before the first."""
+    attempted_at: AwareDatetime | None
+    """The last run, whatever its outcome; `null` for a source that never ran."""
+    failure: str | None
+    """The failing run's error class, such as `CalendarUnavailableError`; `null` after a success."""
+
+
+class CalendarImportStatus(SyncSourceStatus):
+    """The calendar import's state: the job's every run, and a successful `POST /calendar/import`."""
+
+    counts: CalendarImportResponse | None
+    """What the last successful run did; `null` before the first."""
+
+
+class InvoiceRefreshStatus(SyncSourceStatus):
+    """The invoice refresh's state: `null` times until the scheduled refresh runs."""
+
+    counts: dict[str, int] | None
+    """What the last successful run did; `null` before the first."""
+
+
+class SyncStatusResponse(ApiModel):
+    """How current billing's copy of the lesson calendar and of sevDesk is, one entry per source."""
+
+    calendar_import: CalendarImportStatus
+    """The lesson calendar: billing's import of the appointments."""
+    invoice_refresh: InvoiceRefreshStatus
+    """sevDesk: billing's read of the invoices' payment state."""
+
+    @classmethod
+    def from_model(cls, statuses: list[SyncStatus]) -> Self:
+        by_source = {status.source: status for status in statuses}
+        calendar, invoices = by_source[SyncSource.CALENDAR_IMPORT], by_source[SyncSource.INVOICE_REFRESH]
+        return cls(
+            calendar_import=CalendarImportStatus(
+                source=calendar.source,
+                succeeded_at=calendar.succeeded_at,
+                attempted_at=calendar.attempted_at,
+                failure=calendar.failure,
+                counts=None if calendar.counts is None else CalendarImportResponse.model_validate(calendar.counts),
+            ),
+            invoice_refresh=InvoiceRefreshStatus(
+                source=invoices.source,
+                succeeded_at=invoices.succeeded_at,
+                attempted_at=invoices.attempted_at,
+                failure=invoices.failure,
+                counts=None if invoices.counts is None else dict(invoices.counts),
+            ),
         )

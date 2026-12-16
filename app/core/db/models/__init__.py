@@ -24,6 +24,8 @@ from .billing import (
     LessonStatus,
     ManualPayer,
     Rate,
+    SyncSource,
+    SyncState,
 )
 from .calendar import Mailbox
 from .core import (
@@ -81,6 +83,8 @@ __all__ = [
     "CancellationReason",
     "ManualPayer",
     "Rate",
+    "SyncSource",
+    "SyncState",
     "Mailbox",
     "ClockodoCustomer",
     "ClockodoProject",

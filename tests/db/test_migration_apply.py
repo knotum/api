@@ -479,6 +479,12 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
         pytest.param(_JOB_INSERT.format("NULL, 'pending', 9, 8, NULL, NULL"), "ck_job_attempts", id="too many"),
         pytest.param(_JOB_INSERT.format("NULL, 'pending', -1, 8, NULL, NULL"), "ck_job_attempts", id="negative"),
         pytest.param(_JOB_INSERT.format("NULL, 'pending', 0, 0, NULL, NULL"), "ck_job_attempts", id="no attempt"),
+        # A sync state names one of billing's two sources (decision AJ).
+        pytest.param(
+            "INSERT INTO billing.sync_state (source, attempted_at) VALUES ('payments', now())",
+            "ck_sync_state_source",
+            id="unknown sync source",
+        ),
         # One mailbox per address, whatever its case, and per subscription.
         pytest.param(
             _MAILBOX_INSERT.format("'LESSONS.A@example.ORG', NULL"), "uq_mailbox_address_lower", id="address case"
@@ -657,6 +663,13 @@ _ROUND_TRIPS = [
             VALUES (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'cancelled', 'no_show');
         """,
         after="UPDATE billing.lesson SET cancellation_reason = 'emergency';",
+    ),
+    _RoundTrip(
+        "0026_billing_sync_state",
+        after="""
+        INSERT INTO billing.sync_state (source, succeeded_at, attempted_at, failure, counts)
+            VALUES ('calendar_import', now(), now(), NULL, '{"occurrences": 3, "lessons_created": 3}');
+        """,
     ),
 ]
 

@@ -773,6 +773,73 @@
         "title": "CalendarImportResponse",
         "type": "object"
       },
+      "CalendarImportStatus": {
+        "description": "The calendar import's state: the job's every run, and a successful `POST /calendar/import`.",
+        "properties": {
+          "attempted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last run, whatever its outcome; `null` for a source that never ran.",
+            "title": "Attempted At"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarImportResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the last successful run did; `null` before the first."
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The failing run's error class, such as `CalendarUnavailableError`; `null` after a success.",
+            "title": "Failure"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SyncSource",
+            "description": "The copy: `calendar_import` (the lesson calendar) or `invoice_refresh` (the invoices' state in sevDesk)."
+          },
+          "succeeded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last run that read everything; `null` before the first.",
+            "title": "Succeeded At"
+          }
+        },
+        "required": [
+          "source",
+          "succeeded_at",
+          "attempted_at",
+          "failure",
+          "counts"
+        ],
+        "title": "CalendarImportStatus",
+        "type": "object"
+      },
       "CalendarRule": {
         "additionalProperties": false,
         "description": "A rule that gives a calendar event its category. Rules are tried in order; the first whose title pattern and\nconditions all hold decides, and an event no rule matches keeps no category. An omitted condition does not\nconstrain.",
@@ -1504,6 +1571,77 @@
         ],
         "title": "HealthStatus",
         "type": "string"
+      },
+      "InvoiceRefreshStatus": {
+        "description": "The invoice refresh's state: `null` times until the scheduled refresh runs.",
+        "properties": {
+          "attempted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last run, whatever its outcome; `null` for a source that never ran.",
+            "title": "Attempted At"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the last successful run did; `null` before the first.",
+            "title": "Counts"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The failing run's error class, such as `CalendarUnavailableError`; `null` after a success.",
+            "title": "Failure"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SyncSource",
+            "description": "The copy: `calendar_import` (the lesson calendar) or `invoice_refresh` (the invoices' state in sevDesk)."
+          },
+          "succeeded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last run that read everything; `null` before the first.",
+            "title": "Succeeded At"
+          }
+        },
+        "required": [
+          "source",
+          "succeeded_at",
+          "attempted_at",
+          "failure",
+          "counts"
+        ],
+        "title": "InvoiceRefreshStatus",
+        "type": "object"
       },
       "LessonCancellation": {
         "description": "A recorded cancellation: who cancelled, when and how it reached the maintainer.",
@@ -3421,6 +3559,34 @@
           }
         },
         "title": "SubjectUpdateRequest",
+        "type": "object"
+      },
+      "SyncSource": {
+        "description": "A copy billing keeps of another system (billing spec, decision AJ).",
+        "enum": [
+          "calendar_import",
+          "invoice_refresh"
+        ],
+        "title": "SyncSource",
+        "type": "string"
+      },
+      "SyncStatusResponse": {
+        "description": "How current billing's copy of the lesson calendar and of sevDesk is, one entry per source.",
+        "properties": {
+          "calendar_import": {
+            "$ref": "#/components/schemas/CalendarImportStatus",
+            "description": "The lesson calendar: billing's import of the appointments."
+          },
+          "invoice_refresh": {
+            "$ref": "#/components/schemas/InvoiceRefreshStatus",
+            "description": "sevDesk: billing's read of the invoices' payment state."
+          }
+        },
+        "required": [
+          "calendar_import",
+          "invoice_refresh"
+        ],
+        "title": "SyncStatusResponse",
         "type": "object"
       },
       "SystemHealthCheckResponse": {
@@ -8310,7 +8476,7 @@
     },
     "/api/v1/billing/calendar/import": {
       "post": {
-        "description": "Import the lesson calendar for a range of Berlin days: the calendar proposes, a person confirms.\n\nA new occurrence becomes a `planned` lesson, a `cancelled` one for a late cancellation, or none: a phone call, an\nall-day entry or a first meeting is kept with its reason and not listed; any other occurrence without a lesson\nwaits for an assignment. An untouched lesson - `planned`, no note, no own rate, at the start and length of its\noccurrence as last seen - goes when its occurrence vanishes, and follows a moved, resized or cancelled appointment\nonly while the title rules still give this student and this subject. Otherwise the lesson never changes and its\noccurrence is flagged `changed`. Importing an unchanged\nrange again changes nothing. Answers with counts only; a calendar that cannot be read is `calendar_unavailable`,\nand nothing is imported.",
+        "description": "Import the lesson calendar for a range of Berlin days: the calendar proposes, a person confirms.\n\nA new occurrence becomes a `planned` lesson, a `cancelled` one for a late cancellation, or none: a phone call, an\nall-day entry or a first meeting is kept with its reason and not listed; any other occurrence without a lesson\nwaits for an assignment. An untouched lesson - `planned`, no note, no own rate, at the start and length of its\noccurrence as last seen - goes when its occurrence vanishes, and follows a moved, resized or cancelled appointment\nonly while the title rules still give this student and this subject. Otherwise the lesson never changes and its\noccurrence is flagged `changed`. Importing an unchanged\nrange again changes nothing. Answers with counts only; a calendar that cannot be read is `calendar_unavailable`,\nand nothing is imported. A successful import counts as the calendar's last sync (`GET /sync-status`); a failing\none changes nothing there - the import job runs by itself every 15 minutes and records an outage.",
         "operationId": "billing_import_calendar",
         "requestBody": {
           "content": {
@@ -10849,6 +11015,77 @@
           }
         ],
         "summary": "Put Rate",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/sync-status": {
+      "get": {
+        "description": "How current billing's copies are: when the calendar import and the invoice refresh last succeeded and last\nran, the failing run's error class and the last success's counts. A source that never ran answers `null` times.\n\nThe calendar import runs by itself every 15 minutes; a successful `POST /calendar/import` counts too, a failing\none changes nothing here.",
+        "operationId": "billing_get_sync_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "Get Sync Status",
         "tags": [
           "billing"
         ]

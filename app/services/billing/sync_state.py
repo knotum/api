@@ -1,0 +1,73 @@
+"""How current billing's copies are (billing spec, "Sync status", decision AJ).
+
+``record_sync`` is the one writer of ``billing.sync_state``: the import job records every run - a failure in a
+session of its own, after the import's transaction rolled back - and ``POST /calendar/import`` a success, in the
+request's transaction. ``sync_status`` answers every source, one that never ran with ``None`` times. A row holds
+counts and an error's class only: never a message, an id or a name.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db.models import SyncSource, SyncState
+
+
+@dataclass(frozen=True)
+class SyncStatus:
+    """One source's state as ``GET /sync-status`` answers it."""
+
+    source: SyncSource
+    succeeded_at: datetime | None
+    attempted_at: datetime | None
+    failure: str | None
+    counts: Mapping[str, int] | None
+
+
+async def record_sync(
+    session: AsyncSession,
+    source: SyncSource,
+    *,
+    now: datetime,
+    counts: Mapping[str, int] | None = None,
+    failure: type[BaseException] | None = None,
+) -> bool:
+    """Record a run of ``source`` at ``now``: a success with its ``counts``, or - with ``failure`` - a failing run by
+    its error's class, which keeps the last success and its counts. Returns whether the source was failing before
+    this run: a source that never ran, or whose last run succeeded, was not.
+
+    The row is locked first, so two runs record one after the other and each sees the other's outcome."""
+    await session.execute(
+        insert(SyncState).values(source=source, attempted_at=now).on_conflict_do_nothing(index_elements=["source"])
+    )
+    state = (
+        await session.scalars(
+            select(SyncState)
+            .where(SyncState.source == source)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).one()
+    was_failing = state.failure is not None
+    state.attempted_at = now
+    if failure is None:
+        state.succeeded_at, state.failure, state.counts = now, None, dict(counts or {})
+    else:
+        state.failure = failure.__name__
+    await session.flush()
+    return was_failing
+
+
+async def sync_status(session: AsyncSession) -> list[SyncStatus]:
+    """Every source, in the order of ``SyncSource``; one without a row answers ``None`` times, failure and counts."""
+    rows = {row.source: row for row in await session.scalars(select(SyncState))}
+    return [
+        SyncStatus(source, None, None, None, None)
+        if (row := rows.get(source)) is None
+        else SyncStatus(source, row.succeeded_at, row.attempted_at, row.failure, row.counts)
+        for source in SyncSource
+    ]
