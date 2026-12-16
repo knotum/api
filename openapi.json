@@ -369,187 +369,19 @@
         "title": "ApplicationClientUpdateRequest",
         "type": "object"
       },
-      "BillableLessonResponse": {
-        "description": "An open lesson - billable, ended and not charged - with the way it is billed.",
+      "BillableSubject": {
+        "description": "A subject label a lesson can bill: one that has a sevDesk part.",
         "properties": {
-          "billable": {
-            "description": "Whether the lesson is billed: set by the tick, switched off on a `held` lesson as goodwill or on for a\n`cancelled` one; never on a `planned` or `not_held` lesson.",
-            "title": "Billable",
-            "type": "boolean"
-          },
-          "calendar_state": {
-            "$ref": "#/components/schemas/CalendarState",
-            "description": "`none` for a lesson added by hand; else its appointment: `in_calendar`, `changed` (the maintainer has to look)\nor `vanished` (gone from the calendar while the lesson stays)."
-          },
-          "cancellation": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LessonCancellation"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The recorded cancellation (`PUT /lessons/{lesson_id}/cancellation`); `null` when none is recorded. A status set\nthrough `PATCH` clears it."
-          },
-          "confirmed_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "When a person first decided the lesson's outcome; `null` while nobody did, or after the lesson returned to\n`planned`. An ended lesson without it is \"not confirmed yet\".",
-            "title": "Confirmed At"
-          },
-          "created_at": {
-            "description": "When the lesson was recorded.",
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "ends_at": {
-            "description": "When the lesson ends: `starts_at` plus `minutes`, in UTC.",
-            "format": "date-time",
-            "title": "Ends At",
-            "type": "string"
-          },
-          "id": {
-            "description": "ID of the lesson.",
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "minutes": {
-            "description": "The billed duration, a multiple of 15.",
-            "title": "Minutes",
-            "type": "integer"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Free-text note.",
-            "title": "Note"
-          },
-          "payer_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "ID of the payer stored when the lesson became billable; `null` on a lesson that is not billable - every\n`planned` one included - and on a billable one whose student had several payers.",
-            "title": "Payer Id"
-          },
-          "planned_minutes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The appointment's length in whole minutes as the import last saw it; `null` for a lesson added by hand.",
-            "title": "Planned Minutes"
-          },
-          "planned_starts_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The appointment's start as the import last saw it, in UTC; `null` for a lesson added by hand.",
-            "title": "Planned Starts At"
-          },
-          "rate_cents_per_hour": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The lesson's own rate in cents per hour, or `null` for the student's rate or the default.",
-            "title": "Rate Cents Per Hour"
-          },
-          "route": {
-            "$ref": "#/components/schemas/LessonRoute",
-            "description": "`invoice`: on an invoice the knotum API creates in sevDesk; `manual`: its stored payer is billed by hand, so it\nnever reaches a draft."
-          },
-          "starts_at": {
-            "description": "When the lesson starts, in UTC. Lessons are billed by its day in `Europe/Berlin`.",
-            "format": "date-time",
-            "title": "Starts At",
-            "type": "string"
-          },
-          "status": {
-            "$ref": "#/components/schemas/LessonStatus",
-            "description": "`planned` until the maintainer confirms it: `held` (the tick), `cancelled` (late or not attended) or\n`not_held` (costs nothing)."
-          },
-          "student_id": {
-            "description": "ID of the student's party.",
-            "format": "uuid",
-            "title": "Student Id",
-            "type": "string"
-          },
-          "student_name": {
-            "description": "The student's display name, as the CRM shows it.",
-            "title": "Student Name",
-            "type": "string"
-          },
-          "subject": {
-            "description": "The subject as a label (`Mathe`), as the calendar title names it.",
-            "title": "Subject",
-            "type": "string"
-          },
-          "updated_at": {
-            "description": "When the lesson last changed.",
-            "format": "date-time",
-            "title": "Updated At",
+          "label": {
+            "description": "The label, as a lesson's `subject` takes it (`Mathe`).",
+            "title": "Label",
             "type": "string"
           }
         },
         "required": [
-          "id",
-          "student_id",
-          "student_name",
-          "subject",
-          "starts_at",
-          "minutes",
-          "ends_at",
-          "status",
-          "billable",
-          "cancellation",
-          "payer_id",
-          "confirmed_at",
-          "calendar_state",
-          "planned_starts_at",
-          "planned_minutes",
-          "rate_cents_per_hour",
-          "note",
-          "created_at",
-          "updated_at",
-          "route"
+          "label"
         ],
-        "title": "BillableLessonResponse",
+        "title": "BillableSubject",
         "type": "object"
       },
       "Body_auth_create_token": {
@@ -1121,6 +953,11 @@
       "CancellationPreview": {
         "description": "What a cancellation would show before it is saved. Nothing is stored.",
         "properties": {
+          "amount_cents": {
+            "description": "What the lesson costs if it is billed, in cents: its `amount_cents` as a lesson read shows it now.",
+            "title": "Amount Cents",
+            "type": "integer"
+          },
           "minutes_before": {
             "anyOf": [
               {
@@ -1158,6 +995,7 @@
           }
         },
         "required": [
+          "amount_cents",
           "minutes_before",
           "notice",
           "suggest_billable"
@@ -2163,9 +2001,127 @@
         "title": "LessonPayerResponse",
         "type": "object"
       },
+      "LessonQuote": {
+        "description": "What a lesson would have, were it added now. Nothing is stored; the amount is never sent back - an own rate is\nthe only override.",
+        "properties": {
+          "amount_cents": {
+            "description": "The amount in cents: `minutes // 15 * (rate_cents_per_hour // 4)`, as the invoice preview would freeze it.",
+            "title": "Amount Cents",
+            "type": "integer"
+          },
+          "payer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the student's payer as the CRM resolves it now: the one party that pays for the student, else the\nstudent; `null` when several parties do.",
+            "title": "Payer Id"
+          },
+          "payer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The payer's display name, as the CRM shows it; `null` without a payer.",
+            "title": "Payer Name"
+          },
+          "rate_cents_per_hour": {
+            "description": "The rate in cents per hour: the own rate sent, else the student's rate valid on the Berlin day of `starts_at`,\nelse the default.",
+            "title": "Rate Cents Per Hour",
+            "type": "integer"
+          },
+          "rate_source": {
+            "$ref": "#/components/schemas/RateSource",
+            "description": "Where the rate comes from: `lesson` (the own rate sent), `student` or `default`."
+          },
+          "route": {
+            "$ref": "#/components/schemas/LessonRoute",
+            "description": "How the lesson would be billed: `invoice`, or `manual` when the payer is billed by hand."
+          }
+        },
+        "required": [
+          "rate_cents_per_hour",
+          "rate_source",
+          "amount_cents",
+          "payer_id",
+          "payer_name",
+          "route"
+        ],
+        "title": "LessonQuote",
+        "type": "object"
+      },
+      "LessonQuoteRequest": {
+        "description": "Body of `POST /lessons/quote`: a lesson not yet added.",
+        "properties": {
+          "minutes": {
+            "description": "The duration, a multiple of 15.",
+            "examples": [
+              60
+            ],
+            "exclusiveMinimum": 0,
+            "maximum": 1440,
+            "multipleOf": 15,
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "rate_cents_per_hour": {
+            "anyOf": [
+              {
+                "examples": [
+                  3000
+                ],
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the\ndefault.",
+            "title": "Rate Cents Per Hour"
+          },
+          "starts_at": {
+            "description": "When the lesson would start, with its UTC offset (`Z` or `+01:00`), on a whole minute: its Berlin day picks\nthe student's rate.",
+            "examples": [
+              "2026-11-02T16:00:00+01:00"
+            ],
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "student_id": {
+            "description": "ID of a party holding the student role.",
+            "format": "uuid",
+            "title": "Student Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "student_id",
+          "starts_at",
+          "minutes"
+        ],
+        "title": "LessonQuoteRequest",
+        "type": "object"
+      },
       "LessonResponse": {
         "description": "One appointment of one student.",
         "properties": {
+          "amount_cents": {
+            "description": "What the lesson costs at that rate, in cents: `minutes // 15 * (rate_cents_per_hour // 4)` - the amount the\ninvoice preview would freeze now. Shown on every lesson, billable or not.",
+            "title": "Amount Cents",
+            "type": "integer"
+          },
           "billable": {
             "description": "Whether the lesson is billed: set by the tick, switched off on a `held` lesson as goodwill or on for a\n`cancelled` one; never on a `planned` or `not_held` lesson.",
             "title": "Billable",
@@ -2217,6 +2173,19 @@
             "title": "Id",
             "type": "string"
           },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the invoice the lesson's active charge is on; `null` while it has no active charge.",
+            "title": "Invoice Id"
+          },
           "minutes": {
             "description": "The billed duration, a multiple of 15.",
             "title": "Minutes",
@@ -2247,6 +2216,18 @@
             "description": "ID of the payer stored when the lesson became billable; `null` on a lesson that is not billable - every\n`planned` one included - and on a billable one whose student had several payers.",
             "title": "Payer Id"
           },
+          "payer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stored payer's display name, as the CRM shows it; `null` without a stored payer.",
+            "title": "Payer Name"
+          },
           "planned_minutes": {
             "anyOf": [
               {
@@ -2272,17 +2253,31 @@
             "description": "The appointment's start as the import last saw it, in UTC; `null` for a lesson added by hand.",
             "title": "Planned Starts At"
           },
-          "rate_cents_per_hour": {
+          "prepaid_account_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "format": "uuid",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The lesson's own rate in cents per hour, or `null` for the student's rate or the default.",
-            "title": "Rate Cents Per Hour"
+            "description": "ID of the credit account the lesson's active charge settles to; `null` without one - always, until credit\naccounts exist.",
+            "title": "Prepaid Account Id"
+          },
+          "rate_cents_per_hour": {
+            "description": "The rate the lesson is priced at now, in cents per hour: its own rate, else its student's rate valid on its\nBerlin day, else the default - as the invoice preview resolves it. The own rate is this one when `rate_source` is\n`lesson`.",
+            "title": "Rate Cents Per Hour",
+            "type": "integer"
+          },
+          "rate_source": {
+            "$ref": "#/components/schemas/RateSource",
+            "description": "Where the rate comes from: `lesson` (its own rate), `student` (the student's rate valid on the lesson's Berlin\nday) or `default`."
+          },
+          "route": {
+            "$ref": "#/components/schemas/LessonRoute",
+            "description": "How the lesson is billed, by its stored payer: `invoice` (on an invoice the knotum API creates in sevDesk), or\n`manual` (the payer is billed by hand, so it never reaches a draft)."
           },
           "starts_at": {
             "description": "When the lesson starts, in UTC. Lessons are billed by its day in `Europe/Berlin`.",
@@ -2329,11 +2324,17 @@
           "billable",
           "cancellation",
           "payer_id",
+          "payer_name",
           "confirmed_at",
           "calendar_state",
           "planned_starts_at",
           "planned_minutes",
           "rate_cents_per_hour",
+          "rate_source",
+          "amount_cents",
+          "route",
+          "invoice_id",
+          "prepaid_account_id",
           "note",
           "created_at",
           "updated_at"
@@ -2342,7 +2343,7 @@
         "type": "object"
       },
       "LessonRoute": {
-        "description": "How an open lesson is billed.",
+        "description": "How a lesson is billed.",
         "enum": [
           "invoice",
           "manual"
@@ -2786,12 +2787,12 @@
         "title": "Page[ApplicationClientResponse]",
         "type": "object"
       },
-      "Page_BillableLessonResponse_": {
+      "Page_BillableSubject_": {
         "properties": {
           "items": {
             "description": "The items of this page, in the order of the list.",
             "items": {
-              "$ref": "#/components/schemas/BillableLessonResponse"
+              "$ref": "#/components/schemas/BillableSubject"
             },
             "title": "Items",
             "type": "array"
@@ -2818,7 +2819,7 @@
           "limit",
           "offset"
         ],
-        "title": "Page[BillableLessonResponse]",
+        "title": "Page[BillableSubject]",
         "type": "object"
       },
       "Page_CalendarAliasResponse_": {
@@ -8223,7 +8224,7 @@
     },
     "/api/v1/billing/billable-lessons": {
       "get": {
-        "description": "List the open lessons by start - billable, ended and not charged yet - each once, with its route: `invoice`,\nor `manual` for a payer billed by hand. A lesson leaves the list when it is charged.",
+        "description": "List the open lessons by start - billable, ended and not charged yet - each once, with its stored payer and\nits name, its route (`invoice`, or `manual` for a payer billed by hand) and its price as the invoice preview\nwould freeze it now. A lesson leaves the list when it is charged. Calls no sevDesk.\n\n`lesson_id`, repeated, reads the rows of a block: the open lessons among the ids, also of a block without a\npayer; more than 100 ids are a `422`.",
         "operationId": "billing_list_billable_lessons",
         "parameters": [
           {
@@ -8253,6 +8254,49 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "description": "Only open lessons whose stored payer is this party.",
+            "in": "query",
+            "name": "payer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only open lessons whose stored payer is this party.",
+              "title": "Payer Id"
+            }
+          },
+          {
+            "description": "Only the open lessons among these, at most 100; repeat the parameter for each id. With `limit` set to their number, one call reads the rows of a block's `lesson_ids` - also of a block without a payer.",
+            "in": "query",
+            "name": "lesson_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the open lessons among these, at most 100; repeat the parameter for each id. With `limit` set to their number, one call reads the rows of a block's `lesson_ids` - also of a block without a payer.",
+              "title": "Lesson Id"
+            }
           }
         ],
         "responses": {
@@ -8260,7 +8304,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_BillableLessonResponse_"
+                  "$ref": "#/components/schemas/Page_LessonResponse_"
                 }
               }
             },
@@ -9441,7 +9485,7 @@
     },
     "/api/v1/billing/lessons": {
       "get": {
-        "description": "List lessons by start. `from` and `to` are days in `Europe/Berlin`, both included.",
+        "description": "List lessons by start, each priced at the time of the request. `from` and `to` are days in `Europe/Berlin`,\nboth included.",
         "operationId": "billing_list_lessons",
         "parameters": [
           {
@@ -9849,9 +9893,130 @@
         ]
       }
     },
+    "/api/v1/billing/lessons/quote": {
+      "post": {
+        "description": "What a lesson would have, were it added now: its rate with its source, its amount, the payer as the CRM\nresolves it now and its route - through the rules of the lesson reads and the invoice preview. Stores nothing\nand calls no sevDesk. The amount is shown, never sent back: an own rate is the only override.",
+        "operationId": "billing_quote_lesson",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LessonQuoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LessonQuote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "rate_not_quarter_hour": {
+                    "value": {
+                      "code": "rate_not_quarter_hour",
+                      "detail": "A rate must be at least 0 cents per hour and divisible by 4"
+                    }
+                  },
+                  "unknown_student": {
+                    "value": {
+                      "code": "unknown_student",
+                      "detail": "Unknown student"
+                    }
+                  },
+                  "validation_error": {
+                    "value": {
+                      "code": "validation_error",
+                      "detail": "Request validation failed",
+                      "errors": [
+                        {
+                          "loc": [
+                            "query",
+                            "limit"
+                          ],
+                          "message": "Input should be less than or equal to 100",
+                          "type": "less_than_equal"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unknown student / A rate must be at least 0 cents per hour and divisible by 4"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "Quote Lesson",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/lessons/{lesson_id}": {
       "get": {
-        "description": "Read a lesson.",
+        "description": "Read a lesson, with the price, the route and the active charge it has at the time of the request.",
         "operationId": "billing_get_lesson",
         "parameters": [
           {
@@ -10323,7 +10488,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/cancellation/preview": {
       "post": {
-        "description": "What a cancellation would show before it is saved: `minutes_before` and the 24-hour suggestion. Stores\nnothing.",
+        "description": "What a cancellation would show before it is saved: the lesson's amount, `minutes_before` and the 24-hour\nsuggestion. Stores nothing.",
         "operationId": "billing_preview_cancellation",
         "parameters": [
           {
@@ -11899,6 +12064,131 @@
           }
         ],
         "summary": "Put Rate",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/subjects": {
+      "get": {
+        "description": "List the subject labels that have a sevDesk part (`SEVDESK__PART_IDS`), alphabetically: a lesson with one of\nthem never meets `subject_without_part`. Reads the configuration only - in `SEVDESK__MODE=fake` without\n`SEVDESK__PART_IDS`, the fake's labels, as the invoice preview takes them.",
+        "operationId": "billing_list_subjects",
+        "parameters": [
+          {
+            "description": "Maximum number of items to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items to skip before the first returned item.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of items to skip before the first returned item.",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_BillableSubject_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "List Subjects",
         "tags": [
           "billing"
         ]

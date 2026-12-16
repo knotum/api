@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote. SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -2893,17 +2893,19 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   (`billing:read`, answering the payer with its name) and `GET /subjects` (`billing:read`, the keys of
   `SEVDESK__PART_IDS` as a `Page`) in `app/api/v1/billing/lessons.py` and a new `subjects.py`.
 - _Tests that change:_ the registries of the billing route tests gain the two routes (`_required_scope` learns the
-  quote, a `POST` under `billing:read`).
+  quote, a `POST` under `billing:read`). _Built (2026-12-16) on the files of B2 and B6: the two rows, the quote's
+  `SCOPE_EXCEPTIONS` entry and a refused body in `tests/api/test_route_contract.py`; the lesson reads' expected
+  answers gain the new fields._
 - _Tests:_ BIL-1, BIL-29.
 - _Acceptance criteria:_
-  - [ ] For every scenario of SF5-1 the amounts on the lesson read, the list and the quote equal the preview's to
+  - [x] For every scenario of SF5-1 the amounts on the lesson read, the list and the quote equal the preview's to
         the cent.
-  - [ ] The quote and the reads change no row and call no sevDesk (mock transport sees nothing).
-  - [ ] An own rate gives `rate_source` `lesson`; a student's rate `student`; else `default`.
-  - [ ] `GET /subjects` lists exactly the configured labels.
-  - [ ] `lesson_id` answers exactly the open lessons among its ids - those of a block without a payer included - and
+  - [x] The quote and the reads change no row and call no sevDesk (mock transport sees nothing).
+  - [x] An own rate gives `rate_source` `lesson`; a student's rate `student`; else `default`.
+  - [x] `GET /subjects` lists exactly the configured labels.
+  - [x] `lesson_id` answers exactly the open lessons among its ids - those of a block without a payer included - and
         101 ids are `422`.
-  - [ ] Mutation probe: with the student's rate resolved before the lesson's own rate, a named test fails.
+  - [x] Mutation probe: with the student's rate resolved before the lesson's own rate, a named test fails.
 
 **SF5-6 - Payer blocks and deferrals.** _Needs SF5-5._
 

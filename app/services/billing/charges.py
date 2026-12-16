@@ -39,6 +39,18 @@ async def require_not_charged(session: AsyncSession, lesson_id: uuid.UUID) -> No
         raise LessonChargedError(f"Lesson {lesson_id} has an active charge on an invoice")
 
 
+async def active_invoices(session: AsyncSession, lesson_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+    """The invoice of each lesson among ``lesson_ids`` that has an active charge, in one statement."""
+    if not lesson_ids:
+        return {}
+    found = await session.execute(
+        select(LessonCharge.lesson_id, LessonCharge.invoice_id).where(
+            LessonCharge.lesson_id.in_(set(lesson_ids)), LessonCharge.voided_at.is_(None)
+        )
+    )
+    return {lesson_id: invoice_id for lesson_id, invoice_id in found}
+
+
 async def with_charge_history(session: AsyncSession, lesson_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
     """The lessons among ``lesson_ids`` that have a charge, voided or not."""
     if not lesson_ids:

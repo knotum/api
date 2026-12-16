@@ -1,5 +1,5 @@
 """Who pays for a lesson (billing spec, decision I and PD1), where its invoice goes (decision J), and who is billed by
-hand (PD5).
+hand (PD5) - and so the route a lesson takes (``route_lesson``).
 
 The payer is the CRM's (``resolve_payer``) and is stored on a lesson when it becomes billable, so a later change of
 ``pays_for`` leaves the lesson with the payer it had; ``lessons.py`` decides when, this module what. It is the one
@@ -7,7 +7,9 @@ writer of ``ext.sevdesk_contact`` (architecture test) and of ``billing.manual_pa
 given: nothing here calls sevDesk, and no message repeats a contact id.
 """
 
+import enum
 import uuid
+from collections.abc import Collection, Set
 from dataclasses import dataclass
 
 from sqlalchemy import delete, exists, func, or_, select
@@ -21,6 +23,32 @@ from app.services.crm.payers import PayerResolution, resolve_payer
 from . import charges
 from .errors import LessonNotFoundError, SevdeskContactAlreadyLinkedError
 from .locks import hold_party
+
+
+class LessonRoute(enum.StrEnum):
+    """How a lesson is billed."""
+
+    INVOICE = "invoice"
+    """On an invoice the knotum API creates in sevDesk."""
+    MANUAL = "manual"
+    """By hand: its payer is billed by hand (PD5), so it never reaches a draft."""
+
+
+def route_lesson(payer_id: uuid.UUID | None, manual_payers: Set[uuid.UUID]) -> LessonRoute:
+    """The route of a lesson whose payer is ``payer_id`` - the stored one (PD1), or for a quote the CRM's now:
+    ``manual`` when ``manual_payers`` holds it, else ``invoice`` - also without a payer, which the preview blocks
+    (``payer_missing``). Pure: the caller reads the marks (``manual_payers``)."""
+    if payer_id is not None and payer_id in manual_payers:
+        return LessonRoute.MANUAL
+    return LessonRoute.INVOICE
+
+
+async def manual_payers(session: AsyncSession, payer_ids: Collection[uuid.UUID | None]) -> set[uuid.UUID]:
+    """The parties among ``payer_ids`` that are billed by hand, in one statement; ``None`` is no party."""
+    wanted = {payer_id for payer_id in payer_ids if payer_id is not None}
+    if not wanted:
+        return set()
+    return set(await session.scalars(select(ManualPayer.party_id).where(ManualPayer.party_id.in_(wanted))))
 
 
 @dataclass(frozen=True)
