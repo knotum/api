@@ -472,7 +472,9 @@ payment page's client, in no role and never vouched.
   a cancelled occurrence when it takes a cancellation back, so an earlier assignment or dismiss does not silence it). An occurrence that could not
   get its lesson - its student has one at that start - stays flagged and is not proposed again; a student who lost the
   role is `unmatched`. A title with a NUL character is read as no title. The roster is read through the CRM's
-  `list_parties`. `GET /billing/calendar/events` lists the occurrences that wait or are flagged; `.../{event_id}/assign`
+  `list_parties`. `GET /billing/calendar/events` lists the occurrences that wait or are flagged, each with the
+  appointment's length as a lesson's minutes (`appointment_minutes` over the rules' `lesson_minutes`, `null` for an
+  all-day entry) and its lesson's student's name, read once per page through `display_names`; `.../{event_id}/assign`
   creates the lesson (optionally storing an alias) and `.../{event_id}/dismiss` takes an occurrence off the list. PD13:
   `title_name` is kept only for the reasons that wait for an assignment (`ck_calendar_event_title_name`) and is cleared
   on assign and dismiss; occurrences without a lesson are deleted 90 Berlin days after their start, with the next
