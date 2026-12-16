@@ -257,8 +257,13 @@ def is_on_the_minute(moment: datetime) -> bool:
 
 
 def _has_category(occurrence: Occurrence, category: str) -> bool:
+    return carries_category(occurrence.categories, category)
+
+
+def carries_category(categories: tuple[str, ...], category: str) -> bool:
+    """Whether ``categories`` hold ``category``, compared stripped and casefolded - as the import reads it."""
     wanted = category.casefold()
-    return any(given.strip().casefold() == wanted for given in occurrence.categories)
+    return any(given.strip().casefold() == wanted for given in categories)
 
 
 def _one(student_ids: set[UUID]) -> NameMatch:
