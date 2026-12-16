@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote. SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done; SF4-6 (minutes and the student's name on the calendar occurrences) built, in review (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote. SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -125,6 +125,11 @@
 > `If-Match`, so the parameter cannot be passed by mistake. Slip, found in review: a dismiss or an assignment made
 > before the cancellation would have silenced the taken-back flag, so taking a cancellation back clears the
 > acknowledgment of a cancelled occurrence (`update_lesson`).
+> **Amended 2026-12-16:** SF4-6 added 2026-12-16 with the maintainer's approval (knotum/site#411): an item of
+> `GET /calendar/events` carries `minutes` - the appointment's length as the import measures a lesson's, `null` for
+> an all-day entry or a length no lesson can have - and `student_name`, the name of its lesson's student
+> ([Calendar import](#calendar-import), SF4-6); new test row BIL-49. A precondition on dismiss (`409` when the
+> occurrence changed in between) is not built; it stays a proposal.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -652,6 +657,12 @@ What happens to an occurrence, first match wins:
   (`POST /lessons`) at the whole minute, and the occurrence dismissed. A dismissed occurrence is not proposed again.
   Nor is an occurrence that could not get its lesson - its student has a lesson at that start already: it is flagged
   `changed` and waits for the maintainer.
+- **The list** (`GET /calendar/events`) shows each occurrence as last seen, with two reads beside it for the assign
+  form (SF4-6; _added 2026-12-16_): `minutes`, the appointment's length as the duration row of the table above
+  measures a lesson's (`lesson_minutes` in `calendar_rules.py`) - `null` for an all-day entry, whose length is none of
+  a lesson, and for a length that row refuses - and `student_name`, the display name of its lesson's student
+  (decision AI), `null` without a lesson. Both are derived when read, nothing is stored: the names of a page are one
+  read (`display_names`), so the list costs a fixed number of statements.
 - **Idempotent.** An occurrence is upserted by `external_id`; importing the same range twice changes nothing.
 - **A lesson nobody touched follows the calendar** - while the title rules still give that student and subject. A
   lesson is untouched while it is `planned`, carries no note and no own rate, and has the start and length of its
@@ -1370,6 +1381,7 @@ part. _Amended 2026-12-12:_ A-B29 comes from its mockup B4 (its Q11, for its L6)
 | A-B27 The children of a first top-up | Adopted: the credit account read carries `students` (`id`, `name`) - every student for whom `resolve_payer` answers the account's payer now, the children a top-up accepts - through `students_paid_by` in `app/services/crm/payers.py` (SFP-1a). Declined: the preview's alternative of listing them with 0 minutes, a proposal the create would refuse (`topup_amount_out_of_range`) ([Credit accounts](#credit-accounts)). _Added 2026-12-10._ |
 | A-B28 Drift on an issued top-up | Adopted: from SFP-2b an issued top-up's refresh sets `drift` to false; `sevdesk_amount_differs` takes the place of `drift`, and `accept-sevdesk-amount` clears it; `needs_check` and `sevdesk_missing` count as for any invoice. A top-up draft keeps `drift` as any draft ([Invoice states](#invoice-states), [The invoice list](#the-invoice-list); SFP-2b). _Added 2026-12-10._ |
 | A-B29 A reason for a goodwill decision (B4) | Adopted as M21 (the maintainer's answer knotum Site reported on 2026-12-12, its Q11, "Grund" in B4 for its L6; confirmed here on 2026-12-13): an optional `reason` on `PUT /lessons/{lesson_id}/cancellation` and on `LessonResponse.cancellation` - `CancellationReason`: `emergency`, `school` or `other`, which the admin app shows as "Notfall", "Schule", "Sonstiges"; no free text, no health value, illness goes under `emergency` or `other`. The API adds: only with status `cancelled` - a late family cancellation or a no-show - else a `422` of the request model; a `PUT` without it clears it. In a slice of its own after SF2-5, so SF2-4 and SF2-5 ship without it ([Cancellations](#cancellations); SF2-5b). _Added 2026-12-12._ |
+| knotum/site#411 Minutes and the student's name for the assign form (its L10) | Adopted (the maintainer, 2026-12-16): an item of `GET /calendar/events` carries `minutes` and `student_name` ([Calendar import](#calendar-import); SF4-6). Not built: a precondition on dismiss (`409` when the occurrence changed in between) stays a proposal. |
 | A-R12 The invoice e-mail as recipient (billing's part) | Adopted as M13 (approved 2026-12-13): the recipient is the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient. The label is the one `registration.md`'s take-over gives `payer.invoice_email`. Without a recipient a send is `409 no_invoice_recipient`, and while sending is on the preview warns `no_invoice_recipient` ([Sending](#sending); SF6-8). _Added 2026-12-10._ |
 
 ## Family-visible texts
@@ -1577,7 +1589,7 @@ Target shape, under `/api/v1/billing`, tag `billing`. R is `billing:read`, W is 
 | `PUT`, `DELETE /parties/{party_id}/manual-billing` | W | SF3-1 | Marks or unmarks a payer as billed by hand. |
 | `GET`, `POST /calendar/aliases`, `DELETE /calendar/aliases/{alias_id}` | R, W, W | SF4-2 | The alias table. |
 | `POST /calendar/import` | W | SF4-3 | Imports a range of days; answers with counts only. |
-| `GET /calendar/events` | R | SF4-3 | `Page` of unassigned and changed occurrences. |
+| `GET /calendar/events` | R | SF4-3, SF4-6 | `Page` of unassigned and changed occurrences, each with the appointment's `minutes` and its lesson's `student_name` (SF4-6). |
 | `POST /calendar/events/{event_id}/assign` | W | SF4-3 | Student and subject for an occurrence, optionally stored as an alias; creates the lesson. A start off the whole minute is `calendar_event_not_assignable`. |
 | `POST /calendar/events/{event_id}/dismiss` | W | SF4-3 | Takes an occurrence off the list. |
 | `GET /billable-lessons` | R | SF5-3 | `Page` of every open lesson with its payer and route; from SF5-5 with names, rate and amount, filters `payer_id` and `lesson_id` (repeatable, at most 100). |
@@ -2883,6 +2895,28 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   - [x] A kept lesson is unconfirmed and its `calendar_state` is `vanished`; a second import changes nothing.
   - [x] Mutation probe: with the start check removed, a named test fails.
 
+**SF4-6 - Minutes and the student's name on the calendar occurrences.** _Needs SF4-3 and SF2-4. Added 2026-12-16
+with the maintainer's approval, for knotum Site's assign form (its screen L10, knotum/site#411)._
+
+- _Technique:_ `lesson_minutes` in `app/services/billing/calendar_rules.py` is the one rule of a lesson's length -
+  positive, at most `MAX_LESSON_DURATION`, a multiple of `LESSON_STEP`, start and end on the whole minute - which
+  `propose` calls for its `duration` row; `appointment_minutes` in `app/services/billing/calendar.py` applies it to
+  an occurrence's stored `starts_at` and `ends_at`, and gives `None` for the reason `all_day`. `list_events` selects
+  the lesson's student beside its id and reads the page's names once through `display_names`
+  (`app/services/crm/names.py`, decision AI); `ListedEvent` carries both, and `CalendarEventResponse` gains
+  `minutes` and `student_name`. No column, no revision. A precondition on dismiss (`409` when the occurrence changed
+  in between) is not built: it stays a proposal.
+- _Tests that change:_ `test_the_list_holds_what_waits_and_what_changed_by_start` in
+  `tests/db/billing/test_billing_calendar_events_api.py` expects the two fields.
+- _Tests:_ BIL-11, BIL-49. _BIL-49 added with the slice: the list had no contract row._
+- _Acceptance criteria:_
+  - [x] `minutes` is the appointment's length for a waiting occurrence, also one without the title pattern, and
+        `null` for an all-day entry, a length off the quarter hour and a start off the whole minute (one row each).
+  - [x] `student_name` is the lesson's student's display name beside a lesson and `null` without one.
+  - [x] A page of five named occurrences costs as many statements as a page of one.
+  - [x] Mutation probe: with the all-day check of `appointment_minutes` removed, a named test fails
+        (`test_the_list_gives_the_appointments_length_as_a_lessons_minutes_and_the_lessons_student[all-day]`).
+
 **SF5-5 - Prices on the reads, the quote and the subjects.** _Needs SF5-4 and SF2-4._
 
 - _Technique:_ `GET /billable-lessons` items become the `LessonResponse` plus route and prices; they and
@@ -3172,7 +3206,7 @@ _Added 2026-12-09._ The billing rows live in `docs/testing.md` (from the test-bu
 what is built, and that file's rule holds - a slice adds its rows before its first test. The amendment of
 2026-12-09 adds the rows below, each with the slice that adds it, and changes two; that of 2026-12-10 adds BIL-42,
 BIL-43 and BIL-44 and widens BIL-30, BIL-32 and BIL-37; that of 2026-12-12 adds BIL-45; that of 2026-12-13 widens
-BIL-35 (M22) and settles BIL-33 (M23); SF5-1 adds BIL-46 (2026-12-16); SF5-3, whose slice had no row, adds BIL-47, and SF5-4, likewise, BIL-48. `$`
+BIL-35 (M22) and settles BIL-33 (M23); SF5-1 adds BIL-46 (2026-12-16); SF5-3, whose slice had no row, adds BIL-47, and SF5-4, likewise, BIL-48; SF4-6, likewise, BIL-49 (2026-12-16). `$`
 marks a row that costs money, rights or data when it is wrong: its tests get a mutation probe.
 
 | Id | Contract | Layer | Slice |
@@ -3201,6 +3235,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-46 $ | Every golden scenario (`tests/billing/scenarios/`) loads and validates against its schema, and together they cover every case SF5-1 names; from SF5-2 the builders plan each scenario's invoice exactly - positions, descriptions, quantities, prices, amounts, texts, dates and total - and from SF6-1 the `saveInvoice` request equals its planned request. | Unit | SF5-1, SF5-2, SF6-1 |
 | BIL-47 $ | A lesson has at most one active charge (`uq_lesson_charge_active`), and a voided charge frees it (money rule 5). A lesson is open while it is billable, has ended and has no active charge; `GET /billable-lessons` lists every open lesson once, with its route (`invoice`, or `manual` for a payer billed by hand); a lesson with an active charge on an invoice cannot be edited (`lesson_charged`); the import never changes or deletes a lesson with a charge, a voided one included; a rate change touches no charge. | DB | SF5-3 |
 | BIL-48 $ | The invoice preview changes no row and reads sevDesk only for a selection without a blocker; the same state gives the same fingerprint, and a changed rate, duration, payer, sevDesk contact or part name another (money rule 2); every blocker of the closed list is reported at once with its lessons, `payer_changed` warns and blocks nothing, lessons of two payers are `mixed_payers`; a failed sevDesk read is `502 sevdesk_unavailable`, a refusal - no token, another account - `502 sevdesk_refused`, and neither stores anything; `SEVDESK__MODE=fake` answers from the fake client and sends nothing, and is refused with `SEVDESK__ACCOUNT=live`. | DB, Unit (integrations) | SF5-4 |
+| BIL-49 | An item of the calendar list carries the appointment's length as a lesson's minutes - `null` for an all-day entry and a length no lesson can have - and its lesson's student's name, `null` without a lesson, at a fixed number of statements per page. | DB | SF4-6 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
 - **BIL-20 changes with SF6-8:** the client's writes are `saveInvoice` and the one send call; nothing cancels,
@@ -3365,6 +3400,7 @@ No slice waits for a merge: dependent PRs form a stack ([`AGENTS.md`](../../AGEN
 | **SF2-5b** | SF2-5 | _Added 2026-12-12 (knotum Site's ask A-B29)._ M21 is approved (2026-12-13); SF2-4 and SF2-5 ship without it. |
 | **SF2-6** | SF2-5 | _Added 2026-12-09._ M12 is approved (2026-12-13). |
 | **SF4-4**, **SF4-5** | SF4-3; SF4-5 also SF4-4 and SF2-4 | _Added 2026-12-09._ Can start at once. |
+| **SF4-6** | SF4-3, SF2-4 | _Added 2026-12-16_ (knotum/site#411). Stacked on SF5-5. |
 | **SF2-7** | SF2-5, SF4-4 | _Added 2026-12-09._ Its write leaves only after SP-CAL2 (Q29, Q30) and the maintainer's acceptance of M27's ADR (M27 approved 2026-12-13), in `live`; its merge waits for that acceptance if it carries the ADR. |
 | **SP-CAL2** | SF4-1 | _Added 2026-12-09._ Extends calendar-categories' SP-2 step; can be written at once, ideally before the maintainer runs SP-2, so one run answers both; the maintainer runs it before the release of SF2-7's write. |
 | **SF5-5**, **SF5-6** | SF5-4 and SF2-4; each the one before | _Added 2026-12-09._ |

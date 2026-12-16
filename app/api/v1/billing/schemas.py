@@ -712,6 +712,14 @@ class CalendarEventResponse(ApiModel):
     """Gone from the calendar while its lesson stays."""
     lesson_id: uuid.UUID | None
     """ID of the occurrence's lesson, if it has one."""
+    student_name: str | None
+    """The display name of the lesson's student - first and last name, as the CRM shows it - for an occurrence with a
+    lesson; `null` without one. Never the name from the title: that is `title_name`."""
+    minutes: int | None
+    """The appointment's length as last seen, in minutes, as the import measures a lesson's: a multiple of 15 from
+    15 to 1440. `null` for an all-day entry, and for a length no lesson can have - not a multiple of 15, not
+    positive, longer than 1440 minutes, or a start or end off the whole minute (the reason `duration` for a lesson
+    title). It is the appointment's, not the lesson's: a lesson may have been corrected since."""
     last_seen_at: datetime
     """When an import last read the occurrence: before the last import of its day, it vanished from the calendar."""
 
@@ -729,6 +737,8 @@ class CalendarEventResponse(ApiModel):
             changed=event.changed,
             vanished=event.vanished,
             lesson_id=listed.lesson_id,
+            student_name=listed.student_name,
+            minutes=listed.minutes,
             last_seen_at=event.last_seen_at,
         )
 
