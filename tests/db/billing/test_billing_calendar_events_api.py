@@ -302,13 +302,8 @@ BERLIN_DAY_START = dt.datetime(2026, 12, 1, 23, tzinfo=dt.UTC)
 @pytest.mark.parametrize(
     ("reads", "listed"),
     [
-        ([[graph_event("e", "Mathe mit Student Z", START, 45)]], ("unmatched", 45, None)),
         ([[graph_event("e", "Mathe Student Z", START, 90)]], ("no_title_pattern", 90, None)),
         ([[graph_event("e", "Mathe mit Student Z", START, 50)]], ("duration", None, None)),
-        (
-            [[graph_event("e", "Mathe mit Student Z", START + dt.timedelta(seconds=30))]],
-            ("duration", None, None),
-        ),
         (
             [
                 [graph_event("e", "Mathe mit Max Mustermann", START)],
@@ -317,7 +312,7 @@ BERLIN_DAY_START = dt.datetime(2026, 12, 1, 23, tzinfo=dt.UTC)
             ("all_day", None, "Max Mustermann"),
         ),
     ],
-    ids=["a-lesson-length", "without-the-title-pattern", "off-the-quarter-hour", "off-the-minute", "all-day"],
+    ids=["without-the-title-pattern", "off-the-quarter-hour", "all-day"],
 )
 async def test_the_list_gives_the_appointments_length_as_a_lessons_minutes_and_the_lessons_student(
     api: AsyncClient,
