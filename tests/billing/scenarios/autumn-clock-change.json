@@ -166,5 +166,9 @@
         "takeDefaultAddress": true
       }
     }
-  }
+  },
+  "pending": [
+    {"field": "expected.positions.*.quantity", "question": "Decide 3 of the PR: the quantity's form on the wire. Proposed: the client's minimal form (1, 1.5, 0.75); the spec's examples show two decimals (1.50)."},
+    {"field": "expected.save_invoice.body.invoicePosSave.*.quantity", "question": "Decide 3 of the PR: the quantity's form on the wire. Proposed: the client's minimal form (1, 1.5, 0.75); the spec's examples show two decimals (1.50)."}
+  ]
 }

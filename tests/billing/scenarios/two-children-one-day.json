@@ -136,6 +136,8 @@
   },
   "pending": [
     {"field": "expected.delivery_until", "question": "Decide 2 of the PR: the delivery date when every lesson falls on one Berlin day. Proposed: that day alone, without until."},
-    {"field": "expected.save_invoice.body.invoice", "question": "Decide 2 of the PR: deliveryDateUntil left out, as for one lesson."}
+    {"field": "expected.save_invoice.body.invoice", "question": "Decide 2 of the PR: deliveryDateUntil left out, as for one lesson."},
+    {"field": "expected.positions.*.quantity", "question": "Decide 3 of the PR: the quantity's form on the wire. Proposed: the client's minimal form (1, 1.5, 0.75); the spec's examples show two decimals (1.50)."},
+    {"field": "expected.save_invoice.body.invoicePosSave.*.quantity", "question": "Decide 3 of the PR: the quantity's form on the wire. Proposed: the client's minimal form (1, 1.5, 0.75); the spec's examples show two decimals (1.50)."}
   ]
 }
