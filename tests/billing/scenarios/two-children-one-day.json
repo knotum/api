@@ -1,0 +1,141 @@
+{
+  "id": "two-children-one-day",
+  "title": "The weekly invoice of two siblings who share the default rate, both lessons on one day",
+  "notes": "The common case of a sibling family billed after the weekly session (decision C; M20: a family's children share one rate). Both lessons fall on one Berlin day, so the delivery date is a range of one day or one day alone: proposed in Decide 2, one day without deliveryDateUntil, as for one lesson. The descriptions carry the first names; B's lesson comes first by start and by child alike, so Decide 1 does not change the order here.",
+  "covers": [],
+  "input": {
+    "now": "2026-12-07T17:00:00Z",
+    "default_rate_cents_per_hour": 3000,
+    "sevdesk": {
+      "contact_person_id": 11,
+      "hour_unit_id": 12,
+      "parts": {
+        "Mathe": {"id": 31, "name": "Mathe-Online"},
+        "Informatik": {"id": 32, "name": "Informatik-Online"}
+      }
+    },
+    "payer": {"key": "A", "sevdesk_contact_id": 21},
+    "students": [
+      {"key": "B", "firstname": "Student B", "lastname": "Example"},
+      {"key": "C", "firstname": "Student C", "lastname": "Example"}
+    ],
+    "rates": [],
+    "lessons": [
+      {
+        "key": "L1",
+        "student": "B",
+        "subject": "Mathe",
+        "starts_at": "2026-12-07T14:00:00Z",
+        "minutes": 60,
+        "status": "held",
+        "billable": true,
+        "notes": "CET (UTC+1): 14:00Z = 15:00 Berlin; ends 15:00Z = 16:00 Berlin. 01.12.2026 is a Tuesday (01.11.2026, a Sunday, + 30 days = 4 weeks + 2 days), so 07.12.2026 is a Monday."
+      },
+      {
+        "key": "L2",
+        "student": "C",
+        "subject": "Mathe",
+        "starts_at": "2026-12-07T15:00:00Z",
+        "minutes": 60,
+        "status": "held",
+        "billable": true,
+        "notes": "CET (UTC+1): 15:00Z = 16:00 Berlin; ends 16:00Z = 17:00 Berlin. Monday 07.12.2026."
+      }
+    ]
+  },
+  "expected": {
+    "invoice_date": "2026-12-07",
+    "delivery_from": "2026-12-07",
+    "delivery_until": null,
+    "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+    "head_text": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+    "foot_text": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+    "tax_text": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+    "time_to_pay_days": 14,
+    "positions": [
+      {
+        "lesson": "L1",
+        "student": "B",
+        "part_name": "Mathe-Online",
+        "description": "Student B / Mo, 07.12.2026 → 15:00–16:00",
+        "minutes": 60,
+        "quantity": "1",
+        "rate_cents_per_hour": 3000,
+        "rate_source": "default",
+        "amount_cents": 3000,
+        "notes": "No own rate, no rate of student B: the default, 3000 cents/h. 60 / 15 = 4 quarter hours; 3000 / 4 = 750 cents; 4 x 750 = 3000 cents (30.00 EUR). Quantity 1."
+      },
+      {
+        "lesson": "L2",
+        "student": "C",
+        "part_name": "Mathe-Online",
+        "description": "Student C / Mo, 07.12.2026 → 16:00–17:00",
+        "minutes": 60,
+        "quantity": "1",
+        "rate_cents_per_hour": 3000,
+        "rate_source": "default",
+        "amount_cents": 3000,
+        "notes": "No own rate, no rate of student C: the default, 3000 cents/h. 4 x 750 = 3000 cents (30.00 EUR). Quantity 1."
+      }
+    ],
+    "total_cents": 6000,
+    "total_notes": "3000 + 3000 = 6000 cents (60.00 EUR). Invoice date: now is 17:00Z = 18:00 Berlin on 07.12.2026. Both lessons on 07.12.2026: delivery that day, without until (Decide 2).",
+    "save_invoice": {
+      "method": "POST",
+      "path": "/Invoice/Factory/saveInvoice",
+      "body": {
+        "invoice": {
+          "objectName": "Invoice",
+          "mapAll": true,
+          "invoiceDate": "2026-12-07",
+          "deliveryDate": "2026-12-07",
+          "contact": {"id": 21, "objectName": "Contact"},
+          "contactPerson": {"id": 11, "objectName": "SevUser"},
+          "status": 100,
+          "invoiceType": "RE",
+          "currency": "EUR",
+          "taxRule": {"id": 11, "objectName": "TaxRule"},
+          "taxRate": 0,
+          "discount": 0,
+          "taxText": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+          "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+          "headText": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+          "footText": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+          "timeToPay": 14
+        },
+        "invoicePosSave": [
+          {
+            "objectName": "InvoicePos",
+            "mapAll": true,
+            "name": "Mathe-Online",
+            "text": "Student B / Mo, 07.12.2026 → 15:00–16:00",
+            "quantity": "1",
+            "price": "30.00",
+            "taxRate": "0",
+            "unity": {"id": 12, "objectName": "Unity"},
+            "part": {"id": 31, "objectName": "Part"}
+          },
+          {
+            "objectName": "InvoicePos",
+            "mapAll": true,
+            "name": "Mathe-Online",
+            "text": "Student C / Mo, 07.12.2026 → 16:00–17:00",
+            "quantity": "1",
+            "price": "30.00",
+            "taxRate": "0",
+            "unity": {"id": 12, "objectName": "Unity"},
+            "part": {"id": 31, "objectName": "Part"}
+          }
+        ],
+        "invoicePosDelete": null,
+        "discountSave": null,
+        "discountDelete": null,
+        "takeDefaultAddress": true
+      }
+    }
+  },
+  "pending": [
+    {"field": "expected.delivery_until", "question": "Decide 2 of the PR: the delivery date when every lesson falls on one Berlin day. Proposed: that day alone, without until."},
+    {"field": "expected.save_invoice.body.invoice", "question": "Decide 2 of the PR: deliveryDateUntil left out, as for one lesson."}
+  ]
+}

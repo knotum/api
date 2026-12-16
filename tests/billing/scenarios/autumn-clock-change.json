@@ -1,0 +1,170 @@
+{
+  "id": "autumn-clock-change",
+  "title": "Lessons in the week of the autumn clock change, one of them across the change",
+  "notes": "On 25.10.2026 at 01:00Z Berlin moves from CEST (UTC+2) back to CET (UTC+1): 03:00 becomes 02:00, so 02:00-03:00 happens twice. The lesson before the change and the one after it both read 16:00-17:00; a fixed UTC+1 shows L1 at 15:00-16:00. L2 lasts 60 minutes from 02:30 CEST and ends at 02:30 CET: start and end read the same on the clock, and the position still bills 60 minutes. Adding 60 minutes on the wall clock gives 03:30, an hour too late.",
+  "covers": ["the autumn clock change"],
+  "input": {
+    "now": "2026-10-26T17:00:00Z",
+    "default_rate_cents_per_hour": 3000,
+    "sevdesk": {
+      "contact_person_id": 11,
+      "hour_unit_id": 12,
+      "parts": {
+        "Mathe": {"id": 31, "name": "Mathe-Online"},
+        "Informatik": {"id": 32, "name": "Informatik-Online"}
+      }
+    },
+    "payer": {"key": "D", "sevdesk_contact_id": 24},
+    "students": [
+      {"key": "D", "firstname": "Student D", "lastname": "Example"}
+    ],
+    "rates": [],
+    "lessons": [
+      {
+        "key": "L1",
+        "student": "D",
+        "subject": "Mathe",
+        "starts_at": "2026-10-23T14:00:00Z",
+        "minutes": 60,
+        "status": "held",
+        "billable": true,
+        "notes": "Before the change, CEST (UTC+2): 14:00Z = 16:00 Berlin; ends 15:00Z = 17:00 Berlin. 01.10.2026 is a Thursday, so 23.10.2026 (+ 22 days = 3 weeks + 1 day) is a Friday."
+      },
+      {
+        "key": "L2",
+        "student": "D",
+        "subject": "Mathe",
+        "starts_at": "2026-10-25T00:30:00Z",
+        "minutes": 60,
+        "status": "held",
+        "billable": true,
+        "notes": "Starts before the change, CEST (UTC+2): 00:30Z = 02:30 Berlin, the first 02:30. Ends 00:30Z + 60 min = 01:30Z, after the change at 01:00Z, CET (UTC+1): 02:30 Berlin, the second 02:30. 25.10.2026 (Friday 23.10.2026 + 2 days) is a Sunday."
+      },
+      {
+        "key": "L3",
+        "student": "D",
+        "subject": "Mathe",
+        "starts_at": "2026-10-26T15:00:00Z",
+        "minutes": 60,
+        "status": "held",
+        "billable": true,
+        "notes": "After the change, CET (UTC+1): 15:00Z = 16:00 Berlin; ends 16:00Z = 17:00 Berlin. 26.10.2026 is a Monday."
+      }
+    ]
+  },
+  "expected": {
+    "invoice_date": "2026-10-26",
+    "delivery_from": "2026-10-23",
+    "delivery_until": "2026-10-26",
+    "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+    "head_text": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+    "foot_text": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+    "tax_text": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+    "time_to_pay_days": 14,
+    "positions": [
+      {
+        "lesson": "L1",
+        "student": "D",
+        "part_name": "Mathe-Online",
+        "description": "Fr, 23.10.2026 → 16:00–17:00",
+        "minutes": 60,
+        "quantity": "1",
+        "rate_cents_per_hour": 3000,
+        "rate_source": "default",
+        "amount_cents": 3000,
+        "notes": "The default, 3000 cents/h. 60 / 15 = 4 quarter hours; 3000 / 4 = 750 cents; 4 x 750 = 3000 cents (30.00 EUR). Quantity 1."
+      },
+      {
+        "lesson": "L2",
+        "student": "D",
+        "part_name": "Mathe-Online",
+        "description": "So, 25.10.2026 → 02:30–02:30",
+        "minutes": 60,
+        "quantity": "1",
+        "rate_cents_per_hour": 3000,
+        "rate_source": "default",
+        "amount_cents": 3000,
+        "notes": "60 minutes, although the clock reads the same at start and end: the default, 3000 cents/h; 4 x 750 = 3000 cents (30.00 EUR). Quantity 1."
+      },
+      {
+        "lesson": "L3",
+        "student": "D",
+        "part_name": "Mathe-Online",
+        "description": "Mo, 26.10.2026 → 16:00–17:00",
+        "minutes": 60,
+        "quantity": "1",
+        "rate_cents_per_hour": 3000,
+        "rate_source": "default",
+        "amount_cents": 3000,
+        "notes": "The default, 3000 cents/h; 4 x 750 = 3000 cents (30.00 EUR). Quantity 1."
+      }
+    ],
+    "total_cents": 9000,
+    "total_notes": "3000 + 3000 + 3000 = 9000 cents (90.00 EUR). Invoice date: now is 17:00Z = 18:00 Berlin (CET) on 26.10.2026. Delivery from 23.10.2026 until 26.10.2026.",
+    "save_invoice": {
+      "method": "POST",
+      "path": "/Invoice/Factory/saveInvoice",
+      "body": {
+        "invoice": {
+          "objectName": "Invoice",
+          "mapAll": true,
+          "invoiceDate": "2026-10-26",
+          "deliveryDate": "2026-10-23",
+          "deliveryDateUntil": "2026-10-26",
+          "contact": {"id": 24, "objectName": "Contact"},
+          "contactPerson": {"id": 11, "objectName": "SevUser"},
+          "status": 100,
+          "invoiceType": "RE",
+          "currency": "EUR",
+          "taxRule": {"id": 11, "objectName": "TaxRule"},
+          "taxRate": 0,
+          "discount": 0,
+          "taxText": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+          "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+          "headText": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+          "footText": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+          "timeToPay": 14
+        },
+        "invoicePosSave": [
+          {
+            "objectName": "InvoicePos",
+            "mapAll": true,
+            "name": "Mathe-Online",
+            "text": "Fr, 23.10.2026 → 16:00–17:00",
+            "quantity": "1",
+            "price": "30.00",
+            "taxRate": "0",
+            "unity": {"id": 12, "objectName": "Unity"},
+            "part": {"id": 31, "objectName": "Part"}
+          },
+          {
+            "objectName": "InvoicePos",
+            "mapAll": true,
+            "name": "Mathe-Online",
+            "text": "So, 25.10.2026 → 02:30–02:30",
+            "quantity": "1",
+            "price": "30.00",
+            "taxRate": "0",
+            "unity": {"id": 12, "objectName": "Unity"},
+            "part": {"id": 31, "objectName": "Part"}
+          },
+          {
+            "objectName": "InvoicePos",
+            "mapAll": true,
+            "name": "Mathe-Online",
+            "text": "Mo, 26.10.2026 → 16:00–17:00",
+            "quantity": "1",
+            "price": "30.00",
+            "taxRate": "0",
+            "unity": {"id": 12, "objectName": "Unity"},
+            "part": {"id": 31, "objectName": "Part"}
+          }
+        ],
+        "invoicePosDelete": null,
+        "discountSave": null,
+        "discountDelete": null,
+        "takeDefaultAddress": true
+      }
+    }
+  }
+}
