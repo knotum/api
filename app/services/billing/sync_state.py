@@ -36,11 +36,14 @@ async def record_sync(
     counts: Mapping[str, int] | None = None,
     failure: type[BaseException] | None = None,
 ) -> bool:
-    """Record a run of ``source`` at ``now``: a success with its ``counts``, or - with ``failure`` - a failing run by
-    its error's class, which keeps the last success and its counts. Returns whether the source was failing before
-    this run: a source that never ran, or whose last run succeeded, was not.
+    """Record a run of ``source`` that started at ``now``: a success with its ``counts``, or - with ``failure`` - a
+    failing run by its error's class, which keeps the last success and its counts. Returns whether the run before
+    this one succeeded - so a failure starts an outage: a source that never succeeded, or whose last run
+    failed, did not.
 
-    The row is locked first, so two runs record one after the other and each sees the other's outcome."""
+    The row is locked first, so two runs record one after the other and each sees the other's outcome. A run that
+    started before the recorded success - a job's read that overlapped a route's import - changes nothing: the newer
+    success says more."""
     await session.execute(
         insert(SyncState).values(source=source, attempted_at=now).on_conflict_do_nothing(index_elements=["source"])
     )
@@ -52,14 +55,16 @@ async def record_sync(
             .execution_options(populate_existing=True)
         )
     ).one()
-    was_failing = state.failure is not None
+    succeeded_before = state.succeeded_at is not None and state.failure is None
+    if state.succeeded_at is not None and now < state.succeeded_at:
+        return False
     state.attempted_at = now
     if failure is None:
         state.succeeded_at, state.failure, state.counts = now, None, dict(counts or {})
     else:
         state.failure = failure.__name__
     await session.flush()
-    return was_failing
+    return succeeded_before
 
 
 async def sync_status(session: AsyncSession) -> list[SyncStatus]:

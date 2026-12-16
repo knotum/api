@@ -252,8 +252,9 @@ A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` ser
   `POLL_INTERVAL` (5 s). Each queue call commits in its own transaction under `QUEUE_CALL_TIMEOUT` (30 s), apart from
   what the handler writes. `HANDLERS` holds `calendar.tag_event` (`tag_event`), `calendar.sync` (`sync`),
   `calendar.ensure_mailbox` (`ensure_mailbox`), `calendar.renew_subscription` (`renew_subscription`) and
-  `billing.import_calendar` (`import_calendar_job`, see [Billing](#billing)); a kind without a handler waits. A handler never blocks the event loop, lets `CancelledError` propagate and is safe to
-  repeat (the `Handler` protocol in `app/services/jobs/handler.py`).
+  `billing.import_calendar` (`import_calendar_job`, see [Billing](#billing)); a kind without a handler waits. A
+  handler never blocks the event loop, lets `CancelledError` propagate and is safe to repeat (the `Handler` protocol
+  in `app/services/jobs/handler.py`).
 - **Start.** Once its beat task runs and before its first claim, the worker stores `calendar.ensure_mailbox` for
   every mailbox, active or not, in one transaction under `QUEUE_CALL_TIMEOUT` - one statement per `ENQUEUE_CHUNK`
   (1000) mailboxes (`store_start_jobs`, `ensure_every_mailbox`): a subscription that ran out while the worker was down
@@ -447,14 +448,14 @@ payment page's client, in no role and never vouched.
   transaction of its result, stores its successor `IMPORT_INTERVAL` (15 min) later under the fixed key
   `lesson-calendar`: one pending import at a time. A calendar that cannot be read is no failed job: the failure's
   class goes into `billing.sync_state` in a session of its own, the successor is stored, and the first failing run
-  of an outage returns the finding `CalendarImportFailing`. A database error raises and the queue retries it; the
-  worker's next start stores the import again. Without `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` the start stores
-  none and a stored one ends without a successor.
+  after a success returns the finding `CalendarImportFailing` (at most once: a crash before the post loses it). A
+  database error raises and the queue retries it; the worker's next start stores the import again. Without
+  `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` the start stores none and a stored one ends without a successor.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's error class and the last success's counts (decision AJ); `record_sync` is its one
-  writer, called by the job for every run and by `POST /billing/calendar/import` for a success (a failing route run
-  rolls back and records nothing). `GET /billing/sync-status` answers both sources, one that never ran with `null`
-  times; no message, id or name.
+  writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
+  route run rolls back and records nothing); a run that started before the recorded success changes nothing.
+  `GET /billing/sync-status` answers both sources, one that never ran with `null` times; no message, id or name.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no

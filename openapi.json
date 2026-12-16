@@ -813,8 +813,10 @@
             "title": "Failure"
           },
           "source": {
-            "$ref": "#/components/schemas/SyncSource",
-            "description": "The copy: `calendar_import` (the lesson calendar) or `invoice_refresh` (the invoices' state in sevDesk)."
+            "const": "calendar_import",
+            "description": "The copy: `calendar_import`, billing's import of the lesson calendar.",
+            "title": "Source",
+            "type": "string"
           },
           "succeeded_at": {
             "anyOf": [
@@ -831,10 +833,10 @@
           }
         },
         "required": [
-          "source",
           "succeeded_at",
           "attempted_at",
           "failure",
+          "source",
           "counts"
         ],
         "title": "CalendarImportStatus",
@@ -1612,12 +1614,14 @@
                 "type": "null"
               }
             ],
-            "description": "The failing run's error class, such as `CalendarUnavailableError`; `null` after a success.",
+            "description": "The failing run's error class; `null` after a success.",
             "title": "Failure"
           },
           "source": {
-            "$ref": "#/components/schemas/SyncSource",
-            "description": "The copy: `calendar_import` (the lesson calendar) or `invoice_refresh` (the invoices' state in sevDesk)."
+            "const": "invoice_refresh",
+            "description": "The copy: `invoice_refresh`, billing's read of the invoices' state in sevDesk.",
+            "title": "Source",
+            "type": "string"
           },
           "succeeded_at": {
             "anyOf": [
@@ -1634,10 +1638,10 @@
           }
         },
         "required": [
-          "source",
           "succeeded_at",
           "attempted_at",
           "failure",
+          "source",
           "counts"
         ],
         "title": "InvoiceRefreshStatus",
@@ -3560,15 +3564,6 @@
         },
         "title": "SubjectUpdateRequest",
         "type": "object"
-      },
-      "SyncSource": {
-        "description": "A copy billing keeps of another system (billing spec, decision AJ).",
-        "enum": [
-          "calendar_import",
-          "invoice_refresh"
-        ],
-        "title": "SyncSource",
-        "type": "string"
       },
       "SyncStatusResponse": {
         "description": "How current billing's copy of the lesson calendar and of sevDesk is, one entry per source.",

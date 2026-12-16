@@ -676,21 +676,24 @@ class PaymentRequest(ApiModel):
 
 
 class SyncSourceStatus(ApiModel):
-    """How current one of billing's copies is: times, an error's class and counts - no message, id or name."""
+    """How current one of billing's copies is: times and an error's class - no message, id or name; each source adds
+    its counts."""
 
-    source: SyncSource
-    """The copy: `calendar_import` (the lesson calendar) or `invoice_refresh` (the invoices' state in sevDesk)."""
     succeeded_at: AwareDatetime | None
     """The last run that read everything; `null` before the first."""
     attempted_at: AwareDatetime | None
     """The last run, whatever its outcome; `null` for a source that never ran."""
     failure: str | None
-    """The failing run's error class, such as `CalendarUnavailableError`; `null` after a success."""
+    """The failing run's error class; `null` after a success."""
 
 
 class CalendarImportStatus(SyncSourceStatus):
     """The calendar import's state: the job's every run, and a successful `POST /calendar/import`."""
 
+    source: Literal[SyncSource.CALENDAR_IMPORT]
+    """The copy: `calendar_import`, billing's import of the lesson calendar."""
+    failure: str | None
+    """The failing run's error class, such as `CalendarUnavailableError`; `null` after a success."""
     counts: CalendarImportResponse | None
     """What the last successful run did; `null` before the first."""
 
@@ -698,6 +701,8 @@ class CalendarImportStatus(SyncSourceStatus):
 class InvoiceRefreshStatus(SyncSourceStatus):
     """The invoice refresh's state: `null` times until the scheduled refresh runs."""
 
+    source: Literal[SyncSource.INVOICE_REFRESH]
+    """The copy: `invoice_refresh`, billing's read of the invoices' state in sevDesk."""
     counts: dict[str, int] | None
     """What the last successful run did; `null` before the first."""
 
@@ -716,14 +721,16 @@ class SyncStatusResponse(ApiModel):
         calendar, invoices = by_source[SyncSource.CALENDAR_IMPORT], by_source[SyncSource.INVOICE_REFRESH]
         return cls(
             calendar_import=CalendarImportStatus(
-                source=calendar.source,
+                source=SyncSource.CALENDAR_IMPORT,
                 succeeded_at=calendar.succeeded_at,
                 attempted_at=calendar.attempted_at,
                 failure=calendar.failure,
-                counts=None if calendar.counts is None else CalendarImportResponse.model_validate(calendar.counts),
+                counts=None
+                if calendar.counts is None
+                else CalendarImportResponse.from_model(ImportCounts(**calendar.counts)),
             ),
             invoice_refresh=InvoiceRefreshStatus(
-                source=invoices.source,
+                source=SyncSource.INVOICE_REFRESH,
                 succeeded_at=invoices.succeeded_at,
                 attempted_at=invoices.attempted_at,
                 failure=invoices.failure,

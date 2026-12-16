@@ -315,9 +315,9 @@ UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_d
 ## Billing Schema
 
 Lessons, the rates they are billed at, who pays for them, the names the lesson calendar uses for students, its
-occurrences as the import last saw them, and how current the import is ([billing spec](specs/billing.md)). Every reference to a party is
-`ON DELETE RESTRICT`. Rule G holds in the database: cents per hour are divisible by 4 and minutes by 15, so every
-amount is a whole cent.
+occurrences as the import last saw them, and how current the import is ([billing spec](specs/billing.md)). Every
+reference to a party is `ON DELETE RESTRICT`. Rule G holds in the database: cents per hour are divisible by 4 and
+minutes by 15, so every amount is a whole cent.
 
 ```sql
 billing.lesson_status = ('planned', 'held', 'cancelled', 'not_held')

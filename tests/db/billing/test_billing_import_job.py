@@ -16,13 +16,14 @@ import httpx
 import pytest
 from sqlalchemy import delete, func, select
 
+from app.api.v1.billing.schemas import CalendarImportStatus, SyncStatusResponse
 from app.core.config import Settings
 from app.core.db import Database
 from app.core.db.models import CalendarEvent, Job, JobStatus, Lesson, Party, SyncSource, SyncState
 from app.integrations.graph.credential import TokenCache
 from app.services.billing import calendar
 from app.services.billing.jobs import IMPORT_CALENDAR, IMPORT_INTERVAL, import_calendar_job
-from app.services.billing.sync_state import record_sync
+from app.services.billing.sync_state import record_sync, sync_status
 from app.services.jobs.handler import Handler, JobContext
 from app.workers import jobs as worker
 from tests.db.billing.calendar_support import (
@@ -41,8 +42,10 @@ pytestmark = pytest.mark.db
 
 SERIES = [event["id"] for event in fixture_events("g2-series-first-read")]
 EARLIER = NOW - dt.timedelta(hours=1)
-# Decision AE's window around 2026-12-15 (13:00 in Berlin): 2026-11-17 to 2027-02-16, their Berlin midnights in UTC.
+# Decision AE's window: 28 Berlin days back to 63 ahead, their Berlin midnights in UTC. 2026-12-15T12:00Z is 13:00 on
+# 15 Dec in Berlin; 2026-12-15T23:30Z is 00:30 on 16 Dec there, a day later than in UTC.
 WINDOW = ("2026-11-16T23:00:00Z", "2027-02-16T23:00:00Z")
+WINDOW_AFTER_BERLIN_MIDNIGHT = ("2026-11-17T23:00:00Z", "2027-02-17T23:00:00Z")
 UNAVAILABLE = httpx.Response(503, json={"error": {"code": "ServiceUnavailable"}})
 
 
@@ -109,6 +112,12 @@ async def _state(db: Database) -> SyncState | None:
         return await session.get(SyncState, SyncSource.CALENDAR_IMPORT)
 
 
+async def _status(db: Database) -> CalendarImportStatus:
+    """The import's entry as ``GET /sync-status`` answers it."""
+    async with db.session(write=False) as session:
+        return SyncStatusResponse.from_model(await sync_status(session)).calendar_import
+
+
 async def _rows(db: Database) -> list[tuple[str, str, str]]:
     """The lessons and occurrences, byte for byte (``snapshot``) - the sync state left out."""
     async with db.session(write=False) as session:
@@ -125,17 +134,21 @@ def _counts(**changed: int) -> dict[str, int]:
     return {key: changed.get(key, 0) for key in keys}
 
 
+@pytest.mark.parametrize(
+    ("now", "window"),
+    [(NOW, WINDOW), (dt.datetime(2026, 12, 15, 23, 30, tzinfo=dt.UTC), WINDOW_AFTER_BERLIN_MIDNIGHT)],
+)
 async def test_a_run_imports_the_window_around_today_and_stores_exactly_one_successor(
-    context: JobContext, fake: FakeGraph, student: uuid.UUID
+    context: JobContext, fake: FakeGraph, student: uuid.UUID, now: dt.datetime, window: tuple[str, str]
 ):
-    """A second run - a repeated job - stores its lessons and its successor no second time."""
+    """A second run - a repeated job - stores its lessons and its successor no second time; today is Berlin's."""
     assert worker.HANDLERS[IMPORT_CALENDAR] is import_calendar_job
     db = context.database
     answer_view(fake, fixture_events("g2-series-first-read"))
     before = await _db_now(db)
 
-    assert await _handler(fake, EARLIER)(context, {}) is None
-    assert await _handler(fake)(context, {}) is None
+    assert await _handler(fake, now - dt.timedelta(minutes=1))(context, {}) is None
+    assert await _handler(fake, now)(context, {}) is None
     after = await _db_now(db)
 
     views = {
@@ -143,15 +156,15 @@ async def test_a_run_imports_the_window_around_today_and_stores_exactly_one_succ
         for request in fake.requests
         if request.url.path == VIEW_PATH
     }
-    assert views == {WINDOW}
+    assert views == {window}
     (successor,) = await _imports(db)
     assert (successor.status, successor.payload, successor.dedupe_key) == (JobStatus.PENDING, {}, "lesson-calendar")
     assert before + IMPORT_INTERVAL <= successor.available_at <= after + IMPORT_INTERVAL
     state = await _state(db)
     assert state is not None
     assert (state.succeeded_at, state.attempted_at, state.failure, state.counts) == (
-        NOW,
-        NOW,
+        now,
+        now,
         None,
         _counts(occurrences=3),
     )
@@ -160,12 +173,13 @@ async def test_a_run_imports_the_window_around_today_and_stores_exactly_one_succ
 
 @pytest.mark.parametrize(
     ("previous", "reported"),
-    [("never ran", True), ("succeeded", True), ("failing", False)],
+    [("never ran", False), ("succeeded", True), ("failing", False)],
 )
 async def test_a_calendar_that_cannot_be_read_is_recorded_reported_once_per_outage_and_followed_by_a_successor(
     context: JobContext, fake: FakeGraph, student: uuid.UUID, previous: str, reported: bool
 ):
-    """No failed job, no lesson changed; the failure keeps the last success and its counts."""
+    """No failed job, no lesson changed; the failure keeps the last success and its counts. Only the first failing run
+    after a success reports: a source that never succeeded shows only in ``GET /sync-status``."""
     db = context.database
     answer_view(fake, fixture_events("g2-series-first-read"))
     if previous != "never ran":
@@ -179,11 +193,11 @@ async def test_a_calendar_that_cannot_be_read_is_recorded_reported_once_per_outa
 
     assert label == ("CalendarImportFailing" if reported else None)
     assert await _rows(db) == rows
-    state = await _state(db)
-    assert state is not None
+    status = await _status(db)
     succeeded = None if previous == "never ran" else EARLIER - dt.timedelta(hours=1)
-    assert (state.succeeded_at, state.attempted_at, state.failure) == (succeeded, NOW, "CalendarUnavailableError")
-    assert state.counts == (None if previous == "never ran" else _counts(occurrences=3, lessons_created=3))
+    assert (status.succeeded_at, status.attempted_at, status.failure) == (succeeded, NOW, "CalendarUnavailableError")
+    counts = None if status.counts is None else status.counts.model_dump()
+    assert counts == (None if previous == "never ran" else _counts(occurrences=3, lessons_created=3))
     assert [job.status for job in await _imports(db)] == [JobStatus.PENDING]
 
 

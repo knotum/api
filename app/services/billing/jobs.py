@@ -9,9 +9,11 @@ the route, or a repeated job, changes nothing twice.
 
 A calendar that cannot be read is no failed job: the run records the failure's class in ``billing.sync_state`` in a
 session of its own, stores the successor and reports ``CalendarImportFailing`` once per outage - on the first failing
-run after a success or of the first run ever. A database error raises as in any handler; the queue retries it, and
-the next start stores the import again. Without ``GRAPH__MAILBOX`` and ``GRAPH__CALENDAR_NAME`` the start stores no
-import, and a stored one ends without a successor. The import only reads, so ``GRAPH__MODE`` changes nothing here.
+run after a success; a source that never succeeded shows only in ``GET /sync-status``. The report is at most once: a
+crash between the commit and the post loses it, and the outage then shows only on the screen. A database error
+raises as in any handler; the queue retries it, and the next start stores the import again. Without
+``GRAPH__MAILBOX`` and ``GRAPH__CALENDAR_NAME`` the start stores no import, and a stored one ends without a
+successor. The import only reads, so ``GRAPH__MODE`` changes nothing here.
 
 A log line names the job's kind and counts; never a title, a name or the mailbox.
 """
@@ -50,7 +52,7 @@ IMPORT_DAYS_AFTER = 63
 """Decision AE: the window reaches this many Berlin days back and ahead of today - 92 days with today, the import
 route's own bound - so late corrections are seen."""
 CALENDAR_IMPORT_FAILING = "CalendarImportFailing"
-"""The finding of the first failing run of an outage (``REPORT_LABEL`` in ``app/workers/jobs.py``)."""
+"""The finding of the first failing run after a success (``REPORT_LABEL`` in ``app/workers/jobs.py``)."""
 
 type Now = Callable[[], datetime]
 
@@ -111,8 +113,8 @@ async def import_calendar_job(
     except CalendarUnavailableError as exc:
         # The import's transaction rolled back: the failure and the successor go in a session of their own.
         async with context.database.session() as session:
-            was_failing = await record_sync(session, SyncSource.CALENDAR_IMPORT, now=started, failure=type(exc))
+            succeeded_before = await record_sync(session, SyncSource.CALENDAR_IMPORT, now=started, failure=type(exc))
             await store_import(session, settings, delay=IMPORT_INTERVAL)
         logger.warning("billing_import_failed", kind=IMPORT_CALENDAR, error=type(exc).__name__)
-        return None if was_failing else CALENDAR_IMPORT_FAILING
+        return CALENDAR_IMPORT_FAILING if succeeded_before else None
     return None
