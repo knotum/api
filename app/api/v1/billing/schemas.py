@@ -25,6 +25,7 @@ from app.core.db.models import (
 )
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
+from app.services.billing.invoices import BillableLesson, LessonRoute
 from app.services.billing.lessons import CalendarState, LessonRead, Notice, minutes_before, suggestion
 from app.services.billing.payers import StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
@@ -224,6 +225,18 @@ class LessonResponse(ApiModel):
             created_at=lesson.created_at,
             updated_at=lesson.updated_at,
         )
+
+
+class BillableLessonResponse(LessonResponse):
+    """An open lesson - billable, ended and not charged - with the way it is billed."""
+
+    route: LessonRoute
+    """`invoice`: on an invoice the knotum API creates in sevDesk; `manual`: its stored payer is billed by hand, so it
+    never reaches a draft."""
+
+    @classmethod
+    def from_billable(cls, billable: BillableLesson) -> Self:
+        return cls(**dict(LessonResponse.from_model(billable.read)), route=billable.route)
 
 
 class LessonCreateRequest(ApiModel):

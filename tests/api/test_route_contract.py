@@ -183,6 +183,12 @@ EVENT_NOT_FOUND: Error = (
     "calendar_event_not_found",
     "Calendar event not found",
 )
+LESSON_CHARGED: Error = (
+    billing.LessonChargedError(INTERNAL),
+    409,
+    "lesson_charged",
+    "The lesson is charged on an invoice",
+)
 LESSON = {"student_id": ID, "subject": "Mathe", "starts_at": "2026-11-02T16:00:00+01:00", "minutes": 60}
 
 MAILBOX_NOT_FOUND: Error = (MailboxNotFoundError(INTERNAL), 404, "mailbox_not_found", "Mailbox not found")
@@ -445,10 +451,14 @@ ROUTES: dict[tuple[str, str], Route] = {
             "Only a held or cancelled lesson can be billable",
         ),
         LESSON_EXISTS,
+        LESSON_CHARGED,
         json={"status": "held"},
     ),
     ("PUT", "/api/v1/billing/lessons/{lesson_id}/cancellation"): _billing(
-        "lessons.record_cancellation", LESSON_NOT_FOUND, json={"kind": "no_show", "status": "cancelled"}
+        "lessons.record_cancellation",
+        LESSON_NOT_FOUND,
+        LESSON_CHARGED,
+        json={"kind": "no_show", "status": "cancelled"},
     ),
     ("POST", "/api/v1/billing/lessons/{lesson_id}/cancellation/preview"): _billing(
         "lessons.preview_cancellation", LESSON_NOT_FOUND, scope=Scope.BILLING_READ, json={"kind": "no_show"}
@@ -468,7 +478,7 @@ ROUTES: dict[tuple[str, str], Route] = {
         "payers.get_student_payer", PARTY_NOT_FOUND, scope=Scope.BILLING_READ
     ),
     ("POST", "/api/v1/billing/lessons/{lesson_id}/resolve-payer"): _billing(
-        "payers.resolve_lesson_payer", LESSON_NOT_FOUND
+        "payers.resolve_lesson_payer", LESSON_NOT_FOUND, LESSON_CHARGED
     ),
     ("PUT", "/api/v1/billing/parties/{party_id}/sevdesk-contact"): _billing(
         "payers.link_sevdesk_contact",
@@ -523,6 +533,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ),
     ("POST", "/api/v1/billing/calendar/events/{event_id}/dismiss"): _billing("calendar.dismiss_event", EVENT_NOT_FOUND),
     ("GET", "/api/v1/billing/calendar/aliases"): Route(Scope.BILLING_READ),
+    ("GET", "/api/v1/billing/billable-lessons"): Route(Scope.BILLING_READ),
     ("GET", "/api/v1/billing/sync-status"): Route(Scope.BILLING_READ),
     ("POST", "/api/v1/billing/calendar/aliases"): _billing(
         "calendar_aliases.create_alias",
