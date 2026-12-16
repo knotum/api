@@ -58,7 +58,8 @@ async def test_every_row_of_the_table_is_recorded_as_sent_and_confirms_the_lesso
     client: AsyncClient, student: uuid.UUID, body: dict[str, Any]
 ):
     """The refusals of combinations off the table are the request model's (`tests/test_billing_requests.py`); the
-    database's are `ck_lesson_cancellation`'s rows in `tests/db/test_migration_apply.py`."""
+    database's are the rows of `ck_lesson_cancellation` and `ck_lesson_cancellation_reason` in
+    `tests/db/test_migration_apply.py`."""
     lesson = await _lesson(client, student)
 
     response = await _cancel(client, lesson, **body)

@@ -919,7 +919,7 @@
         "type": "object"
       },
       "CancellationReason": {
-        "description": "Why a family's late cancellation or a no-show was let go (decision AC, M21): closed and optional, never free\ntext and never a health value. Nothing computes with it.",
+        "description": "The reason given for a family's late cancellation or a no-show (decision AC, M21): closed and optional, never\nfree text and never a health value. Nothing computes with it.",
         "enum": [
           "emergency",
           "school",
@@ -929,7 +929,7 @@
         "type": "string"
       },
       "CancellationRequest": {
-        "description": "Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, status and `billable` in one write.\n\n| `kind` | `status` | `cancelled_at` | `channel` | `billable`, `reason` |\n|---|---|---|---|---|\n| `family` | `cancelled` (late) or `not_held` (in time) | optional | optional | only with `cancelled` |\n| `maintainer` | `not_held` | required | optional | none |\n| `no_show` | `cancelled` | none | none | optional |\n\nA combination off the table is a `422`. Recording the same cancellation again changes nothing; one sent without\n`reason` clears a stored reason.",
+        "description": "Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, reason, status and `billable` in one\nwrite.\n\n| `kind` | `status` | `cancelled_at` | `channel` | `billable` | `reason` |\n|---|---|---|---|---|---|\n| `family` | `cancelled` or `not_held` | optional | optional | as sent; only `cancelled` | only `cancelled` |\n| `maintainer` | `not_held` | required | optional | `false` | none |\n| `no_show` | `cancelled` | none | none | as sent | optional |\n\nA family's late cancellation is `cancelled`, one in time `not_held`.\n\nA combination off the table is a `422`. Recording the same cancellation again changes nothing; one sent without\n`reason` clears a stored reason.",
         "properties": {
           "billable": {
             "default": false,
@@ -977,7 +977,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why a cancelled lesson is let go: `emergency`, `school` or `other`; only with status `cancelled`. Recorded for\nthe maintainer's overview; it changes neither `billable` nor the status."
+            "description": "The reason given for a cancelled lesson: `emergency`, `school` or `other`; only with status `cancelled`.\nRecorded for the maintainer's overview; it changes neither `billable` nor the status."
           },
           "status": {
             "description": "`cancelled` for a late family cancellation or a no-show, `not_held` for one in time or the maintainer's.",
@@ -1532,7 +1532,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why a cancelled lesson was let go: `emergency`, `school` or `other`; `null` when none was given."
+            "description": "The reason given for a cancelled lesson: `emergency`, `school` or `other`; `null` when none was given."
           }
         },
         "required": [
@@ -9092,7 +9092,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/cancellation": {
       "put": {
-        "description": "Record a cancellation: who cancelled, when and through which channel, with the status and `billable`, in one\nwrite. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is never billable by\nitself. Recording the same cancellation again changes nothing; setting the status through `PATCH` takes it back.",
+        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself. Recording the same cancellation again changes nothing; setting the status through\n`PATCH` takes it back.",
         "operationId": "billing_record_cancellation",
         "parameters": [
           {

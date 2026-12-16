@@ -120,7 +120,7 @@ class LessonCancellation(ApiModel):
     channel: CancellationChannel | None
     """How it came: `whatsapp`, `phone` or `email`; `null` when not recorded."""
     reason: CancellationReason | None
-    """Why a cancelled lesson was let go: `emergency`, `school` or `other`; `null` when none was given."""
+    """The reason given for a cancelled lesson: `emergency`, `school` or `other`; `null` when none was given."""
     minutes_before: int | None
     """Whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` without a
     time."""
@@ -281,13 +281,16 @@ _CANCELLATION_STATUSES = {
 
 
 class CancellationRequest(ApiModel):
-    """Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, status and `billable` in one write.
+    """Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, reason, status and `billable` in one
+    write.
 
-    | `kind` | `status` | `cancelled_at` | `channel` | `billable`, `reason` |
-    |---|---|---|---|---|
-    | `family` | `cancelled` (late) or `not_held` (in time) | optional | optional | only with `cancelled` |
-    | `maintainer` | `not_held` | required | optional | none |
-    | `no_show` | `cancelled` | none | none | optional |
+    | `kind` | `status` | `cancelled_at` | `channel` | `billable` | `reason` |
+    |---|---|---|---|---|---|
+    | `family` | `cancelled` or `not_held` | optional | optional | as sent; only `cancelled` | only `cancelled` |
+    | `maintainer` | `not_held` | required | optional | `false` | none |
+    | `no_show` | `cancelled` | none | none | as sent | optional |
+
+    A family's late cancellation is `cancelled`, one in time `not_held`.
 
     A combination off the table is a `422`. Recording the same cancellation again changes nothing; one sent without
     `reason` clears a stored reason.
@@ -303,8 +306,8 @@ class CancellationRequest(ApiModel):
     channel: CancellationChannel | None = None
     """How it came: `whatsapp`, `phone` or `email`; never for `no_show`."""
     reason: CancellationReason | None = None
-    """Why a cancelled lesson is let go: `emergency`, `school` or `other`; only with status `cancelled`. Recorded for
-    the maintainer's overview; it changes neither `billable` nor the status."""
+    """The reason given for a cancelled lesson: `emergency`, `school` or `other`; only with status `cancelled`.
+    Recorded for the maintainer's overview; it changes neither `billable` nor the status."""
     billable: bool = False
     """Whether the lesson is billed; only with status `cancelled`. A late cancellation or a no-show is never
     billable by itself: what is sent is what is stored."""

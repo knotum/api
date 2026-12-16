@@ -4,7 +4,7 @@ Revision ID: 0025_billing_cancellation_reason
 Revises: 0024_billing_lesson_cancellation
 Create Date: 2026-12-16 00:00:00.000000
 
-Why a cancelled lesson was let go (billing spec, decision AC and M21; SF2-5b): a closed, optional
+The reason given for a cancelled lesson (billing spec, decision AC and M21; SF2-5b): a closed, optional
 ``cancellation_reason`` - never free text, never a health value - that ``ck_lesson_cancellation_reason`` allows only on
 a ``cancelled`` lesson with the kind ``family`` or ``no_show``. Nothing to backfill. The downgrade drops the column and
 its enum type.
@@ -28,8 +28,7 @@ _REASON = postgresql.ENUM(
 
 # `CK_LESSON_CANCELLATION_REASON` in `app/core/db/models/billing/lesson.py` as of this revision.
 _CK_LESSON_CANCELLATION_REASON = (
-    "cancellation_reason IS NULL"
-    " OR (status = 'cancelled' AND cancellation_kind IS NOT NULL AND cancellation_kind IN ('family', 'no_show'))"
+    "cancellation_reason IS NULL OR (status = 'cancelled' AND cancellation_kind IS NOT NULL)"
 )
 
 

@@ -296,7 +296,7 @@ async def record_cancellation(
     Idempotent: the same request again changes nothing.
 
     The combination is the caller's to check against the table (``CancellationRequest``); the database refuses one
-    off it (``ck_lesson_cancellation``).
+    off it (``ck_lesson_cancellation``, ``ck_lesson_cancellation_reason``).
     """
     lesson = await update_lesson(session, lesson_id, status=status, billable=billable, decided=True)
     details = dict(zip(CANCELLATION_DETAILS, (kind, cancelled_at, channel, reason), strict=True))

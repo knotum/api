@@ -40,8 +40,8 @@ class CancellationChannel(enum.StrEnum):
 
 
 class CancellationReason(enum.StrEnum):
-    """Why a family's late cancellation or a no-show was let go (decision AC, M21): closed and optional, never free
-    text and never a health value. Nothing computes with it."""
+    """The reason given for a family's late cancellation or a no-show (decision AC, M21): closed and optional, never
+    free text and never a health value. Nothing computes with it."""
 
     EMERGENCY = "emergency"
     SCHOOL = "school"
@@ -61,10 +61,10 @@ CK_LESSON_CANCELLATION = (
 )
 
 
-# A reason only on a cancelled lesson with a kind other than the maintainer's (M21).
+# A reason only on a cancelled lesson with a kind (M21); `ck_lesson_cancellation` keeps the maintainer's kind off a
+# cancelled lesson. `IS NOT NULL` is explicit: a comparison with a missing kind is NULL, which a CHECK lets through.
 CK_LESSON_CANCELLATION_REASON = (
-    "cancellation_reason IS NULL"
-    " OR (status = 'cancelled' AND cancellation_kind IS NOT NULL AND cancellation_kind IN ('family', 'no_show'))"
+    "cancellation_reason IS NULL OR (status = 'cancelled' AND cancellation_kind IS NOT NULL)"
 )
 
 
@@ -158,4 +158,4 @@ class Lesson(TimestampMixin, BillingBase):
         Enum(CancellationReason, name="cancellation_reason", schema="billing", values_callable=_enum_values),
         nullable=True,
     )
-    """Why a ``cancelled`` lesson was let go, as sent (M21); cleared with the other details."""
+    """The reason given for a ``cancelled`` lesson, as sent (M21); cleared with the other details."""
