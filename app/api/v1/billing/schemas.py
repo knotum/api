@@ -29,9 +29,8 @@ from app.core.db.models import (
 from app.services.billing.builder import PlannedInvoice, PlannedPosition
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
-from app.services.billing.invoices import BillableLesson, LessonRoute
-from app.services.billing.lessons import CalendarState, LessonRead, Notice, minutes_before, suggestion
-from app.services.billing.payers import StudentPayer
+from app.services.billing.lessons import CalendarState, LessonRead, Notice, Quote, minutes_before, suggestion
+from app.services.billing.payers import LessonRoute, StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
 from app.services.billing.preview import Finding, InvoicePreview, PreviewBlocker, PreviewWarning
 from app.services.billing.sync_state import SyncStatus
@@ -185,6 +184,8 @@ class LessonResponse(ApiModel):
     payer_id: uuid.UUID | None
     """ID of the payer stored when the lesson became billable; `null` on a lesson that is not billable - every
     `planned` one included - and on a billable one whose student had several payers."""
+    payer_name: str | None
+    """The stored payer's display name, as the CRM shows it; `null` without a stored payer."""
     confirmed_at: datetime | None
     """When a person first decided the lesson's outcome; `null` while nobody did, or after the lesson returned to
     `planned`. An ended lesson without it is "not confirmed yet"."""
@@ -195,8 +196,24 @@ class LessonResponse(ApiModel):
     """The appointment's start as the import last saw it, in UTC; `null` for a lesson added by hand."""
     planned_minutes: int | None
     """The appointment's length in whole minutes as the import last saw it; `null` for a lesson added by hand."""
-    rate_cents_per_hour: int | None
-    """The lesson's own rate in cents per hour, or `null` for the student's rate or the default."""
+    rate_cents_per_hour: int
+    """The rate the lesson is priced at now, in cents per hour: its own rate, else its student's rate valid on its
+    Berlin day, else the default - as the invoice preview resolves it. The own rate is this one when `rate_source` is
+    `lesson`."""
+    rate_source: RateSource
+    """Where the rate comes from: `lesson` (its own rate), `student` (the student's rate valid on the lesson's Berlin
+    day) or `default`."""
+    amount_cents: int
+    """What the lesson costs at that rate, in cents: `minutes // 15 * (rate_cents_per_hour // 4)` - the amount the
+    invoice preview would freeze now. Shown on every lesson, billable or not."""
+    route: LessonRoute
+    """How the lesson is billed, by its stored payer: `invoice` (on an invoice the knotum API creates in sevDesk), or
+    `manual` (the payer is billed by hand, so it never reaches a draft)."""
+    invoice_id: uuid.UUID | None
+    """ID of the invoice the lesson's active charge is on; `null` while it has no active charge."""
+    prepaid_account_id: uuid.UUID | None
+    """ID of the credit account the lesson's active charge settles to; `null` without one - always, until credit
+    accounts exist."""
     note: str | None
     """Free-text note."""
     created_at: datetime
@@ -219,29 +236,23 @@ class LessonResponse(ApiModel):
             billable=lesson.billable,
             cancellation=LessonCancellation.from_model(lesson),
             payer_id=lesson.payer_party_id,
+            payer_name=read.payer_name,
             confirmed_at=lesson.confirmed_at,
             calendar_state=read.calendar_state,
             planned_starts_at=occurrence.starts_at if occurrence is not None else None,
             planned_minutes=(
                 (occurrence.ends_at - occurrence.starts_at) // timedelta(minutes=1) if occurrence is not None else None
             ),
-            rate_cents_per_hour=lesson.rate_cents_per_hour,
+            rate_cents_per_hour=read.price.rate.cents_per_hour,
+            rate_source=RateSource(read.price.rate.source.value),
+            amount_cents=read.price.amount_cents,
+            route=read.route,
+            invoice_id=read.invoice_id,
+            prepaid_account_id=None,
             note=lesson.note,
             created_at=lesson.created_at,
             updated_at=lesson.updated_at,
         )
-
-
-class BillableLessonResponse(LessonResponse):
-    """An open lesson - billable, ended and not charged - with the way it is billed."""
-
-    route: LessonRoute
-    """`invoice`: on an invoice the knotum API creates in sevDesk; `manual`: its stored payer is billed by hand, so it
-    never reaches a draft."""
-
-    @classmethod
-    def from_billable(cls, billable: BillableLesson) -> Self:
-        return cls(**dict(LessonResponse.from_model(billable.read)), route=billable.route)
 
 
 class LessonCreateRequest(ApiModel):
@@ -374,6 +385,9 @@ class CancellationPreviewRequest(ApiModel):
 class CancellationPreview(ApiModel):
     """What a cancellation would show before it is saved. Nothing is stored."""
 
+    amount_cents: int
+    """What the lesson costs if it is billed, in cents: its `amount_cents` as a lesson read shows it now."""
+
     minutes_before: int | None
     """Whole minutes from `cancelled_at` to the start, negative after it; `null` without a time."""
     notice: Notice | None
@@ -381,6 +395,59 @@ class CancellationPreview(ApiModel):
     suggest_billable: bool | None
     """The 24-hour suggestion, never stored: `true` for a late family cancellation and a no-show, `false` for one in
     time and the maintainer's; `null` for a family's cancellation without a time."""
+
+
+class LessonQuoteRequest(ApiModel):
+    """Body of `POST /lessons/quote`: a lesson not yet added."""
+
+    student_id: uuid.UUID
+    """ID of a party holding the student role."""
+    starts_at: StartsAt
+    """When the lesson would start, with its UTC offset (`Z` or `+01:00`), on a whole minute: its Berlin day picks
+    the student's rate."""
+    minutes: Minutes
+    """The duration, a multiple of 15."""
+    rate_cents_per_hour: CentsPerHour | None = None
+    """The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the
+    default."""
+
+
+class LessonQuote(ApiModel):
+    """What a lesson would have, were it added now. Nothing is stored; the amount is never sent back - an own rate is
+    the only override."""
+
+    rate_cents_per_hour: int
+    """The rate in cents per hour: the own rate sent, else the student's rate valid on the Berlin day of `starts_at`,
+    else the default."""
+    rate_source: RateSource
+    """Where the rate comes from: `lesson` (the own rate sent), `student` or `default`."""
+    amount_cents: int
+    """The amount in cents: `minutes // 15 * (rate_cents_per_hour // 4)`, as the invoice preview would freeze it."""
+    payer_id: uuid.UUID | None
+    """ID of the student's payer as the CRM resolves it now: the one party that pays for the student, else the
+    student; `null` when several parties do."""
+    payer_name: str | None
+    """The payer's display name, as the CRM shows it; `null` without a payer."""
+    route: LessonRoute
+    """How the lesson would be billed: `invoice`, or `manual` when the payer is billed by hand."""
+
+    @classmethod
+    def from_model(cls, quote: Quote) -> Self:
+        return cls(
+            rate_cents_per_hour=quote.price.rate.cents_per_hour,
+            rate_source=RateSource(quote.price.rate.source.value),
+            amount_cents=quote.price.amount_cents,
+            payer_id=quote.payer_id,
+            payer_name=quote.payer_name,
+            route=quote.route,
+        )
+
+
+class BillableSubject(ApiModel):
+    """A subject label a lesson can bill: one that has a sevDesk part."""
+
+    label: str
+    """The label, as a lesson's `subject` takes it (`Mathe`)."""
 
 
 class RateResponse(ApiModel):

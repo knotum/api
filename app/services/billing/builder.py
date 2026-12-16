@@ -38,6 +38,14 @@ class ResolvedRate:
 
 
 @dataclass(frozen=True, slots=True)
+class Price:
+    """A lesson's rate with its source, and its amount: what a position freezes and what a read shows (decision AL)."""
+
+    rate: ResolvedRate
+    amount_cents: int
+
+
+@dataclass(frozen=True, slots=True)
 class StudentRate:
     """A student's ``billing.rate``: from ``valid_from`` on until the next one."""
 
@@ -124,6 +132,13 @@ def resolve_rate(lesson: BillableLesson, rates: Iterable[StudentRate], default_c
     return ResolvedRate(default_cents_per_hour, RateSource.DEFAULT)
 
 
+def price(lesson: BillableLesson, rates: Iterable[StudentRate], default_cents_per_hour: int) -> Price:
+    """The lesson's price: ``amount_cents`` over ``resolve_rate``, the one way to a price - for a position, a lesson
+    read and a quote alike."""
+    rate = resolve_rate(lesson, rates, default_cents_per_hour)
+    return Price(rate, amount_cents(lesson.minutes, rate.cents_per_hour))
+
+
 def position_description(lesson: BillableLesson, first_name: str | None = None) -> str:
     """``POSITION_DESCRIPTION`` for the lesson's Berlin start and end, ``POSITION_DESCRIPTION_WITH_NAME`` with a first
     name."""
@@ -170,7 +185,7 @@ def build_invoice(
 
     positions = []
     for lesson in sorted(lessons, key=lambda lesson: _billing_order(lesson, names[lesson.lesson_id])):
-        rate = resolve_rate(lesson, rates, default_cents_per_hour)
+        priced = price(lesson, rates, default_cents_per_hour)
         part = parts[lesson.subject]
         positions.append(
             PlannedPosition(
@@ -181,9 +196,9 @@ def build_invoice(
                 description=position_description(lesson, names[lesson.lesson_id]),
                 minutes=lesson.minutes,
                 quantity=quantity(lesson.minutes),
-                rate_cents_per_hour=rate.cents_per_hour,
-                rate_source=rate.source,
-                amount_cents=amount_cents(lesson.minutes, rate.cents_per_hour),
+                rate_cents_per_hour=priced.rate.cents_per_hour,
+                rate_source=priced.rate.source,
+                amount_cents=priced.amount_cents,
             )
         )
 

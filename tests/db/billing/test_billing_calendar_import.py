@@ -429,7 +429,7 @@ async def test_a_started_or_not_held_lesson_stays_when_its_appointment_vanishes(
     again = await run(*G2_DAYS)
 
     event = await _event(session, G2_MOVED)
-    read = await lessons.lesson_read(session, await _lesson_of(session, G2_MOVED))
+    read = await lessons.lesson_read(session, await _lesson_of(session, G2_MOVED), default_cents_per_hour=3000)
     assert await _row(session, lesson_id) == row
     assert (counts.lessons_removed, counts.changed, event.vanished, event.changed) == (0, int(flagged), True, flagged)
     assert (read.calendar_state, read.lesson.confirmed_at is None) == (CalendarState.VANISHED, status is None)

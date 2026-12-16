@@ -156,6 +156,12 @@ async def test_minutes_before_is_exact_across_the_clock_changes_and_the_preview_
     recorded = await _cancel(client, lesson, kind=kind, status=status, cancelled_at=cancelled_at)
 
     minutes, notice, suggest_billable = expected
-    assert preview.json() == {"minutes_before": minutes, "notice": notice, "suggest_billable": suggest_billable}
+    assert preview.json() == {
+        "amount_cents": 3000,
+        "minutes_before": minutes,
+        "notice": notice,
+        "suggest_billable": suggest_billable,
+    }
     assert stored_after_preview == before
-    assert {name: recorded.json()["cancellation"][name] for name in preview.json()} == preview.json()
+    shown = {**recorded.json()["cancellation"], "amount_cents": recorded.json()["amount_cents"]}
+    assert {name: shown[name] for name in preview.json()} == preview.json()

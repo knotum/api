@@ -475,6 +475,14 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/billing/lessons/{lesson_id}/cancellation/preview"): _billing(
         "lessons.preview_cancellation", LESSON_NOT_FOUND, scope=Scope.BILLING_READ, json={"kind": "no_show"}
     ),
+    ("POST", "/api/v1/billing/lessons/quote"): _billing(
+        "lessons.quote_lesson",
+        UNKNOWN_STUDENT,
+        NOT_QUARTER_HOUR,
+        scope=Scope.BILLING_READ,
+        json={key: LESSON[key] for key in ("student_id", "starts_at", "minutes")},
+    ),
+    ("GET", "/api/v1/billing/subjects"): Route(Scope.BILLING_READ),
     ("GET", "/api/v1/billing/students/{party_id}/rates"): _billing(
         "rates.list_rates", PARTY_NOT_FOUND, scope=Scope.BILLING_READ
     ),
@@ -603,10 +611,11 @@ SCOPE_EXCEPTIONS: dict[tuple[str, str], Scope] = {
     ("GET", "/api/v1/billing/payment-requests/{invoice_number}"): Scope.BILLING_PAYMENT_READ,
     ("POST", "/api/v1/billing/lessons/{lesson_id}/cancellation/preview"): Scope.BILLING_READ,
     ("POST", "/api/v1/billing/invoices/preview"): Scope.BILLING_READ,
+    ("POST", "/api/v1/billing/lessons/quote"): Scope.BILLING_READ,
 }
 """Routes of a domain that demand another scope than its rule, each on purpose: the payment-request lookup is knotum
 Site's application grant, which neither `billing:read` nor `billing:write` stands in for (billing spec, decision X);
-a preview is a `POST` that stores nothing, so it reads (SF2-5, SF5-4)."""
+a preview or a quote is a `POST` that stores nothing, so it reads (SF2-5, SF5-4, SF5-5)."""
 
 HIDDEN = {("POST", "/graph/notifications"), ("POST", "/graph/lifecycle")}
 """Microsoft Graph's webhooks: out of `openapi.json` on purpose (CAL-13, `test_graph_notifications.py`)."""
@@ -691,6 +700,11 @@ REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     },
     ("PUT", "/api/v1/billing/parties/{party_id}/sevdesk-contact"): {"sevdesk_contact_id": "04711"},
     ("POST", "/api/v1/billing/invoices/preview"): {"lesson_ids": [ID, ID]},
+    ("POST", "/api/v1/billing/lessons/quote"): {
+        "student_id": ID,
+        "starts_at": "2026-11-02T16:00:00+01:00",
+        "minutes": 50,
+    },
 }
 
 
