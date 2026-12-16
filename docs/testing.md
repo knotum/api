@@ -65,6 +65,7 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-23 | A lesson read carries its stored payer, its planned time, its calendar state and the names the CRM shows, at a fixed number of statements per page. | DB |
 | BIL-24 $ | A cancellation's kind, status, time and channel agree, in the request and in the database; recording one never makes a lesson billable unless sent; a status set through `PATCH` clears it; `minutes_before` is exact. | Unit, DB |
 | BIL-25 $ | The 24-hour suggestion has its boundary at 1440 minutes (1440 is in time), suggests billable for a no-show, nothing for a family cancellation without a time, and is never stored and never sets `billable`; the preview shows what the read shows. | Unit, DB |
+| BIL-26 $ | `Abgesagt` is stored only for a recorded `cancelled` lesson with an occurrence; the job reads first, only adds, keeps the other categories, writes at most once, only on the confirmed calendar's path, writes nothing in `dry_run`; the import does not flag its own lesson for it, and flags a cancellation taken back until it agrees or is dismissed after the take-back. | Integrations, DB |
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers |
 | BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision. | DB |
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB |
@@ -141,8 +142,8 @@ From [`calendar-categories.md`](specs/calendar-categories.md) and
 
 | Id | Contract | Layer |
 |---|---|---|
-| CAL-1 $ | An event that has a category is never written - not at once, not after a later change, not on the echo of our own write; neither is an occurrence or an exception. | Unit, DB |
-| CAL-2 $ | No rule sets a category marked manual (`Abgesagt`): the settings refuse it, a mailbox's stored rules are checked again on every run, and the handler refuses it. | Unit, DB |
+| CAL-1 $ | The tagging never writes an event that has a category - not at once, not after a later change, not on the echo of our own write - and never an occurrence or an exception. | Unit, DB |
+| CAL-2 $ | No tagging rule sets a category marked manual (`Abgesagt`): the settings refuse it, a mailbox's stored rules are checked again on every run, and the handler refuses it. | Unit, DB |
 | CAL-3 | The first matching rule decides: Teams, then Telefon, then Discord on a `* mit *` title; no medium, no category; a mailbox's own rules replace the global ones. | Unit |
 | CAL-4 | Matching works on the whole stripped title or location, ignores case and never backtracks; a phone location follows billing's definition. | Unit |
 | CAL-5 $ | Unknown is never "none": an event read without its categories, Teams fields or location is refused; a delta item without them stays a candidate. | Integrations, DB |
