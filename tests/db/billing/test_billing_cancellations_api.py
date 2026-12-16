@@ -1,5 +1,6 @@
 """Recording a cancellation on Postgres: the table of kinds, what it does to `billable`, taking it back, and
-`minutes_before` across the clock changes (billing spec, "Cancellations"; BIL-24, BIL-45)."""
+`minutes_before` and the 24-hour suggestion across the clock changes (billing spec, "Cancellations"; BIL-24, BIL-25,
+BIL-45)."""
 
 import uuid
 from typing import Any
@@ -82,17 +83,24 @@ async def test_a_cancellation_is_never_billable_unless_sent_and_a_billable_one_s
     billed = await _lesson(client, student, starts_at="2026-11-09T16:00:00+01:00")
 
     with_reason = (await _cancel(client, late, kind="family", status="cancelled", reason="emergency")).json()
-    recorded = (await _cancel(client, late, kind="family", status="cancelled")).json()
+    recorded = (await _cancel(client, late, kind="family", status="cancelled", cancelled_at=LATE)).json()
     made_billable = (await _cancel(client, billed, kind="no_show", status="cancelled", billable=True)).json()
 
     assert (with_reason["billable"], with_reason["cancellation"]["reason"]) == (False, "emergency")
+    assert (with_reason["cancellation"]["minutes_before"], with_reason["cancellation"]["suggest_billable"]) == (
+        None,
+        None,
+    )
+    # Late, so the suggestion says "bill" - and `billable` stays what was sent (decision M, M12).
     assert (recorded["status"], recorded["billable"], recorded["payer_id"]) == ("cancelled", False, None)
     assert recorded["cancellation"] == {
         "kind": "family",
-        "cancelled_at": None,
+        "cancelled_at": "2026-11-01T17:30:00Z",
         "channel": None,
         "reason": None,
-        "minutes_before": None,
+        "minutes_before": 1290,
+        "notice": "late",
+        "suggest_billable": True,
     }
     assert (made_billable["billable"], made_billable["payer_id"]) == (True, str(student))
 
@@ -116,29 +124,38 @@ async def test_a_status_set_through_patch_takes_the_cancellation_back_and_billab
 
 
 @pytest.mark.parametrize(
-    ("starts_at", "cancelled_at", "minutes"),
+    ("kind", "status", "starts_at", "cancelled_at", "expected"),
     [
-        ("2026-11-02T16:00:00+01:00", LATE, 1290),
+        ("family", "cancelled", "2026-11-02T16:00:00+01:00", LATE, (1290, "late", True)),
         # The clocks go forward at 2 a.m. on 2026-03-29: 24 calendar hours before are 23 real ones.
-        ("2026-03-29T16:00:00+02:00", "2026-03-28T16:00:00+01:00", 1380),
+        ("family", "cancelled", "2026-03-29T16:00:00+02:00", "2026-03-28T16:00:00+01:00", (1380, "late", True)),
         # The clocks go back at 3 a.m. on 2026-10-25: 24 calendar hours before are 25 real ones.
-        ("2026-10-25T16:00:00+01:00", "2026-10-24T16:00:00+02:00", 1500),
-        ("2026-11-02T16:00:00+01:00", "2026-11-02T16:20:00+01:00", -20),
+        ("family", "not_held", "2026-10-25T16:00:00+01:00", "2026-10-24T16:00:00+02:00", (1500, "in_time", False)),
+        ("maintainer", "not_held", "2026-11-02T16:00:00+01:00", "2026-11-02T16:20:00+01:00", (-20, "late", False)),
     ],
-    ids=["late", "spring-forward", "fall-back", "after-the-start"],
+    ids=["late", "spring-forward", "fall-back", "maintainer-after-the-start"],
 )
 async def test_minutes_before_is_exact_across_the_clock_changes_and_the_preview_stores_nothing(
-    client: AsyncClient, session: AsyncSession, student: uuid.UUID, starts_at: str, cancelled_at: str, minutes: int
+    client: AsyncClient,
+    session: AsyncSession,
+    student: uuid.UUID,
+    kind: str,
+    status: str,
+    starts_at: str,
+    cancelled_at: str,
+    expected: tuple[int, str, bool],
 ):
+    """The preview shows what the read shows once the same cancellation is recorded (BIL-24, BIL-25)."""
     lesson = await _lesson(client, student, starts_at=starts_at)
     before = await _stored(session, lesson)
 
     preview = await client.post(
-        f"/lessons/{lesson['id']}/cancellation/preview", json={"kind": "family", "cancelled_at": cancelled_at}
+        f"/lessons/{lesson['id']}/cancellation/preview", json={"kind": kind, "cancelled_at": cancelled_at}
     )
     stored_after_preview = await _stored(session, lesson)
-    recorded = await _cancel(client, lesson, kind="family", status="cancelled", cancelled_at=cancelled_at)
+    recorded = await _cancel(client, lesson, kind=kind, status=status, cancelled_at=cancelled_at)
 
-    assert preview.json() == {"minutes_before": minutes}
+    minutes, notice, suggest_billable = expected
+    assert preview.json() == {"minutes_before": minutes, "notice": notice, "suggest_billable": suggest_billable}
     assert stored_after_preview == before
-    assert recorded.json()["cancellation"]["minutes_before"] == minutes
+    assert {name: recorded.json()["cancellation"][name] for name in preview.json()} == preview.json()

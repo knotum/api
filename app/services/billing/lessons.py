@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, assert_never
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, Interval, func, select, type_coerce
@@ -315,6 +315,47 @@ async def preview_cancellation(
     ``minutes_before``. Reads the lesson and stores nothing."""
     lesson = await get_lesson(session, lesson_id)
     return minutes_before(lesson.starts_at, cancelled_at)
+
+
+LATE_NOTICE_HOURS = 24
+"""The 24 hours of the terms (M12): a family's cancellation that reaches the maintainer less than this before the
+start is late."""
+LATE_NOTICE_MINUTES = LATE_NOTICE_HOURS * 60
+"""``LATE_NOTICE_HOURS`` in the whole minutes of ``minutes_before``: 1439 is late, 1440 in time."""
+
+
+class Notice(enum.StrEnum):
+    """How early a cancellation came (M12): `late` under 1440 minutes (24 hours) before the start, `in_time` from 1440
+    on."""
+
+    LATE = "late"
+    IN_TIME = "in_time"
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    """The 24-hour suggestion (M12, SF2-6): computed for the preview and the read, never stored, and never read by a
+    write - ``billable`` stays what the maintainer sends (decision M)."""
+
+    notice: Notice | None
+    """``late`` or ``in_time``; ``None`` without a time, so always for a no-show."""
+    suggest_billable: bool | None
+    """``True`` for a late family cancellation and a no-show, ``False`` for one in time and the maintainer's; ``None``
+    for a family's cancellation without a time - the status the maintainer chose is the record."""
+
+
+def suggestion(kind: CancellationKind, minutes: int | None) -> Suggestion:
+    """The suggestion for a cancellation of ``kind`` that came ``minutes`` before the start (``minutes_before``)."""
+    notice = None if minutes is None else Notice.LATE if minutes < LATE_NOTICE_MINUTES else Notice.IN_TIME
+    match kind:
+        case CancellationKind.FAMILY:
+            return Suggestion(notice, None if notice is None else notice is Notice.LATE)
+        case CancellationKind.MAINTAINER:
+            return Suggestion(notice, False)
+        case CancellationKind.NO_SHOW:
+            return Suggestion(None, True)
+        case _:
+            assert_never(kind)
 
 
 def minutes_before(starts_at: datetime, cancelled_at: datetime | None) -> int | None:

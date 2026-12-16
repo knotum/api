@@ -116,6 +116,10 @@ async def record_cancellation(lesson_id: LessonId, request: CancellationRequest,
 async def preview_cancellation(
     lesson_id: LessonId, request: CancellationPreviewRequest, session: DBSession
 ) -> CancellationPreview:
-    """What a cancellation would show before it is saved: `minutes_before`. Stores nothing."""
+    """What a cancellation would show before it is saved: `minutes_before` and the 24-hour suggestion. Stores
+    nothing."""
     minutes = await lessons_service.preview_cancellation(session, lesson_id, cancelled_at=request.cancelled_at)
-    return CancellationPreview(minutes_before=minutes)
+    suggested = lessons_service.suggestion(request.kind, minutes)
+    return CancellationPreview(
+        minutes_before=minutes, notice=suggested.notice, suggest_billable=suggested.suggest_billable
+    )
