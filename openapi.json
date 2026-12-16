@@ -918,8 +918,18 @@
         "title": "CancellationPreviewRequest",
         "type": "object"
       },
+      "CancellationReason": {
+        "description": "Why a family's late cancellation or a no-show was let go (decision AC, M21): closed and optional, never free\ntext and never a health value. Nothing computes with it.",
+        "enum": [
+          "emergency",
+          "school",
+          "other"
+        ],
+        "title": "CancellationReason",
+        "type": "string"
+      },
       "CancellationRequest": {
-        "description": "Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, status and `billable` in one write.\n\n| `kind` | `status` | `cancelled_at` | `channel` | `billable` |\n|---|---|---|---|---|\n| `family` | `cancelled` (late) or `not_held` (in time) | optional | optional | as sent; only with `cancelled` |\n| `maintainer` | `not_held` | required | optional | `false` |\n| `no_show` | `cancelled` | none | none | as sent |\n\nA combination off the table is a `422`. Recording the same cancellation again changes nothing.",
+        "description": "Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, status and `billable` in one write.\n\n| `kind` | `status` | `cancelled_at` | `channel` | `billable`, `reason` |\n|---|---|---|---|---|\n| `family` | `cancelled` (late) or `not_held` (in time) | optional | optional | only with `cancelled` |\n| `maintainer` | `not_held` | required | optional | none |\n| `no_show` | `cancelled` | none | none | optional |\n\nA combination off the table is a `422`. Recording the same cancellation again changes nothing; one sent without\n`reason` clears a stored reason.",
         "properties": {
           "billable": {
             "default": false,
@@ -957,6 +967,17 @@
           "kind": {
             "$ref": "#/components/schemas/CancellationKind",
             "description": "Who cancelled: `family`, `maintainer` or `no_show`."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CancellationReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a cancelled lesson is let go: `emergency`, `school` or `other`; only with status `cancelled`. Recorded for\nthe maintainer's overview; it changes neither `billable` nor the status."
           },
           "status": {
             "description": "`cancelled` for a late family cancellation or a no-show, `not_held` for one in time or the maintainer's.",
@@ -1501,12 +1522,24 @@
             ],
             "description": "Whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` without a\ntime.",
             "title": "Minutes Before"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CancellationReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a cancelled lesson was let go: `emergency`, `school` or `other`; `null` when none was given."
           }
         },
         "required": [
           "kind",
           "cancelled_at",
           "channel",
+          "reason",
           "minutes_before"
         ],
         "title": "LessonCancellation",

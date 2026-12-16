@@ -1,5 +1,5 @@
 """Recording a cancellation on Postgres: the table of kinds, what it does to `billable`, taking it back, and
-`minutes_before` across the clock changes (billing spec, "Cancellations"; BIL-24)."""
+`minutes_before` across the clock changes (billing spec, "Cancellations"; BIL-24, BIL-45)."""
 
 import uuid
 from typing import Any
@@ -33,7 +33,14 @@ async def _stored(session: AsyncSession, lesson: dict[str, Any]) -> tuple[object
         select(Lesson).where(Lesson.id == uuid.UUID(lesson["id"])).execution_options(populate_existing=True)
     )
     assert row is not None
-    return (row.status, row.billable, row.cancellation_kind, row.cancelled_at, row.cancellation_channel)
+    return (
+        row.status,
+        row.billable,
+        row.cancellation_kind,
+        row.cancelled_at,
+        row.cancellation_channel,
+        row.cancellation_reason,
+    )
 
 
 @pytest.mark.parametrize(
@@ -42,8 +49,10 @@ async def _stored(session: AsyncSession, lesson: dict[str, Any]) -> tuple[object
         {"kind": "family", "status": "cancelled", "cancelled_at": LATE, "channel": "phone", "billable": True},
         {"kind": "family", "status": "not_held", "cancelled_at": LATE, "channel": "email"},
         {"kind": "maintainer", "status": "not_held", "cancelled_at": LATE, "channel": "whatsapp"},
+        {"kind": "family", "status": "cancelled", "cancelled_at": LATE, "reason": "emergency"},
+        {"kind": "no_show", "status": "cancelled", "reason": "school"},
     ],
-    ids=["family-late-billable", "family-in-time", "maintainer"],
+    ids=["family-late-billable", "family-in-time", "maintainer", "family-late-with-reason", "no-show-with-reason"],
 )
 async def test_every_row_of_the_table_is_recorded_as_sent_and_confirms_the_lesson(
     client: AsyncClient, student: uuid.UUID, body: dict[str, Any]
@@ -56,7 +65,11 @@ async def test_every_row_of_the_table_is_recorded_as_sent_and_confirms_the_lesso
 
     assert response.status_code == 200, response.text
     cancellation = response.json()["cancellation"]
-    assert (cancellation["kind"], cancellation["channel"]) == (body["kind"], body.get("channel"))
+    assert (cancellation["kind"], cancellation["channel"], cancellation["reason"]) == (
+        body["kind"],
+        body.get("channel"),
+        body.get("reason"),
+    )
     assert (response.json()["status"], response.json()["billable"]) == (body["status"], body.get("billable", False))
     assert response.json()["confirmed_at"] is not None
 
@@ -67,11 +80,19 @@ async def test_a_cancellation_is_never_billable_unless_sent_and_a_billable_one_s
     late = await _lesson(client, student)
     billed = await _lesson(client, student, starts_at="2026-11-09T16:00:00+01:00")
 
+    with_reason = (await _cancel(client, late, kind="family", status="cancelled", reason="emergency")).json()
     recorded = (await _cancel(client, late, kind="family", status="cancelled")).json()
     made_billable = (await _cancel(client, billed, kind="no_show", status="cancelled", billable=True)).json()
 
+    assert (with_reason["billable"], with_reason["cancellation"]["reason"]) == (False, "emergency")
     assert (recorded["status"], recorded["billable"], recorded["payer_id"]) == ("cancelled", False, None)
-    assert recorded["cancellation"] == {"kind": "family", "cancelled_at": None, "channel": None, "minutes_before": None}
+    assert recorded["cancellation"] == {
+        "kind": "family",
+        "cancelled_at": None,
+        "channel": None,
+        "reason": None,
+        "minutes_before": None,
+    }
     assert (made_billable["billable"], made_billable["payer_id"]) == (True, str(student))
 
 
@@ -81,14 +102,16 @@ async def test_a_status_set_through_patch_takes_the_cancellation_back_and_billab
     kept = await _lesson(client, student)
     taken_back = await _lesson(client, student, starts_at="2026-11-09T16:00:00+01:00")
     for lesson in (kept, taken_back):
-        await _cancel(client, lesson, kind="family", status="cancelled", cancelled_at=LATE, channel="phone")
+        await _cancel(
+            client, lesson, kind="family", status="cancelled", cancelled_at=LATE, channel="phone", reason="school"
+        )
 
     goodwill = await client.patch(f"/lessons/{kept['id']}", json={"billable": True})
     ticked = await client.patch(f"/lessons/{taken_back['id']}", json={"status": "not_held"})
 
-    assert goodwill.json()["cancellation"]["kind"] == "family"
+    assert (goodwill.json()["cancellation"]["kind"], goodwill.json()["cancellation"]["reason"]) == ("family", "school")
     assert (ticked.json()["status"], ticked.json()["cancellation"]) == ("not_held", None)
-    assert (await _stored(session, taken_back))[2:] == (None, None, None)
+    assert (await _stored(session, taken_back))[2:] == (None, None, None, None)
 
 
 @pytest.mark.parametrize(

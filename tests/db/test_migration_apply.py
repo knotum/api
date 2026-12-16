@@ -399,6 +399,22 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
                 ("a channel without a kind", "cancellation_channel", "'cancelled', 'email'"),
             ]
         ),
+        # A reason only on a cancelled lesson with a kind (M21); `IN` alone lets a missing kind through.
+        *(
+            pytest.param(
+                _lesson("2026-11-06 15:00+00", f"status, {columns}", f"60, {values}"),
+                "ck_lesson_cancellation_reason",
+                id=name,
+            )
+            for name, columns, values in [
+                ("a reason without a kind", "cancellation_reason", "'cancelled', 'other'"),
+                (
+                    "a reason on a lesson not held",
+                    "cancellation_kind, cancellation_reason",
+                    "'not_held', 'family', 'school'",
+                ),
+            ]
+        ),
         # RESTRICT: a party keeps its lessons, rates, paid lessons, mark and aliases; an occurrence its lesson.
         pytest.param(f"DELETE FROM core.party WHERE id = '{_PARTY_ID}'", "lesson_student_party_id_fkey", id="student"),
         pytest.param(
@@ -632,6 +648,15 @@ _ROUND_TRIPS = [
         UPDATE billing.lesson
             SET cancellation_kind = 'maintainer', cancelled_at = '2026-11-01 17:30+00', cancellation_channel = 'phone';
         """,
+    ),
+    _RoundTrip(
+        "0025_billing_cancellation_reason",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, cancellation_kind)
+            VALUES (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'cancelled', 'no_show');
+        """,
+        after="UPDATE billing.lesson SET cancellation_reason = 'emergency';",
     ),
 ]
 

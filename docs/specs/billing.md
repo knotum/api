@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -2741,15 +2741,15 @@ do not wait for it._ As M21 decides it (approved 2026-12-13, as amended on 2026-
   rows; no route is added, so the registries of the billing route tests stay as SF2-5 left them.
 - _Tests:_ BIL-3, BIL-45, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] `reason` is `emergency`, `school`, `other` or absent; any other value, free text included, is a `422` that
+  - [x] `reason` is `emergency`, `school`, `other` or absent; any other value, free text included, is a `422` that
         stores nothing, and the schema in `openapi.json` lists exactly these three values.
-  - [ ] A reason with status `not_held`, with kind `maintainer` or without a kind is a `422`; the database refuses
+  - [x] A reason with status `not_held`, with kind `maintainer` or without a kind is a `422`; the database refuses
         the same through `ck_lesson_cancellation_reason`.
-  - [ ] The read shows the stored reason; a `PUT` without `reason` clears it; a status set through `PATCH` clears
+  - [x] The read shows the stored reason; a `PUT` without `reason` clears it; a status set through `PATCH` clears
         it, and a `billable` sent alone keeps it.
-  - [ ] A reason changes neither `billable` nor the status (test that records a reason without `billable`).
-  - [ ] Upgrade, downgrade by one and upgrade again pass, and the downgrade drops `cancellation_reason`.
-  - [ ] Mutation probe: with `ck_lesson_cancellation_reason` left out of the revision, a named test fails.
+  - [x] A reason changes neither `billable` nor the status (test that records a reason without `billable`).
+  - [x] Upgrade, downgrade by one and upgrade again pass, and the downgrade drops `cancellation_reason`.
+  - [x] Mutation probe: with `ck_lesson_cancellation_reason` left out of the revision, a named test fails.
 
 **SF2-6 - The 24-hour suggestion.** _Added 2026-12-09. Needs SF2-5._ As M12 decides it (approved 2026-12-13, as
 proposed):
