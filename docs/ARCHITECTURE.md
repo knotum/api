@@ -478,15 +478,15 @@ payment page's client, in no role and never vouched.
 - **Charges and open lessons.** A charge (`billing.lesson_charge`) is the frozen price of one lesson on an invoice
   position (`billing.invoice`, decision O): minutes, rate, amount, description and part name as sent. "Billed" is
   derived and never stored: a lesson is billed while it has an active charge (`voided_at` NULL), and
-  `uq_lesson_charge_active` lets it have one at most; a correction voids and books anew, a voided charge frees the
-  lesson, and no charge is ever deleted. `lesson_charge.lesson_id` is `RESTRICT`, so a lesson with charge history
-  stays, and the import treats such a lesson as touched (`with_charge_history`). A lesson with an active charge on an
-  invoice cannot be edited: `update_lesson` - behind `PATCH /billing/lessons/{lesson_id}` and the cancellation route
-  - and `resolve_lesson_payer` check it after locking the lesson (`require_not_charged`) and answer `lesson_charged`;
-  a charge's insert takes `FOR KEY SHARE` on its lesson, so none appears between the check and the write.
-  `GET /billing/billable-lessons` (`list_billable_lessons` in `invoices.py`) pages the open lessons - billable, ended
-  and without an active charge (`is_open`) - by start, each as its lesson read with its route: `route_lesson` answers
-  `manual` when the stored payer is billed by hand (PD5), else `invoice`.
+  `uq_lesson_charge_active` allows one at most. A correction voids and books anew, a voided charge frees the lesson,
+  and no charge is ever deleted. `lesson_charge.lesson_id` is `RESTRICT`, so a lesson with charge history stays, and
+  the import treats such a lesson as touched (`with_charge_history`). A lesson with an active charge on an invoice
+  cannot be edited: `update_lesson` (behind `PATCH /billing/lessons/{lesson_id}` and the cancellation route) and
+  `resolve_lesson_payer` check it after locking the lesson `FOR UPDATE` (`require_not_charged`) and answer
+  `lesson_charged`. A charge's insert takes `FOR KEY SHARE` on its lesson, so none appears between the check and the
+  write. `GET /billing/billable-lessons` (`list_billable_lessons` in `invoices.py`) pages the open lessons by start:
+  billable, ended and without an active charge (`is_open`). Each comes as its lesson read with its route:
+  `route_lesson` answers `manual` when the stored payer is billed by hand (PD5), else `invoice`.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's error class and the last success's counts (decision AJ); `record_sync` is its one
   writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
