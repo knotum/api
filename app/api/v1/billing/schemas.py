@@ -5,17 +5,31 @@ sentinel, as the CRM's do: an unset field is absent from ``model_dump()``, so th
 """
 
 import uuid
-from datetime import UTC, date, datetime
-from typing import Annotated, Self
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Literal, Self
 
 from pydantic import MISSING, AfterValidator, AwareDatetime, Field, StringConstraints, model_validator
 
 from app.api.v1.common import ApiModel
-from app.core.db.models import CalendarAlias, Lesson, LessonStatus, ManualPayer, Rate, SevdeskContact
+from app.core.db.models import (
+    CalendarAlias,
+    CancellationChannel,
+    CancellationKind,
+    CancellationReason,
+    Lesson,
+    LessonStatus,
+    ManualPayer,
+    Rate,
+    SevdeskContact,
+    SyncSource,
+)
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
+from app.services.billing.invoices import BillableLesson, LessonRoute
+from app.services.billing.lessons import CalendarState, LessonRead, Notice, minutes_before, suggestion
 from app.services.billing.payers import StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
+from app.services.billing.sync_state import SyncStatus
 from app.services.crm.inputs import require_storable_text
 
 # A lesson longer than a day is a typo. Rule G (minutes divisible by 15) is request validation: the catalog has no
@@ -73,6 +87,12 @@ StartsAt = Annotated[
     AfterValidator(_whole_minute),
     Field(examples=["2026-11-02T16:00:00+01:00"]),
 ]
+CancelledAt = Annotated[
+    AwareDatetime,
+    AfterValidator(_in_utc),
+    AfterValidator(_whole_minute),
+    Field(examples=["2026-11-01T18:30:00+01:00"]),
+]
 Minutes = Annotated[int, Field(gt=0, le=MAX_LESSON_MINUTES, multiple_of=15, examples=[60])]
 # Strict: lax parsing would take a rate written as euros (`"32.00"`) as 32 cents, and `true` as 1.
 CentsPerHour = Annotated[int, Field(strict=True, ge=0, le=MAX_CENTS_PER_HOUR, examples=[3000])]
@@ -92,6 +112,45 @@ SevdeskContactId = Annotated[
 ]
 
 
+class LessonCancellation(ApiModel):
+    """A recorded cancellation: who cancelled, when and how it reached the maintainer."""
+
+    kind: CancellationKind
+    """`family`, `maintainer` or `no_show`."""
+    cancelled_at: datetime | None
+    """When the cancellation reached the maintainer, in UTC; `null` for a `no_show` and for a family's cancellation
+    recorded without a time."""
+    channel: CancellationChannel | None
+    """How it came: `whatsapp`, `phone` or `email`; `null` when not recorded."""
+    reason: CancellationReason | None
+    """The reason given for a cancelled lesson: `emergency`, `school` or `other`; `null` when none was given."""
+    minutes_before: int | None
+    """Whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` without a
+    time."""
+    notice: Notice | None
+    """`late` below 1440 minutes before the start, `in_time` from 1440 on; `null` without a time."""
+    suggest_billable: bool | None
+    """The 24-hour suggestion, never stored and never applied: `true` for a late family cancellation and a no-show,
+    `false` for one in time and the maintainer's; `null` for a family's cancellation without a time. `billable` is
+    what the maintainer sends."""
+
+    @classmethod
+    def from_model(cls, lesson: Lesson) -> Self | None:
+        if lesson.cancellation_kind is None:
+            return None
+        minutes = minutes_before(lesson.starts_at, lesson.cancelled_at)
+        suggested = suggestion(lesson.cancellation_kind, minutes)
+        return cls(
+            kind=lesson.cancellation_kind,
+            cancelled_at=lesson.cancelled_at,
+            channel=lesson.cancellation_channel,
+            reason=lesson.cancellation_reason,
+            minutes_before=minutes,
+            notice=suggested.notice,
+            suggest_billable=suggested.suggest_billable,
+        )
+
+
 class LessonResponse(ApiModel):
     """One appointment of one student."""
 
@@ -99,18 +158,38 @@ class LessonResponse(ApiModel):
     """ID of the lesson."""
     student_id: uuid.UUID
     """ID of the student's party."""
+    student_name: str
+    """The student's display name, as the CRM shows it."""
     subject: str
     """The subject as a label (`Mathe`), as the calendar title names it."""
     starts_at: datetime
     """When the lesson starts, in UTC. Lessons are billed by its day in `Europe/Berlin`."""
     minutes: int
     """The billed duration, a multiple of 15."""
+    ends_at: datetime
+    """When the lesson ends: `starts_at` plus `minutes`, in UTC."""
     status: LessonStatus
     """`planned` until the maintainer confirms it: `held` (the tick), `cancelled` (late or not attended) or
     `not_held` (costs nothing)."""
     billable: bool
     """Whether the lesson is billed: set by the tick, switched off on a `held` lesson as goodwill or on for a
     `cancelled` one; never on a `planned` or `not_held` lesson."""
+    cancellation: LessonCancellation | None
+    """The recorded cancellation (`PUT /lessons/{lesson_id}/cancellation`); `null` when none is recorded. A status set
+    through `PATCH` clears it."""
+    payer_id: uuid.UUID | None
+    """ID of the payer stored when the lesson became billable; `null` on a lesson that is not billable - every
+    `planned` one included - and on a billable one whose student had several payers."""
+    confirmed_at: datetime | None
+    """When a person first decided the lesson's outcome; `null` while nobody did, or after the lesson returned to
+    `planned`. An ended lesson without it is "not confirmed yet"."""
+    calendar_state: CalendarState
+    """`none` for a lesson added by hand; else its appointment: `in_calendar`, `changed` (the maintainer has to look)
+    or `vanished` (gone from the calendar while the lesson stays)."""
+    planned_starts_at: datetime | None
+    """The appointment's start as the import last saw it, in UTC; `null` for a lesson added by hand."""
+    planned_minutes: int | None
+    """The appointment's length in whole minutes as the import last saw it; `null` for a lesson added by hand."""
     rate_cents_per_hour: int | None
     """The lesson's own rate in cents per hour, or `null` for the student's rate or the default."""
     note: str | None
@@ -121,15 +200,26 @@ class LessonResponse(ApiModel):
     """When the lesson last changed."""
 
     @classmethod
-    def from_model(cls, lesson: Lesson) -> Self:
+    def from_model(cls, read: LessonRead) -> Self:
+        lesson, occurrence = read.lesson, read.occurrence
         return cls(
             id=lesson.id,
             student_id=lesson.student_party_id,
+            student_name=read.student_name,
             subject=lesson.subject,
             starts_at=lesson.starts_at,
             minutes=lesson.minutes,
+            ends_at=lesson.starts_at + timedelta(minutes=lesson.minutes),
             status=lesson.status,
             billable=lesson.billable,
+            cancellation=LessonCancellation.from_model(lesson),
+            payer_id=lesson.payer_party_id,
+            confirmed_at=lesson.confirmed_at,
+            calendar_state=read.calendar_state,
+            planned_starts_at=occurrence.starts_at if occurrence is not None else None,
+            planned_minutes=(
+                (occurrence.ends_at - occurrence.starts_at) // timedelta(minutes=1) if occurrence is not None else None
+            ),
             rate_cents_per_hour=lesson.rate_cents_per_hour,
             note=lesson.note,
             created_at=lesson.created_at,
@@ -137,11 +227,26 @@ class LessonResponse(ApiModel):
         )
 
 
+class BillableLessonResponse(LessonResponse):
+    """An open lesson - billable, ended and not charged - with the way it is billed."""
+
+    route: LessonRoute
+    """`invoice`: on an invoice the knotum API creates in sevDesk; `manual`: its stored payer is billed by hand, so it
+    never reaches a draft."""
+
+    @classmethod
+    def from_billable(cls, billable: BillableLesson) -> Self:
+        return cls(**dict(LessonResponse.from_model(billable.read)), route=billable.route)
+
+
 class LessonCreateRequest(ApiModel):
-    """Body of `POST /lessons`: a lesson added by hand. It starts `planned` and not billable."""
+    """Body of `POST /lessons`: a lesson added by hand. It starts `planned` and not billable, or - with `status`
+    `held` - ticked at once: billable, with its payer stored, and confirmed."""
 
     student_id: uuid.UUID
     """ID of a party holding the student role."""
+    status: Literal[LessonStatus.PLANNED, LessonStatus.HELD] = LessonStatus.PLANNED
+    """`planned` (the default), or `held` to add and tick the lesson in one call."""
     subject: SubjectLabel
     """The subject as a label (`Mathe`). Surrounding whitespace is stripped."""
     starts_at: StartsAt
@@ -159,8 +264,11 @@ class LessonUpdateRequest(ApiModel):
     """Body of `PATCH /lessons/{lesson_id}`: only the fields that are sent change; an empty body changes nothing.
 
     Changing `status` sets the default `billable` of the new status: `held` (the tick) makes the lesson billable,
-    every other status does not. Sending the status the lesson already has changes nothing. A `billable` sent along
-    wins; `true` is `lesson_not_billable` for a `planned` or `not_held` lesson.
+    every other status does not. A `billable` sent along wins; `true` is `lesson_not_billable` for a `planned` or
+    `not_held` lesson. A `status` other than `planned`, or a `billable`, confirms the lesson even when it is the value
+    the lesson already has - `{"billable": false}` keeps an ended lesson free and confirms it; `planned` takes the
+    confirmation back. A `status` sent with a new value takes a recorded cancellation back; a `billable` sent alone
+    keeps it.
     """
 
     status: LessonStatus | MISSING = MISSING
@@ -180,6 +288,94 @@ class LessonUpdateRequest(ApiModel):
     default."""
     note: Note | None | MISSING = MISSING
     """Free-text note; `null` clears it."""
+
+
+def _check_cancellation_time(kind: CancellationKind, cancelled_at: datetime | None) -> None:
+    if kind is CancellationKind.MAINTAINER and cancelled_at is None:
+        raise ValueError("A cancellation by the maintainer needs cancelled_at")
+    if kind is CancellationKind.NO_SHOW and cancelled_at is not None:
+        raise ValueError("A no-show has no cancelled_at")
+
+
+# The statuses each kind of cancellation may have (the table of the billing spec's "Cancellations").
+_CANCELLATION_STATUSES = {
+    CancellationKind.FAMILY: {LessonStatus.CANCELLED, LessonStatus.NOT_HELD},
+    CancellationKind.MAINTAINER: {LessonStatus.NOT_HELD},
+    CancellationKind.NO_SHOW: {LessonStatus.CANCELLED},
+}
+
+
+class CancellationRequest(ApiModel):
+    """Body of `PUT /lessons/{lesson_id}/cancellation`: kind, time, channel, reason, status and `billable` in one
+    write.
+
+    | `kind` | `status` | `cancelled_at` | `channel` | `billable` | `reason` |
+    |---|---|---|---|---|---|
+    | `family` | `cancelled` or `not_held` | optional | optional | as sent; only `cancelled` | only `cancelled` |
+    | `maintainer` | `not_held` | required | optional | `false` | none |
+    | `no_show` | `cancelled` | none | none | as sent | optional |
+
+    A family's late cancellation is `cancelled`, one in time `not_held`.
+
+    A combination off the table is a `422`. Recording the same cancellation again changes nothing; one sent without
+    `reason` clears a stored reason.
+    """
+
+    kind: CancellationKind
+    """Who cancelled: `family`, `maintainer` or `no_show`."""
+    status: Literal[LessonStatus.CANCELLED, LessonStatus.NOT_HELD]
+    """`cancelled` for a late family cancellation or a no-show, `not_held` for one in time or the maintainer's."""
+    cancelled_at: CancelledAt | None = None
+    """When the cancellation reached the maintainer, with its UTC offset, on a whole minute. Required for
+    `maintainer`, optional for `family` (omit it when the time was not recorded), never for `no_show`."""
+    channel: CancellationChannel | None = None
+    """How it came: `whatsapp`, `phone` or `email`; never for `no_show`."""
+    reason: CancellationReason | None = None
+    """The reason given for a cancelled lesson: `emergency`, `school` or `other`; only with status `cancelled`.
+    Recorded for the maintainer's overview; it changes neither `billable` nor the status."""
+    billable: bool = False
+    """Whether the lesson is billed; only with status `cancelled`. A late cancellation or a no-show is never
+    billable by itself: what is sent is what is stored."""
+
+    @model_validator(mode="after")
+    def _fits_the_table(self) -> Self:
+        if self.status not in _CANCELLATION_STATUSES[self.kind]:
+            raise ValueError(f"A cancellation of kind {self.kind} cannot have status {self.status}")
+        _check_cancellation_time(self.kind, self.cancelled_at)
+        if self.kind is CancellationKind.NO_SHOW and self.channel is not None:
+            raise ValueError("A no-show has no channel")
+        if self.billable and self.status is not LessonStatus.CANCELLED:
+            raise ValueError("Only a cancelled lesson can be billable")
+        if self.reason is not None and self.status is not LessonStatus.CANCELLED:
+            raise ValueError("Only a cancelled lesson can have a reason")
+        return self
+
+
+class CancellationPreviewRequest(ApiModel):
+    """Body of `POST /lessons/{lesson_id}/cancellation/preview`: the cancellation not yet saved."""
+
+    kind: CancellationKind
+    """Who cancelled: `family`, `maintainer` or `no_show`."""
+    cancelled_at: CancelledAt | None = None
+    """When the cancellation reached the maintainer, on a whole minute: required for `maintainer`, never for
+    `no_show`."""
+
+    @model_validator(mode="after")
+    def _fits_the_table(self) -> Self:
+        _check_cancellation_time(self.kind, self.cancelled_at)
+        return self
+
+
+class CancellationPreview(ApiModel):
+    """What a cancellation would show before it is saved. Nothing is stored."""
+
+    minutes_before: int | None
+    """Whole minutes from `cancelled_at` to the start, negative after it; `null` without a time."""
+    notice: Notice | None
+    """`late` below 1440 minutes before the start, `in_time` from 1440 on; `null` without a time."""
+    suggest_billable: bool | None
+    """The 24-hour suggestion, never stored: `true` for a late family cancellation and a no-show, `false` for one in
+    time and the maintainer's; `null` for a family's cancellation without a time."""
 
 
 class RateResponse(ApiModel):
@@ -383,7 +579,7 @@ class CalendarImportResponse(ApiModel):
     lessons_updated: int
     """`planned` lessons that followed their appointment: moved, resized or cancelled."""
     lessons_removed: int
-    """`planned` lessons whose appointment vanished from the range."""
+    """Untouched `planned` lessons whose appointment vanished from the range before they started."""
     changed: int
     """Occurrences of the range flagged `changed` (see `GET /calendar/events`): listed until dismissed - except one
     whose title names another student or subject, which is flagged again at every import until it is settled."""
@@ -428,8 +624,9 @@ class CalendarEventResponse(ApiModel):
     """The maintainer has to look: the title names another student or subject than the lesson's (flagged at every
     import until the lesson, the title or an alias settles it; a dismiss then clears it); the rules give no lesson;
     the appointment of a lesson the import does not change moved, was resized, cancelled or vanished; a lesson could
-    not follow; or the occurrence could not get its lesson. Dismissing acknowledges all but another student or
-    subject, until the occurrence changes again."""
+    not follow; or the occurrence could not get its lesson. A `not_held` lesson's vanished appointment is only
+    `vanished`, never `changed`. Dismissing acknowledges all but another student or subject, until the occurrence
+    changes again."""
     vanished: bool
     """Gone from the calendar while its lesson stays."""
     lesson_id: uuid.UUID | None
@@ -489,4 +686,68 @@ class PaymentRequest(ApiModel):
             state=answer.state,
             open_amount_cents=answer.open_amount_cents,
             paypal=answer.paypal,
+        )
+
+
+class SyncSourceStatus(ApiModel):
+    """How current one of billing's copies is: times and an error's class - no message, id or name; each source adds
+    its counts."""
+
+    succeeded_at: AwareDatetime | None
+    """The last run that read everything; `null` before the first."""
+    attempted_at: AwareDatetime | None
+    """The last run, whatever its outcome; `null` for a source that never ran."""
+    failure: str | None
+    """The failing run's error class; `null` after a success."""
+
+
+class CalendarImportStatus(SyncSourceStatus):
+    """The calendar import's state: the job's every run, and a successful `POST /calendar/import`."""
+
+    source: Literal[SyncSource.CALENDAR_IMPORT]
+    """The copy: `calendar_import`, billing's import of the lesson calendar."""
+    failure: str | None
+    """The failing run's error class, such as `CalendarUnavailableError`; `null` after a success."""
+    counts: CalendarImportResponse | None
+    """What the last successful run did; `null` before the first."""
+
+
+class InvoiceRefreshStatus(SyncSourceStatus):
+    """The invoice refresh's state: `null` times until the scheduled refresh runs."""
+
+    source: Literal[SyncSource.INVOICE_REFRESH]
+    """The copy: `invoice_refresh`, billing's read of the invoices' state in sevDesk."""
+    counts: dict[str, int] | None
+    """What the last successful run did; `null` before the first."""
+
+
+class SyncStatusResponse(ApiModel):
+    """How current billing's copy of the lesson calendar and of sevDesk is, one entry per source."""
+
+    calendar_import: CalendarImportStatus
+    """The lesson calendar: billing's import of the appointments."""
+    invoice_refresh: InvoiceRefreshStatus
+    """sevDesk: billing's read of the invoices' payment state."""
+
+    @classmethod
+    def from_model(cls, statuses: list[SyncStatus]) -> Self:
+        by_source = {status.source: status for status in statuses}
+        calendar, invoices = by_source[SyncSource.CALENDAR_IMPORT], by_source[SyncSource.INVOICE_REFRESH]
+        return cls(
+            calendar_import=CalendarImportStatus(
+                source=SyncSource.CALENDAR_IMPORT,
+                succeeded_at=calendar.succeeded_at,
+                attempted_at=calendar.attempted_at,
+                failure=calendar.failure,
+                counts=None
+                if calendar.counts is None
+                else CalendarImportResponse.from_model(ImportCounts(**calendar.counts)),
+            ),
+            invoice_refresh=InvoiceRefreshStatus(
+                source=SyncSource.INVOICE_REFRESH,
+                succeeded_at=invoices.succeeded_at,
+                attempted_at=invoices.attempted_at,
+                failure=invoices.failure,
+                counts=None if invoices.counts is None else dict(invoices.counts),
+            ),
         )

@@ -13,11 +13,12 @@ import pytest
 from sqlalchemy import delete, select, text
 
 from app.core.db import Database
-from app.core.db.models import Lesson, LessonStatus, Party, PreferredMeetingTool
+from app.core.db.models import Invoice, Lesson, LessonCharge, LessonStatus, Party, PreferredMeetingTool
 from app.services.billing import lessons
-from app.services.billing.errors import LessonAlreadyExistsError, UnknownStudentError
+from app.services.billing.errors import LessonAlreadyExistsError, LessonChargedError, UnknownStudentError
 from app.services.crm import parties, persons
 from app.services.crm.inputs import StudentRoleData
+from tests.db.billing.charge_support import charge
 
 pytestmark = pytest.mark.db
 
@@ -26,7 +27,8 @@ START = datetime(2026, 3, 29, 0, 30, tzinfo=UTC)
 
 @pytest.fixture
 async def students(db: Database) -> AsyncIterator[list[uuid.UUID]]:
-    """Two committed synthetic students; afterwards their lessons and whatever is left of them are removed."""
+    """Two committed synthetic students; afterwards their charges, invoices, lessons and whatever is left of them are
+    removed."""
     async with db.session() as setup:
         created = [
             await persons.create_person(
@@ -42,6 +44,8 @@ async def students(db: Database) -> AsyncIterator[list[uuid.UUID]]:
         yield ids
     finally:
         async with db.session() as cleanup:
+            await cleanup.execute(delete(LessonCharge).where(LessonCharge.student_party_id.in_(ids)))
+            await cleanup.execute(delete(Invoice).where(Invoice.payer_party_id.in_(ids)))
             await cleanup.execute(delete(Lesson).where(Lesson.student_party_id.in_(ids)))
             await cleanup.execute(delete(Party).where(Party.id.in_(ids)))
 
@@ -131,6 +135,32 @@ async def test_an_overlapping_patch_waits_and_then_starts_from_the_others_row(db
     async with db.session(write=False) as check:
         row = (await check.execute(select(Lesson.status, Lesson.billable).where(Lesson.id == lesson_id))).one()
     assert tuple(row) == (LessonStatus.CANCELLED, True)
+
+
+async def test_an_edit_overlapping_a_charge_insert_waits_and_then_is_lesson_charged(
+    db: Database, students: list[uuid.UUID]
+):
+    """The edit checks for a charge only once it holds the lesson `FOR UPDATE`, which the charge's foreign key
+    blocks: a charge committed meanwhile is seen, and its frozen price never drifts from the lesson (money rule 2)."""
+    async with db.session() as setup:
+        lesson_id = (await _add(setup, students[0])).id
+        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.HELD)
+
+    charging, editing = db.session_factory(), db.session_factory()
+    try:
+        # The charge is inserted, not committed yet ...
+        await charge(charging, lesson_id)
+        # ... when the edit arrives: it waits on the lesson's lock instead of checking before it.
+        pending = asyncio.create_task(lessons.update_lesson(editing, lesson_id, note="Synthetic note"))
+        await asyncio.sleep(0.5)
+        assert not pending.done(), "the edit waits for the charge"
+
+        await charging.commit()
+        with pytest.raises(LessonChargedError):
+            await asyncio.wait_for(pending, timeout=10)
+    finally:
+        await charging.close()
+        await editing.close()
 
 
 # A wrong lock mode makes the second transaction wait: it fails after this instead of hanging.

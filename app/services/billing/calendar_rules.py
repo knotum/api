@@ -47,6 +47,7 @@ class NoLessonReason(StrEnum):
     """Why an occurrence is no lesson: ``calendar_event.reason``."""
 
     ALL_DAY = "all_day"
+    TENTATIVE = "tentative"
     PHONE = "phone"
     FIRST_MEETING = "first_meeting"
     NO_TITLE_PATTERN = "no_title_pattern"
@@ -70,6 +71,8 @@ class Occurrence:
     starts_at: datetime
     ends_at: datetime
     all_day: bool = False
+    tentative: bool = False
+    """Shown as tentative (``showAs``): not settled yet - an offered slot, or one made by hand."""
     cancelled: bool = False
     """Cancelled in the calendar (``isCancelled``)."""
     categories: tuple[str, ...] = ()
@@ -151,6 +154,8 @@ def propose(occurrence: Occurrence, roster: Roster) -> Proposal:
     """Decide what the occurrence is. The rules run in the order of the spec's table; the first that applies wins."""
     if occurrence.all_day:
         return NoLesson(NoLessonReason.ALL_DAY)
+    if occurrence.tentative:
+        return NoLesson(NoLessonReason.TENTATIVE)
     if _has_category(occurrence, PHONE_CATEGORY) or is_phone_number(occurrence.location):
         return NoLesson(NoLessonReason.PHONE)
 
@@ -252,8 +257,13 @@ def is_on_the_minute(moment: datetime) -> bool:
 
 
 def _has_category(occurrence: Occurrence, category: str) -> bool:
+    return carries_category(occurrence.categories, category)
+
+
+def carries_category(categories: tuple[str, ...], category: str) -> bool:
+    """Whether ``categories`` hold ``category``, compared stripped and casefolded - as the import reads it."""
     wanted = category.casefold()
-    return any(given.strip().casefold() == wanted for given in occurrence.categories)
+    return any(given.strip().casefold() == wanted for given in categories)
 
 
 def _one(student_ids: set[UUID]) -> NameMatch:

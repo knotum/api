@@ -129,9 +129,10 @@ def stub_queue(monkeypatch) -> dict[str, AsyncMock]:
 
 @pytest.fixture(autouse=True)
 def start_jobs(monkeypatch) -> AsyncMock:
-    """Stub the start's query - the stub database has no session to read the mailboxes from."""
+    """Stub the start's queries - the stub database has no session to read the mailboxes from or store the import in."""
     mock = AsyncMock(return_value=0)
     monkeypatch.setattr(worker, "ensure_every_mailbox", mock)
+    monkeypatch.setattr(worker, "store_import", AsyncMock(return_value=False))
     return mock
 
 

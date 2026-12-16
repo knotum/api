@@ -19,7 +19,7 @@ commands, conventions and working rules; the _why_ lives in [`docs/`](docs/). "T
 | pick up, open or hand back work | [`docs/process/workflow.md`](docs/process/workflow.md): issues, the board, a PR's open questions |
 | brief an agent or write a handoff | [`docs/agent-work.md`](docs/agent-work.md) |
 | need the services' `UNSET` sentinel | `app/core/unset.py` |
-| write a test | [`docs/testing.md`](docs/testing.md): the contract a test guards, and its layer; `tests/`: `api/`, `auth/`, `db/` (Postgres, `@pytest.mark.db`; `db/crm/`, `db/auth/`, `db/billing/`, `db/jobs/`, `db/calendar/`), `workers/`, `scripts/`, `integrations/` (`httpx.MockTransport`), `contract/` (`@pytest.mark.contract`, sevDesk trial only) |
+| write a test | [`docs/testing.md`](docs/testing.md): the contract a test guards, and its layer; `tests/`: `api/`, `auth/`, `db/` (Postgres, `@pytest.mark.db`; `db/crm/`, `db/auth/`, `db/billing/`, `db/jobs/`, `db/calendar/`), `workers/`, `scripts/`, `integrations/` (`httpx.MockTransport`), `contract/` (`@pytest.mark.contract`, sevDesk trial only), `billing/scenarios/` (the golden invoices, worked out by hand and signed off by the maintainer; changed only in a PR of their own) |
 | need a repo script | `scripts/`: `coverage_summary.py`, `dump_openapi.py`, `smoke_test_python_client.py`, `sevdesk_trial_env.sh` (the trial recipes' refusals); maintainer-run: `graph/exchange-rbac-calendar.ps1`, `graph/record_calendar.py`, `graph/probe_notifications.py` |
 | change a workflow | `.github/workflows/`; what they do: [`release-flow.md`](docs/specs/release-flow.md), [`project-intake.md`](docs/specs/project-intake.md) |
 
@@ -117,10 +117,12 @@ Everything runs through [`just`](justfile), which wraps `uv`:
   `just bootstrap-client`, `just bootstrap-admin`, `just worker-housekeeping`, `just worker-jobs` and Alembic refuse
   a database URL that is not local (Alembic checks the one it connects with), before they connect. A local one is no
   licence either: `bootstrap-admin` prints tokens, `worker-housekeeping` deletes rows, `worker-jobs` claims and works
-  the queue's jobs - and a `calendar.*` job calls Microsoft Graph with the configured `GRAPH__*` settings, so an agent
-  never runs it against a database that holds a mailbox. `just seed-demo` and `just billing-backfill` an agent never
-  runs: they write rows, and `billing-backfill` is meant for production. The maintainer runs data steps against
-  production from a terminal outside Claude Code: a shell it starts carries `CLAUDECODE=1`.
+  the queue's jobs - and a `calendar.*` job calls Microsoft Graph with the configured `GRAPH__*` settings, and so
+  does a `billing.*` job whenever `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set, so an agent never runs it
+  against a database that holds a mailbox, and only without `GRAPH__*` and `SEVDESK__*` tokens configured.
+  `just seed-demo` and `just billing-backfill` an agent never runs: they write rows, and `billing-backfill` is meant
+  for production. The maintainer runs data steps against production from a terminal outside Claude Code: a shell it
+  starts carries `CLAUDECODE=1`.
 - **sevDesk is a live system, its trial too.** An agent runs the trial recipes (`just sevdesk-doctor trial`,
   `just contract-sevdesk`, `just sevdesk-spike`) only after the maintainer's go in the session, and
   `just sevdesk-doctor live` never. The trial's settings live in the env file the recipes name, outside the

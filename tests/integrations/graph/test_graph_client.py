@@ -15,7 +15,7 @@ from app.integrations.graph import client as graph_client
 from app.integrations.graph.client import EVENT_FIELDS, MAX_ATTEMPTS, MAX_RETRY_AFTER_SECONDS, GraphClient
 from app.integrations.graph.config import GraphSettings
 from app.integrations.graph.credential import TokenCache
-from app.integrations.graph.models import CalendarEvent, EventType
+from app.integrations.graph.models import CalendarEvent, EventType, ShowAs
 from tests.integrations.graph.fake_graph import (
     CALENDARS,
     GRAPH_HOST,
@@ -129,7 +129,7 @@ async def test_every_occurrence_of_the_fixtures_is_read(name: str, settings, fak
         assert (event.subject, event.categories) == (item["subject"], tuple(item["categories"]))
         assert (event.is_all_day, event.is_cancelled) == (item["isAllDay"], item["isCancelled"])
         assert event.is_online_meeting == item["isOnlineMeeting"]
-        assert event.location == item["location"]["displayName"]
+        assert (event.location, event.show_as) == (item["location"]["displayName"], item["showAs"])
         assert event.start.isoformat().startswith(item["start"]["dateTime"][:19])
         assert event.start.tzinfo == dt.UTC and event.end > event.start
         original = item.get("originalStart")
@@ -144,6 +144,21 @@ async def test_the_special_entries_keep_what_the_import_decides_on(settings, fak
     assert any(event.is_online_meeting for event in events)
     assert {event.type for event in events} == {EventType.SINGLE_INSTANCE}
     assert "Erika" not in repr(events) and "Kennenlernen" not in repr(events)
+
+
+@pytest.mark.parametrize("show_as", ["tentativelyBusy", None, ...], ids=["new-value", "null", "missing"])
+async def test_a_show_as_outside_graphs_six_reads_as_unknown_and_fails_no_read(
+    show_as: object, settings, fake_graph: FakeGraph, tokens
+):
+    """CW-1: a value Graph adds later never fails the import, and is never read as tentative."""
+    item = {**fixture("g4-special-entries")["response"]["body"]["value"][0], "showAs": show_as}
+    if show_as is ...:
+        del item["showAs"]
+    fake_graph.on("GET", VIEW_PATH, httpx.Response(200, json={"value": [item]}))
+
+    [event] = await read_window(settings, fake_graph, tokens)
+
+    assert event.show_as is ShowAs.UNKNOWN
 
 
 async def test_a_time_outside_utc_is_an_unexpected_response(settings, fake_graph: FakeGraph, tokens):

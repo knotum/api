@@ -76,13 +76,15 @@ def graph_event(
     categories: Iterable[str] = (),
     all_day: bool = False,
     location: str = "",
+    show_as: str | None = "busy",
 ) -> dict[str, Any]:
-    """A ``calendarView`` item in the shape of the fixtures, times in UTC with seven fractional digits."""
+    """A ``calendarView`` item in the shape of the fixtures, times in UTC with seven fractional digits; ``show_as``
+    ``None`` leaves ``showAs`` out."""
 
     def utc(moment: dt.datetime) -> dict[str, str]:
         return {"dateTime": moment.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.0000000"), "timeZone": "UTC"}
 
-    return {
+    event = {
         "id": event_id,
         "type": "singleInstance",
         "subject": subject,
@@ -93,7 +95,9 @@ def graph_event(
         "isOnlineMeeting": False,
         "categories": list(categories),
         "location": {"displayName": location},
+        "showAs": show_as,
     }
+    return event if show_as is not None else {key: value for key, value in event.items() if key != "showAs"}
 
 
 def moved(event: dict[str, Any], start: dt.datetime | None = None, minutes: int | None = None) -> dict[str, Any]:
@@ -119,12 +123,13 @@ async def new_student(session: AsyncSession, name: tuple[str, str]) -> uuid.UUID
 
 
 async def snapshot(session: AsyncSession) -> list[tuple[str, str, str]]:
-    """Every lesson and occurrence, byte for byte: its whole row as JSON and its ``ctid``, which every write - an
-    ``UPDATE`` to the same values included - moves."""
+    """Every lesson, occurrence and sync state, byte for byte: its whole row as JSON and its ``ctid``, which every
+    write - an ``UPDATE`` to the same values included - moves."""
     rows = await session.execute(
         text(
             "SELECT 'lesson', ctid::text, to_jsonb(l)::text FROM billing.lesson l "
             "UNION ALL SELECT 'event', ctid::text, to_jsonb(e)::text FROM billing.calendar_event e "
+            "UNION ALL SELECT 'sync', ctid::text, to_jsonb(s)::text FROM billing.sync_state s "
             "ORDER BY 1, 3"
         )
     )

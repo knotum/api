@@ -234,15 +234,22 @@ _PAYER_ID = "88888888-8888-8888-8888-888888888888"
 _MANUAL_PAYER_ID = "99999999-9999-9999-9999-999999999999"
 _ALIAS_STUDENT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _ACCOUNT_PARTY_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+_INVOICE_PAYER_ID = "12121212-1212-1212-1212-121212121212"
+_CHARGE_STUDENT_ID = "13131313-1313-1313-1313-131313131313"
+_INVOICE_ID = "14141414-1414-1414-1414-141414141414"
+_CHARGED_LESSON_ID = "15151515-1515-1515-1515-151515151515"
+_VOIDED_LESSON_ID = "16161616-1616-1616-1616-161616161616"
 
 # What the domain accepts at its edges: rule G's 15-minute lesson (SP-CAL recorded them), an own rate of 0 (PD3), no
 # own rate, rates of 0 and 4; a billable lesson whose payer is a company (decision I); an occurrence with its lesson,
-# one waiting with its name; a running job and keyless jobs next to a pending one. Each party has one role, so each
-# foreign key refuses on its own.
+# one waiting with its name; a lesson charged again after its charge was voided, one whose only charge is voided; a
+# running job and keyless jobs next to a pending one. Each party has one role, so each foreign key refuses on its own:
+# the charges name a student of their own.
 _HEAD_SEED = f"""
 INSERT INTO core.party (id, type) VALUES
     ('{_PARTY_ID}', 'PERSON'), ('{_RATE_PARTY_ID}', 'PERSON'), ('{_PAYER_ID}', 'COMPANY'),
-    ('{_MANUAL_PAYER_ID}', 'COMPANY'), ('{_ALIAS_STUDENT_ID}', 'PERSON'), ('{_ACCOUNT_PARTY_ID}', 'PERSON');
+    ('{_MANUAL_PAYER_ID}', 'COMPANY'), ('{_ALIAS_STUDENT_ID}', 'PERSON'), ('{_ACCOUNT_PARTY_ID}', 'PERSON'),
+    ('{_INVOICE_PAYER_ID}', 'PERSON'), ('{_CHARGE_STUDENT_ID}', 'PERSON');
 INSERT INTO billing.calendar_event (id, external_id, starts_at, ends_at, title_subject, title_name, cancelled, reason,
                                     dismissed, changed, last_seen_at) VALUES
     ('{_EVENT_ID}', 'event-a', '2026-11-04 15:00+00', '2026-11-04 17:00+00', 'Mathe', NULL, false, NULL,
@@ -254,7 +261,22 @@ INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, r
     (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 15, 0, 'planned', false, NULL, NULL),
     (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-03 15:00+00', 45, NULL, 'planned', false, NULL, NULL),
     (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-04 15:00+00', 120, 3204, 'held', true, '{_PAYER_ID}',
-     '{_EVENT_ID}');
+     '{_EVENT_ID}'),
+    ('{_CHARGED_LESSON_ID}', '{_PARTY_ID}', 'Mathe', '2026-11-09 15:00+00', 60, NULL, 'held', true, NULL, NULL),
+    ('{_VOIDED_LESSON_ID}', '{_PARTY_ID}', 'Mathe', '2026-11-10 15:00+00', 60, NULL, 'held', true, NULL, NULL);
+INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from, head_text,
+                             foot_text, total_cents, principal_type, principal_id) VALUES
+    ('{_INVOICE_ID}', '{_INVOICE_PAYER_ID}', 'created', '1', '2026-11-11', '2026-11-09', 'Head', 'Foot', 0,
+     'application', 'operator');
+INSERT INTO billing.lesson_charge (id, lesson_id, invoice_id, student_party_id, minutes, rate_cents_per_hour,
+                                   rate_source, amount_cents, description, part_name, principal_type, principal_id,
+                                   voided_at) VALUES
+    (gen_random_uuid(), '{_CHARGED_LESSON_ID}', '{_INVOICE_ID}', '{_CHARGE_STUDENT_ID}', 60, 0, 'lesson', 0, '', '',
+     'application', 'operator', now()),
+    (gen_random_uuid(), '{_CHARGED_LESSON_ID}', '{_INVOICE_ID}', '{_CHARGE_STUDENT_ID}', 60, 0, 'lesson', 0, '', '',
+     'application', 'operator', NULL),
+    (gen_random_uuid(), '{_VOIDED_LESSON_ID}', '{_INVOICE_ID}', '{_CHARGE_STUDENT_ID}', 60, 3000, 'default', 3000,
+     'Position', 'Mathe-Online', 'application', 'operator', now());
 INSERT INTO billing.rate (id, student_party_id, cents_per_hour, valid_from) VALUES
     (gen_random_uuid(), '{_RATE_PARTY_ID}', 0, '2026-11-01'), (gen_random_uuid(), '{_RATE_PARTY_ID}', 4, '2026-12-01');
 INSERT INTO billing.manual_payer (party_id) VALUES ('{_MANUAL_PAYER_ID}');
@@ -338,6 +360,12 @@ _JOB_INSERT = (
     "INSERT INTO system.job (id, kind, dedupe_key, status, attempts, max_attempts, locked_until, finished_at) "
     "VALUES (gen_random_uuid(), 'test.kind', {})"
 )
+_CHARGE_INSERT = (
+    "INSERT INTO billing.lesson_charge (id, lesson_id, invoice_id, student_party_id, minutes, rate_cents_per_hour, "
+    "rate_source, amount_cents, description, part_name, principal_type, principal_id) VALUES (gen_random_uuid(), "
+    f"'{{lesson_id}}', '{_INVOICE_ID}', '{_CHARGE_STUDENT_ID}', 60, 0, 'default', {{amount_cents}}, '', '', "
+    "'application', 'operator')"
+)
 _MAILBOX_INSERT = "INSERT INTO calendar.mailbox (id, address, subscription_id) VALUES (gen_random_uuid(), {})"
 
 
@@ -373,6 +401,48 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             "ck_lesson_billable_status",
             id="billable planned lesson",
         ),
+        # The cancellation table (decision AC): one row per way off it.
+        *(
+            pytest.param(
+                _lesson("2026-11-06 15:00+00", f"status, {columns}", f"60, {values}"),
+                "ck_lesson_cancellation",
+                id=name,
+            )
+            for name, columns, values in [
+                ("family on a held lesson", "cancellation_kind", "'held', 'family'"),
+                ("maintainer without a time", "cancellation_kind", "'not_held', 'maintainer'"),
+                (
+                    "maintainer on a cancelled lesson",
+                    "cancellation_kind, cancelled_at",
+                    "'cancelled', 'maintainer', now()",
+                ),
+                ("no-show with a time", "cancellation_kind, cancelled_at", "'cancelled', 'no_show', now()"),
+                (
+                    "no-show with a channel",
+                    "cancellation_kind, cancellation_channel",
+                    "'cancelled', 'no_show', 'phone'",
+                ),
+                ("no-show not held", "cancellation_kind", "'not_held', 'no_show'"),
+                ("a time without a kind", "cancelled_at", "'cancelled', now()"),
+                ("a channel without a kind", "cancellation_channel", "'cancelled', 'email'"),
+            ]
+        ),
+        # A reason only on a cancelled lesson with a kind (M21); `IN` alone lets a missing kind through.
+        *(
+            pytest.param(
+                _lesson("2026-11-06 15:00+00", f"status, {columns}", f"60, {values}"),
+                "ck_lesson_cancellation_reason",
+                id=name,
+            )
+            for name, columns, values in [
+                ("a reason without a kind", "cancellation_reason", "'cancelled', 'other'"),
+                (
+                    "a reason on a lesson not held",
+                    "cancellation_kind, cancellation_reason",
+                    "'not_held', 'family', 'school'",
+                ),
+            ]
+        ),
         # RESTRICT: a party keeps its lessons, rates, paid lessons, mark and aliases; an occurrence its lesson.
         pytest.param(f"DELETE FROM core.party WHERE id = '{_PARTY_ID}'", "lesson_student_party_id_fkey", id="student"),
         pytest.param(
@@ -391,6 +461,45 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             f"DELETE FROM billing.calendar_event WHERE id = '{_EVENT_ID}'",
             "lesson_calendar_event_id_fkey",
             id="occurrence with a lesson",
+        ),
+        # One active charge per lesson (decision O); a charge never loses its lesson - a voided one included (money
+        # rule 14) -, its invoice or its student, and an invoice never its payer; no amount below zero.
+        pytest.param(
+            _CHARGE_INSERT.format(lesson_id=_CHARGED_LESSON_ID, amount_cents=0),
+            "uq_lesson_charge_active",
+            id="second active charge",
+        ),
+        pytest.param(
+            f"DELETE FROM billing.lesson WHERE id = '{_VOIDED_LESSON_ID}'",
+            "lesson_charge_lesson_id_fkey",
+            id="lesson with a voided charge",
+        ),
+        pytest.param(
+            f"DELETE FROM billing.invoice WHERE id = '{_INVOICE_ID}'",
+            "lesson_charge_invoice_id_fkey",
+            id="invoice with charges",
+        ),
+        pytest.param(
+            f"DELETE FROM core.party WHERE id = '{_CHARGE_STUDENT_ID}'",
+            "lesson_charge_student_party_id_fkey",
+            id="charged student",
+        ),
+        pytest.param(
+            f"DELETE FROM core.party WHERE id = '{_INVOICE_PAYER_ID}'",
+            "invoice_payer_party_id_fkey",
+            id="invoice payer",
+        ),
+        pytest.param(
+            _CHARGE_INSERT.format(lesson_id=_VOIDED_LESSON_ID, amount_cents=-1),
+            "ck_lesson_charge_amount_cents",
+            id="negative amount",
+        ),
+        pytest.param(
+            "INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from, "
+            "head_text, foot_text, total_cents, principal_type, principal_id) VALUES (gen_random_uuid(), "
+            f"'{_INVOICE_PAYER_ID}', 'pending', '1', '2026-11-11', '2026-11-09', '', '', -1, 'application', 'x')",
+            "ck_invoice_total_cents",
+            id="negative total",
         ),
         # One student per alias, one row per occurrence, one lesson per occurrence.
         pytest.param(
@@ -437,6 +546,12 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
         pytest.param(_JOB_INSERT.format("NULL, 'pending', 9, 8, NULL, NULL"), "ck_job_attempts", id="too many"),
         pytest.param(_JOB_INSERT.format("NULL, 'pending', -1, 8, NULL, NULL"), "ck_job_attempts", id="negative"),
         pytest.param(_JOB_INSERT.format("NULL, 'pending', 0, 0, NULL, NULL"), "ck_job_attempts", id="no attempt"),
+        # A sync state names one of billing's two sources (decision AJ).
+        pytest.param(
+            "INSERT INTO billing.sync_state (source, attempted_at) VALUES ('payments', now())",
+            "ck_sync_state_source",
+            id="unknown sync source",
+        ),
         # One mailbox per address, whatever its case, and per subscription.
         pytest.param(
             _MAILBOX_INSERT.format("'LESSONS.A@example.ORG', NULL"), "uq_mailbox_address_lower", id="address case"
@@ -587,6 +702,75 @@ _ROUND_TRIPS = [
     ),
     _RoundTrip("0021_system_job", after=_JOB_SEED),
     _RoundTrip("0022_calendar_mailbox", after=_MAILBOX_SEED),
+    _RoundTrip(
+        "0023_billing_lesson_confirmed",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable)
+            VALUES (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'held', true);
+        """,
+    ),
+    _RoundTrip(
+        "0024_billing_lesson_cancellation",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status)
+            VALUES (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'not_held');
+        """,
+        after="""
+        UPDATE billing.lesson
+            SET cancellation_kind = 'maintainer', cancelled_at = '2026-11-01 17:30+00', cancellation_channel = 'phone';
+        """,
+    ),
+    _RoundTrip(
+        "0025_billing_cancellation_reason",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, cancellation_kind)
+            VALUES (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'cancelled', 'no_show');
+        """,
+        after="UPDATE billing.lesson SET cancellation_reason = 'emergency';",
+    ),
+    _RoundTrip(
+        "0026_billing_sync_state",
+        after="""
+        INSERT INTO billing.sync_state (source, succeeded_at, attempted_at, failure, counts)
+            VALUES ('calendar_import', now(), now(), NULL, '{"occurrences": 3, "lessons_created": 3}');
+        """,
+    ),
+    # An occurrence the rules gave a lesson turns tentative; the downgrade sets only `tentative` back to no reason, so
+    # the narrower check fits again and the all-day occurrence keeps its reason.
+    _RoundTrip(
+        "0027_billing_tentative_reason",
+        before="""
+        INSERT INTO billing.calendar_event (id, external_id, starts_at, ends_at, cancelled, reason, last_seen_at) VALUES
+            (gen_random_uuid(), 'event-a', '2026-11-02 15:00+00', '2026-11-02 16:00+00', false, NULL, now()),
+            (gen_random_uuid(), 'event-b', '2026-11-03 00:00+00', '2026-11-04 00:00+00', false, 'all_day', now());
+        """,
+        after="UPDATE billing.calendar_event SET reason = 'tentative' WHERE external_id = 'event-a';",
+    ),
+    # A ticked lesson before the charges; then its invoice and a voided and an active charge of it.
+    _RoundTrip(
+        "0028_billing_invoice_charge",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable)
+            VALUES ('{_CHARGED_LESSON_ID}', '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'held', true);
+        """,
+        after=f"""
+        INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from,
+                                     head_text, foot_text, total_cents, principal_type, principal_id)
+            VALUES ('{_INVOICE_ID}', '{_PARTY_ID}', 'unknown', '1', '2026-11-03', '2026-11-02', 'Head', 'Foot', 3000,
+                    'application', 'operator');
+        INSERT INTO billing.lesson_charge (id, lesson_id, invoice_id, student_party_id, minutes, rate_cents_per_hour,
+                                           rate_source, amount_cents, description, part_name, principal_type,
+                                           principal_id, voided_at, void_reason) VALUES
+            (gen_random_uuid(), '{_CHARGED_LESSON_ID}', '{_INVOICE_ID}', '{_PARTY_ID}', 60, 3000, 'student', 3000,
+             'Position', 'Mathe-Online', 'application', 'operator', now(), 'failed'),
+            (gen_random_uuid(), '{_CHARGED_LESSON_ID}', '{_INVOICE_ID}', '{_PARTY_ID}', 60, 3000, 'student', 3000,
+             'Position', 'Mathe-Online', 'application', 'operator', NULL, NULL);
+        """,
+    ),
 ]
 
 
@@ -779,6 +963,38 @@ def test_renaming_the_bot_client_carries_every_child_and_audits_both_ways(migrat
     assert _rows(migration_db_url, _CLIENT_CHILDREN) == _bot_children("skillbot")
     assert _rows(migration_db_url, _DISCORD_LINKS) == seeded_links
     assert _rows(migration_db_url, _AUDIT)[2:] == [_audit_row("Renamed application client knotum-bot to skillbot.")]
+
+
+# One lesson of every kind 0023 meets, each changed at its own time.
+_LESSON_KINDS = f"""
+INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable, updated_at) VALUES
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'planned', false, '2026-11-02 09:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-03 15:00+00', 60, 'held', true, '2026-11-03 18:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-04 15:00+00', 60, 'held', false, '2026-11-04 18:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-05 15:00+00', 60, 'cancelled', true, '2026-11-05 18:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-06 15:00+00', 60, 'cancelled', false, '2026-11-06 18:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-07 15:00+00', 60, 'not_held', false, '2026-11-07 18:00+00');
+"""
+
+
+def test_the_confirmation_backfill_stamps_what_a_person_decided_and_leaves_an_imported_cancellation(
+    migration_db_url: str,
+) -> None:
+    _alembic(migration_db_url, "upgrade", _previous("0023_billing_lesson_confirmed"))
+    _execute(migration_db_url, _LESSON_KINDS)
+
+    _alembic(migration_db_url, "upgrade", "0023_billing_lesson_confirmed")
+
+    stamps = "SELECT status::text, billable, confirmed_at = updated_at FROM billing.lesson ORDER BY starts_at"
+    assert _rows(migration_db_url, stamps) == [
+        ("planned", False, None),
+        ("held", True, True),
+        ("held", False, True),
+        ("cancelled", True, True),
+        ("cancelled", False, None),
+        ("not_held", False, True),
+    ]
 
 
 _STRAY_TABLE = "CREATE TABLE {}.stray (id integer PRIMARY KEY)"

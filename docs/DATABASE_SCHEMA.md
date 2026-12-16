@@ -10,8 +10,9 @@ under `app/core/db/models/` - keep it in sync when models change.
 - `ext` - links from external system identifiers to a `core.party`
 - `auth` - OAuth2 application clients, secrets, scope grants per mode, user accounts (stored roles, sessions, one-time tokens), and the auth audit trail
 - `system` - internal runtime state (background-worker liveness heartbeats, the knotum API's own job queue)
-- `billing` - lessons, students' rates, payers billed by hand, calendar aliases and the lesson calendar's
-  occurrences ([billing spec](specs/billing.md))
+- `billing` - lessons, students' rates, payers billed by hand, calendar aliases, the lesson calendar's
+  occurrences, how current billing's copies are, invoices and the charges of their lessons
+  ([billing spec](specs/billing.md))
 - `calendar` - the lesson mailboxes whose events get their category
   ([calendar-categories spec](specs/calendar-categories.md))
 
@@ -314,13 +315,19 @@ UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_d
 
 ## Billing Schema
 
-Lessons, the rates they are billed at, who pays for them, the names the lesson calendar uses for students and its
-occurrences as the import last saw them ([billing spec](specs/billing.md)). Every reference to a party is
-`ON DELETE RESTRICT`. Rule G holds in the database: cents per hour are divisible by 4 and minutes by 15, so every
-amount is a whole cent.
+Lessons, the rates they are billed at, who pays for them, the names the lesson calendar uses for students, its
+occurrences as the import last saw them, how current the import is, and the invoices with the charges of their
+lessons ([billing spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the
+database for lessons and rates: cents per hour are divisible by 4 and minutes by 15, so every amount is a whole cent.
+`billing.lesson_charge` copies minutes and rate without a check of its own.
 
 ```sql
 billing.lesson_status = ('planned', 'held', 'cancelled', 'not_held')
+billing.cancellation_kind = ('family', 'maintainer', 'no_show')
+billing.cancellation_channel = ('whatsapp', 'phone', 'email')
+billing.cancellation_reason = ('emergency', 'school', 'other')
+billing.invoice_state = ('pending', 'created', 'failed', 'unknown', 'issued', 'cancelled', 'discarded')
+billing.rate_source = ('default', 'student', 'lesson')
 
 -- billing.rate  (a student's own rate from a day on)
 id UUID PRIMARY KEY DEFAULT uuid4
@@ -343,6 +350,11 @@ rate_cents_per_hour INTEGER NULL           -- the lesson's own rate; ck_lesson_q
 payer_party_id UUID NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- stored when the lesson becomes billable
 calendar_event_id UUID NULL UNIQUE REFERENCES billing.calendar_event(id) ON DELETE RESTRICT  -- NULL when added by hand
 note TEXT NULL
+confirmed_at TIMESTAMPTZ NULL              -- when a person first decided the outcome; NULL while planned or undecided
+cancellation_kind cancellation_kind NULL   -- who cancelled; ck_lesson_cancellation: the table of "Cancellations"
+cancelled_at TIMESTAMPTZ NULL              -- when it reached the maintainer: required for maintainer, none for no_show
+cancellation_channel cancellation_channel NULL  -- how it came; never for no_show, never without a kind
+cancellation_reason cancellation_reason NULL    -- ck_lesson_cancellation_reason: only cancelled, with a kind
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE (student_party_id, starts_at)  -- uq_lesson_student_start
 INDEX (payer_party_id)                -- ix_lesson_payer_party_id
@@ -370,17 +382,73 @@ cancelled BOOLEAN NOT NULL
 reason TEXT NULL                          -- ck_calendar_event_reason: a NoLessonReason; NULL while the rules give a lesson
 dismissed BOOLEAN NOT NULL DEFAULT false  -- acknowledged by the maintainer (a dismiss, or the assignment)
 changed BOOLEAN NOT NULL DEFAULT false    -- the maintainer has to look: differs from its lesson, or got none
-vanished BOOLEAN NOT NULL DEFAULT false   -- gone from the calendar while its lesson stays; flagged once
+vanished BOOLEAN NOT NULL DEFAULT false   -- gone from the calendar while its lesson stays; flagged once,
+                                          -- only marked for a `not_held` lesson
 last_seen_at TIMESTAMPTZ NOT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 CHECK (title_name IS NULL
        OR (NOT dismissed AND reason IS NOT NULL AND reason IN ('duration', 'unmatched', 'ambiguous')))
                                           -- ck_calendar_event_title_name
 INDEX (starts_at)                         -- ix_calendar_event_starts_at
+
+-- billing.sync_state  (how current one of billing's copies is; the source is the key, there is no id)
+source TEXT PRIMARY KEY                   -- ck_sync_state_source: 'calendar_import' or 'invoice_refresh'
+succeeded_at TIMESTAMPTZ NULL             -- the last run that read everything
+attempted_at TIMESTAMPTZ NOT NULL         -- the last run, whatever its outcome
+failure TEXT NULL                         -- the failing run's error class; NULL after a success; never a message
+counts JSONB NULL                         -- the last successful run's counts: the import's ImportCounts
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+
+-- billing.invoice  (an invoice of one payer, as created in sevDesk)
+id UUID PRIMARY KEY DEFAULT uuid4
+payer_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT
+state invoice_state NOT NULL
+sevdesk_contact_id TEXT NOT NULL          -- the payer's contact, frozen at the create
+invoice_date DATE NOT NULL
+delivery_from DATE NOT NULL
+delivery_until DATE NULL
+head_text TEXT NOT NULL                   -- exactly what was sent
+foot_text TEXT NOT NULL                   -- exactly what was sent
+total_cents INTEGER NOT NULL CHECK (total_cents >= 0)  -- ck_invoice_total_cents
+sevdesk_invoice_id TEXT NULL              -- uq_invoice_sevdesk_invoice_id
+sevdesk_number TEXT NULL                  -- final once issued
+sevdesk_status INTEGER NULL
+sevdesk_total_cents INTEGER NULL          -- the sum as sevDesk last reported it
+drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's sum differs from total_cents
+refreshed_at TIMESTAMPTZ NULL
+principal_type TEXT NOT NULL              -- who created it, as in auth.auth_audit_log
+principal_id TEXT NOT NULL
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+UNIQUE (sevdesk_invoice_id)               -- uq_invoice_sevdesk_invoice_id
+INDEX (payer_party_id)                    -- ix_invoice_payer_party_id
+
+-- billing.lesson_charge  (the frozen price of one lesson on an invoice position; never deleted, voided instead)
+id UUID PRIMARY KEY DEFAULT uuid4
+lesson_id UUID NOT NULL REFERENCES billing.lesson(id) ON DELETE RESTRICT  -- a lesson with charge history stays
+invoice_id UUID NOT NULL REFERENCES billing.invoice(id)
+student_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- the snapshot starts here
+minutes INTEGER NOT NULL
+rate_cents_per_hour INTEGER NOT NULL
+rate_source rate_source NOT NULL
+amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)  -- ck_lesson_charge_amount_cents
+description TEXT NOT NULL                 -- the position's description as sent
+part_name TEXT NOT NULL                   -- the position's name as sent
+principal_type TEXT NOT NULL              -- who charged it, as in auth.auth_audit_log
+principal_id TEXT NOT NULL
+voided_at TIMESTAMPTZ NULL                -- NULL while the charge is active
+void_reason TEXT NULL
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+UNIQUE (lesson_id) WHERE voided_at IS NULL  -- uq_lesson_charge_active: one active charge per lesson
+INDEX (lesson_id)                         -- ix_lesson_charge_lesson_id: any charge, voided ones included
+INDEX (invoice_id)                        -- ix_lesson_charge_invoice_id
+INDEX (student_party_id)                  -- ix_lesson_charge_student_party_id
 ```
 
 `lesson.payer_party_id` is the CRM's payer at the moment the lesson became billable, so a later change of `pays_for`
 leaves it as it was; it is empty while the lesson is not billable and when the student had several payers then.
+
+No table stores "billed" or a link from a lesson to its invoice: a lesson is billed while it has an active charge
+(`voided_at IS NULL`), and open while it is billable, has ended and has none.
 
 ## Calendar Schema
 

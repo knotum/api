@@ -6,16 +6,23 @@ and the import compares the calendar with that. When in doubt it flags ``changed
 invents, moves, duplicates or drops a lesson a person may have looked at.
 
 - An occurrence with a lesson is judged by the rules again at every import. Only while they still give this student
-  and this subject, and the lesson is untouched - ``planned``, no note, no own rate, at the start and length of its
-  occurrence as last seen - does it follow a moved, resized or cancelled appointment. An untouched lesson goes
-  with a vanished appointment, whatever its title said.
+  and this subject, and the lesson is untouched - ``planned``, no note, no own rate, no charge history, at the start
+  and length of its occurrence as last seen - does it follow a moved, resized or cancelled appointment. An untouched
+  lesson that has not started goes with a vanished appointment, whatever its title said; one that started stays and
+  is flagged, and a ``not_held`` lesson's occurrence is only marked ``vanished`` (decision AF).
 - Flagged: the title names another student or subject - by the rules' answer, or by its name where the rules stop
   before it (a subject only in a lesson title) - at every import, until the lesson, the title or an alias settles
-  it; the rules give no lesson; a touched lesson's appointment changed or vanished; a lesson that cannot follow.
+  it; the rules give no lesson; a touched lesson's appointment changed or vanished; a started lesson's appointment
+  vanished (a ``not_held`` lesson's occurrence is only marked ``vanished``); a lesson that cannot follow.
   ``dismiss`` - and an assignment - acknowledges the occurrence as last seen: a "no lesson" answer and a change
-  already seen stay quiet until start, end, cancellation, subject, a new no-lesson reason or presence changes.
-  Another student or subject is never acknowledged; a name that matches nobody or several cannot be compared (PD13
-  keeps no name). A vanishing is flagged once (``vanished``).
+  already seen stay quiet until start, end, cancellation, subject, a new no-lesson reason or presence changes (for
+  the cancellation, see ``Abgesagt``). Another student or subject is never acknowledged; a name that matches nobody
+  or several cannot be compared (PD13 keeps no name). A vanishing is flagged once (``vanished``).
+- ``Abgesagt`` (decision AD, billing's own write): a difference in the cancellation alone, toward a lesson that is
+  already ``cancelled``, is no difference - the job's write does not flag its own lesson. A touched ``planned`` or
+  ``held`` lesson whose occurrence is cancelled - a cancellation taken back while the category stays - is flagged at
+  every import unless the maintainer acknowledged the occurrence as it is after the take-back: taking a cancellation
+  back (``update_lesson`` in ``lessons.py``) ends any acknowledgment made before it, an assignment's included.
 - An occurrence without a lesson is proposed at every import until it gets one, unless it was dismissed or flagged
   because it could not get its lesson: then it waits for the maintainer. ``assign`` gives it its lesson through
   ``lessons.py``. Only an occurrence that starts inside the range can vanish.
@@ -31,9 +38,10 @@ with the next import.
 import asyncio
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Set
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
+from typing import NamedTuple
 
 from sqlalchemy import ColumnElement, Exists, and_, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,11 +53,12 @@ from app.integrations.graph.client import Clock, GraphClient, Sleep
 from app.integrations.graph.config import GraphSettings
 from app.integrations.graph.credential import TOKENS, TokenCache
 from app.integrations.graph.models import CalendarEvent as GraphEvent
+from app.integrations.graph.models import ShowAs
 from app.integrations.transport import InnerTransport
 from app.services.crm.inputs import PartyRole
 from app.services.crm.parties import list_parties
 
-from . import calendar_aliases, lessons
+from . import calendar_aliases, charges, lessons
 from .calendar_rules import (
     LessonProposal,
     NoLesson,
@@ -80,6 +89,8 @@ type CalendarReader = Callable[[datetime, datetime], Awaitable[list[GraphEvent]]
 
 RETENTION_DAYS = 90
 """An occurrence without a lesson is deleted this many Berlin days after its start (PD13)."""
+_AGAINST_A_CANCELLATION = frozenset({LessonStatus.PLANNED, LessonStatus.HELD})
+"""The statuses a touched lesson must not have while its occurrence is cancelled: a cancellation taken back."""
 WAITING = frozenset({
     NoLessonReason.NO_TITLE_PATTERN,
     NoLessonReason.DURATION,
@@ -138,7 +149,7 @@ async def import_calendar(
     session: AsyncSession, read: CalendarReader, *, first_day: date, last_day: date, now: datetime
 ) -> ImportCounts:
     """Import the occurrences of the Berlin days ``first_day`` to ``last_day``, both included; ``now`` stamps
-    ``last_seen_at`` and decides PD13's retention."""
+    ``last_seen_at``, decides PD13's retention and whether a lesson whose appointment vanished has started."""
     start, end = berlin_midnight(first_day), berlin_midnight(last_day + timedelta(days=1))
     read_events = await _read(read, start, end)
     await _lock_calendar(session)
@@ -159,6 +170,9 @@ async def import_calendar(
             .execution_options(populate_existing=True)
         )
     }
+    # A lesson with charge history - a voided charge included - is touched: it never follows and never goes (money
+    # rule 14). The lessons are locked, and a charge takes `FOR KEY SHARE` on its lesson, so none appears meanwhile.
+    charged = await charges.with_charge_history(session, [lesson.id for lesson in linked.values()])
     roster = await _roster(session)
     counts = ImportCounts()
 
@@ -172,13 +186,15 @@ async def import_calendar(
                 id=uuid.uuid4(), external_id=graph_event.id, dismissed=False, changed=False, vanished=False
             )
             session.add(event)
-        await _take(session, event, linked.get(event.id), _occurrence(graph_event), roster, counts, now=now)
+        await _take(
+            session, event, linked.get(event.id), _occurrence(graph_event), roster, counts, charged=charged, now=now
+        )
         counts.occurrences += 1
 
     # Of the stored occurrences only those that start in the range can be missing from the read (`stored`'s query).
     for event in stored.values():
         if event.external_id not in returned:
-            await _vanished(session, event, linked.get(event.id), counts)
+            await _vanished(session, event, linked.get(event.id), counts, charged=charged, now=now)
     await session.flush()
 
     counts.deleted += await _expire(session, now)
@@ -252,8 +268,9 @@ async def assign_event(
 async def dismiss_event(session: AsyncSession, event_id: uuid.UUID) -> None:
     """Take the occurrence off the list. Without a lesson it waits for nothing: the import proposes it no more. With
     one, the occurrence as last seen is acknowledged: a "no lesson" answer of the rules and a change already seen stay
-    quiet until start, end, cancellation, subject, a new no-lesson reason or presence changes. A title naming another
-    student or subject is never acknowledged: the next import flags it again. Idempotent."""
+    quiet until start, end, cancellation, subject, a new no-lesson reason or presence changes - except the cancellation
+    alone toward a ``cancelled`` lesson (``_agrees``); taking a cancellation back ends it (``update_lesson``). A title
+    naming another student or subject is never acknowledged: the next import flags it again. Idempotent."""
     await _lock_calendar(session)
     event = await _get_event(session, event_id)
     event.dismissed, event.changed, event.title_name = True, False, None
@@ -277,10 +294,11 @@ async def _take(
     roster: Roster,
     counts: ImportCounts,
     *,
+    charged: Set[uuid.UUID],
     now: datetime,
 ) -> None:
     """Store a returned occurrence as seen, then judge it: against its lesson, or - waiting - by the rules."""
-    untouched = lesson is not None and _untouched(lesson, event)
+    untouched = lesson is not None and _untouched(lesson, event, charged)
     seen_before = _seen(event)
     title = parse_title(occurrence.title)
     event.starts_at, event.ends_at, event.cancelled = occurrence.starts_at, occurrence.ends_at, is_cancelled(occurrence)
@@ -302,7 +320,9 @@ async def _take(
     proposal = propose(occurrence, roster)
     event.reason = proposal.reason if isinstance(proposal, NoLesson) else None
     event.title_name = None
-    differs = seen_before != _seen(event) or event.reason not in (None, reason_before)
+    seen_now = _seen(event)
+    new_reason = event.reason not in (None, reason_before)
+    differs = new_reason or (seen_before != seen_now and not _agrees(seen_before, seen_now, lesson))
     await _check(
         session,
         event,
@@ -334,7 +354,11 @@ async def _check(
     - The rules give no lesson, or the appointment changed and the lesson is touched: flagged, unless the maintainer
       acknowledged the occurrence as it is (``dismissed``: a dismiss, or the assignment - an assigned occurrence has
       no lesson by the rules). Any difference in start, end, cancellation, subject, the no-lesson reason or presence
-      ends the acknowledgment.
+      ends the acknowledgment (``differs``) - except the cancellation alone toward a ``cancelled`` lesson
+      (``_agrees``), billing's own ``Abgesagt``.
+    - A touched ``planned`` or ``held`` lesson whose occurrence is cancelled - a cancellation taken back while
+      ``Abgesagt`` stays: flagged at every import until the status or the category agrees, unless acknowledged after
+      the take-back (``update_lesson`` clears ``dismissed`` of a cancelled occurrence when it takes one back).
     - Otherwise - this student, this subject, an untouched lesson - it follows a changed appointment.
     """
     if differs:
@@ -350,6 +374,8 @@ async def _check(
                 event.changed = True
             return
     if not differs:
+        if event.cancelled and lesson.status in _AGAINST_A_CANCELLATION and not untouched and not event.dismissed:
+            event.changed = True
         return
     if not untouched:
         event.changed = True
@@ -407,10 +433,24 @@ async def _propose(
             counts.lessons_created += 1
 
 
-async def _vanished(session: AsyncSession, event: CalendarEvent, lesson: Lesson | None, counts: ImportCounts) -> None:
-    """The occurrence is gone from the range: so is an untouched lesson with it, and an occurrence without one. A
-    touched lesson stays and its occurrence is flagged - once: an acknowledged vanishing is not flagged again."""
-    if lesson is not None and not _untouched(lesson, event):
+async def _vanished(
+    session: AsyncSession,
+    event: CalendarEvent,
+    lesson: Lesson | None,
+    counts: ImportCounts,
+    *,
+    charged: Set[uuid.UUID],
+    now: datetime,
+) -> None:
+    """The occurrence is gone from the range (billing spec, "Deletions show", decision AF). An occurrence without a
+    lesson goes, and so does an untouched lesson that has not started yet, with its occurrence: a cancellation in
+    time or a move. A lesson that started - it may have taken place - or a touched one stays, and its occurrence is
+    flagged ``vanished`` and ``changed`` - once: an acknowledged vanishing is not flagged again. A ``not_held``
+    lesson's occurrence is only marked ``vanished``: nothing is left to decide."""
+    if lesson is not None and lesson.status is LessonStatus.NOT_HELD:
+        event.vanished = True
+        return
+    if lesson is not None and (not _untouched(lesson, event, charged) or lesson.starts_at <= now):
         if not event.vanished:
             event.vanished, event.dismissed, event.changed = True, False, True
         return
@@ -423,11 +463,13 @@ async def _vanished(session: AsyncSession, event: CalendarEvent, lesson: Lesson 
     counts.deleted += 1
 
 
-def _untouched(lesson: Lesson, event: CalendarEvent) -> bool:
-    """Whether the lesson is still as the import made it: ``planned``, without a note or an own rate, at the start and
-    with the length of its occurrence as last seen. Any other lesson is touched: it never follows and never goes."""
+def _untouched(lesson: Lesson, event: CalendarEvent, charged: Set[uuid.UUID]) -> bool:
+    """Whether the lesson is still as the import made it: ``planned``, without a note, an own rate or charge history
+    (``charged``), at the start and with the length of its occurrence as last seen. Any other lesson is touched: it
+    never follows and never goes."""
     return (
         lesson.status is LessonStatus.PLANNED
+        and lesson.id not in charged
         and lesson.note is None
         and lesson.rate_cents_per_hour is None
         and lesson.starts_at == event.starts_at
@@ -438,7 +480,7 @@ def _untouched(lesson: Lesson, event: CalendarEvent) -> bool:
 @dataclass(frozen=True)
 class _Named:
     """The student a title names, and its subject - ``None`` where the title holds none (a phone call, an all-day
-    entry, a first meeting)."""
+    entry, a tentative appointment, a first meeting)."""
 
     student_id: uuid.UUID
     subject: str | None
@@ -446,8 +488,9 @@ class _Named:
 
 def _named(proposal: Proposal, occurrence: Occurrence, roster: Roster) -> _Named | None:
     """Whom the title names: the rules' lesson, or - where they stop before the name (a duration or a time no lesson
-    can have, a phone call, an all-day entry, a first meeting) - the one student its name matches. ``None`` for a name
-    that matches nobody or several: PD13 keeps no name, so there is nothing to compare it with."""
+    can have, a phone call, an all-day entry, a tentative appointment, a first meeting) - the one student its name
+    matches. ``None`` for a name that matches nobody or several: PD13 keeps no name, so there is nothing to compare it
+    with."""
     match proposal:
         case LessonProposal(student_id=student_id, subject=subject):
             return _Named(student_id, subject)
@@ -457,13 +500,29 @@ def _named(proposal: Proposal, occurrence: Occurrence, roster: Roster) -> _Named
                 return None
             # Only a lesson title refused for its times (`duration`: an odd length or a time off the minute) has a
             # subject: before a phone call's, an all-day entry's or a first meeting's ` mit ` stands any word
-            # ("Telefonat", "Ferien"; `Kennenlernen` is never read as a subject).
+            # ("Telefonat", "Ferien"; `Kennenlernen` is never read as a subject); a tentative appointment's title may
+            # be any of them, and its rule stands before the title is read.
             return _Named(student_id, title.subject if reason is NoLessonReason.DURATION else None)
 
 
-def _seen(event: CalendarEvent) -> tuple[object, ...]:
+class _Seen(NamedTuple):
     """What a difference of an occurrence is measured on - never the name, which is not kept (PD13)."""
-    return (event.starts_at, event.ends_at, event.cancelled, event.title_subject, event.vanished)
+
+    starts_at: datetime
+    ends_at: datetime
+    cancelled: bool
+    title_subject: str | None
+    vanished: bool
+
+
+def _seen(event: CalendarEvent) -> _Seen:
+    return _Seen(event.starts_at, event.ends_at, event.cancelled, event.title_subject, event.vanished)
+
+
+def _agrees(before: _Seen, after: _Seen, lesson: Lesson) -> bool:
+    """Whether the occurrence only became cancelled while its lesson already is: billing's own ``Abgesagt`` write, or
+    the maintainer's marking after the cancellation was recorded - the calendar came to agree with the lesson."""
+    return lesson.status is LessonStatus.CANCELLED and not before.cancelled and after == before._replace(cancelled=True)
 
 
 async def _expire(session: AsyncSession, now: datetime) -> int:
@@ -515,6 +574,7 @@ def _occurrence(event: GraphEvent) -> Occurrence:
         starts_at=event.start,
         ends_at=event.end,
         all_day=event.is_all_day,
+        tentative=event.show_as is ShowAs.TENTATIVE,
         cancelled=event.is_cancelled,
         categories=event.categories,
         location=event.location,

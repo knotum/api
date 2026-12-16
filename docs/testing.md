@@ -19,7 +19,7 @@ only where the wiring itself is the risk (a commit, a lock, a status code from t
 
 | Layer | Where (`just`) | Guards | Does not guard |
 |---|---|---|---|
-| Unit | `tests/*.py`, `tests/auth/`, `tests/api/` (`just check`) | pure rules (scopes, tokens, reach, calendar and billing title rules, money formats), request and settings validation, the error envelope and `openapi.json` sweeps; `tests/api/` drives the app with its services stubbed | anything that needs a row, a transaction or a lock |
+| Unit | `tests/*.py`, `tests/auth/`, `tests/api/`, `tests/billing/scenarios/` (`just check`) | pure rules (scopes, tokens, reach, calendar and billing title rules, money formats), request and settings validation, the error envelope and `openapi.json` sweeps; `tests/api/` drives the app with its services stubbed | anything that needs a row, a transaction or a lock |
 | DB | `tests/db/`, `@pytest.mark.db` (`just check-all`) | services and routes against Postgres: constraints, transactions, locks and races, what a write stores and audits, reach | a refusal the request model already makes |
 | Integrations | `tests/integrations/`, `httpx.MockTransport` | our handling of sevDesk's and Microsoft Graph's responses and errors: the request we send, the outcome we report, what we never log | the other system's behaviour - that is the contract layer |
 | Contract | `tests/contract/`, `@pytest.mark.contract` (`just contract-sevdesk`, the maintainer's go) | that the sevDesk trial still answers as the client expects | anything a mock can show |
@@ -45,12 +45,12 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-3 $ | A lesson's life: a tick makes it held and billable; only a held or cancelled lesson is billable, a cancelled one only when the maintainer says so; leaving held or cancelled clears billable. | DB |
 | BIL-4 $ | One lesson per student and start, also under concurrent writes; a start set by hand is on a whole minute; the list filters by Berlin day. | DB |
 | BIL-5 $ | No route deletes a lesson. | Unit |
-| BIL-6 $ | A party with billing rows (lesson, payer, rate, manual mark, alias) cannot be deleted: `409 party_in_use`, never a cascade and never a 500. | DB |
+| BIL-6 $ | A party with billing rows (lesson, payer, rate, manual mark, alias, invoice, charge) cannot be deleted: `409 party_in_use`, never a cascade and never a 500. | DB |
 | BIL-7 $ | A student's rate applies from its day on; setting it again changes nothing; a former student's rates stay. | DB |
 | BIL-8 $ | A lesson's payer is frozen when it becomes billable and resolved afresh only on billable again, a new student or day, or `resolve-payer`; several payers store none. A sevDesk contact is linked one-to-one, and only `payers.py` writes the link. | DB |
-| BIL-9 $ | Importing a range twice changes nothing; an untouched planned lesson follows its appointment (moved, resized, cancelled, vanished). | DB |
-| BIL-10 $ | The import never changes a ticked, charged or hand-corrected lesson; it flags `changed` until the maintainer settles it. | DB |
-| BIL-11 | The title rules, first match wins: all-day, phone, first meeting, no pattern, duration or off-minute, unmatched, ambiguous (never guessed), late cancellation (cancelled, not billable), else planned. An alias wins, for a current student only. | Unit |
+| BIL-9 $ | Importing a range twice changes nothing; an untouched planned lesson follows its appointment (moved, resized, cancelled, vanished before it starts). | DB |
+| BIL-10 $ | The import never changes a ticked, charged or hand-corrected lesson; it flags `changed` until the maintainer settles it (a `not_held` lesson's vanishing: BIL-28). | DB |
+| BIL-11 | The title rules, first match wins: all-day, tentative, phone, first meeting, no pattern, duration or off-minute, unmatched, ambiguous (never guessed), late cancellation (cancelled, not billable), else planned. An alias wins, for a current student only. | Unit |
 | BIL-12 $ | A calendar name is kept only while its occurrence waits; an occurrence without a lesson goes 90 Berlin days after its start, never because a read failed. | DB |
 | BIL-13 $ | A failed or cut calendar read answers `502 calendar_unavailable` and changes no row; a partial listing never reaches the import. | DB |
 | BIL-14 $ | sevDesk outcomes are proven, never guessed: `dry_run` sends no write; a write is sent once; a 4xx is rejected; a transit error, a 5xx or an unreadable 2xx is unknown; a read that is incomplete or names another object is an error. | Integrations |
@@ -61,9 +61,18 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-19 $ | The backfill is a dry run unless `--apply`; one bad row refuses the whole file; `--apply` checks and writes in one `SERIALIZABLE` transaction, a dry run reads one `REPEATABLE READ` snapshot; it prints counts, the rate span and a refused row's line and reason, never a name. | Unit, DB |
 | BIL-20 $ | Drafts only: the sevDesk client's one write is `saveInvoice`; nothing sends, enshrines, cancels or books. | Unit |
 | BIL-21 $ | A lesson is stored in UTC and counted by its Berlin day, across both clock changes. | DB |
+| BIL-22 $ | A person's decision stamps `confirmed_at`, `planned` clears it, the import never sets it; "not confirmed yet" lists exactly the ended lessons nobody decided. | DB |
+| BIL-23 | A lesson read carries its stored payer, its planned time, its calendar state and the names the CRM shows, at a fixed number of statements per page. | DB |
+| BIL-24 $ | A cancellation's kind, status, time and channel agree, in the request and in the database; recording one never makes a lesson billable unless sent; a status set through `PATCH` clears it; `minutes_before` is exact. | Unit, DB |
+| BIL-25 $ | The 24-hour suggestion has its boundary at 1440 minutes (1440 is in time), suggests billable for a no-show, nothing for a family cancellation without a time, and is never stored and never sets `billable`; the preview shows what the read shows. | Unit, DB |
+| BIL-26 $ | `Abgesagt` is stored only for a recorded `cancelled` lesson with an occurrence; the job reads first, only adds, keeps the other categories, writes at most once, only on the confirmed calendar's path, writes nothing in `dry_run`; the import does not flag its own lesson for it, and flags a cancellation taken back until it agrees or is dismissed after the take-back. | Integrations, DB |
+| BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers |
+| BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision. | DB |
+| BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB |
+| BIL-46 $ | Every golden scenario (`tests/billing/scenarios/`) loads and validates against its schema, and together they cover every case SF5-1 names; from SF5-2 the builders plan each scenario's invoice exactly - positions, descriptions, quantities, prices, amounts, texts, dates and total - and from SF6-1 the `saveInvoice` request equals its planned request. | Unit |
+| BIL-47 $ | A lesson has at most one active charge (`uq_lesson_charge_active`), and a voided charge frees it (money rule 5). A lesson is open while it is billable, has ended and has no active charge; `GET /billable-lessons` lists every open lesson once, with its route (`invoice`, or `manual` for a payer billed by hand); a lesson with an active charge on an invoice cannot be edited (`lesson_charged`); the import never changes or deletes a lesson with a charge, a voided one included; a rate change touches no charge. | DB |
 
-The money rules of the slices not yet built (SF5 and later: one active charge, an issued invoice is immutable, no
-stored balance) get their rows with the slice that builds them, before its first test.
+The money rules of the slices not yet built (SF5 and later: an issued invoice is immutable, no stored balance) get their rows with the slice that builds them, before its first test.
 
 ### Auth and rights
 
@@ -122,7 +131,7 @@ From [ADR 0002](decisions/0002-pooled-vs-migration-url.md), [ADR 0005](decisions
 |---|---|---|
 | MIG-1 $ | The chain has one head and applies from an empty database to head. | Unit, DB |
 | MIG-2 $ | The schema at head equals the models, including what `alembic check` cannot see: check expressions, server defaults, `ON DELETE` and enum labels. | DB |
-| MIG-3 $ | The database refuses what the domain rules forbid (rule G, billable status, `RESTRICT` on a party, one pending job per key, one mailbox per address). | DB |
+| MIG-3 $ | The database refuses what the domain rules forbid (rule G, billable status, `RESTRICT` on a party, one pending job per key, one mailbox per address, one active charge per lesson, `RESTRICT` on a lesson with charges). | DB |
 | MIG-4 $ | A downgrade restores the previous schema and keeps its data; the downgrade to base leaves no relation and no enum type. | DB |
 | MIG-5 $ | A failing upgrade changes nothing; a data-carrying revision moves exactly its rows and audits the grants it removes. | DB |
 | MIG-6 | `migrations/env.py` creates the schema of every model package; a retired schema is created and dropped by its revisions only. | DB |
@@ -134,8 +143,8 @@ From [`calendar-categories.md`](specs/calendar-categories.md) and
 
 | Id | Contract | Layer |
 |---|---|---|
-| CAL-1 $ | An event that has a category is never written - not at once, not after a later change, not on the echo of our own write; neither is an occurrence or an exception. | Unit, DB |
-| CAL-2 $ | No rule sets a category marked manual (`Abgesagt`): the settings refuse it, a mailbox's stored rules are checked again on every run, and the handler refuses it. | Unit, DB |
+| CAL-1 $ | The tagging never writes an event that has a category - not at once, not after a later change, not on the echo of our own write - and never an occurrence or an exception. | Unit, DB |
+| CAL-2 $ | No tagging rule sets a category marked manual (`Abgesagt`): the settings refuse it, a mailbox's stored rules are checked again on every run, and the handler refuses it. | Unit, DB |
 | CAL-3 | The first matching rule decides: Teams, then Telefon, then Discord on a `* mit *` title; no medium, no category; a mailbox's own rules replace the global ones. | Unit |
 | CAL-4 | Matching works on the whole stripped title or location, ignores case and never backtracks; a phone location follows billing's definition. | Unit |
 | CAL-5 $ | Unknown is never "none": an event read without its categories, Teams fields or location is refused; a delta item without them stays a candidate. | Integrations, DB |
@@ -152,6 +161,15 @@ From [`calendar-categories.md`](specs/calendar-categories.md) and
 | CAL-16 | Delta sync continues from the stored link and starts a new round on age or a refused link, at most once per run; a failing round keeps the old link; an inactive mailbox is not read. | DB |
 | CAL-17 $ | Nothing from Graph redirects a request: next and delta links go only to this mailbox's delta on Graph; an id is one percent-encoded path segment of Graph's alphabet. | Integrations |
 | CAL-18 $ | No log line, error, `repr`, `last_error`, alert or answer holds a title, location, address, event or subscription id, `clientState` or delta link. | Each layer that logs |
+
+### Scheduling
+
+From [`calendar-week.md`](specs/calendar-week.md). A row joins this table with the slice that builds it, from the
+spec's "Test contract".
+
+| Id | Contract | Layer |
+|---|---|---|
+| SCH-2 $ | A tentative occurrence never gets a lesson; once busy, the next import proposes its lesson; a vanished tentative occurrence leaves no row. | DB |
 
 ### Jobs
 

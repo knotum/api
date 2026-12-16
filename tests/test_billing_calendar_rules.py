@@ -303,6 +303,12 @@ def test_the_subject_is_the_text_before_the_first_mit_and_the_name_the_rest():
     [
         (_occurrence(all_day=True, categories=("Telefon",)), NoLessonReason.ALL_DAY),
         (_occurrence("Kennenlernen mit Jonas Probe", all_day=True), NoLessonReason.ALL_DAY),
+        (_occurrence(all_day=True, tentative=True), NoLessonReason.ALL_DAY),
+        (_occurrence(tentative=True, categories=("Telefon",)), NoLessonReason.TENTATIVE),
+        (_occurrence("Kennenlernen mit Jonas Probe", tentative=True), NoLessonReason.TENTATIVE),
+        (_occurrence("Mathe mit Jonas Probe", tentative=True, minutes=50), NoLessonReason.TENTATIVE),
+        (_occurrence(tentative=True, categories=("Abgesagt",)), NoLessonReason.TENTATIVE),
+        (_occurrence(tentative=True), NoLessonReason.TENTATIVE),
         (_occurrence("Kennenlernen mit Jonas Probe", location="030 23125"), NoLessonReason.PHONE),
         (_occurrence("Vorbereitung Klausur", categories=("Telefon",)), NoLessonReason.PHONE),
         (_occurrence(categories=("Abgesagt", "Telefon")), NoLessonReason.PHONE),
@@ -318,6 +324,12 @@ def test_the_subject_is_the_text_before_the_first_mit_and_the_name_the_rest():
     ids=[
         "all-day-before-phone",
         "all-day-before-first-meeting",
+        "all-day-before-tentative",
+        "tentative-before-phone",
+        "tentative-before-first-meeting",
+        "tentative-before-duration",
+        "tentative-before-late-cancellation",
+        "tentative-before-planned",
         "phone-before-first-meeting",
         "phone-before-no-title-pattern",
         "phone-before-late-cancellation",
@@ -345,6 +357,7 @@ def test_only_waiting_occurrences_carry_their_title():
     """Subject and name are handed on only where the occurrence waits for an assignment with a parsed title."""
     for occurrence in (
         _occurrence(all_day=True),
+        _occurrence(tentative=True),
         _occurrence(categories=("Telefon",)),
         _occurrence("Kennenlernen mit Erika Mustermann"),
         _occurrence("Vorbereitung Klausur"),

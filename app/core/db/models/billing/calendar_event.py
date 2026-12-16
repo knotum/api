@@ -21,7 +21,8 @@ class CalendarEvent(TimestampMixin, BillingBase):
     __table_args__ = BillingBase.extend_table_args(
         # The values of `NoLessonReason` in `calendar_rules.py`.
         CheckConstraint(
-            "reason IN ('all_day', 'phone', 'first_meeting', 'no_title_pattern', 'duration', 'unmatched', 'ambiguous')",
+            "reason IN ('all_day', 'tentative', 'phone', 'first_meeting', 'no_title_pattern', 'duration', 'unmatched',"
+            " 'ambiguous')",
             name="ck_calendar_event_reason",
         ),
         CheckConstraint(
@@ -56,6 +57,7 @@ class CalendarEvent(TimestampMixin, BillingBase):
     """The maintainer has to look: the title names another student or subject, the rules give no lesson, a touched
     lesson's appointment changed or vanished, a lesson could not follow - or the occurrence could not get its lesson."""
     vanished: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=false())
-    """Gone from the calendar while its lesson stays: the vanishing is flagged once, as a difference of its own."""
+    """Gone from the calendar while its lesson stays: the vanishing is flagged once, as a difference of its own; only
+    marked for a ``not_held`` lesson."""
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     """When an import last read the occurrence from the calendar."""

@@ -1,11 +1,15 @@
+from dataclasses import asdict
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Response, status
 
 from app.api.v1.common import DBSession, Page, PageQuery, error_responses
 from app.core.auth import Scope, require_scopes
+from app.core.db.models import SyncSource
 from app.services.billing import calendar as calendar_service
 from app.services.billing import calendar_aliases as aliases_service
+from app.services.billing import lessons as lessons_service
+from app.services.billing import sync_state as sync_state_service
 from app.services.billing.errors import (
     CalendarAliasAlreadyExistsError,
     CalendarAliasNotFoundError,
@@ -44,15 +48,19 @@ async def import_calendar(
     A new occurrence becomes a `planned` lesson, a `cancelled` one for a late cancellation, or none: a phone call, an
     all-day entry or a first meeting is kept with its reason and not listed; any other occurrence without a lesson
     waits for an assignment. An untouched lesson - `planned`, no note, no own rate, at the start and length of its
-    occurrence as last seen - goes when its occurrence vanishes, and follows a moved, resized or cancelled appointment
-    only while the title rules still give this student and this subject. Otherwise the lesson never changes and its
-    occurrence is flagged `changed`. Importing an unchanged
+    occurrence as last seen - goes when its occurrence vanishes before the lesson starts, and follows a moved, resized
+    or cancelled appointment only while the title rules still give this student and this subject. Otherwise the lesson
+    never changes and its occurrence is flagged `changed`; a vanished one is flagged `vanished` too, and only marked
+    `vanished` for a `not_held` lesson. Importing an unchanged
     range again changes nothing. Answers with counts only; a calendar that cannot be read is `calendar_unavailable`,
-    and nothing is imported.
+    and nothing is imported. A successful import counts as the calendar's last sync (`GET /sync-status`); a failing
+    one changes nothing there - the import job runs by itself every 15 minutes and records an outage.
     """
+    now = datetime.now(UTC)
     counts = await calendar_service.import_calendar(
-        session, reader, first_day=request.first_day, last_day=request.last_day, now=datetime.now(UTC)
+        session, reader, first_day=request.first_day, last_day=request.last_day, now=now
     )
+    await sync_state_service.record_sync(session, SyncSource.CALENDAR_IMPORT, now=now, counts=asdict(counts))
     return CalendarImportResponse.from_model(counts)
 
 
@@ -84,7 +92,7 @@ async def assign_calendar_event(
     assigned. The `Location` header points to the lesson."""
     lesson = await calendar_service.assign_event(session, event_id, **request.model_dump())
     response.headers["Location"] = LESSON_LOCATION.format(lesson_id=lesson.id)
-    return LessonResponse.from_model(lesson)
+    return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
 
 
 @router.post(

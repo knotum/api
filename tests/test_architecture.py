@@ -103,7 +103,7 @@ CROSSINGS: dict[str, tuple[str, ...]] = {
         ),
         pytest.param(
             ("app/services/billing",),
-            ("app.core", "app.integrations", "app.services.crm", "app.services.billing"),
+            ("app.core", "app.integrations", "app.services.crm", "app.services.jobs", "app.services.billing"),
             id="billing-services",
         ),
         # The billing services translate integration errors; an endpoint does not even name one (billing spec,
@@ -313,7 +313,7 @@ async def test_no_route_deletes_a_lesson():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         statuses = [(await client.delete(path)).status_code for path in (LESSONS, f"{LESSONS}/{LESSON_ID}")]
 
-    assert documented == {"get", "post", "patch"}
+    assert documented == {"get", "post", "patch", "put"}
     assert statuses == [405, 405]
 
 

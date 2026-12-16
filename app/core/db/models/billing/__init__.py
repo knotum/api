@@ -1,14 +1,26 @@
 from .calendar_alias import CalendarAlias
 from .calendar_event import CalendarEvent
-from .lesson import Lesson, LessonStatus
+from .invoice import Invoice, InvoiceState
+from .lesson import CancellationChannel, CancellationKind, CancellationReason, Lesson, LessonStatus
+from .lesson_charge import LessonCharge, RateSource
 from .manual_payer import ManualPayer
 from .rate import Rate
+from .sync_state import SyncSource, SyncState
 
 __all__ = [
     "CalendarAlias",
     "CalendarEvent",
+    "CancellationChannel",
+    "CancellationKind",
+    "CancellationReason",
+    "Invoice",
+    "InvoiceState",
     "Lesson",
+    "LessonCharge",
     "LessonStatus",
     "ManualPayer",
     "Rate",
+    "RateSource",
+    "SyncSource",
+    "SyncState",
 ]

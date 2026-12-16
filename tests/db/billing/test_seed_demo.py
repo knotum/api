@@ -136,9 +136,9 @@ async def test_the_command_seeds_through_the_checked_url_and_prints_counts_only(
         "persons: 4 created, 0 already there",
         "relations: 4 in place",
         "rates: 3 in place",
-        "lessons: 11 created, 0 already there",
+        "lessons: 12 created, 0 already there",
     ]
-    assert second.splitlines()[1::3] == ["persons: 0 created, 4 already there", "lessons: 0 created, 11 already there"]
+    assert second.splitlines()[1::3] == ["persons: 0 created, 4 already there", "lessons: 0 created, 12 already there"]
     assert "secret-pw-4711" not in first + second
 
 

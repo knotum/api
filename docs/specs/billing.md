@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -117,6 +117,14 @@
 > `invoiceNumber` filter lists exactly the invoice that carries the number - and moves to
 > [Decided](#decided-formerly-open-questions) and [Verified behavior](#verified-behavior); the release that carries
 > SF-PAY no longer waits.
+> **Amended 2026-12-16 (SF2-7):** slip - `MARK_CANCELLED_CATEGORY` lives in `lessons.py` beside `record_cancellation`,
+> which stores it, and `jobs.py` imports it with its handler: `jobs.py` imports `lessons.py` through the import, so the
+> kind in `jobs.py` would be an import cycle. M27's ADR is [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md),
+> `Proposed` until the maintainer accepts it, and scoped to this write: the categories of an event in the lesson
+> calendar of `GRAPH__MAILBOX`. `set_lesson_event_categories` refuses an `etag` until SP-2 showed Graph honours
+> `If-Match`, so the parameter cannot be passed by mistake. Slip, found in review: a dismiss or an assignment made
+> before the cancellation would have silenced the taken-back flag, so taking a cancellation back clears the
+> acknowledgment of a cancelled occurrence (`update_lesson`).
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -330,7 +338,7 @@ are in the design sections below.
 | Existing | Verdict | What and why |
 |---|---|---|
 | `Lesson` (`app/core/db/models/billing/lesson.py`), table `billing.lesson` | change | Gains `confirmed_at` (SF2-4) and the three cancellation columns with `ck_lesson_cancellation` (SF2-5); `cancellation_reason` with `ck_lesson_cancellation_reason` (SF2-5b, M21). `LessonStatus` stays: a cancellation's kind is a column, not a status, so nothing that reads `status` changes. |
-| `create_lesson`, `update_lesson`, `list_lessons`, `billable_after` (`app/services/billing/lessons.py`) | change | A keyword `decided` stamps and clears `confirmed_at`: the person routes pass it, the import's calls never do - `_propose` and `_check` in `calendar.py` call `update_lesson(..., status=LessonStatus.CANCELLED)`, so a stamp keyed on the status would confirm what the import cancels (SF2-4). A status change clears the cancellation details; new filters; `record_cancellation` joins this module, so SFP-1b's `WRITES` registry covers it. |
+| `create_lesson`, `update_lesson`, `list_lessons`, `billable_after` (`app/services/billing/lessons.py`) | change | A keyword `decided` stamps `confirmed_at`, and setting `planned` clears it whoever calls: the person routes pass it, the import's calls never do - `_propose` and `_check` in `calendar.py` call `update_lesson(..., status=LessonStatus.CANCELLED)`, so a stamp keyed on the status would confirm what the import cancels (SF2-4). A status change clears the cancellation details; new filters; `record_cancellation` joins this module, so SFP-1b's `WRITES` registry covers it. |
 | `LessonResponse`, `LessonCreateRequest`, `LessonUpdateRequest` (`app/api/v1/billing/schemas.py`), `LessonListParams` (`app/api/v1/billing/params.py`) | change | Payer, end, planned time, calendar state, names, prices and cancellation on the response; `status` on create; filters `ended`, `confirmed`, `payer_id`, `billable`. `payer_id` is the stored payer, which `_resolves_payer` drops from a lesson that is not billable, so it is `null` on every `planned` lesson. The lesson routes keep their paths. |
 | `import_calendar`, `assign_event`, `_take`, `_vanished`, `_check` (`app/services/billing/calendar.py`) | change | `_vanished` gains `now` and keeps a started lesson (decision AF). `_check` changes twice (SF2-7): a cancellation that appears on a `cancelled` lesson is no difference, and a touched `planned` or `held` lesson whose occurrence is cancelled is flagged until it agrees or is dismissed - today `_check` returns before comparing anything when the occurrence did not change (`differs`), so a cancellation taken back would never show. `import_calendar` keeps its signature: the job calls it as the route does. |
 | `POST /calendar/import` (route `import_calendar` in `app/api/v1/billing/calendar.py`), `CalendarImportRequest`, `MAX_IMPORT_DAYS` | change | The route stays for a range of the maintainer's choice and records a successful run in `billing.sync_state` (SF4-4). A failing route run records nothing: `CalendarUnavailableError` rolls back the request's `DBSession`; the job records failures in a session of its own. |
@@ -338,7 +346,7 @@ are in the design sections below.
 | `ImportCounts` (`app/services/billing/calendar.py`), `CalendarImportResponse` | reuse | Stored as JSONB in `billing.sync_state.counts` and returned by `GET /sync-status`: counts only, no names. |
 | `LATE_CANCELLATION_CATEGORY` (`app/services/billing/calendar_rules.py`) | reuse | The category billing writes is the one the import reads. |
 | `GraphClient` (`app/integrations/graph/client.py`): `get_event`, `set_categories`, `_require_mailbox_row`, `_event_segment`, `EVENT_TEMPLATE` | reuse | Untouched: they stay a mailbox row's and mailbox-wide, so `test_billing_s_client_reaches_no_event` (`test_billing_s_client_reaches_nothing_but_its_calendar` after the test-budget stack) keeps holding. |
-| `GraphClient` (`app/integrations/graph/client.py`): the lesson-calendar client's event paths | change | SF2-7 adds `lesson_event_categories` and `set_lesson_event_categories` on the calendar-scoped `CALENDAR_EVENT_TEMPLATE` (`/users/{mailbox}/calendars/{calendar_id}/events/{event_id}`) under `_require_lesson_calendar` - the guard and template `calendar-week.md`'s CW-3 brings for the same client; whichever slice lands first adds them. A calendar-scoped path cannot reach another calendar of the mailbox. |
+| `GraphClient` (`app/integrations/graph/client.py`): the lesson-calendar client's event paths | change | SF2-7 adds `lesson_event_categories` and `set_lesson_event_categories` on the calendar-scoped `CALENDAR_EVENT_TEMPLATE` (`/users/{mailbox}/calendars/{calendar_id}/events/{event_id}`) under `_require_lesson_calendar` - the guard and template `calendar-week.md`'s CW-3 brings for the same client; whichever slice lands first adds them. The path names the confirmed calendar; its ids come from that calendar's `calendarView` (whether Graph refuses an id of another calendar on it is a check of SP-CAL2's run). |
 | `DEFAULT_CALENDAR_CATEGORIES` with `Abgesagt` as `manual` (`app/core/config.py`) | reuse | No rule of the calendar arc sets it; billing's write is no rule. |
 | `HANDLERS`, `store_start_jobs`, `REPORT_LABEL` (`app/workers/jobs.py`) | change | Register `billing.import_calendar`, `billing.mark_cancelled_category` and `billing.refresh_invoices`; the start stores the two recurring ones. `REPORT_LABEL` as it is: the findings `CalendarImportFailing` and `InvoiceRefreshFailing` match it. |
 | `enqueue`, `enqueue_many`, `NewJob` (`app/services/jobs/queue.py`), `Handler`, `JobContext` (`app/services/jobs/handler.py`) | reuse | A running job is no dedupe conflict, so a handler stores its successor under its own key - the pattern of `renew_subscription`. Billing's handlers open their own sessions and are idempotent. |
@@ -655,12 +663,12 @@ What happens to an occurrence, first match wins:
   `changed` on the event and the maintainer decides.
 - **The rules are applied at every import** to an occurrence that has a lesson as well; a dismissed or flagged
   occurrence without one is not judged again. If the title of an occurrence with a lesson names another student -
-  by the rules' lesson, or by its name where the rules stop before it (a phone call, an all-day entry, a first
-  meeting, a `duration` answer) - or another subject, which is compared only for the rules' lesson and a `duration`
-  answer, the import flags `changed` at every import until the lesson, the title or an alias settles it; then a
-  dismiss clears the flag. If the rules give no lesson, a touched lesson's appointment changed, or the lesson cannot
-  follow because its student has a lesson at the new start already, it flags `changed`. In no case does it change the
-  lesson.
+  by the rules' lesson, or by its name where the rules stop before it (a phone call, an all-day entry, a tentative
+  appointment, a first meeting, a `duration` answer) - or another subject, which is compared only for the rules'
+  lesson and a `duration` answer, the import flags `changed` at every import until the lesson, the title or an alias
+  settles it; then a dismiss clears the flag. If the rules give no lesson, a touched lesson's appointment changed, or
+  the lesson cannot follow because its student has a lesson at the new start already, it flags `changed`. In no case
+  does it change the lesson.
 - **For an occurrence with a lesson, dismissing acknowledges** what was seen - and so does assigning an
   occurrence: a "no lesson" answer and a change already seen stay quiet until start, end, cancellation, subject, a
   new no-lesson reason or the presence changes again. Another student, and another subject where it is compared, is
@@ -727,8 +735,8 @@ answer is not `flags` (its CS-1, billing code). _Added 2026-12-10._
 _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the lesson calendar.
 
 - **When.** A cancellation recorded with status `cancelled` - a late family cancellation or a no-show - stores the
-  job `MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"` with the lesson's id as payload and dedupe key,
-  in the transaction of the cancellation. A lesson without an occurrence (added by hand) stores none.
+  job `MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"` (in `lessons.py`) with the lesson's id as payload
+  and dedupe key, in the transaction of the cancellation. A lesson without an occurrence (added by hand) stores none.
 - **The handler** (`mark_cancelled_category` in `app/services/billing/jobs.py`) reads first and finds its own effect
   (ADR 0011 point 4): it loads the lesson and stops if it is no longer `cancelled` or has no occurrence; it reads the
   event's categories through the lesson-calendar client (`lesson_event_categories`) and stops if the event is gone
@@ -741,7 +749,8 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   Until then the import flags the lesson: a touched lesson that is `planned` or `held` while its occurrence is
   cancelled is flagged `changed` at every import until the status or the category agrees, or the maintainer
   dismisses it - a dismiss acknowledges the cancelled occurrence as it is, until it changes again (as for any
-  acknowledged occurrence). Today `_check` compares an occurrence only with its last-seen state (`differs`), so
+  acknowledged occurrence). Taking the cancellation back ends an acknowledgment made before it - an assignment, an
+  earlier dismiss: `update_lesson` clears `dismissed` of the cancelled occurrence. Today `_check` compares an occurrence only with its last-seen state (`differs`), so
   without this rule the occurrence the job marked, unchanged at the next import, would never be flagged.
 - **An occurrence of a series** is written like a single event: the `PATCH` on its id makes it an exception, as the
   maintainer's own marking does. Whether Graph does exactly that through the app's grant is Q29 and Q30 (SP-CAL2),
@@ -763,7 +772,10 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` - reaches an event only on the calendar-scoped path
   `/users/{mailbox}/calendars/{calendar_id}/events/{event_id}` (`CALENDAR_EVENT_TEMPLATE`, under
   `_require_lesson_calendar`, shared with `calendar-week.md`'s CW-3); billing's code calls only
-  `lesson_event_categories` and `set_lesson_event_categories` of it. The mailbox-row
+  `lesson_event_categories` and `set_lesson_event_categories` of it. The path names the confirmed calendar; its ids
+  come from that calendar's `calendarView`. Whether Graph refuses an id of another calendar of the mailbox on it, and
+  whether an occurrence keeps its id once the `PATCH` makes it an exception, are checks of SP-CAL2's run. The
+  mailbox-row
   methods (`get_event`, `set_categories`, subscriptions, the category list, the delta) keep `_require_mailbox_row`
   untouched.
 
@@ -787,7 +799,8 @@ _Added 2026-12-09 (roadmap deviation 4, decisions AC and AD; decision M unchange
   row reads `cancellation.kind` `family` with `status` `cancelled`. Mockup B4 records the full details.
 - **Taking it back.** Setting the status through `PATCH /lessons/{lesson_id}` - a tick, `planned` - clears the
   details; a `billable` sent alone keeps them (goodwill switched later).
-- **What a read shows.** `LessonResponse.cancellation`: kind, `cancelled_at`, channel and `minutes_before` - the
+- **What a read shows.** `LessonResponse.cancellation`: kind, `cancelled_at`, channel, the reason (SF2-5b), `notice`
+  and `suggest_billable` (SF2-6), and `minutes_before` - the
   whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` for a
   `no_show` and for a family cancellation recorded without a time.
 - **Before saving.** `POST /lessons/{lesson_id}/cancellation/preview` takes `kind` and `cancelled_at` and answers
@@ -796,8 +809,9 @@ _Added 2026-12-09 (roadmap deviation 4, decisions AC and AD; decision M unchange
 - **The 24-hour suggestion** (SF2-6, M12). The preview and the read carry `notice` (`late` when `minutes_before` is
   below 1440, `in_time` from 1440 on) and
   `suggest_billable` (`true` for a late family cancellation and for a no-show, `false` for one in time and for a
-  maintainer's cancellation). Without a time, `minutes_before`, `notice` and the suggestion are `null`: the status
-  the maintainer chose is the record. A suggestion is never stored and never sets `billable`; decision M stays: a
+  maintainer's cancellation). For a family cancellation without a time, `minutes_before`, `notice` and the
+  suggestion are `null`: the status the maintainer chose is the record; a no-show has no time and no `notice`, and
+  suggests billable. A suggestion is never stored and never sets `billable`; decision M stays: a
   late cancellation or a no-show is never billable by itself, and what the maintainer sends is what is stored.
 - **The calendar.** A recorded `cancelled` stores the `Abgesagt` job; every other cancellation writes nothing to the
   calendar ([`Abgesagt` in the calendar](#abgesagt-in-the-calendar)). Deleting the appointment of a cancelled
@@ -2096,7 +2110,7 @@ write (`invoices.py`)._
 - _Acceptance criteria:_
   - [x] Setting a rate twice for the same day changes nothing; a rate that breaks rule G is
         `rate_not_quarter_hour`.
-  - [ ] Deleting a rate changes no stored charge (test from SF5-3 on).
+  - [x] Deleting a rate changes no stored charge (test from SF5-3 on).
   - [x] `just seed-demo` writes synthetic data only and can run twice.
   - [x] It accepts `localhost`, a loopback address and a compose host name, and refuses a fully qualified host
         name (one test each).
@@ -2219,8 +2233,9 @@ write (`invoices.py`)._
   range; two children with different rates on one invoice; a rate change between two lessons; a lesson's own rate,
   0 included; a billable cancellation; lessons around midnight and both clock changes; a total of 1,000 EUR or
   more.
+- _Tests:_ BIL-46.
 - _Acceptance criteria:_
-  - [ ] The scenarios load and validate against their schema; no expected value was produced by code of this arc.
+  - [x] The scenarios load and validate against their schema; no expected value was produced by code of this arc.
   - [ ] The maintainer signed the scenarios off, in the session; the PR says so.
 
 **SF5-2 - Texts and pure builders.**
@@ -2247,11 +2262,13 @@ write (`invoices.py`)._
   `app/services/billing/invoices.py`; `LessonChargedError` on lesson edits; `Invoice.payer_party_id` and
   `LessonCharge.student_party_id` join `EXTERNAL_LINKS`.
 - _Tests that change:_ `LINKS` in `tests/db/crm/test_crm_party_delete_api.py` gains `invoice` and `lesson_charge`.
+- _Tests:_ BIL-6, BIL-10, BIL-47, MIG-1 to MIG-4. _BIL-47 added with the slice: the open lessons and
+  `lesson_charged` had no contract row._
 - _Acceptance criteria:_
-  - [ ] A second active charge for one lesson violates `uq_lesson_charge_active`; a voided charge frees the lesson.
-  - [ ] Every open lesson appears in `GET /billable-lessons` exactly once, with its route (`invoice` or `manual`).
-  - [ ] A lesson with an active charge on an invoice cannot be edited (`lesson_charged`).
-  - [ ] A lesson that has a charge - a voided one included - is never deleted: the import leaves it, and the
+  - [x] A second active charge for one lesson violates `uq_lesson_charge_active`; a voided charge frees the lesson.
+  - [x] Every open lesson appears in `GET /billable-lessons` exactly once, with its route (`invoice` or `manual`).
+  - [x] A lesson with an active charge on an invoice cannot be edited (`lesson_charged`).
+  - [x] A lesson that has a charge - a voided one included - is never deleted: the import leaves it, and the
         database refuses (`ON DELETE RESTRICT`).
 
 **SF5-4 - Preview.** _Needs PD6._
@@ -2685,23 +2702,23 @@ Needed before the release that lets SF2-7's write leave._
   `_person_display_name` in `app/api/v1/crm/schemas.py` - the CRM's sync `from_model` mappers call it - and the
   async batch read `display_names(session, party_ids)` billing uses. One query per page for names, not one per row.
 - _Tests that change:_ `NOT_AGGREGATE_WRITES` in `tests/db/crm/test_crm_write_services.py` gains
-  `names.display_names`; `test_the_list_refuses_days_without_a_utc_midnight_and_unknown_parameters` in
-  `tests/db/billing/test_billing_lessons_api.py`, whose unknown parameter must not be one of the new filters.
+  `names.display_names`; the `list-unknown-parameter` row in `tests/test_billing_requests.py`, whose unknown
+  parameter must not be one of the new filters (`from_` is none).
 - _Tests:_ BIL-3, BIL-22, BIL-23, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] A tick, a status, `billable` and `POST /lessons` with `held` stamp `confirmed_at`; `planned` clears it; an
+  - [x] A tick, a status, `billable` and `POST /lessons` with `held` stamp `confirmed_at`; `planned` clears it; an
         import that creates, follows or cancels a lesson, and an assignment of an occurrence whose appointment is
         cancelled, never set it (DB tests).
-  - [ ] `ended=true&confirmed=false` returns exactly the past `planned` lessons and the imported `cancelled` ones
+  - [x] `ended=true&confirmed=false` returns exactly the past `planned` lessons and the imported `cancelled` ones
         nobody decided - one that ended a minute ago included, one that ends in a minute not; its `total` is the
         count.
-  - [ ] The revision's backfill leaves a `cancelled` lesson that is not billable unconfirmed and stamps the others;
+  - [x] The revision's backfill leaves a `cancelled` lesson that is not billable unconfirmed and stamps the others;
         upgrade, downgrade by one and upgrade again pass.
-  - [ ] A lesson's `calendar_state` follows its occurrence's flags; `planned_minutes` is the occurrence's length as
+  - [x] A lesson's `calendar_state` follows its occurrence's flags; `planned_minutes` is the occurrence's length as
         last seen.
-  - [ ] Names equal what `GET /crm/parties/{party_id}` shows; a page of 50 lessons costs a fixed number of
+  - [x] Names equal what `GET /crm/parties/{party_id}` shows; a page of 50 lessons costs a fixed number of
         statements (statement count test).
-  - [ ] Mutation probe: with the import's `update_lesson` call passing `decided=True`, a named test fails.
+  - [x] Mutation probe: with the import's `update_lesson` call passing `decided=True`, a named test fails.
 
 **SF2-5 - Cancellation details.** _Needs SF2-4._
 
@@ -2717,16 +2734,16 @@ Needed before the release that lets SF2-7's write leave._
   `billing:read`).
 - _Tests:_ BIL-3, BIL-24, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] Every row of the table is accepted and every combination off it is a `422` that stores nothing (one
+  - [x] Every row of the table is accepted and every combination off it is a `422` that stores nothing (one
         parametrised test); the database refuses the same through `ck_lesson_cancellation`.
-  - [ ] A family cancellation without `cancelled_at` is accepted, and its `minutes_before` is `null`.
-  - [ ] Recording a cancellation never makes a lesson billable unless `billable` is sent `true`; a `cancelled` one
+  - [x] A family cancellation without `cancelled_at` is accepted, and its `minutes_before` is `null`.
+  - [x] Recording a cancellation never makes a lesson billable unless `billable` is sent `true`; a `cancelled` one
         made billable stores its payer (PD1).
-  - [ ] A status set through `PATCH` clears the details; a `billable` sent alone keeps them.
-  - [ ] A lesson with an active charge on an invoice is `lesson_charged` (from SF5-3 on).
-  - [ ] `minutes_before` is exact in whole minutes across both clock changes, negative after the start, and the
+  - [x] A status set through `PATCH` clears the details; a `billable` sent alone keeps them.
+  - [x] A lesson with an active charge on an invoice is `lesson_charged` (from SF5-3 on).
+  - [x] `minutes_before` is exact in whole minutes across both clock changes, negative after the start, and the
         preview stores nothing.
-  - [ ] Mutation probe: with the `billable` default flipped to `true`, a named test fails.
+  - [x] Mutation probe: with the `billable` default flipped to `true`, a named test fails.
 
 **SF2-5b - The cancellation's reason.** _Added 2026-12-12 (knotum Site's ask A-B29). Needs SF2-5; SF2-4 and SF2-5
 do not wait for it._ As M21 decides it (approved 2026-12-13, as amended on 2026-12-12):
@@ -2741,15 +2758,15 @@ do not wait for it._ As M21 decides it (approved 2026-12-13, as amended on 2026-
   rows; no route is added, so the registries of the billing route tests stay as SF2-5 left them.
 - _Tests:_ BIL-3, BIL-45, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] `reason` is `emergency`, `school`, `other` or absent; any other value, free text included, is a `422` that
+  - [x] `reason` is `emergency`, `school`, `other` or absent; any other value, free text included, is a `422` that
         stores nothing, and the schema in `openapi.json` lists exactly these three values.
-  - [ ] A reason with status `not_held`, with kind `maintainer` or without a kind is a `422`; the database refuses
+  - [x] A reason with status `not_held`, with kind `maintainer` or without a kind is a `422`; the database refuses
         the same through `ck_lesson_cancellation_reason`.
-  - [ ] The read shows the stored reason; a `PUT` without `reason` clears it; a status set through `PATCH` clears
+  - [x] The read shows the stored reason; a `PUT` without `reason` clears it; a status set through `PATCH` clears
         it, and a `billable` sent alone keeps it.
-  - [ ] A reason changes neither `billable` nor the status (test that records a reason without `billable`).
-  - [ ] Upgrade, downgrade by one and upgrade again pass, and the downgrade drops `cancellation_reason`.
-  - [ ] Mutation probe: with `ck_lesson_cancellation_reason` left out of the revision, a named test fails.
+  - [x] A reason changes neither `billable` nor the status (test that records a reason without `billable`).
+  - [x] Upgrade, downgrade by one and upgrade again pass, and the downgrade drops `cancellation_reason`.
+  - [x] Mutation probe: with `ck_lesson_cancellation_reason` left out of the revision, a named test fails.
 
 **SF2-6 - The 24-hour suggestion.** _Added 2026-12-09. Needs SF2-5._ As M12 decides it (approved 2026-12-13, as
 proposed):
@@ -2761,19 +2778,19 @@ proposed):
   never stored.
 - _Tests:_ BIL-25.
 - _Acceptance criteria:_
-  - [ ] The boundary: 1439 minutes is `late`, 1440 `in_time` (one test each), across both clock changes.
-  - [ ] A no-show suggests billable; a family cancellation without a time suggests nothing.
-  - [ ] No write reads the suggestion: `billable` stays what was sent (test that records a late cancellation
+  - [x] The boundary: 1439 minutes is `late`, 1440 `in_time` (one test each), across both clock changes.
+  - [x] A no-show suggests billable; a family cancellation without a time suggests nothing.
+  - [x] No write reads the suggestion: `billable` stays what was sent (test that records a late cancellation
         without `billable`).
-  - [ ] Mutation probe: with `<=` for `<`, a named test fails.
+  - [x] Mutation probe: with `<=` for `<`, a named test fails.
 
 **SF2-7 - `Abgesagt` in the calendar.** _Needs SF2-5 and SF4-4 (billing's first job). Its write leaves only once
 SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE` is `live`. As M27 decides it
 (approved 2026-12-13, as proposed), its PR carries the new ADR on the lesson mailbox's grant as `Proposed` unless
 `calendar-week.md`'s CW-3 brought it first, and the maintainer accepts that ADR before the merge._
 
-- _Technique:_ `MARK_CANCELLED_CATEGORY` and `mark_cancelled_category` in `app/services/billing/jobs.py`, registered
-  in `HANDLERS`; `record_cancellation` stores the job for a `cancelled` lesson with an occurrence
+- _Technique:_ `MARK_CANCELLED_CATEGORY` (in `app/services/billing/lessons.py`, amended 2026-12-16) and
+  `mark_cancelled_category` in `app/services/billing/jobs.py`, registered in `HANDLERS`; `record_cancellation` stores the job for a `cancelled` lesson with an occurrence
   ([`Abgesagt` in the calendar](#abgesagt-in-the-calendar)). `GraphClient`: `lesson_event_categories(event_id)` -
   the categories and `@odata.etag`, or `None` on a `404` - and `set_lesson_event_categories(event_id, categories,
   *, etag=None)`, both on `CALENDAR_EVENT_TEMPLATE` under `_require_lesson_calendar`; whichever of SF2-7 and
@@ -2789,24 +2806,25 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   test-budget stack) stays unchanged.
 - _Tests:_ BIL-10, BIL-26, CAL-7, CAL-8, CAL-18.
 - _Acceptance criteria:_
-  - [ ] A recorded `cancelled` with an occurrence stores one job; a `not_held` one, and a lesson added by hand,
+  - [x] A recorded `cancelled` with an occurrence stores one job; a `not_held` one, and a lesson added by hand,
         store none.
-  - [ ] The handler adds `Abgesagt` once and keeps the other categories; with `Abgesagt` present, a vanished event,
+  - [x] The handler adds `Abgesagt` once and keeps the other categories; with `Abgesagt` present, a vanished event,
         or a lesson no longer `cancelled`, it sends nothing (one test each, mock transport).
-  - [ ] A write with an unknown outcome raises and is not repeated by the client; the retry reads first and writes
+  - [x] A write with an unknown outcome raises and is not repeated by the client; the retry reads first and writes
         nothing once the category is there.
-  - [ ] In `dry_run` nothing is sent, no successor is stored, and the planned write is logged without an id or
+  - [x] In `dry_run` nothing is sent, no successor is stored, and the planned write is logged without an id or
         title.
-  - [ ] An import after the write flags nothing for the cancelled lesson. A cancellation taken back - the lesson
+  - [x] An import after the write flags nothing for the cancelled lesson. A cancellation taken back - the lesson
         set to `held` while its occurrence keeps `Abgesagt` - is flagged at the next import and at every one after,
-        until the category goes or the maintainer dismisses it (one test each).
-  - [ ] `lesson_event_categories` and `set_lesson_event_categories` reach only the confirmed calendar's event path,
+        until the category goes or the maintainer dismisses it after the take-back - an assignment or a dismissed
+        move from before the cancellation does not silence it (one test each).
+  - [x] `lesson_event_categories` and `set_lesson_event_categories` reach only the confirmed calendar's event path,
         and of an event only its categories; billing's code calls no other lesson-calendar method that writes; the
         client still reaches no subscription, category list, delta or mailbox-wide event path.
-  - [ ] Mutation probe: with the handler writing without reading first, a named test fails.
-  - [ ] If this PR carries M27's ADR, it is `Proposed`, amends ADR 0010 point 9 for writes to the lesson mailbox
+  - [x] Mutation probe: with the handler writing without reading first, a named test fails.
+  - [x] If this PR carries M27's ADR, it is `Proposed`, amends ADR 0010 point 9 for writes to the lesson mailbox
         only, and the decisions index lists it.
-  - [ ] `calendar-categories.md`'s status block gains, with the merge date, the line "> **Amended YYYY-MM-DD:**
+  - [x] `calendar-categories.md`'s status block gains, with the merge date, the line "> **Amended YYYY-MM-DD:**
         billing sets `Abgesagt` on the appointment of a lesson whose late cancellation or no-show the maintainer
         records - a single event or an occurrence of a series - through its own job on the lesson calendar
         ([`billing.md`](billing.md), decision AD, SF2-7). Goal 3, the non-goals "Setting `Abgesagt`" and "Touching
@@ -2835,13 +2853,13 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   `GET /sync-status`.
 - _Tests:_ BIL-9, BIL-13, BIL-27, JOB-8, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] A run imports the window of decision AE and stores exactly one successor, due `IMPORT_INTERVAL` later.
-  - [ ] A calendar that cannot be read stores a successor, records the failure's class, changes no lesson, and
+  - [x] A run imports the window of decision AE and stores exactly one successor, due `IMPORT_INTERVAL` later.
+  - [x] A calendar that cannot be read stores a successor, records the failure's class, changes no lesson, and
         returns `CalendarImportFailing` only on the first failing run after a success.
-  - [ ] A successful route run updates `succeeded_at` and the counts; a failing route run changes no row.
-  - [ ] Two runs at once, or a run beside the route, change nothing twice (DB test with two sessions).
-  - [ ] Without the calendar settings the start stores no import, and a stored one ends without a successor.
-  - [ ] `GET /sync-status` holds exactly the fields of [Sync status](#sync-status) - no message, id or name (test
+  - [x] A successful route run updates `succeeded_at` and the counts; a failing route run changes no row.
+  - [x] Two runs at once, or a run beside the route, change nothing twice (DB test with two sessions).
+  - [x] Without the calendar settings the start stores no import, and a stored one ends without a successor.
+  - [x] `GET /sync-status` holds exactly the fields of [Sync status](#sync-status) - no message, id or name (test
         on its answer).
 
 **SF4-5 - Deletions show.** _Needs SF4-4 and SF2-4._
@@ -2853,9 +2871,9 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   `tests/db/billing/test_billing_calendar_import.py` takes a lesson that has not started.
 - _Tests:_ BIL-9, BIL-10, BIL-28.
 - _Acceptance criteria:_
-  - [ ] One test per row of the table in [Deletions show](#deletions-show).
-  - [ ] A kept lesson is unconfirmed and its `calendar_state` is `vanished`; a second import changes nothing.
-  - [ ] Mutation probe: with the start check removed, a named test fails.
+  - [x] One test per row of the table in [Deletions show](#deletions-show).
+  - [x] A kept lesson is unconfirmed and its `calendar_state` is `vanished`; a second import changes nothing.
+  - [x] Mutation probe: with the start check removed, a named test fails.
 
 **SF5-5 - Prices on the reads, the quote and the subjects.** _Needs SF5-4 and SF2-4._
 
@@ -3142,15 +3160,15 @@ _Added 2026-12-09._ The billing rows live in `docs/testing.md` (from the test-bu
 what is built, and that file's rule holds - a slice adds its rows before its first test. The amendment of
 2026-12-09 adds the rows below, each with the slice that adds it, and changes two; that of 2026-12-10 adds BIL-42,
 BIL-43 and BIL-44 and widens BIL-30, BIL-32 and BIL-37; that of 2026-12-12 adds BIL-45; that of 2026-12-13 widens
-BIL-35 (M22) and settles BIL-33 (M23). `$` marks a row that costs money, rights or data when it is wrong: its tests
-get a mutation probe.
+BIL-35 (M22) and settles BIL-33 (M23); SF5-1 adds BIL-46 (2026-12-16); SF5-3, whose slice had no row, adds BIL-47. `$`
+marks a row that costs money, rights or data when it is wrong: its tests get a mutation probe.
 
 | Id | Contract | Layer | Slice |
 |---|---|---|---|
 | BIL-22 $ | A person's decision stamps `confirmed_at`, `planned` clears it, the import never sets it; "not confirmed yet" lists exactly the ended lessons nobody decided. | DB | SF2-4 |
 | BIL-23 | A lesson read carries its stored payer, its planned time, its calendar state and the names the CRM shows, at a fixed number of statements per page. | DB | SF2-4 |
 | BIL-24 $ | A cancellation's kind, status, time and channel agree, in the request and in the database; recording one never makes a lesson billable unless sent; a status set through `PATCH` clears it; `minutes_before` is exact. | Unit, DB | SF2-5 |
-| BIL-25 $ | The 24-hour suggestion has its boundary at 1440 minutes (1440 is in time), suggests billable for a no-show, nothing without a time, and is never stored and never sets `billable`. | Unit | SF2-6 |
+| BIL-25 $ | The 24-hour suggestion has its boundary at 1440 minutes (1440 is in time), suggests billable for a no-show, nothing for a family cancellation without a time, and is never stored and never sets `billable`. | Unit, DB | SF2-6 |
 | BIL-26 $ | `Abgesagt` is stored only for a recorded `cancelled` lesson with an occurrence; the job reads first, only adds, keeps the other categories, writes at most once, only on the confirmed calendar's path, writes nothing in `dry_run`; the import does not flag its own lesson for it, and flags a cancellation taken back until it agrees or is dismissed. | Integrations, DB | SF2-7 |
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers | SF4-4, SF6-5 |
 | BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision. | DB | SF4-5 |
@@ -3168,6 +3186,8 @@ get a mutation probe.
 | BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, or the same sum, changes nothing; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
 | BIL-44 $ | The invoice mail goes to the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient; without a recipient the send is refused before its pending state, stores nothing and sends nothing, and the preview warns of it while sending is on. | DB | SF6-8 |
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB | SF2-5b |
+| BIL-46 $ | Every golden scenario (`tests/billing/scenarios/`) loads and validates against its schema, and together they cover every case SF5-1 names; from SF5-2 the builders plan each scenario's invoice exactly - positions, descriptions, quantities, prices, amounts, texts, dates and total - and from SF6-1 the `saveInvoice` request equals its planned request. | Unit | SF5-1, SF5-2, SF6-1 |
+| BIL-47 $ | A lesson has at most one active charge (`uq_lesson_charge_active`), and a voided charge frees it (money rule 5). A lesson is open while it is billable, has ended and has no active charge; `GET /billable-lessons` lists every open lesson once, with its route (`invoice`, or `manual` for a payer billed by hand); a lesson with an active charge on an invoice cannot be edited (`lesson_charged`); the import never changes or deletes a lesson with a charge, a voided one included; a rate change touches no charge. | DB | SF5-3 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
 - **BIL-20 changes with SF6-8:** the client's writes are `saveInvoice` and the one send call; nothing cancels,
@@ -3175,7 +3195,7 @@ get a mutation probe.
 - **BIL-20 changes again with RG-9 of [`registration.md`](registration.md):** the client's writes are `saveInvoice`,
   the send call of SF6-8 and the three contact creates.
 - BIL-38 to BIL-40 are defined in [`registration.md`](registration.md).
-- **BIL-6** covers the payer deferral from SF5-6 on.
+- **BIL-6** covers the invoice and the charge from SF5-3 on, the payer deferral from SF5-6 on.
 
 ## Decided (formerly open questions)
 
