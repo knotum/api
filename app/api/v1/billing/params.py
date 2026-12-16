@@ -1,6 +1,7 @@
 """Path and query vocabulary of the billing routes; endpoint signatures use these aliases only."""
 
 import uuid
+from collections.abc import Mapping
 from datetime import date
 from typing import Annotated
 
@@ -11,7 +12,8 @@ from app.api.v1.common import PageParams
 from app.core.config import BillingSettings, get_settings
 from app.core.db.models import LessonStatus
 from app.services.billing.calendar import CalendarReader, graph_calendar
-from app.services.billing.payment_requests import INVOICE_NUMBER_PATTERN, SevdeskConnect, sevdesk_connect
+from app.services.billing.payment_requests import INVOICE_NUMBER_PATTERN
+from app.services.billing.sevdesk import SevdeskConnect, part_ids, sevdesk_connect
 
 LessonId = Annotated[
     uuid.UUID,
@@ -106,15 +108,25 @@ type CalendarSource = Annotated[CalendarReader, Depends(get_calendar_reader)]
 
 
 def get_sevdesk() -> SevdeskConnect:
-    """The one place the payment-request lookup gets sevDesk: the client built from the settings, per request.
+    """The one place the billing services get sevDesk: the client the settings choose (`sevdesk_connect`), per
+    request - the fake one in `SEVDESK__MODE=fake`, the real one otherwise.
 
-    Building it reads nothing; settings that are missing or incomplete fail the lookup as `sevdesk_refused`. Tests
+    Building it reads nothing; settings that are missing or incomplete fail the call as `sevdesk_refused`. Tests
     override this dependency with a client over a mocked transport.
     """
     return sevdesk_connect(get_settings().sevdesk)
 
 
 type Sevdesk = Annotated[SevdeskConnect, Depends(get_sevdesk)]
+
+
+def get_part_ids() -> Mapping[str, int]:
+    """`SEVDESK__PART_IDS`: each subject label's sevDesk part (PD4) - in `SEVDESK__MODE=fake` without one, the fake's
+    parts; tests override this dependency."""
+    return part_ids(get_settings().sevdesk)
+
+
+type PartIds = Annotated[Mapping[str, int], Depends(get_part_ids)]
 
 
 def get_billing_settings() -> BillingSettings:

@@ -12,23 +12,20 @@ neither sevDesk nor the database is written - so it works in ``dry_run``.
   included - is ``SevdeskUnavailableError``: the page then fails closed.
 - ``paypal_permission``: ``blocked`` exactly for a contact whose customer number is in
   ``BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS``.
-- Every integration error is translated here ("Errors from an integration"). No answer, message or log line holds a
+- Every integration error is translated by ``translated`` in ``sevdesk.py`` ("Errors from an integration"), each
+  lookup connecting anew, so the account is confirmed every time. No answer, message or log line holds a
   name, a contact id, a customer number or the setting.
 """
 
-from collections.abc import Callable, Sequence
-from contextlib import AbstractAsyncContextManager
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
 from app.core.logging import get_logger
-from app.integrations.errors import IntegrationError, IntegrationRefusedError
-from app.integrations.sevdesk.client import SevdeskClient
-from app.integrations.sevdesk.config import SevdeskSettings
 from app.integrations.sevdesk.models import Contact, Invoice
-from app.integrations.transport import InnerTransport
 
-from .errors import InvoiceNotPayableError, SevdeskRefusedError, SevdeskUnavailableError
+from .errors import InvoiceNotPayableError, SevdeskUnavailableError
+from .sevdesk import SevdeskConnect, translated
 
 INVOICE_NUMBER_PATTERN = r"^[A-Z0-9][A-Z0-9._-]{0,31}$"
 """What an invoice number is to the lookup: one path segment, no ``/``; sevDesk's read ``RE-%NUMBER`` (Q3)."""
@@ -39,9 +36,6 @@ DRAFT = 100
 OPEN_STATUSES = frozenset({200, 750})
 """Sent, and partly paid (Q13)."""
 PAID = 1000
-
-type SevdeskConnect = Callable[[], AbstractAsyncContextManager[SevdeskClient]]
-"""A sevDesk client whose account passed the identity check, for one block; raises an ``IntegrationError``."""
 
 logger = get_logger(__name__)
 
@@ -66,27 +60,14 @@ class PaymentRequestState:
     paypal: PayPalPermission
 
 
-def sevdesk_connect(settings: SevdeskSettings, *, transport: InnerTransport | None = None) -> SevdeskConnect:
-    """sevDesk from the settings: each lookup connects anew, so the account is confirmed every time."""
-    return lambda: SevdeskClient.connect(settings, transport=transport)
-
-
 async def look_up_payment_request(
     connect: SevdeskConnect, invoice_number: str, *, paypal_blocked: frozenset[str]
 ) -> PaymentRequestState:
     """The payment state of the invoice ``invoice_number``; ``paypal_blocked`` holds the blocked customer numbers."""
-    try:
-        async with connect() as client:
-            listed = await client.invoices_by_number(invoice_number)
-            invoice, state, open_amount_cents = payment_state(invoice_number, listed)
-            contact = await client.get_contact(invoice.contact.id)
-    except IntegrationRefusedError as exc:  # the identity check's IdentityCheckError included
-        # No chaining and no text of the cause: it may carry account ids or the remote system's message.
-        logger.warning("payment_request_refused", error=type(exc).__name__, status=exc.status)
-        raise SevdeskRefusedError(f"The sevDesk call was refused ({type(exc).__name__})") from None
-    except IntegrationError as exc:
-        logger.warning("payment_request_unavailable", error=type(exc).__name__, status=exc.status)
-        raise SevdeskUnavailableError(f"The sevDesk read failed ({type(exc).__name__})") from None
+    async with translated("payment_request"), connect() as client:
+        listed = await client.invoices_by_number(invoice_number)
+        invoice, state, open_amount_cents = payment_state(invoice_number, listed)
+        contact = await client.get_contact(invoice.contact.id)
     if contact is None:
         raise _unexpected("the invoice's contact is unknown")
     return PaymentRequestState(

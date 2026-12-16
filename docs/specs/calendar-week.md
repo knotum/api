@@ -20,6 +20,8 @@
 > The screens are knotum Site's (its admin specs); this spec holds no UI. [`calendar-series.md`](calendar-series.md)
 > (goal 3) builds its series on the Graph-write foundation of this spec.
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
+> **Moved 2026-12-16** (billing's SF5-4): `berlin_midnight` and `BILLING_TIME_ZONE` left
+> `app/services/billing/lessons.py` for `app/services/billing/berlin.py`, their one home; the table below names it.
 
 ## Problem statement
 
@@ -170,7 +172,7 @@ it, not read again for this spec. Nothing here was run against Graph or Cal.com 
 | `_propose`, `_vanished`, `_check` | **reuse** | A busy occurrence is proposed anew; a vanished one without a lesson is deleted; a "no lesson" answer on one with a lesson is flagged. |
 | `graph_calendar`, `CalendarReader` (`app/services/billing/calendar.py`) | **reuse** | The schedule's Graph source, wrapped by `schedule_calendar` in `app/services/scheduling/schedule.py`. |
 | `get_calendar_reader` (`app/api/v1/billing/params.py`) | **reuse** as a pattern only | Billing's API dependency; scheduling's `get_schedule_reader` in `app/api/v1/scheduling/params.py` has the same shape and test override, without importing billing's API package. |
-| `Lesson` (`app/core/db/models/billing/lesson.py`), `berlin_midnight` (`lessons.py`) | **reuse** | The schedule's lessons and Berlin days. |
+| `Lesson` (`app/core/db/models/billing/lesson.py`), `berlin_midnight` (`app/services/billing/berlin.py`) | **reuse** | The schedule's lessons and Berlin days. |
 | `Lesson.confirmed_at` (SF2-4 of `billing.md`) | **reuse** once it exists | The mark `to_confirm` is billing's "not confirmed yet" (decision AA there). |
 | `display_names` (`app/services/crm/names.py`, SF2-4 of `billing.md`) | **reuse** once it exists | The student's and the family's names in offers and in the week, shown as the CRM shows them (decision AI of `billing.md`). |
 | `require_named_student` (`app/services/billing/students.py`) | **reuse** | The offer's student check. It holds the party `FOR KEY SHARE` until the transaction ends, so `create_offer` calls it only after the Graph connect (decision G). |

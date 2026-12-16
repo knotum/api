@@ -8,7 +8,7 @@ from knotum_core.config import CoreSettings
 from pydantic import AfterValidator, Field, SecretStr
 from pydantic_settings import SettingsConfigDict
 
-from app.integrations.config import EmptyIsDefault, IntegrationMode
+from app.integrations.config import EmptyIsDefault, IntegrationMode, RealMode
 
 MAILBOX_ADDRESS = re.compile(r"[^\s/?#@%]+@[^\s/?#@%]+")
 """An address that goes into a URL path unchanged: no whitespace, no path, query or fragment delimiter. The calendar
@@ -76,7 +76,7 @@ class GraphSettings(CoreSettings):
     no test run - the contract run included - may reach.
     """
 
-    mode: Annotated[IntegrationMode, EmptyIsDefault] = IntegrationMode.DRY_RUN
+    mode: RealMode = IntegrationMode.DRY_RUN
     """As for sevDesk: in ``dry_run`` the client's writes - an event's categories, a subscription, a category of the
     mailbox's list - are planned and not sent; reads - the token request among them - go out in both."""
     tenant_id: Annotated[UUID | None, EmptyIsDefault] = Field(default=None, repr=False)

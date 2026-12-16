@@ -189,6 +189,18 @@ LESSON_CHARGED: Error = (
     "lesson_charged",
     "The lesson is charged on an invoice",
 )
+SEVDESK_UNAVAILABLE: Error = (
+    billing.SevdeskUnavailableError(INTERNAL),
+    502,
+    "sevdesk_unavailable",
+    "sevDesk could not be read",
+)
+SEVDESK_REFUSED: Error = (
+    billing.SevdeskRefusedError(INTERNAL),
+    502,
+    "sevdesk_refused",
+    "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed",
+)
 LESSON = {"student_id": ID, "subject": "Mathe", "starts_at": "2026-11-02T16:00:00+01:00", "minutes": 60}
 
 MAILBOX_NOT_FOUND: Error = (MailboxNotFoundError(INTERNAL), 404, "mailbox_not_found", "Mailbox not found")
@@ -534,6 +546,15 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/billing/calendar/events/{event_id}/dismiss"): _billing("calendar.dismiss_event", EVENT_NOT_FOUND),
     ("GET", "/api/v1/billing/calendar/aliases"): Route(Scope.BILLING_READ),
     ("GET", "/api/v1/billing/billable-lessons"): Route(Scope.BILLING_READ),
+    ("POST", "/api/v1/billing/invoices/preview"): _billing(
+        "preview.preview_invoice",
+        LESSON_NOT_FOUND,
+        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", "The lessons belong to more than one payer"),
+        SEVDESK_UNAVAILABLE,
+        SEVDESK_REFUSED,
+        scope=Scope.BILLING_READ,
+        json={"lesson_ids": [ID]},
+    ),
     ("GET", "/api/v1/billing/sync-status"): Route(Scope.BILLING_READ),
     ("POST", "/api/v1/billing/calendar/aliases"): _billing(
         "calendar_aliases.create_alias",
@@ -549,13 +570,8 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/api/v1/billing/payment-requests/{invoice_number}"): _billing(
         "payment_requests.look_up_payment_request",
         (billing.InvoiceNotPayableError(INTERNAL), 404, "invoice_not_payable", "No payable invoice has this number"),
-        (billing.SevdeskUnavailableError(INTERNAL), 502, "sevdesk_unavailable", "sevDesk could not be read"),
-        (
-            billing.SevdeskRefusedError(INTERNAL),
-            502,
-            "sevdesk_refused",
-            "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed",
-        ),
+        SEVDESK_UNAVAILABLE,
+        SEVDESK_REFUSED,
         scope=Scope.BILLING_PAYMENT_READ,
         client_only=True,
     ),
@@ -586,10 +602,11 @@ SCOPE_BY_DOMAIN = {
 SCOPE_EXCEPTIONS: dict[tuple[str, str], Scope] = {
     ("GET", "/api/v1/billing/payment-requests/{invoice_number}"): Scope.BILLING_PAYMENT_READ,
     ("POST", "/api/v1/billing/lessons/{lesson_id}/cancellation/preview"): Scope.BILLING_READ,
+    ("POST", "/api/v1/billing/invoices/preview"): Scope.BILLING_READ,
 }
 """Routes of a domain that demand another scope than its rule, each on purpose: the payment-request lookup is knotum
 Site's application grant, which neither `billing:read` nor `billing:write` stands in for (billing spec, decision X);
-a preview is a `POST` that stores nothing, so it reads (SF2-5)."""
+a preview is a `POST` that stores nothing, so it reads (SF2-5, SF5-4)."""
 
 HIDDEN = {("POST", "/graph/notifications"), ("POST", "/graph/lifecycle")}
 """Microsoft Graph's webhooks: out of `openapi.json` on purpose (CAL-13, `test_graph_notifications.py`)."""
@@ -663,7 +680,7 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
             assert INTERNAL not in response.text
 
 
-# A body each request model refuses: the route reads its body through that model (BIL-2, BIL-8, BIL-13).
+# A body each request model refuses: the route reads its body through that model (BIL-2, BIL-8, BIL-13, BIL-48).
 REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("PUT", "/api/v1/billing/students/{party_id}/rates/{valid_from}"): {"cents_per_hour": -4},
     ("POST", "/api/v1/billing/calendar/import"): {"first_day": "2026-11-08", "last_day": "2026-11-02"},
@@ -673,6 +690,7 @@ REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
         "minutes": 50,
     },
     ("PUT", "/api/v1/billing/parties/{party_id}/sevdesk-contact"): {"sevdesk_contact_id": "04711"},
+    ("POST", "/api/v1/billing/invoices/preview"): {"lesson_ids": [ID, ID]},
 }
 
 
