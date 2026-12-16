@@ -655,12 +655,12 @@ What happens to an occurrence, first match wins:
   `changed` on the event and the maintainer decides.
 - **The rules are applied at every import** to an occurrence that has a lesson as well; a dismissed or flagged
   occurrence without one is not judged again. If the title of an occurrence with a lesson names another student -
-  by the rules' lesson, or by its name where the rules stop before it (a phone call, an all-day entry, a first
-  meeting, a `duration` answer) - or another subject, which is compared only for the rules' lesson and a `duration`
-  answer, the import flags `changed` at every import until the lesson, the title or an alias settles it; then a
-  dismiss clears the flag. If the rules give no lesson, a touched lesson's appointment changed, or the lesson cannot
-  follow because its student has a lesson at the new start already, it flags `changed`. In no case does it change the
-  lesson.
+  by the rules' lesson, or by its name where the rules stop before it (a phone call, an all-day entry, a tentative
+  appointment, a first meeting, a `duration` answer) - or another subject, which is compared only for the rules'
+  lesson and a `duration` answer, the import flags `changed` at every import until the lesson, the title or an alias
+  settles it; then a dismiss clears the flag. If the rules give no lesson, a touched lesson's appointment changed, or
+  the lesson cannot follow because its student has a lesson at the new start already, it flags `changed`. In no case
+  does it change the lesson.
 - **For an occurrence with a lesson, dismissing acknowledges** what was seen - and so does assigning an
   occurrence: a "no lesson" answer and a change already seen stay quiet until start, end, cancellation, subject, a
   new no-lesson reason or the presence changes again. Another student, and another subject where it is compared, is

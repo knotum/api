@@ -454,7 +454,7 @@ def _untouched(lesson: Lesson, event: CalendarEvent) -> bool:
 @dataclass(frozen=True)
 class _Named:
     """The student a title names, and its subject - ``None`` where the title holds none (a phone call, an all-day
-    entry, a first meeting)."""
+    entry, a tentative appointment, a first meeting)."""
 
     student_id: uuid.UUID
     subject: str | None
@@ -474,8 +474,8 @@ def _named(proposal: Proposal, occurrence: Occurrence, roster: Roster) -> _Named
                 return None
             # Only a lesson title refused for its times (`duration`: an odd length or a time off the minute) has a
             # subject: before a phone call's, an all-day entry's or a first meeting's ` mit ` stands any word
-            # ("Telefonat", "Ferien"; `Kennenlernen` is never read as a subject), and a tentative appointment is any
-            # of them, read before its title.
+            # ("Telefonat", "Ferien"; `Kennenlernen` is never read as a subject); a tentative appointment's title may
+            # be any of them, and its rule stands before the title is read.
             return _Named(student_id, title.subject if reason is NoLessonReason.DURATION else None)
 
 
