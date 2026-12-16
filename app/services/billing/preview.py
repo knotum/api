@@ -17,19 +17,22 @@ import json
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from enum import StrEnum
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Lesson, LessonCharge, ManualPayer, Person, Rate, SevdeskContact
+from app.core.db.models import Lesson, ManualPayer, Person, Rate, SevdeskContact
 from app.core.logging import get_logger
 from app.services.crm.names import display_names
 from app.services.crm.payers import PayerResolution, resolve_payer
 
 from . import builder
+from .charges import active_charge
 from .errors import LessonNotFoundError, MixedPayersError, SevdeskUnavailableError
+from .invoices import LessonRoute, route_lesson
+from .lessons import lesson_end
 from .sevdesk import SevdeskConnect, translated
 
 FINGERPRINT_VERSION = 1
@@ -100,32 +103,27 @@ async def preview_invoice(
     now: datetime,
 ) -> InvoicePreview:
     """Preview the invoice for ``lesson_ids``, one payer's lessons, at ``now``; reads only."""
-    lessons = await _lessons(session, lesson_ids)
+    selected = await _lessons(session, lesson_ids, now)
+    lessons = [state.lesson for state in selected]
     payers = {lesson.payer_party_id for lesson in lessons if lesson.payer_party_id is not None}
     if len(payers) > 1:
         raise MixedPayersError(f"{len(lesson_ids)} lessons name {len(payers)} payers")
     payer_id = next(iter(payers), None)
 
-    charged = set(
-        await session.scalars(
-            select(LessonCharge.lesson_id).where(
-                LessonCharge.lesson_id.in_([lesson.id for lesson in lessons]), LessonCharge.voided_at.is_(None)
-            )
-        )
-    )
     students = {lesson.student_party_id for lesson in lessons}
     resolutions = {student: await resolve_payer(session, student) for student in sorted(students)}
-    contact_id, manual = await _payer_marks(session, payer_id)
+    contact_id, manual_payers = await _payer_marks(session, payer_id)
 
     blockers: dict[PreviewBlocker, list[uuid.UUID]] = {code: [] for code in PreviewBlocker}
     warnings: dict[PreviewWarning, list[uuid.UUID]] = {code: [] for code in PreviewWarning}
-    for lesson in lessons:
-        for code in _lesson_blockers(lesson, resolutions[lesson.student_party_id], charged, part_ids, now):
+    for state in selected:
+        lesson = state.lesson
+        for code in _lesson_blockers(state, resolutions[lesson.student_party_id], part_ids):
             blockers[code].append(lesson.id)
         if lesson.payer_party_id is not None:
             if contact_id is None:
                 blockers[PreviewBlocker.NO_SEVDESK_CONTACT].append(lesson.id)
-            if manual:
+            if route_lesson(lesson, manual_payers) is LessonRoute.MANUAL:
                 blockers[PreviewBlocker.MANUAL_PAYER].append(lesson.id)
             if _payer_changed(lesson.payer_party_id, resolutions[lesson.student_party_id]):
                 warnings[PreviewWarning.PAYER_CHANGED].append(lesson.id)
@@ -185,33 +183,55 @@ def _plain(value: object) -> str:
     raise TypeError(f"{type(value).__name__} is not part of a fingerprint")
 
 
-async def _lessons(session: AsyncSession, lesson_ids: Sequence[uuid.UUID]) -> list[Lesson]:
-    """The lessons by start; an id without a lesson is ``LessonNotFoundError``."""
-    lessons = list(
-        await session.scalars(select(Lesson).where(Lesson.id.in_(lesson_ids)).order_by(Lesson.starts_at, Lesson.id))
+@dataclass(frozen=True, slots=True)
+class _LessonState:
+    """A selected lesson with the two parts of ``is_open`` besides ``billable``, read by the same predicates."""
+
+    lesson: Lesson
+    charged: bool
+    """It has an active charge (``active_charge``)."""
+    ended: bool
+    """Its end is ``now`` or earlier (``lesson_end``), as ``is_open`` has it."""
+
+
+async def _lessons(session: AsyncSession, lesson_ids: Sequence[uuid.UUID], now: datetime) -> list[_LessonState]:
+    """The lessons by start, each with its charge and end at ``now``; an id without a lesson is
+    ``LessonNotFoundError``."""
+    rows = list(
+        await session.execute(
+            select(Lesson, active_charge(), lesson_end() <= now)
+            .where(Lesson.id.in_(lesson_ids))
+            .order_by(Lesson.starts_at, Lesson.id)
+        )
     )
-    if len(lessons) != len(set(lesson_ids)):
-        raise LessonNotFoundError(f"{len(set(lesson_ids)) - len(lessons)} of the lessons do not exist")
-    return lessons
+    if len(rows) != len(set(lesson_ids)):
+        raise LessonNotFoundError(f"{len(set(lesson_ids)) - len(rows)} of the lessons do not exist")
+    return [_LessonState(lesson, charged, ended) for lesson, charged, ended in rows]
 
 
-async def _payer_marks(session: AsyncSession, payer_id: uuid.UUID | None) -> tuple[str | None, bool]:
-    """The payer's sevDesk contact id, if linked, and whether it is billed by hand."""
+async def _payer_marks(session: AsyncSession, payer_id: uuid.UUID | None) -> tuple[str | None, set[uuid.UUID]]:
+    """The payer's sevDesk contact id, if linked, and the manual marks ``route_lesson`` reads: the payer's own, if
+    it is billed by hand."""
     if payer_id is None:
-        return None, False
+        return None, set()
     contact_id = await session.scalar(select(SevdeskContact.sevdesk_id).where(SevdeskContact.party_id == payer_id))
-    manual = await session.scalar(select(ManualPayer.party_id).where(ManualPayer.party_id == payer_id))
-    return contact_id, manual is not None
+    manual = set(await session.scalars(select(ManualPayer.party_id).where(ManualPayer.party_id == payer_id)))
+    return contact_id, manual
 
 
 def _lesson_blockers(
-    lesson: Lesson, resolution: PayerResolution, charged: set[uuid.UUID], part_ids: Mapping[str, int], now: datetime
+    state: _LessonState, resolution: PayerResolution, part_ids: Mapping[str, int]
 ) -> list[PreviewBlocker]:
-    """The blockers that belong to the lesson itself; the payer's own come from its marks."""
+    """The blockers that belong to the lesson itself; the payer's own come from its marks.
+
+    ``is_open`` is the conjunction billable, ended, uncharged - the same predicates the billable-lessons list uses.
+    The closed list names two codes for it, so the preview splits it: not billable or charged is
+    ``lesson_not_open``, not ended ``lesson_not_ended``; a lesson that fails both reports both."""
+    lesson = state.lesson
     found = []
-    if not lesson.billable or lesson.id in charged:
+    if not lesson.billable or state.charged:
         found.append(PreviewBlocker.LESSON_NOT_OPEN)
-    if lesson.starts_at + timedelta(minutes=lesson.minutes) > now:
+    if not state.ended:
         found.append(PreviewBlocker.LESSON_NOT_ENDED)
     if resolution.ambiguous:
         found.append(PreviewBlocker.PAYER_AMBIGUOUS)

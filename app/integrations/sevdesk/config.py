@@ -28,9 +28,19 @@ def _json_or_default(value: object) -> object:
         raise PydanticUseDefault
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            value = json.loads(value)
         except ValueError:
             raise ValueError("SEVDESK__PART_IDS must be a JSON object") from None
+    return _distinct_labels(value)
+
+
+def _distinct_labels(value: object) -> object:
+    """Refuse a subject that appears twice once stripped (``"Mathe"`` and ``" Mathe"``): the label's stripping would
+    keep one of the two parts silently. The error repeats nothing of the input."""
+    if isinstance(value, dict):
+        labels = [label.strip() for label in value if isinstance(label, str)]
+        if len(labels) != len(set(labels)):
+            raise ValueError("SEVDESK__PART_IDS names a subject twice")
     return value
 
 
