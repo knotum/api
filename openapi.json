@@ -880,10 +880,35 @@
             ],
             "description": "Whole minutes from `cancelled_at` to the start, negative after it; `null` without a time.",
             "title": "Minutes Before"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Notice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`late` below 1440 minutes before the start, `in_time` from 1440 on; `null` without a time."
+          },
+          "suggest_billable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The 24-hour suggestion, never stored: `true` for a late family cancellation and a no-show, `false` for one in\ntime and the maintainer's; `null` for a family's cancellation without a time.",
+            "title": "Suggest Billable"
           }
         },
         "required": [
-          "minutes_before"
+          "minutes_before",
+          "notice",
+          "suggest_billable"
         ],
         "title": "CancellationPreview",
         "type": "object"
@@ -1523,6 +1548,17 @@
             "description": "Whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` without a\ntime.",
             "title": "Minutes Before"
           },
+          "notice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Notice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`late` below 1440 minutes before the start, `in_time` from 1440 on; `null` without a time."
+          },
           "reason": {
             "anyOf": [
               {
@@ -1533,6 +1569,18 @@
               }
             ],
             "description": "The reason given for a cancelled lesson: `emergency`, `school` or `other`; `null` when none was given."
+          },
+          "suggest_billable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The 24-hour suggestion, never stored and never applied: `true` for a late family cancellation and a no-show,\n`false` for one in time and the maintainer's; `null` for a family's cancellation without a time. `billable` is\nwhat the maintainer sends.",
+            "title": "Suggest Billable"
           }
         },
         "required": [
@@ -1540,7 +1588,9 @@
           "cancelled_at",
           "channel",
           "reason",
-          "minutes_before"
+          "minutes_before",
+          "notice",
+          "suggest_billable"
         ],
         "title": "LessonCancellation",
         "type": "object"
@@ -2245,6 +2295,15 @@
           "ambiguous"
         ],
         "title": "NoLessonReason",
+        "type": "string"
+      },
+      "Notice": {
+        "description": "How early a cancellation came (M12): `late` under 1440 minutes (24 hours) before the start, `in_time` from 1440\non.",
+        "enum": [
+          "late",
+          "in_time"
+        ],
+        "title": "Notice",
         "type": "string"
       },
       "Page_ApplicationClientResponse_": {
@@ -9232,7 +9291,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/cancellation/preview": {
       "post": {
-        "description": "What a cancellation would show before it is saved: `minutes_before`. Stores nothing.",
+        "description": "What a cancellation would show before it is saved: `minutes_before` and the 24-hour suggestion. Stores\nnothing.",
         "operationId": "billing_preview_cancellation",
         "parameters": [
           {

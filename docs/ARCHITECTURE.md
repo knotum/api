@@ -355,9 +355,10 @@ payment page's client, in no role and never vouched.
 - **Cancellations.** `PUT /billing/lessons/{lesson_id}/cancellation` records who cancelled, when and through which
   channel, and an optional closed `reason` only on a `cancelled` lesson, with the status and `billable` in one write
   (`record_cancellation` in `lessons.py`); `billable` is only what is sent. `CancellationRequest` checks the table of
-  kinds, `ck_lesson_cancellation` and `ck_lesson_cancellation_reason` the same in the database. A
-  `PATCH` that changes the status clears the details (`CANCELLATION_DETAILS`); `minutes_before` is computed on read
-  and by the preview, which stores nothing.
+  kinds, `ck_lesson_cancellation` and `ck_lesson_cancellation_reason` the same in the database. A `PATCH` that
+  changes the status clears the details (`CANCELLATION_DETAILS`); `minutes_before` and the 24-hour suggestion
+  (`suggestion`: `notice` against `LATE_NOTICE_MINUTES`, `suggest_billable`) are computed on read and by the
+  preview, which stores nothing; no write reads the suggestion.
 - **No delete route.** "Remove" is `not_held`; a lesson keeps its history.
 - **Times** are stored in UTC and filtered by days in `Europe/Berlin` (`BILLING_TIME_ZONE`, `berlin_midnight`):
   `from` and `to` of `GET /billing/lessons` are Berlin days, both included.

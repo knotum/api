@@ -24,7 +24,7 @@ from app.core.db.models import (
 )
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
-from app.services.billing.lessons import CalendarState, LessonRead, minutes_before
+from app.services.billing.lessons import CalendarState, LessonRead, Notice, minutes_before, suggestion
 from app.services.billing.payers import StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
 from app.services.crm.inputs import require_storable_text
@@ -124,17 +124,27 @@ class LessonCancellation(ApiModel):
     minutes_before: int | None
     """Whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` without a
     time."""
+    notice: Notice | None
+    """`late` below 1440 minutes before the start, `in_time` from 1440 on; `null` without a time."""
+    suggest_billable: bool | None
+    """The 24-hour suggestion, never stored and never applied: `true` for a late family cancellation and a no-show,
+    `false` for one in time and the maintainer's; `null` for a family's cancellation without a time. `billable` is
+    what the maintainer sends."""
 
     @classmethod
     def from_model(cls, lesson: Lesson) -> Self | None:
         if lesson.cancellation_kind is None:
             return None
+        minutes = minutes_before(lesson.starts_at, lesson.cancelled_at)
+        suggested = suggestion(lesson.cancellation_kind, minutes)
         return cls(
             kind=lesson.cancellation_kind,
             cancelled_at=lesson.cancelled_at,
             channel=lesson.cancellation_channel,
             reason=lesson.cancellation_reason,
-            minutes_before=minutes_before(lesson.starts_at, lesson.cancelled_at),
+            minutes_before=minutes,
+            notice=suggested.notice,
+            suggest_billable=suggested.suggest_billable,
         )
 
 
@@ -346,6 +356,11 @@ class CancellationPreview(ApiModel):
 
     minutes_before: int | None
     """Whole minutes from `cancelled_at` to the start, negative after it; `null` without a time."""
+    notice: Notice | None
+    """`late` below 1440 minutes before the start, `in_time` from 1440 on; `null` without a time."""
+    suggest_billable: bool | None
+    """The 24-hour suggestion, never stored: `true` for a late family cancellation and a no-show, `false` for one in
+    time and the maintainer's; `null` for a family's cancellation without a time."""
 
 
 class RateResponse(ApiModel):
