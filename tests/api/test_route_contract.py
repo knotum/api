@@ -48,6 +48,7 @@ ID = "00000000-0000-0000-0000-0000000000aa"
 OTHER_ID = "00000000-0000-0000-0000-0000000000bb"
 SNOWFLAKE = "123456789012345678"
 PATH_VALUES = {
+    "account_id": ID,
     "alias_id": ID,
     "client_id": "x",
     "contact_info_id": ID,
@@ -158,6 +159,12 @@ PERSON = {"firstname": "Max", "lastname": "Mustermann"}
 SUBJECT = {"title": "Mathematics"}
 
 LESSON_NOT_FOUND: Error = (billing.LessonNotFoundError(INTERNAL), 404, "lesson_not_found", "Lesson not found")
+PREPAID_ACCOUNT_NOT_FOUND: Error = (
+    billing.PrepaidAccountNotFoundError(INTERNAL),
+    404,
+    "prepaid_account_not_found",
+    "Credit account not found",
+)
 UNKNOWN_STUDENT: Error = (billing.UnknownStudentError(INTERNAL), 422, "unknown_student", "Unknown student")
 NOT_QUARTER_HOUR: Error = (
     billing.RateNotQuarterHourError(INTERNAL),
@@ -578,6 +585,30 @@ ROUTES: dict[tuple[str, str], Route] = {
         json={"lesson_ids": [ID]},
     ),
     ("GET", "/api/v1/billing/sync-status"): Route(Scope.BILLING_READ),
+    ("GET", "/api/v1/billing/prepaid-accounts"): Route(Scope.BILLING_READ),
+    ("POST", "/api/v1/billing/prepaid-accounts"): _billing(
+        "prepaid.open_prepaid_account",
+        PARTY_NOT_FOUND,
+        (
+            billing.PrepaidAccountAlreadyOpenError(INTERNAL),
+            409,
+            "prepaid_account_already_open",
+            "The payer already has an open credit account",
+        ),
+        (
+            billing.PrepaidAccountStartsBeforeLastCloseError(INTERNAL),
+            409,
+            "prepaid_account_starts_before_last_close",
+            "A new credit account must start on or after the day the last one closed",
+        ),
+        json={"payer_id": ID, "opened_on": "2026-12-01"},
+    ),
+    ("GET", "/api/v1/billing/prepaid-accounts/{account_id}"): _billing(
+        "prepaid.prepaid_account_read", PREPAID_ACCOUNT_NOT_FOUND, scope=Scope.BILLING_READ
+    ),
+    ("PATCH", "/api/v1/billing/prepaid-accounts/{account_id}"): _billing(
+        "prepaid.update_prepaid_account", PREPAID_ACCOUNT_NOT_FOUND, json={"note": "Synthetic note"}
+    ),
     ("POST", "/api/v1/billing/calendar/aliases"): _billing(
         "calendar_aliases.create_alias",
         UNKNOWN_STUDENT,
@@ -704,7 +735,7 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
 
 
 # A body each request model refuses: the route reads its body through that model (BIL-2, BIL-8, BIL-13, BIL-30,
-# BIL-48).
+# BIL-42, BIL-48).
 REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("PUT", "/api/v1/billing/students/{party_id}/rates/{valid_from}"): {"cents_per_hour": -4},
     ("POST", "/api/v1/billing/calendar/import"): {"first_day": "2026-11-08", "last_day": "2026-11-02"},
@@ -716,6 +747,8 @@ REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("PUT", "/api/v1/billing/parties/{party_id}/sevdesk-contact"): {"sevdesk_contact_id": "04711"},
     ("PUT", "/api/v1/billing/parties/{party_id}/deferral"): {"until": "2026-12-24T10:00:00+01:00"},
     ("POST", "/api/v1/billing/invoices/preview"): {"lesson_ids": [ID, ID]},
+    ("POST", "/api/v1/billing/prepaid-accounts"): {"payer_id": ID, "opened_on": "2026-12-01", "default_topup_cents": 0},
+    ("PATCH", "/api/v1/billing/prepaid-accounts/{account_id}"): {"default_topup_cents": None},
     ("POST", "/api/v1/billing/lessons/quote"): {
         "student_id": ID,
         "starts_at": "2026-11-02T16:00:00+01:00",

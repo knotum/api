@@ -240,17 +240,21 @@ _INVOICE_ID = "14141414-1414-1414-1414-141414141414"
 _CHARGED_LESSON_ID = "15151515-1515-1515-1515-151515151515"
 _VOIDED_LESSON_ID = "16161616-1616-1616-1616-161616161616"
 _DEFERRED_PAYER_ID = "17171717-1717-1717-1717-171717171717"
+_PREPAID_PAYER_ID = "18181818-1818-1818-1818-181818181818"
+_PREPAID_ACCOUNT_ID = "19191919-1919-1919-1919-191919191919"
 
 # What the domain accepts at its edges: rule G's 15-minute lesson (SP-CAL recorded them), an own rate of 0 (PD3), no
 # own rate, rates of 0 and 4; a billable lesson whose payer is a company (decision I); an occurrence with its lesson,
 # one waiting with its name; a lesson charged again after its charge was voided, one whose only charge is voided; a
-# running job and keyless jobs next to a pending one. Each party has one role, so each foreign key refuses on its own:
+# running job and keyless jobs next to a pending one; an open credit account with a top-up's credit and a negative
+# adjustment. Each party has one role, so each foreign key refuses on its own:
 # the charges name a student of their own.
 _HEAD_SEED = f"""
 INSERT INTO core.party (id, type) VALUES
     ('{_PARTY_ID}', 'PERSON'), ('{_RATE_PARTY_ID}', 'PERSON'), ('{_PAYER_ID}', 'COMPANY'),
     ('{_MANUAL_PAYER_ID}', 'COMPANY'), ('{_ALIAS_STUDENT_ID}', 'PERSON'), ('{_ACCOUNT_PARTY_ID}', 'PERSON'),
-    ('{_INVOICE_PAYER_ID}', 'PERSON'), ('{_CHARGE_STUDENT_ID}', 'PERSON'), ('{_DEFERRED_PAYER_ID}', 'PERSON');
+    ('{_INVOICE_PAYER_ID}', 'PERSON'), ('{_CHARGE_STUDENT_ID}', 'PERSON'), ('{_DEFERRED_PAYER_ID}', 'PERSON'),
+    ('{_PREPAID_PAYER_ID}', 'COMPANY');
 INSERT INTO billing.calendar_event (id, external_id, starts_at, ends_at, title_subject, title_name, cancelled, reason,
                                     dismissed, changed, last_seen_at) VALUES
     ('{_EVENT_ID}', 'event-a', '2026-11-04 15:00+00', '2026-11-04 17:00+00', 'Mathe', NULL, false, NULL,
@@ -285,6 +289,14 @@ INSERT INTO billing.payer_deferral (payer_party_id, until, principal_type, princ
     VALUES ('{_DEFERRED_PAYER_ID}', '2026-12-24', 'application', 'operator');
 INSERT INTO billing.calendar_alias (id, name_normalized, student_party_id) VALUES
     (gen_random_uuid(), 'student b', '{_ALIAS_STUDENT_ID}');
+INSERT INTO billing.prepaid_account (id, payer_party_id, opened_on) VALUES
+    ('{_PREPAID_ACCOUNT_ID}', '{_PREPAID_PAYER_ID}', '2026-11-01');
+INSERT INTO billing.prepaid_entry (id, prepaid_account_id, kind, amount_cents, effective_on, invoice_id, note,
+                                   principal_type, principal_id) VALUES
+    (gen_random_uuid(), '{_PREPAID_ACCOUNT_ID}', 'topup', 10000, '2026-11-11', '{_INVOICE_ID}', NULL,
+     'application', 'operator'),
+    (gen_random_uuid(), '{_PREPAID_ACCOUNT_ID}', 'adjustment', -500, '2026-11-12', NULL, 'Synthetic correction',
+     'application', 'operator');
 """
 _JOB_SEED = """
 INSERT INTO system.job (id, kind, max_attempts, dedupe_key, status, locked_until) VALUES
@@ -370,6 +382,10 @@ _CHARGE_INSERT = (
     "'application', 'operator')"
 )
 _MAILBOX_INSERT = "INSERT INTO calendar.mailbox (id, address, subscription_id) VALUES (gen_random_uuid(), {})"
+_ENTRY_INSERT = (
+    "INSERT INTO billing.prepaid_entry (id, prepaid_account_id, kind, amount_cents, effective_on, invoice_id, note, "
+    f"principal_type, principal_id) VALUES (gen_random_uuid(), '{_PREPAID_ACCOUNT_ID}', {{}}, 'application', 'x')"
+)
 
 
 def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
@@ -508,6 +524,44 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             f"'{_INVOICE_PAYER_ID}', 'pending', '1', '2026-11-11', '2026-11-09', '', '', -1, 'application', 'x')",
             "ck_invoice_total_cents",
             id="negative total",
+        ),
+        # One open credit account per payer, which keeps its payer; a default top-up of at least a cent (decision T).
+        pytest.param(
+            f"INSERT INTO billing.prepaid_account (id, payer_party_id, opened_on) "
+            f"VALUES (gen_random_uuid(), '{_PREPAID_PAYER_ID}', '2026-12-01')",
+            "uq_prepaid_account_payer_open",
+            id="second open account",
+        ),
+        pytest.param(
+            f"DELETE FROM core.party WHERE id = '{_PREPAID_PAYER_ID}'",
+            "prepaid_account_payer_party_id_fkey",
+            id="prepaid payer",
+        ),
+        pytest.param(
+            f"UPDATE billing.prepaid_account SET default_topup_cents = 0 WHERE id = '{_PREPAID_ACCOUNT_ID}'",
+            "ck_prepaid_account_default_topup_cents",
+            id="no default top-up",
+        ),
+        # PD12: a top-up's credit names its invoice and is positive; an adjustment has a note - NULL and blank alike.
+        pytest.param(
+            _ENTRY_INSERT.format("'topup', 3000, '2026-11-11', NULL, NULL"),
+            "ck_prepaid_entry_source",
+            id="top-up without invoice",
+        ),
+        pytest.param(
+            _ENTRY_INSERT.format(f"'topup', 0, '2026-11-11', '{_INVOICE_ID}', NULL"),
+            "ck_prepaid_entry_amount",
+            id="top-up of nothing",
+        ),
+        pytest.param(
+            _ENTRY_INSERT.format("'adjustment', 500, '2026-11-11', NULL, NULL"),
+            "ck_prepaid_entry_note",
+            id="adjustment without note",
+        ),
+        pytest.param(
+            _ENTRY_INSERT.format("'adjustment', 500, '2026-11-11', NULL, '  '"),
+            "ck_prepaid_entry_note",
+            id="adjustment with blank note",
         ),
         # One student per alias, one row per occurrence, one lesson per occurrence.
         pytest.param(
@@ -786,6 +840,19 @@ _ROUND_TRIPS = [
         after=f"""
         INSERT INTO billing.payer_deferral (payer_party_id, until, principal_type, principal_id)
             VALUES ('{_PAYER_ID}', '2026-12-24', 'application', 'operator');
+        """,
+    ),
+    # A payer before the credit accounts; then its account and an adjustment on it.
+    _RoundTrip(
+        "0030_billing_prepaid",
+        before=f"INSERT INTO core.party (id, type) VALUES ('{_PAYER_ID}', 'COMPANY');",
+        after=f"""
+        INSERT INTO billing.prepaid_account (id, payer_party_id, opened_on)
+            VALUES ('{_PREPAID_ACCOUNT_ID}', '{_PAYER_ID}', '2026-11-01');
+        INSERT INTO billing.prepaid_entry (id, prepaid_account_id, kind, amount_cents, effective_on, note,
+                                           principal_type, principal_id)
+            VALUES (gen_random_uuid(), '{_PREPAID_ACCOUNT_ID}', 'adjustment', 500, '2026-11-02', 'Synthetic',
+                    'application', 'operator');
         """,
     ),
 ]

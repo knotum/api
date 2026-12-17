@@ -33,6 +33,7 @@ from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute
 from app.services.billing.lessons import CalendarState, LessonRead, Notice, Quote, minutes_before, suggestion
 from app.services.billing.payers import LessonRoute, StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
+from app.services.billing.prepaid import AccountStudent, PrepaidAccountRead
 from app.services.billing.preview import Finding, InvoicePreview, PreviewBlocker, PreviewWarning
 from app.services.billing.sync_state import SyncStatus
 from app.services.crm.inputs import require_storable_text
@@ -101,6 +102,8 @@ CancelledAt = Annotated[
 Minutes = Annotated[int, Field(gt=0, le=MAX_LESSON_MINUTES, multiple_of=15, examples=[60])]
 # Strict: lax parsing would take a rate written as euros (`"32.00"`) as 32 cents, and `true` as 1.
 CentsPerHour = Annotated[int, Field(strict=True, ge=0, le=MAX_CENTS_PER_HOUR, examples=[3000])]
+# The bounds of `ck_prepaid_account_default_topup_cents`: 1 cent to 5000 EUR.
+TopupCents = Annotated[int, Field(strict=True, ge=1, le=500000, examples=[10000])]
 CalendarName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
@@ -214,13 +217,16 @@ class LessonResponse(ApiModel):
     This is what `rate_cents_per_hour` of `POST /lessons` and `PATCH /lessons/{lesson_id}` sets: seed an own-rate
     input from it."""
     route: LessonRoute
-    """How the lesson is billed, by its stored payer: `invoice` (on an invoice the knotum API creates in sevDesk; also
-    a lesson without a stored payer), or `manual` (the payer is billed by hand, so it never reaches a draft)."""
+    """How the lesson is billed, by its stored payer and its day in `Europe/Berlin`: `prepaid` (the payer's open
+    credit account was opened on or before that day: the lesson is settled to the account, never invoiced), else
+    `manual` (the payer is billed by hand, so it never reaches a draft), else `invoice` (on an invoice the knotum API
+    creates in sevDesk; also a lesson without a stored payer)."""
     invoice_id: uuid.UUID | None
     """ID of the invoice the lesson's active charge is on; `null` while it has no active charge."""
     prepaid_account_id: uuid.UUID | None
-    """ID of the credit account the lesson's active charge settles to; `null` without one - always, until credit
-    accounts exist."""
+    """ID of the credit account the lesson's active charge settles to; `null` without one. Always `null` until
+    prepaid charges exist (the lessons of a `prepaid` route are not charged yet): the account a lesson belongs to is its
+    block's `prepaid_account_id`."""
     note: str | None
     """Free-text note."""
     created_at: datetime
@@ -256,6 +262,7 @@ class LessonResponse(ApiModel):
             own_rate_cents_per_hour=lesson.rate_cents_per_hour,
             route=read.route,
             invoice_id=read.invoice_id,
+            # The active charge's account: every charge is on an invoice until the prepaid charge exists (SFP-1b).
             prepaid_account_id=None,
             note=lesson.note,
             created_at=lesson.created_at,
@@ -414,7 +421,7 @@ class LessonQuoteRequest(ApiModel):
     """ID of a party holding the student role."""
     starts_at: StartsAt
     """When the lesson would start, with its UTC offset (`Z` or `+01:00`), on a whole minute: its Berlin day picks
-    the student's rate."""
+    the student's rate and the route."""
     minutes: Minutes
     """The duration, a multiple of 15."""
     rate_cents_per_hour: CentsPerHour | None = None
@@ -440,7 +447,8 @@ class LessonQuote(ApiModel):
     payer_name: str | None
     """The payer's display name, as the CRM shows it; `null` without a payer."""
     route: LessonRoute
-    """How the lesson would be billed: `invoice`, or `manual` when the payer is billed by hand."""
+    """How the lesson would be billed: `prepaid` when the payer's open credit account was opened on or before the
+    lesson's day in `Europe/Berlin`, else `manual` when the payer is billed by hand, else `invoice`."""
 
     @classmethod
     def from_model(cls, quote: Quote) -> Self:
@@ -898,7 +906,7 @@ class PreviewBlockerItem(ApiModel):
     code: PreviewBlocker
     """`lesson_not_open` (not billable, or charged already), `lesson_not_ended`, `payer_ambiguous` (the student has
     several payers in the CRM), `payer_missing` (billable without a stored payer: `resolve-payer`),
-    `no_sevdesk_contact`, `manual_payer` (billed by hand), `prepaid_payer` (a credit account's lesson; from SFP-1a) or
+    `no_sevdesk_contact`, `manual_payer` (billed by hand), `prepaid_payer` (a credit account's lesson, settled to it) or
     `subject_without_part` (no sevDesk part for the subject)."""
     lesson_ids: list[uuid.UUID]
     """IDs of the lessons of the selection it concerns, by start."""
@@ -1057,7 +1065,8 @@ class PayerBlockResponse(ApiModel):
     payer_name: str | None
     """The payer's display name, as the CRM shows it; `null` without a payer."""
     route: LessonRoute
-    """How the lessons are billed: `invoice`, or `manual` when the payer is billed by hand."""
+    """How the lessons are billed: `invoice`, `manual` when the payer is billed by hand, or `prepaid` when they lie in
+    the window of the payer's open credit account."""
     students: list[PayerBlockStudent]
     """The students of the block's lessons, by name."""
     lesson_ids: list[uuid.UUID]
@@ -1077,11 +1086,10 @@ class PayerBlockResponse(ApiModel):
     """The `until` of the payer's deferral while it is active - also on a `manual` block, which stays `blocked`;
     `null` without one, and from its day on."""
     prepaid_account_id: uuid.UUID | None
-    """ID of the open credit account a `prepaid` block is settled to; `null` on every other route - always, until
-    credit accounts exist."""
+    """ID of the open credit account a `prepaid` block is settled to; `null` on every other route."""
     state: BlockState
-    """`blocked` on route `manual`, deferred or not; on route `invoice`: `deferred` while the payer's deferral is
-    active (its blockers are still listed), else `blocked` with a blocker, else `ready`."""
+    """`blocked` on route `manual` or `prepaid`, deferred or not; on route `invoice`: `deferred` while the payer's
+    deferral is active (its blockers are still listed), else `blocked` with a blocker, else `ready`."""
     blockers: list[PreviewBlockerItem]
     """The blockers of the invoice preview that need no sevDesk read, with their lessons: `payer_ambiguous`,
     `payer_missing`, `no_sevdesk_contact`, `manual_payer`, `prepaid_payer` or `subject_without_part`."""
@@ -1134,4 +1142,83 @@ class PayerBlockSummaryResponse(ApiModel):
             deferred_total_cents=summary.deferred_total_cents,
             blocked_count=summary.blocked_count,
             unconfirmed_count=summary.unconfirmed_count,
+        )
+
+
+class PrepaidAccountCreateRequest(ApiModel):
+    """Body of `POST /prepaid-accounts`: a credit account for a payer, from a day on. It starts at balance 0 - nothing
+    is carried over from before."""
+
+    payer_id: uuid.UUID
+    """ID of the payer's party: a person or a company. Its account covers every student it pays for."""
+    opened_on: date
+    """The first day in `Europe/Berlin` whose lessons are settled to the account: on or after the day the payer's last
+    account closed."""
+    default_topup_cents: TopupCents | None = None
+    """The family's usual top-up in cents, 1 to 500000; leaving it out takes 10000 (100 EUR)."""
+    note: Note | None = None
+    """Free-text note."""
+
+
+class PrepaidAccountUpdateRequest(ApiModel):
+    """Body of `PATCH /prepaid-accounts/{account_id}`: only the fields that are sent change; an empty body changes
+    nothing. The window does not change here."""
+
+    default_topup_cents: TopupCents | MISSING = MISSING
+    """The family's usual top-up in cents, 1 to 500000."""
+    note: Note | None | MISSING = MISSING
+    """Free-text note; `null` clears it."""
+
+
+class PrepaidAccountStudent(ApiModel):
+    """A student whose lessons the account's payer pays for."""
+
+    id: uuid.UUID
+    """ID of the student's party."""
+    name: str
+    """The student's display name, as the CRM shows it."""
+
+    @classmethod
+    def from_model(cls, student: AccountStudent) -> Self:
+        return cls(id=student.id, name=student.name)
+
+
+class PrepaidAccountResponse(ApiModel):
+    """A payer's credit account: credit is money, not hours. Its window is `[opened_on, closed_on)`; while it is open,
+    a lesson of the payer on or after `opened_on` is settled to it and never invoiced."""
+
+    id: uuid.UUID
+    """ID of the credit account."""
+    payer_id: uuid.UUID
+    """ID of the payer's party."""
+    payer_name: str
+    """The payer's display name, as the CRM shows it."""
+    opened_on: date
+    """The first day in `Europe/Berlin` of the window."""
+    closed_on: date | None
+    """The first day in `Europe/Berlin` after the window; `null` while the account is open."""
+    default_topup_cents: int
+    """The family's usual top-up in cents."""
+    note: str | None
+    """Free-text note."""
+    balance_cents: int
+    """The balance in cents, computed at the request and never stored: the sum of the account's credits that count
+    (top-ups and adjustments not voided). It may be negative."""
+    students: list[PrepaidAccountStudent]
+    """Every student whose payer the CRM resolves to the account's payer now, by name, then id: the children a
+    top-up of the account accepts. A student with a second payer is not listed."""
+
+    @classmethod
+    def from_model(cls, read: PrepaidAccountRead) -> Self:
+        account = read.account
+        return cls(
+            id=account.id,
+            payer_id=account.payer_party_id,
+            payer_name=read.payer_name,
+            opened_on=account.opened_on,
+            closed_on=account.closed_on,
+            default_topup_cents=account.default_topup_cents,
+            note=account.note,
+            balance_cents=read.balance_cents,
+            students=[PrepaidAccountStudent.from_model(student) for student in read.students],
         )

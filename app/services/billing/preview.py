@@ -2,12 +2,12 @@
 fingerprint (billing spec, "Pricing, charges and invoices", PD2, PD4; SF5-4).
 
 The preview stores nothing and changes no row. It reads the lessons, their charges, the CRM's payers now, the
-payer's sevDesk contact and manual mark, the students' rates and first names. Every blocker of the closed list is
-reported at once (``PreviewBlocker``); a warning blocks nothing (``PreviewWarning``). Only a selection without a
-blocker is planned: then sevDesk is read for the parts' names (PD4) - through ``translated``, so a failed read is
-``sevdesk_unavailable`` and a refusal ``sevdesk_refused`` - and ``build_invoice`` plans the invoice at ``now``. Its
-fingerprint covers everything the create would send and store: the payer, its contact and the planned invoice with
-every position's rate, minutes, amount, description and part name (decision F).
+payer's sevDesk contact, manual mark and open credit account, the students' rates and first names. Every blocker of
+the closed list is reported at once (``PreviewBlocker``); a warning blocks nothing (``PreviewWarning``). Only a
+selection without a blocker is planned: then sevDesk is read for the parts' names (PD4) - through ``translated``, so a
+failed read is ``sevdesk_unavailable`` and a refusal ``sevdesk_refused`` - and ``build_invoice`` plans the invoice at
+``now``. Its fingerprint covers everything the create would send and store: the payer, its contact and the planned
+invoice with every position's rate, minutes, amount, description and part name (decision F).
 
 Lessons of more than one stored payer are ``MixedPayersError``; an id that names no lesson ``LessonNotFoundError``.
 """
@@ -29,10 +29,11 @@ from app.services.crm.names import display_names
 from app.services.crm.payers import PayerResolution, resolve_payer
 
 from . import builder
+from .berlin import berlin_day
 from .charges import active_charge
 from .errors import LessonNotFoundError, MixedPayersError, SevdeskUnavailableError
 from .lessons import as_billable, lesson_end
-from .payers import LessonRoute, manual_payers, route_lesson
+from .payers import LessonRoute, RouteMarks, route_lesson, route_marks
 from .rates import student_rates
 from .sevdesk import SevdeskConnect, translated
 
@@ -58,7 +59,7 @@ class PreviewBlocker(StrEnum):
     MANUAL_PAYER = "manual_payer"
     """The payer is billed by hand (PD5)."""
     PREPAID_PAYER = "prepaid_payer"
-    """The lesson belongs to a credit account; reported from SFP-1a, which brings the accounts."""
+    """The lesson belongs to a credit account: its route is ``prepaid``, so it is settled to the account."""
     SUBJECT_WITHOUT_PART = "subject_without_part"
     """No sevDesk part is configured for the lesson's subject (PD4)."""
 
@@ -113,7 +114,7 @@ async def preview_invoice(
 
     students = {lesson.student_party_id for lesson in lessons}
     resolutions = {student: await resolve_payer(session, student) for student in sorted(students)}
-    contact_id, manual_payers = await _payer_marks(session, payer_id)
+    contact_id, marks = await _payer_marks(session, payer_id)
 
     blockers: dict[PreviewBlocker, list[uuid.UUID]] = {code: [] for code in PreviewBlocker}
     warnings: dict[PreviewWarning, list[uuid.UUID]] = {code: [] for code in PreviewWarning}
@@ -121,7 +122,7 @@ async def preview_invoice(
         lesson = state.lesson
         lesson_blockers, lesson_warnings = lesson_findings(
             lesson,
-            route=route_lesson(lesson.payer_party_id, manual_payers),
+            route=route_lesson(lesson.payer_party_id, berlin_day(lesson.starts_at), marks),
             resolution=resolutions[lesson.student_party_id],
             contact_linked=contact_id is not None,
             part_ids=part_ids,
@@ -212,13 +213,13 @@ async def _lessons(session: AsyncSession, lesson_ids: Sequence[uuid.UUID], now: 
     return [_LessonState(lesson, charged, ended) for lesson, charged, ended in rows]
 
 
-async def _payer_marks(session: AsyncSession, payer_id: uuid.UUID | None) -> tuple[str | None, set[uuid.UUID]]:
-    """The payer's sevDesk contact id, if linked, and the manual marks ``route_lesson`` reads: the payer's own, if
-    it is billed by hand."""
+async def _payer_marks(session: AsyncSession, payer_id: uuid.UUID | None) -> tuple[str | None, RouteMarks]:
+    """The payer's sevDesk contact id, if linked, and the marks ``route_lesson`` reads: the payer's own manual mark
+    and open credit account."""
     if payer_id is None:
-        return None, set()
+        return None, await route_marks(session, [])
     contact_id = await session.scalar(select(SevdeskContact.sevdesk_id).where(SevdeskContact.party_id == payer_id))
-    return contact_id, await manual_payers(session, [payer_id])
+    return contact_id, await route_marks(session, [payer_id])
 
 
 def _open_blockers(state: _LessonState) -> list[PreviewBlocker]:
@@ -257,6 +258,8 @@ def lesson_findings(
             blockers.append(PreviewBlocker.NO_SEVDESK_CONTACT)
         if route is LessonRoute.MANUAL:
             blockers.append(PreviewBlocker.MANUAL_PAYER)
+        if route is LessonRoute.PREPAID:
+            blockers.append(PreviewBlocker.PREPAID_PAYER)
         if _payer_changed(lesson.payer_party_id, resolution):
             warnings.append(PreviewWarning.PAYER_CHANGED)
     if lesson.subject not in part_ids:

@@ -5,6 +5,8 @@ from .lesson import CancellationChannel, CancellationKind, CancellationReason, L
 from .lesson_charge import LessonCharge, RateSource
 from .manual_payer import ManualPayer
 from .payer_deferral import PayerDeferral
+from .prepaid_account import PrepaidAccount
+from .prepaid_entry import PrepaidEntry, PrepaidEntryKind
 from .rate import Rate
 from .sync_state import SyncSource, SyncState
 
@@ -21,6 +23,9 @@ __all__ = [
     "LessonStatus",
     "ManualPayer",
     "PayerDeferral",
+    "PrepaidAccount",
+    "PrepaidEntry",
+    "PrepaidEntryKind",
     "Rate",
     "RateSource",
     "SyncSource",

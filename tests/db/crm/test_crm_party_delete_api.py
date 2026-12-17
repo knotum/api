@@ -30,6 +30,7 @@ from app.core.db.models import (
     PayerDeferral,
     Person,
     PreferredMeetingTool,
+    PrepaidAccount,
     Rate,
     RateSource,
     SevdeskContact,
@@ -93,6 +94,7 @@ LINKS = {
         principal_type="application",
         principal_id="operator",
     ),
+    "prepaid_account": lambda party_id: PrepaidAccount(payer_party_id=party_id, opened_on=date(2026, 11, 1)),
     "payer_deferral": lambda party_id: PayerDeferral(
         payer_party_id=party_id, until=date(2026, 12, 24), principal_type="application", principal_id="operator"
     ),

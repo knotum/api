@@ -97,9 +97,9 @@ async def lesson_reads(
 ) -> list[LessonRead]:
     """Return the reads of ``lessons``, in their order, at a fixed number of statements for any number of them: their
     occurrences, the names of their students and stored payers (decision AI), their students' rates, the payers'
-    manual marks and the active charges. A charged lesson shows the price its charge froze; every other lesson the
-    price ``builder.price`` gives over the rates read now, as the preview's (decision AL). ``default_cents_per_hour`` is
-    ``BILLING__DEFAULT_RATE_CENTS_PER_HOUR``."""
+    route marks (``route_marks``) and the active charges. A charged lesson shows the price its charge froze; every
+    other lesson the price ``builder.price`` gives over the rates read now, as the preview's (decision AL).
+    ``default_cents_per_hour`` is ``BILLING__DEFAULT_RATE_CENTS_PER_HOUR``."""
     event_ids = {lesson.calendar_event_id for lesson in lessons if lesson.calendar_event_id is not None}
     events: dict[uuid.UUID, CalendarEvent] = {}
     if event_ids:
@@ -109,7 +109,7 @@ async def lesson_reads(
     payer_ids = {lesson.payer_party_id for lesson in lessons if lesson.payer_party_id is not None}
     names = await display_names(session, students | payer_ids)
     rates = await student_rates(session, students)
-    manual = await payers.manual_payers(session, payer_ids)
+    marks = await payers.route_marks(session, payer_ids)
     charged = await charges.active_charges(session, [lesson.id for lesson in lessons])
 
     def read(lesson: Lesson) -> LessonRead:
@@ -120,7 +120,7 @@ async def lesson_reads(
             names[lesson.student_party_id],
             names[lesson.payer_party_id] if lesson.payer_party_id is not None else None,
             charge.price if charge is not None else builder.price(as_billable(lesson), rates, default_cents_per_hour),
-            payers.route_lesson(lesson.payer_party_id, manual),
+            payers.route_lesson(lesson.payer_party_id, berlin_day(lesson.starts_at), marks),
             charge.invoice_id if charge is not None else None,
         )
 
@@ -173,7 +173,7 @@ async def quote_lesson(
         price=builder.price(quoted, await student_rates(session, [student_id]), default_cents_per_hour),
         payer_id=payer_id,
         payer_name=names.get(payer_id) if payer_id is not None else None,
-        route=payers.route_lesson(payer_id, await payers.manual_payers(session, [payer_id])),
+        route=payers.route_lesson(payer_id, berlin_day(starts_at), await payers.route_marks(session, [payer_id])),
     )
 
 

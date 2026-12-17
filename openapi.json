@@ -2134,7 +2134,7 @@
           },
           "route": {
             "$ref": "#/components/schemas/LessonRoute",
-            "description": "How the lesson would be billed: `invoice`, or `manual` when the payer is billed by hand."
+            "description": "How the lesson would be billed: `prepaid` when the payer's open credit account was opened on or before the\nlesson's day in `Europe/Berlin`, else `manual` when the payer is billed by hand, else `invoice`."
           }
         },
         "required": [
@@ -2180,7 +2180,7 @@
             "title": "Rate Cents Per Hour"
           },
           "starts_at": {
-            "description": "When the lesson would start, with its UTC offset (`Z` or `+01:00`), on a whole minute: its Berlin day picks\nthe student's rate.",
+            "description": "When the lesson would start, with its UTC offset (`Z` or `+01:00`), on a whole minute: its Berlin day picks\nthe student's rate and the route.",
             "examples": [
               "2026-11-02T16:00:00+01:00"
             ],
@@ -2364,7 +2364,7 @@
                 "type": "null"
               }
             ],
-            "description": "ID of the credit account the lesson's active charge settles to; `null` without one - always, until credit\naccounts exist.",
+            "description": "ID of the credit account the lesson's active charge settles to; `null` without one. Always `null` until\nprepaid charges exist (the lessons of a `prepaid` route are not charged yet): the account a lesson belongs to is its\nblock's `prepaid_account_id`.",
             "title": "Prepaid Account Id"
           },
           "rate_cents_per_hour": {
@@ -2378,7 +2378,7 @@
           },
           "route": {
             "$ref": "#/components/schemas/LessonRoute",
-            "description": "How the lesson is billed, by its stored payer: `invoice` (on an invoice the knotum API creates in sevDesk; also\na lesson without a stored payer), or `manual` (the payer is billed by hand, so it never reaches a draft)."
+            "description": "How the lesson is billed, by its stored payer and its day in `Europe/Berlin`: `prepaid` (the payer's open\ncredit account was opened on or before that day: the lesson is settled to the account, never invoiced), else\n`manual` (the payer is billed by hand, so it never reaches a draft), else `invoice` (on an invoice the knotum API\ncreates in sevDesk; also a lesson without a stored payer)."
           },
           "starts_at": {
             "description": "When the lesson starts, in UTC. Lessons are billed by its day in `Europe/Berlin`.",
@@ -2448,7 +2448,8 @@
         "description": "How a lesson is billed.",
         "enum": [
           "invoice",
-          "manual"
+          "manual",
+          "prepaid"
         ],
         "title": "LessonRoute",
         "type": "string"
@@ -3169,6 +3170,41 @@
         "title": "Page[PayerBlockResponse]",
         "type": "object"
       },
+      "Page_PrepaidAccountResponse_": {
+        "properties": {
+          "items": {
+            "description": "The items of this page, in the order of the list.",
+            "items": {
+              "$ref": "#/components/schemas/PrepaidAccountResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "The page size that was applied.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of items skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of items matching the request across all pages.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[PrepaidAccountResponse]",
+        "type": "object"
+      },
       "Page_RateResponse_": {
         "properties": {
           "items": {
@@ -3516,16 +3552,16 @@
                 "type": "null"
               }
             ],
-            "description": "ID of the open credit account a `prepaid` block is settled to; `null` on every other route - always, until\ncredit accounts exist.",
+            "description": "ID of the open credit account a `prepaid` block is settled to; `null` on every other route.",
             "title": "Prepaid Account Id"
           },
           "route": {
             "$ref": "#/components/schemas/LessonRoute",
-            "description": "How the lessons are billed: `invoice`, or `manual` when the payer is billed by hand."
+            "description": "How the lessons are billed: `invoice`, `manual` when the payer is billed by hand, or `prepaid` when they lie in\nthe window of the payer's open credit account."
           },
           "state": {
             "$ref": "#/components/schemas/BlockState",
-            "description": "`blocked` on route `manual`, deferred or not; on route `invoice`: `deferred` while the payer's deferral is\nactive (its blockers are still listed), else `blocked` with a blocker, else `ready`."
+            "description": "`blocked` on route `manual` or `prepaid`, deferred or not; on route `invoice`: `deferred` while the payer's\ndeferral is active (its blockers are still listed), else `blocked` with a blocker, else `ready`."
           },
           "students": {
             "description": "The students of the block's lessons, by name.",
@@ -4035,6 +4071,197 @@
         "title": "PreferredMeetingTool",
         "type": "string"
       },
+      "PrepaidAccountCreateRequest": {
+        "description": "Body of `POST /prepaid-accounts`: a credit account for a payer, from a day on. It starts at balance 0 - nothing\nis carried over from before.",
+        "properties": {
+          "default_topup_cents": {
+            "anyOf": [
+              {
+                "examples": [
+                  10000
+                ],
+                "maximum": 500000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The family's usual top-up in cents, 1 to 500000; leaving it out takes 10000 (100 EUR).",
+            "title": "Default Topup Cents"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free-text note.",
+            "title": "Note"
+          },
+          "opened_on": {
+            "description": "The first day in `Europe/Berlin` whose lessons are settled to the account: on or after the day the payer's last\naccount closed.",
+            "format": "date",
+            "title": "Opened On",
+            "type": "string"
+          },
+          "payer_id": {
+            "description": "ID of the payer's party: a person or a company. Its account covers every student it pays for.",
+            "format": "uuid",
+            "title": "Payer Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payer_id",
+          "opened_on"
+        ],
+        "title": "PrepaidAccountCreateRequest",
+        "type": "object"
+      },
+      "PrepaidAccountResponse": {
+        "description": "A payer's credit account: credit is money, not hours. Its window is `[opened_on, closed_on)`; while it is open,\na lesson of the payer on or after `opened_on` is settled to it and never invoiced.",
+        "properties": {
+          "balance_cents": {
+            "description": "The balance in cents, computed at the request and never stored: the sum of the account's credits that count\n(top-ups and adjustments not voided). It may be negative.",
+            "title": "Balance Cents",
+            "type": "integer"
+          },
+          "closed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first day in `Europe/Berlin` after the window; `null` while the account is open.",
+            "title": "Closed On"
+          },
+          "default_topup_cents": {
+            "description": "The family's usual top-up in cents.",
+            "title": "Default Topup Cents",
+            "type": "integer"
+          },
+          "id": {
+            "description": "ID of the credit account.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free-text note.",
+            "title": "Note"
+          },
+          "opened_on": {
+            "description": "The first day in `Europe/Berlin` of the window.",
+            "format": "date",
+            "title": "Opened On",
+            "type": "string"
+          },
+          "payer_id": {
+            "description": "ID of the payer's party.",
+            "format": "uuid",
+            "title": "Payer Id",
+            "type": "string"
+          },
+          "payer_name": {
+            "description": "The payer's display name, as the CRM shows it.",
+            "title": "Payer Name",
+            "type": "string"
+          },
+          "students": {
+            "description": "Every student whose payer the CRM resolves to the account's payer now, by name, then id: the children a\ntop-up of the account accepts. A student with a second payer is not listed.",
+            "items": {
+              "$ref": "#/components/schemas/PrepaidAccountStudent"
+            },
+            "title": "Students",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "payer_id",
+          "payer_name",
+          "opened_on",
+          "closed_on",
+          "default_topup_cents",
+          "note",
+          "balance_cents",
+          "students"
+        ],
+        "title": "PrepaidAccountResponse",
+        "type": "object"
+      },
+      "PrepaidAccountStudent": {
+        "description": "A student whose lessons the account's payer pays for.",
+        "properties": {
+          "id": {
+            "description": "ID of the student's party.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "The student's display name, as the CRM shows it.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "PrepaidAccountStudent",
+        "type": "object"
+      },
+      "PrepaidAccountUpdateRequest": {
+        "description": "Body of `PATCH /prepaid-accounts/{account_id}`: only the fields that are sent change; an empty body changes\nnothing. The window does not change here.",
+        "properties": {
+          "default_topup_cents": {
+            "description": "The family's usual top-up in cents, 1 to 500000.",
+            "examples": [
+              10000
+            ],
+            "maximum": 500000,
+            "minimum": 1,
+            "title": "Default Topup Cents",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free-text note; `null` clears it.",
+            "title": "Note"
+          }
+        },
+        "title": "PrepaidAccountUpdateRequest",
+        "type": "object"
+      },
       "PreviewBlocker": {
         "description": "The closed list of what stops a selection from becoming an invoice; reported all at once, in this order.",
         "enum": [
@@ -4055,7 +4282,7 @@
         "properties": {
           "code": {
             "$ref": "#/components/schemas/PreviewBlocker",
-            "description": "`lesson_not_open` (not billable, or charged already), `lesson_not_ended`, `payer_ambiguous` (the student has\nseveral payers in the CRM), `payer_missing` (billable without a stored payer: `resolve-payer`),\n`no_sevdesk_contact`, `manual_payer` (billed by hand), `prepaid_payer` (a credit account's lesson; from SFP-1a) or\n`subject_without_part` (no sevDesk part for the subject)."
+            "description": "`lesson_not_open` (not billable, or charged already), `lesson_not_ended`, `payer_ambiguous` (the student has\nseveral payers in the CRM), `payer_missing` (billable without a stored payer: `resolve-payer`),\n`no_sevdesk_contact`, `manual_payer` (billed by hand), `prepaid_payer` (a credit account's lesson, settled to it) or\n`subject_without_part` (no sevDesk part for the subject)."
           },
           "lesson_ids": {
             "description": "IDs of the lessons of the selection it concerns, by start.",
@@ -12303,6 +12530,563 @@
           }
         ],
         "summary": "Get Payment Request",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/prepaid-accounts": {
+      "get": {
+        "description": "List credit accounts, newest `opened_on` first, each with its balance at the time of the request and the\nstudents its payer pays for.",
+        "operationId": "billing_list_prepaid_accounts",
+        "parameters": [
+          {
+            "description": "Maximum number of items to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items to skip before the first returned item.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of items to skip before the first returned item.",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only the accounts of this payer's party, closed ones included.",
+            "in": "query",
+            "name": "payer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the accounts of this payer's party, closed ones included.",
+              "title": "Payer Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PrepaidAccountResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "List Prepaid Accounts",
+        "tags": [
+          "billing"
+        ]
+      },
+      "post": {
+        "description": "Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons are settled to it and\nnever invoiced. A payer has one open account at a time, and a new one starts on or after the day the last one\nclosed. The `Location` header points to it.",
+        "operationId": "billing_open_prepaid_account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepaidAccountCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepaidAccountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "party_not_found": {
+                    "value": {
+                      "code": "party_not_found",
+                      "detail": "Party not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Party not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_already_open": {
+                    "value": {
+                      "code": "prepaid_account_already_open",
+                      "detail": "The payer already has an open credit account"
+                    }
+                  },
+                  "prepaid_account_starts_before_last_close": {
+                    "value": {
+                      "code": "prepaid_account_starts_before_last_close",
+                      "detail": "A new credit account must start on or after the day the last one closed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The payer already has an open credit account / A new credit account must start on or after the day the last one closed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Open Prepaid Account",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/prepaid-accounts/{account_id}": {
+      "get": {
+        "description": "Read a credit account with its balance at the time of the request and the students its payer pays for.",
+        "operationId": "billing_get_prepaid_account",
+        "parameters": [
+          {
+            "description": "ID of the credit account.",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit account.",
+              "examples": [
+                "6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepaidAccountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_found": {
+                    "value": {
+                      "code": "prepaid_account_not_found",
+                      "detail": "Credit account not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Credit account not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "Get Prepaid Account",
+        "tags": [
+          "billing"
+        ]
+      },
+      "patch": {
+        "description": "Change a credit account's default top-up or note. Only the fields that are sent change; an empty body changes\nnothing.",
+        "operationId": "billing_update_prepaid_account",
+        "parameters": [
+          {
+            "description": "ID of the credit account.",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit account.",
+              "examples": [
+                "6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepaidAccountUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepaidAccountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_found": {
+                    "value": {
+                      "code": "prepaid_account_not_found",
+                      "detail": "Credit account not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Credit account not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Update Prepaid Account",
         "tags": [
           "billing"
         ]
