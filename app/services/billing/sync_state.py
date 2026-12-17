@@ -2,7 +2,9 @@
 
 ``record_sync`` is the one writer of ``billing.sync_state``: the import job records every run - a failure in a
 session of its own, after the import's transaction rolled back - and ``POST /calendar/import`` a success, in the
-request's transaction. ``sync_status`` answers every source, one that never ran with ``None`` times. A row holds
+request's transaction; the refresh job (``refresh_invoices_job`` in ``jobs.py``) records every run for
+``invoice_refresh`` in its last transaction. ``POST /invoices/{invoice_id}/refresh`` reads one invoice and records no
+run. ``sync_status`` answers every source, one that never ran with ``None`` times. A row holds
 counts and a failure's code only: never a message, an id or a name.
 """
 

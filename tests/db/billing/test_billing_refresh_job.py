@@ -262,8 +262,20 @@ async def test_a_run_records_itself_and_stores_one_successor_at_once_while_due_i
         (InvoiceState.CREATED, httpx.Response(401, json={"message": "synthetic"}), False),
         (InvoiceState.ISSUED, FAILING, False),
         (InvoiceState.CREATED, httpx.ConnectError("synthetic: the read failed"), False),
+        (
+            InvoiceState.ISSUED,
+            objects([recorded_object("read-back-28") | {"id": "9001", "status": "200", "timeToPay": "99999999"}]),
+            False,
+        ),
     ],
-    ids=["404 on a draft", "404 on an issued invoice", "401", "5xx", "a lost connection"],
+    ids=[
+        "404 on a draft",
+        "404 on an issued invoice",
+        "401",
+        "5xx",
+        "a lost connection",
+        "a read that cannot be stored",
+    ],
 )
 async def test_each_invoice_commits_on_its_own_and_a_404_only_flags_it(
     context: JobContext,
@@ -273,11 +285,12 @@ async def test_each_invoice_commits_on_its_own_and_a_404_only_flags_it(
     answer: httpx.Response | Exception,
     missing: bool,
 ):
-    """BIL-27, BIL-33, money rule 13: the failing invoice is tried first and the other is still refreshed; neither
-    changes state or a charge, a failed read stores nothing but the attempt, and the run succeeds with its counts."""
+    """BIL-27, BIL-33, money rule 13: the failing invoice is tried first and the other is still refreshed, its flag
+    cleared; neither changes state or a charge, a failure stores nothing but the attempt, and the run succeeds."""
     db = context.database
     older = SINCE - dt.timedelta(days=1)
-    cases = await _invoices(db, student, failing=dict(state=state), other=dict(refresh_attempted_at=older))
+    other = dict(refresh_attempted_at=older, sevdesk_missing=True)
+    cases = await _invoices(db, student, failing=dict(state=state), other=other)
     _answering(fake, cases)
     fake.on("GET", "/Invoice/9001", answer)
 
@@ -318,6 +331,9 @@ async def test_the_start_stores_the_refresh_due_at_the_next_refresh_at_only_whil
     await worker.store_start_jobs(started, now=lambda: NOW)
     successors = await _successors(context.database)
     if stored is None:
+        await _invoices(context.database, student, due={})
+        before = await _rows(context.database, student)
         assert (await _run(started, fake), fake.sent(), await _successors(context.database)) == (None, [], [])
+        assert (await _rows(context.database, student), await _sync(context.database)) == (before, None)
 
     assert successors == ([] if stored is None else [(JobStatus.PENDING, stored)])

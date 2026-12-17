@@ -3210,8 +3210,9 @@ posts a top-up's credit at issue as any refresh does; whichever of this slice an
   _Built (2026-12-17): the handler, `last_refresh_at`, `next_refresh_at`, `store_refresh` and `REFRESH_TIME_LEFT`
   (3 min before `HANDLER_TIMEOUT`, which moved to `app/services/jobs/handler.py` so billing's handler can count on it)
   in `jobs.py`; revision `0034_billing_invoice_refresh`, whose downgrade drops both columns. The job connects once
-  and hands the confirmed client to `refresh_invoice` for each invoice, in a transaction of its own; a failed read is
-  rolled back to a savepoint and stores only `refresh_attempted_at`. The refresh route's `404` stores
+  and hands the confirmed client to `refresh_invoice` for each invoice, in a transaction of its own; any failure of one
+  invoice - a failed read, or one that cannot be stored - is rolled back to a savepoint and stores only
+  `refresh_attempted_at`; only a database that cannot take that stamp raises. The refresh route's `404` stores
   `sevdesk_missing` and answers `200` with empty `differences` - it answered `invoice_state` (SF6-2) - since a raised
   error would roll the flag back. `GET /sync-status`'s `invoice_refresh.counts` is typed (`refreshed`, `missing`,
   `failed`). SFP-2b is not built, so the M23 criterion waits for it._
@@ -3276,7 +3277,7 @@ route._
   `sending_enabled`; the send call in `SevdeskClient` as SP-SD2 chose it; `send_invoice` in
   `app/services/billing/sending.py`, taking the `Database` and opening two short sessions, the first reading the
   invoice row `FOR UPDATE`; the send refuses a draft with `drift`, also when a refresh before it commits `pending`
-  sets it (M22); `POST /invoices/{invoice_id}/send`; reconcile learns a send; the mail texts in
+  sets it (M22) - and stops when that refresh answers `missing`, since a `404` raises no error since SF6-5; `POST /invoices/{invoice_id}/send`; reconcile learns a send; the mail texts in
   `texts.py` as approved; `InvoiceSendingOffError` ([Sending](#sending)); the `attention` view gains a draft whose
   `send_state` is `pending`, `unknown` or `failed` (_added 2026-12-10_). The architecture test of SF6-2 allows this
   one call, from `sending.py` only. _For the maintainer_ names turning the switch on, only after knotum Site's A-U4
