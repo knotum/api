@@ -30,16 +30,19 @@ either way. The ``If-Match`` the read's etag could carry waits for calendar-cate
 ``REFRESH_BATCH`` invoices a run: those in state ``created``, and those ``issued`` whose display state is not ``paid``,
 that no refresh attempted since the last ``REFRESH_AT`` - never tried first, then the oldest attempt, so an invoice that
 keeps failing never starves the others. It connects to sevDesk once - the identity check - and commits each invoice on
-its own: a ``404`` flags ``sevdesk_missing``, a failed read stores nothing but ``refresh_attempted_at``. It never
-reconciles, discards, marks cancelled or voids: those stay a person's (PD7). It stops taking invoices
-``REFRESH_TIME_LEFT`` before ``HANDLER_TIMEOUT`` and, in its last transaction, records the run in
-``billing.sync_state`` and stores its successor: at once while due invoices are left, else at the next ``REFRESH_AT``.
+its own: a ``404`` flags ``sevdesk_missing``; any other failure of one invoice - a read sevDesk refuses, or one that
+cannot be stored - is rolled back, counted and stores nothing but ``refresh_attempted_at``, so it never ends the chain.
+Only a database that cannot take that stamp raises, and the queue retries the run. It never reconciles, discards,
+marks cancelled or voids: those stay a person's (PD7). It stops taking invoices ``REFRESH_TIME_LEFT`` before
+``HANDLER_TIMEOUT`` and, in its last transaction, records the run in ``billing.sync_state`` and stores its successor:
+at once while due invoices are left, else at the next ``REFRESH_AT``.
 The queue keeps no schedule (ADR 0011, point 1): the daily time is the due time of the successor the handler stores.
 A run fails - recorded, and reported once per outage as ``InvoiceRefreshFailing`` - only when the identity check fails
-or every read it tried failed. Without ``SEVDESK__TOKEN``, or in ``SEVDESK__MODE=fake``, the start stores no refresh,
+or every invoice it tried failed. Without ``SEVDESK__TOKEN``, or in ``SEVDESK__MODE=fake``, the start stores no refresh,
 and a stored one ends without a successor.
 
-A log line names the job's kind and counts, or the lesson's id; never a title, a name, an event id or the mailbox.
+A log line names the job's kind and counts, or the lesson's or the invoice's id, and an error only by its class; never
+a title, a name, an event id or the mailbox.
 """
 
 import asyncio
@@ -113,7 +116,6 @@ timeout, so the run commits what it read and stores its successor before the wor
 INVOICE_REFRESH_FAILING = "InvoiceRefreshFailing"
 """The finding of the first failing refresh run after a success (``REPORT_LABEL`` in ``app/workers/jobs.py``)."""
 _REFRESHABLE = (InvoiceState.CREATED, InvoiceState.ISSUED)
-type _SevdeskFailure = SevdeskRefusedError | SevdeskUnavailableError
 _SEVDESK_FAILURES = (SevdeskRefusedError, SevdeskUnavailableError)
 
 type Now = Callable[[], datetime]
@@ -339,7 +341,7 @@ async def refresh_invoices_job(
         return None
     started, began = now(), clock()
     tally = dict.fromkeys(_Outcome, 0)
-    failure: type[_SevdeskFailure] | None = None
+    failure: type[Exception] | None = None
     left_over = False
     try:
         async with (
@@ -356,7 +358,7 @@ async def refresh_invoices_job(
                 tally[outcome] += 1
                 failure = error or failure
     except _SEVDESK_FAILURES as exc:
-        # The identity check failed: nothing was read. A read's failure is caught per invoice and never lands here.
+        # The identity check failed: nothing was read. An invoice's failure is caught per invoice and never lands here.
         failure = type(exc)
     else:
         tried = tally[_Outcome.REFRESHED] + tally[_Outcome.MISSING] + tally[_Outcome.FAILED]
@@ -413,16 +415,19 @@ async def _due(database: Database, now: datetime, *, limit: int) -> list[uuid.UU
 
 async def _refresh_one(
     database: Database, connect: SevdeskConnect, invoice_id: uuid.UUID, *, now: datetime
-) -> tuple[_Outcome, type[_SevdeskFailure] | None]:
-    """Refresh one invoice in a transaction of its own. A read that fails stores nothing but ``refresh_attempted_at``
-    and answers its error's class; a database error raises, and the queue retries the run."""
+) -> tuple[_Outcome, type[Exception] | None]:
+    """Refresh one invoice in a transaction of its own. Any failure of the invoice - a read sevDesk refuses, or one
+    that cannot be stored - rolls back to the savepoint, stores nothing but ``refresh_attempted_at`` and answers its
+    error's class, so the next run tries the others first. A ``CancelledError`` - the worker's cut-off - is no
+    ``Exception`` and propagates; so does a stamp that fails, a database that is down: the queue retries the run."""
     async with database.session() as session:
         try:
             async with session.begin_nested():
                 refreshed = await refresh_invoice(session, connect, invoice_id, now=now)
         except InvoiceStateError, InvoiceNotFoundError:
             return _Outcome.LEFT, None
-        except _SEVDESK_FAILURES as exc:
+        except Exception as exc:
             await session.execute(update(Invoice).where(Invoice.id == invoice_id).values(refresh_attempted_at=now))
+            logger.warning("billing_refresh_invoice_failed", invoice_id=str(invoice_id), error=type(exc).__name__)
             return _Outcome.FAILED, type(exc)
     return (_Outcome.MISSING if refreshed.missing else _Outcome.REFRESHED), None

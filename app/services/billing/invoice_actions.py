@@ -112,7 +112,9 @@ class Reconciled:
 @dataclass(frozen=True, slots=True)
 class Refreshed:
     """A refreshed invoice and what its read found to differ from what was sent - empty exactly when ``drift`` is off -
-    or, when sevDesk answered ``404``, ``missing`` with nothing read: the invoice keeps what the last read stored."""
+    or, when sevDesk answered ``404``, ``missing`` with nothing read: the invoice keeps what the last read stored.
+    ``refresh_invoice`` raises no error for a ``404`` (SF6-5), so a caller that acts on the read - the send's refresh
+    before it commits ``pending`` (SF6-8, M22) - checks ``missing`` and stops on it."""
 
     invoice: Invoice
     differences: tuple[InvoiceDifference, ...]

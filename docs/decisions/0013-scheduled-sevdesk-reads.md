@@ -38,7 +38,9 @@ invoice, and ADR 0010 point 1 rules out "a route that passes a request through" 
 3. **The daily time is the due time of a successor the handler stores.** The queue keeps no schedule (ADR 0011,
    point 1; "No cron and no scheduler"): a run stores its own successor, due at once while invoices it was due to read
    are left, else at the next `REFRESH_AT` - 09:00 Berlin wall time, a constant in `app/services/billing/jobs.py`. The
-   worker's start stores one if none is pending, so a chain an outage ended starts again.
+   worker's start stores one due at the next `REFRESH_AT` under the same key: a pending one due earlier keeps its
+   time, one due later and not attempted yet is pulled forward to it (`enqueue` in `app/services/jobs/queue.py`), so a
+   chain an outage ended starts again and a restart runs no read early.
 4. **A scheduled read passes the same guards as any call** (ADR 0010, points 6, 7 and 11): the guarded transport,
    the identity check before the first read, `SEVDESK__*` configuration. Without a token, or in `SEVDESK__MODE=fake`,
    nothing is scheduled.

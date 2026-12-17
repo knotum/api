@@ -506,12 +506,13 @@ payment page's client, in no role and never vouched.
   reads sevDesk once a day: due at `REFRESH_AT` (09:00 Berlin wall time), it connects once - the identity check - and
   refreshes up to `REFRESH_BATCH` (50) invoices through `refresh_invoice`, each in a transaction of its own: those
   `created`, or `issued` and not `paid`, with no attempt since the last `REFRESH_AT`, never tried first, then by
-  `refresh_attempted_at`. A `404` flags `sevdesk_missing`, a failed read stores only the attempt, and the run goes on;
+  `refresh_attempted_at`. A `404` flags `sevdesk_missing`, any other failure of one invoice - a read that fails or cannot be stored - stores
+  only the attempt, and the run goes on;
   it never reconciles, discards, marks cancelled or voids (PD7). It stops taking invoices `REFRESH_TIME_LEFT` (3 min)
   before `HANDLER_TIMEOUT` and, in its last transaction, records the run (`RefreshCounts`) in `billing.sync_state` and
   stores its successor under the fixed key `invoice-refresh`: at once while due invoices are left, else at the next
   `REFRESH_AT`, across a change of daylight saving time too - the queue keeps no schedule. Only a failed identity
-  check, or a run in which every read failed, fails the run; the first after a success returns the finding
+  check, or a run in which every invoice it tried failed, fails the run; the first after a success returns the finding
   `InvoiceRefreshFailing`. Without `SEVDESK__TOKEN`, or in `SEVDESK__MODE=fake`, the start stores none and a stored
   one ends without a successor.
 - **Charges and open lessons.** A charge (`billing.lesson_charge`) is the frozen price of one lesson on an invoice
