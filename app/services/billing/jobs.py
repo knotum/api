@@ -25,6 +25,20 @@ writes twice; the integration's errors propagate for the worker's retry, and a w
 reconciled by the retry's read. In ``dry_run`` the planned write is logged and nothing is sent; nothing is stored
 either way. The ``If-Match`` the read's etag could carry waits for calendar-categories' SP-2.
 
+``REFRESH_INVOICES`` (billing spec, "Payment state", decision AH; M17, ADR 0013) does what
+``POST /invoices/{invoice_id}/refresh`` does (``refresh_invoice`` in ``invoice_actions.py``), once a day and for up to
+``REFRESH_BATCH`` invoices a run: those in state ``created``, and those ``issued`` whose display state is not ``paid``,
+that no refresh attempted since the last ``REFRESH_AT`` - never tried first, then the oldest attempt, so an invoice that
+keeps failing never starves the others. It connects to sevDesk once - the identity check - and commits each invoice on
+its own: a ``404`` flags ``sevdesk_missing``, a failed read stores nothing but ``refresh_attempted_at``. It never
+reconciles, discards, marks cancelled or voids: those stay a person's (PD7). It stops taking invoices
+``REFRESH_TIME_LEFT`` before ``HANDLER_TIMEOUT`` and, in its last transaction, records the run in
+``billing.sync_state`` and stores its successor: at once while due invoices are left, else at the next ``REFRESH_AT``.
+The queue keeps no schedule (ADR 0011, point 1): the daily time is the due time of the successor the handler stores.
+A run fails - recorded, and reported once per outage as ``InvoiceRefreshFailing`` - only when the identity check fails
+or every read it tried failed. Without ``SEVDESK__TOKEN``, or in ``SEVDESK__MODE=fake``, the start stores no refresh,
+and a stored one ends without a successor.
+
 A log line names the job's kind and counts, or the lesson's id; never a title, a name, an event id or the mailbox.
 """
 
@@ -32,30 +46,45 @@ import asyncio
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import asdict
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from datetime import time as wall_time
+from enum import Enum, auto
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.principal import PrincipalType
 from app.core.config import Settings
-from app.core.db.models import CalendarEvent, Lesson, LessonStatus, SyncSource
+from app.core.db import Database
+from app.core.db.models import CalendarEvent, Invoice, InvoiceState, Lesson, LessonStatus, SyncSource
 from app.core.logging import get_logger
+from app.integrations.config import IntegrationMode
 from app.integrations.graph.client import Clock, GraphClient, Sleep
 from app.integrations.graph.config import GraphSettings
 from app.integrations.graph.credential import TOKENS, TokenCache
+from app.integrations.sevdesk.config import SevdeskSettings
 from app.integrations.transport import InnerTransport
 from app.services.jobs import queue
-from app.services.jobs.handler import JobContext
+from app.services.jobs.handler import HANDLER_TIMEOUT, JobContext
 
-from .berlin import berlin_day
+from .berlin import BILLING_TIME_ZONE, berlin_day
 from .calendar import graph_calendar, import_calendar
 from .calendar_rules import LATE_CANCELLATION_CATEGORY, carries_category
-from .errors import CalendarUnavailableError
+from .errors import (
+    CalendarUnavailableError,
+    InvoiceNotFoundError,
+    InvoiceStateError,
+    SevdeskRefusedError,
+    SevdeskUnavailableError,
+)
+from .invoice_actions import refresh_invoice
 from .lessons import MARK_CANCELLED_CATEGORY
+from .payment_state import DisplayState, display_state_expression
 from .prepaid import Charging
+from .sevdesk import SevdeskApi, SevdeskConnect, sevdesk_connect, translated
 from .sync_state import record_sync
 
 IMPORT_CALENDAR = "billing.import_calendar"
@@ -69,6 +98,23 @@ IMPORT_DAYS_AFTER = 63
 route's own bound - so late corrections are seen."""
 CALENDAR_IMPORT_FAILING = "CalendarImportFailing"
 """The finding of the first failing run after a success (``REPORT_LABEL`` in ``app/workers/jobs.py``)."""
+
+REFRESH_INVOICES = "billing.refresh_invoices"
+REFRESH_KEY = "invoice-refresh"
+"""The one key of ``REFRESH_INVOICES``: one pending refresh at a time."""
+REFRESH_AT = wall_time(9)
+"""When the refresh is due each day, Berlin wall time: after sevDesk's morning bank sync (M17). Tuning it is a code
+change."""
+REFRESH_BATCH = 50
+"""The most invoices one run reads; the rest wait for the successor it stores at once."""
+REFRESH_TIME_LEFT = timedelta(minutes=3)
+"""How long before ``HANDLER_TIMEOUT`` a run stops taking invoices: one invoice's two reads at the transport's
+timeout, so the run commits what it read and stores its successor before the worker cuts it off."""
+INVOICE_REFRESH_FAILING = "InvoiceRefreshFailing"
+"""The finding of the first failing refresh run after a success (``REPORT_LABEL`` in ``app/workers/jobs.py``)."""
+_REFRESHABLE = (InvoiceState.CREATED, InvoiceState.ISSUED)
+type _SevdeskFailure = SevdeskRefusedError | SevdeskUnavailableError
+_SEVDESK_FAILURES = (SevdeskRefusedError, SevdeskUnavailableError)
 
 type Now = Callable[[], datetime]
 
@@ -216,3 +262,167 @@ async def _occurrence_of_cancelled(context: JobContext, lesson_id: uuid.UUID) ->
 
 def _left(lesson_id: uuid.UUID, reason: str) -> None:
     logger.info("billing_cancellation_mark_left", kind=MARK_CANCELLED_CATEGORY, lesson_id=str(lesson_id), reason=reason)
+
+
+@dataclass(frozen=True, slots=True)
+class RefreshCounts:
+    """What a refresh run did, as ``billing.sync_state`` stores it with a success: counts only."""
+
+    refreshed: int = 0
+    """Invoices read and stored."""
+    missing: int = 0
+    """Invoices sevDesk answered ``404`` for: flagged ``sevdesk_missing``."""
+    failed: int = 0
+    """Invoices whose read failed or did not parse: nothing stored but the attempt."""
+
+
+class _Outcome(Enum):
+    REFRESHED = auto()
+    MISSING = auto()
+    FAILED = auto()
+    LEFT = auto()
+    """No longer ``created`` or ``issued`` when its turn came: a person acted on it meanwhile."""
+
+
+def sevdesk_refresh_configured(settings: SevdeskSettings) -> bool:
+    """Whether the scheduled refresh reads sevDesk: a token is set, and the mode is not the in-process fake."""
+    return settings.token is not None and settings.mode is not IntegrationMode.FAKE
+
+
+def last_refresh_at(now: datetime) -> datetime:
+    """The latest ``REFRESH_AT`` at or before ``now``, in UTC: an invoice attempted since is not due."""
+    day = berlin_day(now)
+    today = datetime.combine(day, REFRESH_AT, tzinfo=BILLING_TIME_ZONE)
+    if today > now:
+        today = datetime.combine(day - timedelta(days=1), REFRESH_AT, tzinfo=BILLING_TIME_ZONE)
+    return today.astimezone(UTC)
+
+
+def next_refresh_at(now: datetime) -> datetime:
+    """The first ``REFRESH_AT`` after ``now``, in UTC - a Berlin wall time, so 24 hours apart but around a change of
+    daylight saving time."""
+    following = datetime.combine(berlin_day(last_refresh_at(now)) + timedelta(days=1), REFRESH_AT, BILLING_TIME_ZONE)
+    return following.astimezone(UTC)
+
+
+async def store_refresh(session: AsyncSession, settings: Settings, *, delay: timedelta) -> bool:
+    """Store the next ``REFRESH_INVOICES``, due after ``delay``, in the caller's transaction - only while the refresh
+    reads sevDesk (``sevdesk_refresh_configured``); returns whether it stored one. A pending refresh keeps an earlier
+    due time and is never stored twice."""
+    if not sevdesk_refresh_configured(settings.sevdesk):
+        return False
+    await queue.enqueue(session, REFRESH_INVOICES, {}, dedupe_key=REFRESH_KEY, delay=delay)
+    return True
+
+
+def until_next_refresh(now: datetime) -> timedelta:
+    """How long after ``now`` the next ``REFRESH_AT`` is: the delay of a refresh due then."""
+    return next_refresh_at(now) - now
+
+
+async def refresh_invoices_job(
+    context: JobContext,
+    payload: Mapping[str, Any],
+    *,
+    transport: InnerTransport | None = None,
+    now: Now = _utc_now,
+    clock: Clock = time.monotonic,
+    batch: int = REFRESH_BATCH,
+) -> str | None:
+    """Work one ``billing.refresh_invoices`` job: refresh the due invoices, record the run and store its successor, as
+    the module says. The payload is empty. ``transport``, ``now``, ``clock`` and ``batch`` are for tests.
+
+    sevDesk is read with no transaction open but the one invoice's own, which locks its row as the route does."""
+    settings = context.settings
+    if not sevdesk_refresh_configured(settings.sevdesk):
+        logger.info("billing_refresh_not_configured", kind=REFRESH_INVOICES)
+        return None
+    started, began = now(), clock()
+    tally = dict.fromkeys(_Outcome, 0)
+    failure: type[_SevdeskFailure] | None = None
+    left_over = False
+    try:
+        async with (
+            translated("invoice_refresh_connect"),
+            sevdesk_connect(settings.sevdesk, transport=transport)() as api,
+        ):
+            due = await _due(context.database, started, limit=batch + 1)
+            left_over = len(due) > batch
+            for invoice_id in due[:batch]:
+                if clock() - began >= (HANDLER_TIMEOUT - REFRESH_TIME_LEFT).total_seconds():
+                    left_over = True
+                    break
+                outcome, error = await _refresh_one(context.database, _reusing(api), invoice_id, now=started)
+                tally[outcome] += 1
+                failure = error or failure
+    except _SEVDESK_FAILURES as exc:
+        # The identity check failed: nothing was read. A read's failure is caught per invoice and never lands here.
+        failure = type(exc)
+    else:
+        tried = tally[_Outcome.REFRESHED] + tally[_Outcome.MISSING] + tally[_Outcome.FAILED]
+        if not tried or tally[_Outcome.FAILED] < tried:
+            failure = None
+    counts = RefreshCounts(tally[_Outcome.REFRESHED], tally[_Outcome.MISSING], tally[_Outcome.FAILED])
+    delay = timedelta(0) if left_over else max(timedelta(0), next_refresh_at(started) - now())
+    async with context.database.session() as session:
+        succeeded_before = await record_sync(
+            session,
+            SyncSource.INVOICE_REFRESH,
+            now=started,
+            counts=None if failure is not None else asdict(counts),
+            failure=failure,
+        )
+        await store_refresh(session, settings, delay=delay)
+    logger.info(
+        "billing_refresh_ran",
+        kind=REFRESH_INVOICES,
+        **asdict(counts),
+        left_over=left_over,
+        failed_run=failure is not None,
+    )
+    if failure is not None:
+        logger.warning("billing_refresh_failed", kind=REFRESH_INVOICES, error=failure.__name__)
+        return INVOICE_REFRESH_FAILING if succeeded_before else None
+    return None
+
+
+def _reusing(api: SevdeskApi) -> SevdeskConnect:
+    """The run's one confirmed client, handed to each invoice's refresh: one identity check per run."""
+    return lambda: nullcontext(api)
+
+
+async def _due(database: Database, now: datetime, *, limit: int) -> list[uuid.UUID]:
+    """The ids of up to ``limit`` invoices due at ``now``: ``created``, or ``issued`` and not ``paid``, with a sevDesk
+    id, and no attempt since the last ``REFRESH_AT`` - never tried first, then the oldest attempt, then by id."""
+    since = last_refresh_at(now)
+    async with database.session(write=False) as session:
+        return list(
+            await session.scalars(
+                select(Invoice.id)
+                .where(
+                    Invoice.state.in_(_REFRESHABLE),
+                    Invoice.sevdesk_invoice_id.is_not(None),
+                    display_state_expression(berlin_day(now)) != DisplayState.PAID.value,
+                    Invoice.refresh_attempted_at.is_(None) | (Invoice.refresh_attempted_at < since),
+                )
+                .order_by(Invoice.refresh_attempted_at.asc().nulls_first(), Invoice.id)
+                .limit(limit)
+            )
+        )
+
+
+async def _refresh_one(
+    database: Database, connect: SevdeskConnect, invoice_id: uuid.UUID, *, now: datetime
+) -> tuple[_Outcome, type[_SevdeskFailure] | None]:
+    """Refresh one invoice in a transaction of its own. A read that fails stores nothing but ``refresh_attempted_at``
+    and answers its error's class; a database error raises, and the queue retries the run."""
+    async with database.session() as session:
+        try:
+            async with session.begin_nested():
+                refreshed = await refresh_invoice(session, connect, invoice_id, now=now)
+        except InvoiceStateError, InvoiceNotFoundError:
+            return _Outcome.LEFT, None
+        except _SEVDESK_FAILURES as exc:
+            await session.execute(update(Invoice).where(Invoice.id == invoice_id).values(refresh_attempted_at=now))
+            return _Outcome.FAILED, type(exc)
+    return (_Outcome.MISSING if refreshed.missing else _Outcome.REFRESHED), None
