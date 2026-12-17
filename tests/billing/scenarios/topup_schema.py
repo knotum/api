@@ -59,6 +59,7 @@ TopupCase = Literal[
     "one child: the description names no child",
     "several children: each description names its child",
     "one child with two subjects",
+    "one child alone with two subjects: no description names the child",
     "each child at its own rate",
     "a rate valid from the draft's Berlin day",
     "the default rate for a child without one",
