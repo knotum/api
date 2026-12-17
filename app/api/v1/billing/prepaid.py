@@ -4,10 +4,14 @@ from fastapi import APIRouter, Response, status
 
 from app.api.v1.common import DBSession, Page, error_responses
 from app.core.auth import Scope, require_scopes
+from app.services.billing import invoices as invoices_service
 from app.services.billing import prepaid as prepaid_service
 from app.services.billing import statement as statement_service
+from app.services.billing import topups as topups_service
 from app.services.billing.berlin import berlin_day
 from app.services.billing.errors import (
+    InvoiceBlockedError,
+    MixedPayersError,
     PrepaidAccountAlreadyOpenError,
     PrepaidAccountNotFoundError,
     PrepaidAccountNotSettledError,
@@ -15,19 +19,30 @@ from app.services.billing.errors import (
     PrepaidEntryAlreadyVoidedError,
     PrepaidEntryNotFoundError,
     PrepaidEntryNotVoidableError,
+    PreviewOutdatedError,
+    SevdeskRefusedError,
+    SevdeskUnavailableError,
+    TopupAmountOutOfRangeError,
 )
 from app.services.crm.errors import PartyNotFoundError
 
 from .params import (
+    INVOICE_LOCATION,
     PREPAID_ACCOUNT_LOCATION,
     AccountId,
+    BillingConfig,
+    BillingDatabase,
     BillingWriter,
     Charger,
     EntryId,
+    PartIds,
     PrepaidAccountListQuery,
     PrepaidStatementQuery,
+    Sevdesk,
 )
 from .schemas import (
+    InvoiceResponse,
+    PlannedTopupDraftResponse,
     PrepaidAccountCreateRequest,
     PrepaidAccountResponse,
     PrepaidAccountUpdateRequest,
@@ -36,6 +51,9 @@ from .schemas import (
     PrepaidEntryVoidRequest,
     PrepaidSettlementResponse,
     PrepaidStatementResponse,
+    TopupCreateRequest,
+    TopupPreviewRequest,
+    TopupPreviewResponse,
 )
 
 router = APIRouter(prefix="/prepaid-accounts")
@@ -190,3 +208,111 @@ async def close_prepaid_account(account_id: AccountId, session: DBSession) -> Pr
     account is answered as it is."""
     account = await prepaid_service.close_prepaid_account(session, account_id, today=berlin_day(datetime.now(UTC)))
     return PrepaidAccountResponse.from_model(await prepaid_service.prepaid_account_read(session, account.id))
+
+
+_TOPUP_ERRORS = (
+    PrepaidAccountNotFoundError,
+    PrepaidAccountNotSettledError,
+    MixedPayersError,
+    TopupAmountOutOfRangeError,
+)
+
+
+# A preview stores nothing, so it reads (`billing:read`), though it is a `POST`: its body is a selection.
+@router.post(
+    "/{account_id}/topups/preview",
+    dependencies=[require_scopes(Scope.BILLING_READ)],
+    responses=error_responses(*_TOPUP_ERRORS, SevdeskUnavailableError, SevdeskRefusedError),
+)
+async def preview_topup(
+    account_id: AccountId,
+    request: TopupPreviewRequest,
+    session: DBSession,
+    sevdesk: Sevdesk,
+    part_ids: PartIds,
+    settings: BillingConfig,
+) -> TopupPreviewResponse:
+    """Preview a top-up invoice for the account: one position per child and subject - the subject's part, the minutes
+    as hours, the child's rate valid today in Berlin, no date -, the sum beside the account's default top-up, the
+    texts and a fingerprint - or its blockers, with no invoice. Stores nothing and changes no balance.
+
+    Without `positions` it proposes the last top-up's children, subjects and minutes at today's rates (`proposed`);
+    before the account's first top-up it proposes none, with a total of 0, and no error. `minutes` are whole hours;
+    quarter hours only when the total pays the account's minus exactly - else, or with a total below 1 cent,
+    `topup_amount_out_of_range`. A child the account's payer does not pay for now - not among the account's `students`
+    - is `mixed_payers`. A closed account takes no top-up: `prepaid_account_not_settled`. Only a top-up without a
+    blocker reads sevDesk, for the parts' names: a read that fails is `sevdesk_unavailable`, a refused configuration
+    `sevdesk_refused`."""
+    preview = await topups_service.preview_topup(
+        session,
+        sevdesk,
+        account_id,
+        None if request.positions is None else [position.as_request() for position in request.positions],
+        part_ids=part_ids,
+        default_cents_per_hour=settings.default_rate_cents_per_hour,
+        now=datetime.now(UTC),
+    )
+    return TopupPreviewResponse.from_model(preview)
+
+
+# The answer's status depends on the mode, so both bodies are documented here and the response model is left out.
+@router.post(
+    "/{account_id}/topups",
+    status_code=status.HTTP_201_CREATED,
+    response_model=None,
+    responses={
+        status.HTTP_201_CREATED: {
+            "model": InvoiceResponse,
+            "description": "The top-up invoice as stored: `created`, `failed` or `unknown`.",
+        },
+        status.HTTP_200_OK: {
+            "model": PlannedTopupDraftResponse,
+            "description": "In `dry_run`: the draft it would have created; nothing stored, nothing sent.",
+        },
+        **error_responses(
+            *_TOPUP_ERRORS, InvoiceBlockedError, PreviewOutdatedError, SevdeskUnavailableError, SevdeskRefusedError
+        ),
+    },
+)
+async def create_topup(
+    account_id: AccountId,
+    request: TopupCreateRequest,
+    response: Response,
+    database: BillingDatabase,
+    sevdesk: Sevdesk,
+    part_ids: PartIds,
+    settings: BillingConfig,
+    principal: BillingWriter,
+) -> InvoiceResponse | PlannedTopupDraftResponse:
+    """Create the sevDesk draft of a top-up with a preview's positions and fingerprint. The draft carries no credit:
+    no balance changes until sevDesk issues it.
+
+    The preview is repeated: its errors answer as there, a blocker is `invoice_blocked`, and a top-up that would
+    differ now - a rate, a part name, the payer's contact or the day changed - `preview_outdated`; none of them stores
+    or sends anything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly
+    once. The answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum
+    differs or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a reconcile
+    decides). In `dry_run` it answers `200` with the planned draft and stores nothing. The `Location` header of a `201`
+    points to the invoice. A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a refused
+    configuration - no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a database
+    that is not local - `sevdesk_refused`."""
+    created = await topups_service.create_topup(
+        database,
+        sevdesk,
+        account_id,
+        [position.as_request() for position in request.positions],
+        request.fingerprint,
+        part_ids=part_ids,
+        default_cents_per_hour=settings.default_rate_cents_per_hour,
+        principal_type=principal.principal_type,
+        principal_id=str(principal.principal_id),
+        now=datetime.now(UTC),
+    )
+    if isinstance(created, topups_service.PlannedTopupDraft):
+        response.status_code = status.HTTP_200_OK
+        return PlannedTopupDraftResponse.from_model(created)
+    response.headers["Location"] = INVOICE_LOCATION.format(invoice_id=created.id)
+    async with database.session(write=False) as session:
+        return InvoiceResponse.from_model(
+            await invoices_service.get_invoice(session, created.id, now=datetime.now(UTC))
+        )

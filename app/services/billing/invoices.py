@@ -20,7 +20,16 @@ from enum import StrEnum
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Invoice, InvoiceState, Lesson, LessonCharge, SyncSource, SyncState
+from app.core.db.models import (
+    Invoice,
+    InvoiceKind,
+    InvoiceState,
+    Lesson,
+    LessonCharge,
+    SyncSource,
+    SyncState,
+    TopupPosition,
+)
 from app.services.crm.names import display_names, party_ids_matching
 
 from .berlin import berlin_day
@@ -28,6 +37,7 @@ from .charges import active_charge
 from .errors import InvoiceNotFoundError
 from .lessons import LessonRead, lesson_end, lesson_reads
 from .payment_state import OWED, DisplayState, display_state_expression, open_cents_expression
+from .topups import topup_positions
 
 
 def is_open(now: datetime) -> ColumnElement[bool]:
@@ -123,22 +133,30 @@ class InvoiceRead:
     open_cents: int | None
     payer_name: str
     lesson_count: int
+    topup_minutes: int | None
+    """A top-up's positions' minutes summed; ``None`` for a lessons invoice."""
 
 
 _LESSON_COUNT = select(func.count()).where(LessonCharge.invoice_id == Invoice.id).correlate(Invoice).scalar_subquery()
-"""The invoice's charges, voided ones included: a cancelled invoice still counts its lessons."""
+"""The invoice's charges, voided ones included: a cancelled invoice still counts its lessons; a top-up has none."""
+_TOPUP_MINUTES = (
+    select(func.sum(TopupPosition.minutes)).where(TopupPosition.invoice_id == Invoice.id).correlate(Invoice)
+).scalar_subquery()
+"""A top-up's positions' minutes summed: ``NULL`` for an invoice without positions of its own, a lessons invoice."""
+
+type _Row = tuple[Invoice, str, int | None, int, int | None]
 
 
-def _read(display_state: ColumnElement[str], today: date) -> Select[Invoice, str, int | None, int]:
-    return select(Invoice, display_state, open_cents_expression(today), _LESSON_COUNT)
+def _read(display_state: ColumnElement[str], today: date) -> Select[Invoice, str, int | None, int, int | None]:
+    return select(Invoice, display_state, open_cents_expression(today), _LESSON_COUNT, _TOPUP_MINUTES)
 
 
-async def _named(session: AsyncSession, rows: Sequence[tuple[Invoice, str, int | None, int]]) -> list[InvoiceRead]:
+async def _named(session: AsyncSession, rows: Sequence[_Row]) -> list[InvoiceRead]:
     """The rows with their payers' names, read in one statement whatever their number."""
     names = await display_names(session, {invoice.payer_party_id for invoice, *_ in rows})
     return [
-        InvoiceRead(invoice, DisplayState(state), open_cents, names[invoice.payer_party_id], lesson_count)
-        for invoice, state, open_cents, lesson_count in rows
+        InvoiceRead(invoice, DisplayState(state), open_cents, names[invoice.payer_party_id], lesson_count, minutes)
+        for invoice, state, open_cents, lesson_count, minutes in rows
     ]
 
 
@@ -151,18 +169,21 @@ async def list_invoices(
     view: InvoiceView = InvoiceView.ALL,
     q: str | None = None,
     payer_id: uuid.UUID | None = None,
+    kind: InvoiceKind | None = None,
 ) -> tuple[list[InvoiceRead], int]:
     """Return one page of the invoices of ``view`` read at ``now``, newest first - by invoice date, then by creation,
     then by id, so a page is stable - plus their number.
 
-    ``q`` keeps the invoices whose sevDesk number holds every word of it, or whose payer every word matches by the
-    CRM's search rule (``party_ids_matching``); ``payer_id`` those of one payer. A page costs a fixed number of
-    statements, whatever it holds."""
+    ``q`` keeps the invoices whose sevDesk number holds every word of it, or whose payer every word matches by the CRM's
+    search rule (``party_ids_matching``); ``payer_id`` those of one payer; ``kind`` those of one kind. A page costs a
+    fixed number of statements, whatever it holds."""
     today = berlin_day(now)
     display_state = display_state_expression(today)
     filters = [in_view(view, display_state)]
     if payer_id is not None:
         filters.append(Invoice.payer_party_id == payer_id)
+    if kind is not None:
+        filters.append(Invoice.kind == kind)
     if q is not None and q.split():
         number = and_(*(Invoice.sevdesk_number.icontains(word, autoescape=True) for word in q.split()))
         filters.append(or_(number, Invoice.payer_party_id.in_(await party_ids_matching(session, q))))
@@ -249,12 +270,12 @@ class HistoryEntry:
 @dataclass(frozen=True, slots=True)
 class InvoicePosition:
     """A charge of the invoice as frozen at the create - an active or a voided one - with its lesson's start and
-    subject and its student's name."""
+    subject and its student's name; or a top-up's position as sent, with no lesson, no start and never voided."""
 
-    lesson_id: uuid.UUID
+    lesson_id: uuid.UUID | None
     student_id: uuid.UUID
     student_name: str
-    starts_at: datetime
+    starts_at: datetime | None
     minutes: int
     subject: str
     part_name: str
@@ -273,9 +294,28 @@ class InvoiceDetail:
 
 
 async def get_invoice_detail(session: AsyncSession, invoice_id: uuid.UUID, *, now: datetime) -> InvoiceDetail:
-    """The invoice read at ``now`` with its charges by start and its history; ``InvoiceNotFoundError`` for an id
-    without one."""
+    """The invoice read at ``now`` with its charges by start - a top-up's positions in the order they were sent - and
+    its history; ``InvoiceNotFoundError`` for an id without one."""
     read = await get_invoice(session, invoice_id, now=now)
+    if read.invoice.kind is InvoiceKind.TOPUP:
+        sent = await topup_positions(session, [invoice_id])
+        names = await display_names(session, {row.student_party_id for row in sent})
+        positions = [
+            InvoicePosition(
+                lesson_id=None,
+                student_id=row.student_party_id,
+                student_name=names[row.student_party_id],
+                starts_at=None,
+                minutes=row.minutes,
+                subject=row.subject,
+                part_name=row.part_name,
+                description=row.description,
+                amount_cents=row.amount_cents,
+                voided_at=None,
+            )
+            for row in sent
+        ]
+        return InvoiceDetail(read, positions, history(read, positions))
     charges = (
         await session.execute(
             select(LessonCharge, Lesson.starts_at, Lesson.subject)

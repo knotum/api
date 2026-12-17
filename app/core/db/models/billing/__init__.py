@@ -1,6 +1,6 @@
 from .calendar_alias import CalendarAlias
 from .calendar_event import CalendarEvent
-from .invoice import Invoice, InvoiceState
+from .invoice import Invoice, InvoiceKind, InvoiceState
 from .lesson import CancellationChannel, CancellationKind, CancellationReason, Lesson, LessonStatus
 from .lesson_charge import LessonCharge, RateSource
 from .manual_payer import ManualPayer
@@ -9,6 +9,7 @@ from .prepaid_account import PrepaidAccount
 from .prepaid_entry import PrepaidEntry, PrepaidEntryKind
 from .rate import Rate
 from .sync_state import SyncSource, SyncState
+from .topup_position import TopupPosition
 
 __all__ = [
     "CalendarAlias",
@@ -17,6 +18,7 @@ __all__ = [
     "CancellationKind",
     "CancellationReason",
     "Invoice",
+    "InvoiceKind",
     "InvoiceState",
     "Lesson",
     "LessonCharge",
@@ -30,4 +32,5 @@ __all__ = [
     "RateSource",
     "SyncSource",
     "SyncState",
+    "TopupPosition",
 ]

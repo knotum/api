@@ -10,6 +10,10 @@ POSITION_DESCRIPTION = "<Wt>, <TT>.<MM>.<JJJJ> → <HH:MM>–<HH:MM>"
 """A lesson's position."""
 POSITION_DESCRIPTION_WITH_NAME = "<Vorname> / <Wt>, <TT>.<MM>.<JJJJ> → <HH:MM>–<HH:MM>"
 """A lesson's position on an invoice that holds lessons of several children."""
+TOPUP_POSITION_DESCRIPTION = "Vorauszahlung für kommende Unterrichtsstunden"
+"""A top-up's position, for one child (M4)."""
+TOPUP_POSITION_DESCRIPTION_WITH_NAME = "<Vorname> / Vorauszahlung für kommende Unterrichtsstunden"
+"""A top-up's position on a top-up for several children (M4)."""
 WEEKDAYS = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 """``<Wt>``, Monday first, as ``date.weekday()`` counts."""
 
