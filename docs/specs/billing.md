@@ -2630,7 +2630,8 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
   2026-12-10_); `TopupPosition.student_party_id` joins `EXTERNAL_LINKS`;
   the top-up preview and create on the path of SF5-4 and SF6-1, with the request of
   [Credit accounts](#credit-accounts) (_amended 2026-12-10_); the top-up texts. The top-up scenarios land in their
-  own PR first.
+  own PR first. The invoice list's `kind`, `prepaid_account_id` and `topup_minutes` and its filter `kind`, which
+  SF6-4 left for the column this slice adds (SF6-4's _Built_ note).
 - _Tests that change:_ `BILLING_ROWS` in `tests/db/crm/test_crm_party_delete_api.py` gains `topup_position`;
   `test_the_billing_party_references_are_lesson_and_rate_and_restrict` in `tests/db/models/test_billing_models.py`
   gains `topup_position.student_party_id`. No scenario or golden file.

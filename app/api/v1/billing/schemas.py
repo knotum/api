@@ -1149,11 +1149,14 @@ class InvoicePositionResponse(ApiModel):
     student_name: str
     """The student's name as the CRM shows it."""
     starts_at: AwareDatetime
-    """When the lesson starts."""
+    """When the lesson starts now: a charge stores no start. While the charge counts, the lesson cannot be edited;
+    once it is voided - the invoice cancelled, discarded or failed - the lesson may move, and this shows the new start
+    while `description` keeps the text that was sent."""
     minutes: int
     """The lesson's minutes as charged."""
     subject: str
-    """The lesson's subject label (`Mathe`)."""
+    """The lesson's subject label (`Mathe`) now: a charge stores no subject, so after a void it may differ from what
+    was sent, as `starts_at` may."""
     part_name: str
     """The position's name as sent: the sevDesk part's name."""
     description: str
