@@ -1,0 +1,34 @@
+{
+  "id": "topup-first-proposal",
+  "title": "The proposal before the account's first top-up: no positions and a total of 0",
+  "notes": "The account has had no top-up yet, and the preview gets no positions: it proposes none, answers a total of 0 beside the default top-up and plans no invoice - without an error. The maintainer then names the children and hours of the account read's students. A preview that refused it (topup_amount_out_of_range) or proposed every child with 0 minutes would answer what the create refuses.",
+  "covers": ["the proposal before the first top-up"],
+  "input": {
+    "now": "2026-12-17T08:00:00Z",
+    "default_rate_cents_per_hour": 3000,
+    "sevdesk": {
+      "contact_person_id": 11,
+      "hour_unit_id": 12,
+      "parts": {
+        "Mathe": {"id": 31, "name": "Mathe-Online"}
+      }
+    },
+    "payer": {"key": "A", "sevdesk_contact_id": 21},
+    "students": [
+      {"key": "B", "firstname": "Student B", "lastname": "Example"}
+    ],
+    "rates": [
+      {"student": "B", "valid_from": "2026-09-01", "cents_per_hour": 3200}
+    ],
+    "account": {"default_topup_cents": 10000, "balance_cents": 0},
+    "last_topup": null,
+    "positions": null
+  },
+  "expected": {
+    "positions": [],
+    "total_cents": 0,
+    "total_notes": "No last top-up, so no positions: a total of 0 cents; the default top-up of 10000 cents is shown beside it.",
+    "default_topup_cents": 10000,
+    "invoice": null
+  }
+}

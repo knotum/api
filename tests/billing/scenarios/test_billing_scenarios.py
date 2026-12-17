@@ -1,6 +1,7 @@
 """BIL-46: the golden scenarios of billing (SF5-1) load, validate against their schema and cover SF5-1's set; the
 builders plan each scenario's invoice exactly (SF5-2). The golden credit statements (SFP-1c) load, validate against
-theirs and cover SFP-1c's set; the statement equals each on Postgres (``tests/db/billing``)."""
+theirs and cover SFP-1c's set; the statement equals each on Postgres (``tests/db/billing``). The golden top-up
+invoices (SFP-2a) load, validate against theirs and cover SFP-2a's set."""
 
 import uuid
 from pathlib import Path
@@ -10,9 +11,11 @@ import pytest
 from app.services.billing.builder import BillableLesson, Part, PlannedInvoice, StudentRate, build_invoice
 from tests.billing.scenarios.schema import CASES, Scenario
 from tests.billing.scenarios.statement_schema import STATEMENT_CASES, StatementScenario
+from tests.billing.scenarios.topup_schema import TOPUP_CASES, TopupScenario
 
 SCENARIOS = sorted(Path(__file__).resolve().parent.glob("*.json"))
 STATEMENTS = sorted((Path(__file__).resolve().parent / "statements").glob("*.json"))
+TOPUPS = sorted((Path(__file__).resolve().parent / "topups").glob("*.json"))
 
 
 @pytest.mark.parametrize("path", SCENARIOS, ids=[path.stem for path in SCENARIOS])
@@ -39,6 +42,19 @@ def test_the_golden_statements_cover_every_case_sfp_1c_names():
     covered = {case for path in STATEMENTS for case in StatementScenario.model_validate_json(path.read_bytes()).covers}
 
     assert covered == STATEMENT_CASES
+
+
+@pytest.mark.parametrize("path", TOPUPS, ids=[path.stem for path in TOPUPS])
+def test_a_golden_topup_validates_against_its_schema(path: Path):
+    scenario = TopupScenario.model_validate_json(path.read_bytes())
+
+    assert scenario.id == path.stem
+
+
+def test_the_golden_topups_cover_every_case_sfp_2a_names():
+    covered = {case for path in TOPUPS for case in TopupScenario.model_validate_json(path.read_bytes()).covers}
+
+    assert covered == TOPUP_CASES
 
 
 @pytest.mark.parametrize("path", SCENARIOS, ids=[path.stem for path in SCENARIOS])

@@ -1,0 +1,110 @@
+{
+  "id": "topup-one-child",
+  "title": "A top-up for one child: whole hours of one subject at the child's rate",
+  "notes": "One child, one subject, three hours. The description names no child (TOPUP_POSITION_DESCRIPTION), the position carries no date, the quantity is the hours. The request's positions win over the last top-up's composition, which only a preview without positions proposes. The default top-up is shown beside the sum and not applied: 96.00 EUR stays 96.00 EUR.",
+  "covers": ["one child: the description names no child"],
+  "input": {
+    "now": "2026-12-14T10:00:00Z",
+    "default_rate_cents_per_hour": 3000,
+    "sevdesk": {
+      "contact_person_id": 11,
+      "hour_unit_id": 12,
+      "parts": {
+        "Mathe": {"id": 31, "name": "Mathe-Online"},
+        "Informatik": {"id": 32, "name": "Informatik-Online"}
+      }
+    },
+    "payer": {"key": "A", "sevdesk_contact_id": 21},
+    "students": [
+      {"key": "B", "firstname": "Student B", "lastname": "Example"}
+    ],
+    "rates": [
+      {"student": "B", "valid_from": "2026-09-01", "cents_per_hour": 3200}
+    ],
+    "account": {"default_topup_cents": 10000, "balance_cents": 250},
+    "last_topup": [
+      {"student": "B", "subject": "Mathe", "minutes": 120, "rate_cents_per_hour": 3200}
+    ],
+    "positions": [
+      {"student": "B", "subject": "Mathe", "minutes": 180}
+    ]
+  },
+  "expected": {
+    "positions": [
+      {
+        "student": "B",
+        "subject": "Mathe",
+        "part_name": "Mathe-Online",
+        "description": "Vorauszahlung für kommende Unterrichtsstunden",
+        "minutes": 180,
+        "quantity": "3",
+        "rate_cents_per_hour": 3200,
+        "rate_source": "student",
+        "amount_cents": 9600,
+        "notes": "B's rate from 01.09.2026 is valid on 14.12.2026: 3200 cents/h. 180 / 15 = 12 quarter hours; 3200 / 4 = 800 cents; 12 x 800 = 9600 cents (96.00 EUR). Quantity 180 / 60 = 3."
+      }
+    ],
+    "total_cents": 9600,
+    "total_notes": "9600 cents (96.00 EUR); the default top-up of 10000 cents is shown beside it. now is 10:00Z = 11:00 Berlin (CET) on Monday 14.12.2026: invoice date and delivery date, no delivery range.",
+    "default_topup_cents": 10000,
+    "invoice": {
+      "invoice_date": "2026-12-14",
+      "delivery_from": "2026-12-14",
+      "delivery_until": null,
+      "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+      "head_text": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+      "foot_text": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+      "tax_text": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+      "time_to_pay_days": 14,
+      "save_invoice": {
+        "method": "POST",
+        "path": "/Invoice/Factory/saveInvoice",
+        "body": {
+          "invoice": {
+            "objectName": "Invoice",
+            "mapAll": true,
+            "invoiceDate": "2026-12-14",
+            "deliveryDate": "2026-12-14",
+            "contact": {"id": 21, "objectName": "Contact"},
+            "contactPerson": {"id": 11, "objectName": "SevUser"},
+            "status": 100,
+            "invoiceType": "RE",
+            "currency": "EUR",
+            "taxRule": {"id": 11, "objectName": "TaxRule"},
+            "taxRate": 0,
+            "discount": 0,
+            "taxText": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+            "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+            "headText": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+            "footText": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+            "timeToPay": 14
+          },
+          "invoicePosSave": [
+            {
+              "objectName": "InvoicePos",
+              "mapAll": true,
+              "name": "Mathe-Online",
+              "text": "Vorauszahlung für kommende Unterrichtsstunden",
+              "quantity": "3",
+              "price": "32.00",
+              "taxRate": "0",
+              "unity": {"id": 12, "objectName": "Unity"},
+              "part": {"id": 31, "objectName": "Part"}
+            }
+          ],
+          "invoicePosDelete": null,
+          "discountSave": null,
+          "discountDelete": null,
+          "takeDefaultAddress": true
+        }
+      }
+    }
+  },
+  "pending": [
+    {"field": "expected.invoice.head_text", "question": "Decide 2 of the PR (M3): a top-up's head text. Built as the spec holds it today: HEAD_TEXT, as for any invoice."},
+    {"field": "expected.invoice.save_invoice.body.invoice.headText", "question": "Decide 2 of the PR (M3): the same head text in the request."},
+    {"field": "expected.invoice.foot_text", "question": "Decide 2 of the PR (M2): TOPUP_CREDIT_SENTENCE is pending approval, so a top-up carries FOOT_TEXT unchanged."},
+    {"field": "expected.invoice.save_invoice.body.invoice.footText", "question": "Decide 2 of the PR (M2): the same foot text in the request."},
+    {"field": "expected.positions.*.quantity", "question": "Decide 3 of #450: the quantity's form on the wire. Proposed: the client's minimal form (3)."}
+  ]
+}
