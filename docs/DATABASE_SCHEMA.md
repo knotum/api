@@ -11,7 +11,8 @@ under `app/core/db/models/` - keep it in sync when models change.
 - `auth` - OAuth2 application clients, secrets, scope grants per mode, user accounts (stored roles, sessions, one-time tokens), and the auth audit trail
 - `system` - internal runtime state (background-worker liveness heartbeats, the knotum API's own job queue)
 - `billing` - lessons, students' rates, payers billed by hand, calendar aliases, the lesson calendar's
-  occurrences, how current billing's copies are, invoices and the charges of their lessons
+  occurrences, how current billing's copies are, invoices and the charges of their lessons, credit accounts and
+  their credits
   ([billing spec](specs/billing.md))
 - `calendar` - the lesson mailboxes whose events get their category
   ([calendar-categories spec](specs/calendar-categories.md))
@@ -316,8 +317,8 @@ UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_d
 ## Billing Schema
 
 Lessons, the rates they are billed at, who pays for them and whose block is deferred, the names the lesson calendar
-uses for students, its occurrences as the import last saw them, how current the import is, and the invoices with the
-charges of their lessons ([billing spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the
+uses for students, its occurrences as the import last saw them, how current the import is, the invoices with the
+charges of their lessons, and the payers' credit accounts with their credits ([billing spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the
 database for lessons and rates: cents per hour are divisible by 4 and minutes by 15, so every amount is a whole cent.
 `billing.lesson_charge` copies minutes and rate without a check of its own.
 
@@ -328,6 +329,7 @@ billing.cancellation_channel = ('whatsapp', 'phone', 'email')
 billing.cancellation_reason = ('emergency', 'school', 'other')
 billing.invoice_state = ('pending', 'created', 'failed', 'unknown', 'issued', 'cancelled', 'discarded')
 billing.rate_source = ('default', 'student', 'lesson')
+billing.prepaid_entry_kind = ('topup', 'adjustment')
 
 -- billing.rate  (a student's own rate from a day on)
 id UUID PRIMARY KEY DEFAULT uuid4
@@ -449,13 +451,43 @@ UNIQUE (lesson_id) WHERE voided_at IS NULL  -- uq_lesson_charge_active: one acti
 INDEX (lesson_id)                         -- ix_lesson_charge_lesson_id: any charge, voided ones included
 INDEX (invoice_id)                        -- ix_lesson_charge_invoice_id
 INDEX (student_party_id)                  -- ix_lesson_charge_student_party_id
+
+-- billing.prepaid_account  (a payer's credit account; its window is [opened_on, closed_on))
+id UUID PRIMARY KEY DEFAULT uuid4
+payer_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT
+opened_on DATE NOT NULL                   -- the first Berlin day of the window
+closed_on DATE NULL                       -- exclusive; NULL while the account is open
+default_topup_cents INTEGER NOT NULL DEFAULT 10000
+                                          -- ck_prepaid_account_default_topup_cents: BETWEEN 1 AND 500000
+note TEXT NULL
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+UNIQUE (payer_party_id) WHERE closed_on IS NULL  -- uq_prepaid_account_payer_open: one open account per payer
+INDEX (payer_party_id)                    -- ix_prepaid_account_payer_party_id: every account, closed ones included
+
+-- billing.prepaid_entry  (a credit on a credit account; never deleted, voided instead - debits are charges)
+id UUID PRIMARY KEY DEFAULT uuid4
+prepaid_account_id UUID NOT NULL REFERENCES billing.prepaid_account(id)
+kind prepaid_entry_kind NOT NULL
+amount_cents INTEGER NOT NULL             -- ck_prepaid_entry_amount: topup > 0, adjustment <> 0
+effective_on DATE NOT NULL
+invoice_id UUID NULL REFERENCES billing.invoice(id)  -- ck_prepaid_entry_source: set exactly for a topup
+note TEXT NULL                            -- ck_prepaid_entry_note: an adjustment's holds a non-whitespace character
+principal_type TEXT NOT NULL              -- who wrote it, as in auth.auth_audit_log
+principal_id TEXT NOT NULL
+voided_at TIMESTAMPTZ NULL                -- NULL while the entry counts
+void_reason TEXT NULL
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+UNIQUE (invoice_id) WHERE voided_at IS NULL  -- uq_prepaid_entry_invoice_active: one active credit per top-up
+INDEX (prepaid_account_id)                -- ix_prepaid_entry_prepaid_account_id
 ```
 
 `lesson.payer_party_id` is the CRM's payer at the moment the lesson became billable, so a later change of `pays_for`
 leaves it as it was; it is empty while the lesson is not billable and when the student had several payers then.
 
 No table stores "billed" or a link from a lesson to its invoice: a lesson is billed while it has an active charge
-(`voided_at IS NULL`), and open while it is billable, has ended and has none.
+(`voided_at IS NULL`), and open while it is billable, has ended and has none. No table stores a balance either: an
+account's balance is the sum of its active entries - from SFP-1b minus its active charges - and an account starts at
+0 (decision U).
 
 ## Calendar Schema
 

@@ -286,8 +286,10 @@ EVE = datetime(2026, 12, 23, 22, 59, tzinfo=UTC)
         pytest.param("invoice", datetime(2026, 12, 23, 23, 0, tzinfo=UTC), BlockState.READY, None, [], id="until"),
         # A deferral holds a blocked `invoice` block and keeps its blockers listed.
         pytest.param("no contact", EVE, BlockState.DEFERRED, date(2026, 12, 24), ["no_sevdesk_contact"], id="blocker"),
-        # The route `manual` never becomes an invoice: blocked while deferred, the deferral's day still shown.
+        # The routes `manual` and `prepaid` never become an invoice: blocked while deferred, the deferral's day still
+        # shown; a `prepaid` block names the account it is settled to.
         pytest.param("manual", EVE, BlockState.BLOCKED, date(2026, 12, 24), ["manual_payer"], id="manual"),
+        pytest.param("prepaid", EVE, BlockState.BLOCKED, date(2026, 12, 24), ["prepaid_payer"], id="prepaid"),
     ],
 )
 async def test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_lets_it_go_on_that_day(
@@ -306,6 +308,10 @@ async def test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_
         await _link(client, student)
     if route == "manual":
         assert (await client.put(f"/parties/{student}/manual-billing", json={})).status_code == 200
+    account_id = None
+    if route == "prepaid":
+        opened = await client.post("/prepaid-accounts", json={"payer_id": str(student), "opened_on": "2026-11-01"})
+        account_id = uuid.UUID(opened.json()["id"])
     first = await _held(client, student, _nov(2))
     await payers.put_deferral(session, student, until=date(2026, 12, 24), now=NOW, **BY)
     joined = await _held(client, student, _nov(9))
@@ -313,7 +319,7 @@ async def test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_
     (block,) = await _blocks_at(session, now)
     summary = await blocks.block_summary(session, now=now, default_cents_per_hour=3000, part_ids=PART_IDS)
 
-    assert (block.state, block.deferred_until) == (state, deferred_until)
+    assert (block.state, block.deferred_until, block.prepaid_account_id) == (state, deferred_until, account_id)
     assert [finding.code for finding in block.blockers] == blockers
     assert block.lesson_ids == (uuid.UUID(first), uuid.UUID(joined))
     deferred = state is BlockState.DEFERRED

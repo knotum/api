@@ -61,6 +61,7 @@ def test_the_billing_party_references_are_lesson_and_rate_and_restrict():
         "invoice.payer_party_id",
         "lesson_charge.student_party_id",
         "payer_deferral.payer_party_id",
+        "prepaid_account.payer_party_id",
     }
     assert {foreign_key.ondelete for column in references for foreign_key in column.foreign_keys} == {"RESTRICT"}
 

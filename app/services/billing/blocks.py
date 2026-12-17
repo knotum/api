@@ -8,9 +8,10 @@ sevDesk read (``preview.lesson_findings``), so neither rule exists twice. A defe
 groups and never blocks: the preview and the create never read it.
 
 Reads only, at a fixed number of statements whatever the number of blocks: the open lessons, their reads, the
-students' payers now, the payers' sevDesk links and deferrals, and the students' next planned lessons. Every block is
-built before a page is cut, since a block's state needs all of its lessons. ``prepaid_account_id`` stays ``None``
-until SFP-1a brings the credit accounts and the route ``prepaid``.
+students' payers now, the payers' sevDesk links and deferrals, and the students' next planned lessons. Every block
+is built before a page is cut, since a block's state needs all of its lessons. A ``prepaid`` block names the open
+account it is settled to (``prepaid_account_id``): the one whose window routed its lessons, as their reads carry it
+(``routed_account_id``), so the route and the account come from the same marks.
 """
 
 import enum
@@ -72,7 +73,7 @@ class PayerBlock:
     deferred_until: date | None
     """The ``until`` of the payer's active deferral."""
     prepaid_account_id: uuid.UUID | None
-    """The open credit account a ``prepaid`` block is settled to; ``None`` until SFP-1a."""
+    """The open credit account a ``prepaid`` block is settled to; ``None`` on every other route."""
     state: BlockState
     blockers: tuple[Finding[PreviewBlocker], ...]
     warnings: tuple[Finding[PreviewWarning], ...]
@@ -237,7 +238,7 @@ def _block(reads: Sequence[LessonRead], context: _Context) -> PayerBlock:
         next_lesson_on=next_lesson_on,
         until_next_lesson=until_next_lesson,
         deferred_until=deferred_until,
-        prepaid_account_id=None,
+        prepaid_account_id=first.routed_account_id,
         state=state,
         blockers=found,
         warnings=findings(warnings),
