@@ -91,3 +91,13 @@ type UserTokenResult = IssuedUserToken | TokenDenial
 
 type ExchangeResult = CreatedAccessToken | TokenDenial
 """The outcome of ``exchange_discord_user``: a person's access token - no refresh token, no session - or the denial."""
+
+
+class PasswordChangeDenial(StrEnum):
+    """Why a person's own password change was refused: the ``code`` of the answer.
+
+    Returned, never raised (user-authentication spec, decision O): a wrong current password counts toward the login
+    lockout and is audited, and raising would roll both back.
+    """
+
+    INVALID_CURRENT_PASSWORD = "invalid_current_password"

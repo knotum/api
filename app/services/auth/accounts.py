@@ -6,11 +6,13 @@ account by an active Discord link.
 """
 
 import uuid
+from datetime import datetime, timedelta
 
 from sqlalchemy import ColumnElement, Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.auth.config import AuthSettings
 from app.core.db.models import UserAccount
 
 from .discord_links import active_link_party_id
@@ -54,6 +56,20 @@ async def find_user_account_by_discord_user(session: AsyncSession, discord_user_
 async def find_user_account_by_party(session: AsyncSession, party_id: uuid.UUID) -> UserAccount | None:
     """Return the account of the party, or ``None``: a party has at most one."""
     return await session.scalar(select(UserAccount).where(UserAccount.party_id == party_id))
+
+
+def is_login_locked(account: UserAccount, *, now: datetime) -> bool:
+    """Whether wrong passwords have locked the account's password login (``locked_until`` still ahead)."""
+    return account.locked_until is not None and account.locked_until > now
+
+
+def count_failed_login(account: UserAccount, settings: AuthSettings, *, now: datetime) -> None:
+    """Count a wrong password - at a login or a password change, one counter for both; from the threshold on, lock
+    for 1 minute, doubling per failure up to the maximum."""
+    account.failed_login_count += 1
+    beyond = account.failed_login_count - settings.login_lockout_threshold
+    if beyond >= 0:
+        account.locked_until = now + timedelta(minutes=min(settings.login_lockout_max_minutes, 2**beyond))
 
 
 def _account(condition: ColumnElement[bool]) -> Select[UserAccount]:

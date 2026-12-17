@@ -93,3 +93,17 @@ class UserPrincipal(Principal):
     @property
     def subject(self) -> str:
         return f"user:{self.principal_id}"
+
+
+@dataclass(frozen=True)
+class PasswordCaller:
+    """A person whose token comes from a password login, as a route that demands one receives them: the principal and
+    the session that login opened (``sid``). ``require_password_login`` builds it, so no route matches ``login``."""
+
+    principal: UserPrincipal
+    session_id: uuid.UUID
+
+    @property
+    def user_id(self) -> uuid.UUID:
+        """The person's user account."""
+        return self.principal.principal_id

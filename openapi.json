@@ -2311,6 +2311,41 @@
         "title": "Page[UserAccountListItem]",
         "type": "object"
       },
+      "Page_UserSessionListItem_": {
+        "properties": {
+          "items": {
+            "description": "The items of this page, in the order of the list.",
+            "items": {
+              "$ref": "#/components/schemas/UserSessionListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "The page size that was applied.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of items skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of items matching the request across all pages.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[UserSessionListItem]",
+        "type": "object"
+      },
       "PartyDetail": {
         "discriminator": {
           "mapping": {
@@ -2396,6 +2431,33 @@
         ],
         "title": "PartyType",
         "type": "string"
+      },
+      "PasswordChangeRequest": {
+        "description": "Body of `POST /me/password`: the person's current password and the one to replace it.",
+        "properties": {
+          "current_password": {
+            "description": "The password the person logs in with now. A wrong one counts toward the lock of the password login.",
+            "examples": [
+              "correct horse battery staple"
+            ],
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_password": {
+            "description": "The password to set: 8 to 128 characters, no further rules.",
+            "examples": [
+              "another horse battery staple"
+            ],
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChangeRequest",
+        "type": "object"
       },
       "PasswordRedeemRequest": {
         "description": "Body of `POST /password/redeem`: a one-time token and the password to set with it.",
@@ -3373,6 +3435,68 @@
           }
         },
         "title": "UserAccountUpdateRequest",
+        "type": "object"
+      },
+      "UserSessionListItem": {
+        "description": "A live session of the caller's own account: one login through a client - never its refresh token.",
+        "properties": {
+          "client_id": {
+            "description": "Client ID of the application client the person logged in through.",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "client_name": {
+            "description": "Display name of that client.",
+            "title": "Client Name",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When the person logged in.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "current": {
+            "description": "Whether this is the session the calling token belongs to.",
+            "title": "Current",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "description": "When the session ends for good; refreshing does not extend it.",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID of the session; end it with `DELETE /me/sessions/{session_id}`.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the session was last refreshed; `null` until its first refresh.",
+            "title": "Last Used At"
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "client_name",
+          "created_at",
+          "last_used_at",
+          "expires_at",
+          "current"
+        ],
+        "title": "UserSessionListItem",
         "type": "object"
       },
       "WorkerHealthCheckResponse": {
@@ -5311,6 +5435,404 @@
           }
         ],
         "summary": "Get Me",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/me/password": {
+      "post": {
+        "description": "Change the caller's password; it needs the current one and a token from a password login.\n\nA wrong current password counts toward the lock of the password login, and while it is locked the current\npassword is refused even when right - the same `invalid_current_password` for both. A change ends every other\nsession of the account and its unused invitation and reset tokens; the caller's session stays.",
+        "operationId": "auth_change_my_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: account:self"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "user_account_not_found": {
+                    "value": {
+                      "code": "user_account_not_found",
+                      "detail": "User account not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "User account not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "user_account_state": {
+                    "value": {
+                      "code": "user_account_state",
+                      "detail": "The state of the user account does not allow this"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The state of the user account does not allow this"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_current_password": {
+                    "value": {
+                      "code": "invalid_current_password",
+                      "detail": "The current password is wrong"
+                    }
+                  },
+                  "validation_error": {
+                    "value": {
+                      "code": "validation_error",
+                      "detail": "Request validation failed",
+                      "errors": [
+                        {
+                          "loc": [
+                            "query",
+                            "limit"
+                          ],
+                          "message": "Input should be less than or equal to 100",
+                          "type": "less_than_equal"
+                        }
+                      ]
+                    }
+                  },
+                  "weak_password": {
+                    "value": {
+                      "code": "weak_password",
+                      "detail": "Password must be text of 8 to 128 characters"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The current password is wrong / Password must be text of 8 to 128 characters"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "account:self"
+            ]
+          }
+        ],
+        "summary": "Change My Password",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/me/sessions": {
+      "get": {
+        "description": "List the caller's live sessions - every login of their account that has not ended - oldest first.",
+        "operationId": "auth_list_my_sessions",
+        "parameters": [
+          {
+            "description": "Maximum number of items to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items to skip before the first returned item.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of items to skip before the first returned item.",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_UserSessionListItem_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: account:self"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "account:self"
+            ]
+          }
+        ],
+        "summary": "List My Sessions",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/me/sessions/{session_id}": {
+      "delete": {
+        "description": "End one of the caller's live sessions, the current one included, so its refresh token stops working.\n\nIts access tokens live out their short lifetime. A session of another person answers like an unknown one.",
+        "operationId": "auth_revoke_my_session",
+        "parameters": [
+          {
+            "description": "ID of one of the caller's sessions.",
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "description": "ID of one of the caller's sessions.",
+              "examples": [
+                "5c1d7e2a-3b4f-4a6e-9d8c-7b6a5f4e3d2c"
+              ],
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: account:self"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "user_session_not_found": {
+                    "value": {
+                      "code": "user_session_not_found",
+                      "detail": "Session not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Session not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "account:self"
+            ]
+          }
+        ],
+        "summary": "Revoke My Session",
         "tags": [
           "auth"
         ]

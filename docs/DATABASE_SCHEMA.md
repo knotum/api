@@ -245,7 +245,7 @@ role user_account_role_name NOT NULL
 created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 PRIMARY KEY (user_account_id, role)
 
--- auth.user_session  (one row per login through a client; only that client may refresh or revoke it)
+-- auth.user_session  (one row per login through a client; only that client may refresh or revoke it - and the person end it)
 id UUID PRIMARY KEY DEFAULT uuid4          -- the token's sid
 user_account_id UUID NOT NULL REFERENCES auth.user_account(id) ON DELETE CASCADE
 application_client_id UUID NOT NULL REFERENCES auth.application_client(id) ON DELETE CASCADE
@@ -256,7 +256,7 @@ rotated_at TIMESTAMPTZ NULL
 expires_at TIMESTAMPTZ NOT NULL            -- absolute
 last_used_at TIMESTAMPTZ NULL
 revoked_at TIMESTAMPTZ NULL                -- NULL = live
-revoked_reason TEXT NULL                   -- logout, password_reset, account_disabled, admin, reuse_detected
+revoked_reason TEXT NULL                   -- logout, password_reset, password_change, account_disabled, admin, reuse_detected
 created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 INDEX (user_account_id), INDEX (application_client_id)
 INDEX (expires_at)  -- ix_user_session_expires_at

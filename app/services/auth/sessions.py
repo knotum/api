@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import cast
 
-from sqlalchemy import CursorResult, or_, select, update
+from sqlalchemy import ColumnElement, CursorResult, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.principal import ApplicationPrincipal
@@ -41,6 +41,8 @@ class SessionRevokedReason(StrEnum):
     ACCOUNT_DISABLED = "account_disabled"
     ADMIN = "admin"
     REUSE_DETECTED = "reuse_detected"
+    PASSWORD_CHANGE = "password_change"
+    """The person changed their password: every session but the one they changed it through."""
 
 
 class RefreshTokenState(StrEnum):
@@ -98,6 +100,15 @@ async def lock_session_by_refresh_token(
         )
         .with_for_update()
         .execution_options(populate_existing=True)
+    )
+
+
+def live_sessions_of(user_id: uuid.UUID, *, now: datetime) -> ColumnElement[bool]:
+    """The condition of the account's live sessions: neither revoked nor expired."""
+    return and_(
+        UserSession.user_account_id == user_id,
+        UserSession.revoked_at.is_(None),
+        UserSession.expires_at > now,
     )
 
 
@@ -163,24 +174,25 @@ async def revoke_user_sessions(session: AsyncSession, user_id: uuid.UUID, *, act
 
 
 async def revoke_sessions(
-    session: AsyncSession, user_id: uuid.UUID, *, reason: SessionRevokedReason, actor: Actor
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    reason: SessionRevokedReason,
+    actor: Actor,
+    except_session_id: uuid.UUID | None = None,
 ) -> int:
-    """Revoke the live sessions of the account and return how many there were.
+    """Revoke the live sessions of the account - all of them, or all but ``except_session_id`` - and return how many
+    there were.
 
     A session that is already revoked keeps its reason and timestamp - the first revocation is the one
     that happened - and an expired one is left as it is. Revoking at least one writes ``session.revoked``,
     revoking none records nothing.
     """
     now = datetime.now(UTC)
-    statement = (
-        update(UserSession)
-        .where(
-            UserSession.user_account_id == user_id,
-            UserSession.revoked_at.is_(None),
-            UserSession.expires_at > now,
-        )
-        .values(revoked_at=now, revoked_reason=reason)
-    )
+    condition = live_sessions_of(user_id, now=now)
+    if except_session_id is not None:
+        condition = and_(condition, UserSession.id != except_session_id)
+    statement = update(UserSession).where(condition).values(revoked_at=now, revoked_reason=reason)
     # ``execute`` is typed as ``Result``; a Core UPDATE always yields a ``CursorResult`` with ``rowcount``.
     revoked = cast(CursorResult, await session.execute(statement)).rowcount
     if revoked:

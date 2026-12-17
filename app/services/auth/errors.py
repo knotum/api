@@ -115,6 +115,16 @@ class WeakPasswordError(UserAccountManagementError, DomainValidationError):
     message = f"Password must be text of {MIN_PASSWORD_LENGTH} to {MAX_PASSWORD_LENGTH} characters"
 
 
+class UserSessionNotFoundError(UserAccountManagementError, NotFoundError):
+    """Raised when the session to end is no live session of the caller's account: another person's, unknown or ended.
+
+    One error for all three (decision M of the user-authentication spec): a caller learns nothing about sessions
+    that are not theirs.
+    """
+
+    message = "Session not found"
+
+
 class DiscordLinkManagementError(ValueError):
     """Raised when managing a Discord link cannot be completed.
 
