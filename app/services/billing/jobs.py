@@ -33,7 +33,8 @@ keeps failing never starves the others. It connects to sevDesk once - the identi
 its own: a ``404`` flags ``sevdesk_missing``; any other failure of one invoice - a read sevDesk refuses, or one that
 cannot be stored - is rolled back, counted and stores nothing but ``refresh_attempted_at``, so it never ends the chain.
 Only a database that cannot take that stamp raises, and the queue retries the run. It never reconciles, discards,
-marks cancelled or voids: those stay a person's (PD7). It stops taking invoices ``REFRESH_TIME_LEFT`` before
+marks cancelled or voids: those stay a person's (PD7). Like the route's refresh it posts an issued top-up's credit,
+once (M23), as the application named ``REFRESH_INVOICES``. It stops taking invoices ``REFRESH_TIME_LEFT`` before
 ``HANDLER_TIMEOUT`` and, in its last transaction, records the run in ``billing.sync_state`` and stores its successor:
 at once while due invoices are left, else at the next ``REFRESH_AT``.
 The queue keeps no schedule (ADR 0011, point 1): the daily time is the due time of the successor the handler stores.
@@ -423,7 +424,15 @@ async def _refresh_one(
     async with database.session() as session:
         try:
             async with session.begin_nested():
-                refreshed = await refresh_invoice(session, connect, invoice_id, now=now)
+                # The job acts as the application, named by its kind: the principal of a top-up's credit (M23).
+                refreshed = await refresh_invoice(
+                    session,
+                    connect,
+                    invoice_id,
+                    now=now,
+                    principal_type=PrincipalType.APPLICATION,
+                    principal_id=REFRESH_INVOICES,
+                )
         except InvoiceStateError, InvoiceNotFoundError:
             return _Outcome.LEFT, None
         except Exception as exc:

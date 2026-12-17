@@ -19,6 +19,7 @@ from app.core.config import Settings
 from app.core.db import Database
 from app.core.db.models import (
     Invoice,
+    InvoiceKind,
     InvoiceState,
     Job,
     JobStatus,
@@ -27,6 +28,9 @@ from app.core.db.models import (
     LessonStatus,
     Party,
     PreferredMeetingTool,
+    PrepaidAccount,
+    PrepaidEntry,
+    PrepaidEntryKind,
     SyncSource,
     SyncState,
 )
@@ -64,9 +68,12 @@ async def _clear(db: Database, student: uuid.UUID | None = None) -> None:
         await cleanup.execute(delete(Job))
         await cleanup.execute(delete(SyncState))
         if student is not None:
+            accounts = select(PrepaidAccount.id).where(PrepaidAccount.payer_party_id == student)
+            await cleanup.execute(delete(PrepaidEntry).where(PrepaidEntry.prepaid_account_id.in_(accounts)))
             await cleanup.execute(delete(LessonCharge).where(LessonCharge.student_party_id == student))
             await cleanup.execute(delete(Invoice).where(Invoice.payer_party_id == student))
             await cleanup.execute(delete(Lesson).where(Lesson.student_party_id == student))
+            await cleanup.execute(delete(PrepaidAccount).where(PrepaidAccount.payer_party_id == student))
             await cleanup.execute(delete(Party).where(Party.id == student))
 
 
@@ -337,3 +344,58 @@ async def test_the_start_stores_the_refresh_due_at_the_next_refresh_at_only_whil
         assert (await _rows(context.database, student), await _sync(context.database)) == (before, None)
 
     assert successors == ([] if stored is None else [(JobStatus.PENDING, stored)])
+
+
+async def test_a_run_posts_an_issued_topups_credit_once_and_voids_no_entry(
+    context: JobContext, fake: FakeSevdesk, student: uuid.UUID
+):
+    """BIL-33, M23: the job's refresh posts a top-up's credit at issue as the route's does - once, as the application
+    named by the job's kind - and the next day's run posts nothing and leaves every entry as it was."""
+    db = context.database
+    async with db.session() as setup:
+        account = PrepaidAccount(payer_party_id=student, opened_on=dt.date(2026, 1, 1))
+        setup.add(account)
+        await setup.flush()
+        topup = Invoice(
+            payer_party_id=student,
+            state=InvoiceState.CREATED,
+            kind=InvoiceKind.TOPUP,
+            prepaid_account_id=account.id,
+            sevdesk_contact_id="1",
+            sevdesk_invoice_id="9001",
+            invoice_date=dt.date(2026, 12, 10),
+            delivery_from=dt.date(2026, 12, 10),
+            head_text="Synthetic head",
+            foot_text="Synthetic foot",
+            total_cents=3000,
+            principal_type="application",
+            principal_id="operator",
+        )
+        adjustment = PrepaidEntry(
+            prepaid_account_id=account.id,
+            kind=PrepaidEntryKind.ADJUSTMENT,
+            amount_cents=-500,
+            effective_on=dt.date(2026, 12, 1),
+            note="Synthetic correction",
+            principal_type="application",
+            principal_id="operator",
+        )
+        setup.add_all([topup, adjustment])
+    issued = recorded_object("read-back-28") | {"id": "9001", "status": "200", "sumNet": "30", "sumGross": "30"}
+    fake.on("GET", "/Invoice/9001", objects([issued]))
+    fake.on("GET", "/Invoice/9001/getPositions", objects([]))
+
+    for day in range(2):
+        assert await _run(context, fake, now=NOW + dt.timedelta(days=day)) is None
+
+    assert _read(fake, {"topup": topup.id}) == ["topup", "topup"]
+    async with db.session(write=False) as session:
+        entries = await session.execute(
+            select(PrepaidEntry.kind, PrepaidEntry.amount_cents, PrepaidEntry.voided_at, PrepaidEntry.principal_id)
+            .where(PrepaidEntry.prepaid_account_id == account.id)
+            .order_by(PrepaidEntry.created_at)
+        )
+        assert [tuple(entry) for entry in entries] == [
+            (PrepaidEntryKind.ADJUSTMENT, -500, None, "operator"),
+            (PrepaidEntryKind.TOPUP, 3000, None, REFRESH_INVOICES),
+        ]

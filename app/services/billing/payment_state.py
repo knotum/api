@@ -10,15 +10,19 @@ The display state is derived on every read and never stored: ``display_state_exp
 "Payment state" as one SQL ``case`` with the Berlin day as a bound parameter, and ``open_cents_expression`` the open
 amount over it, so every response that selects them shows one state. Amounts are ``int`` cents through ``Money``
 (money rule 1).
+
+A top-up (SFP-2b) adds two derived flags, each one SQL expression as well: ``amount_differs_expression`` - an issued
+top-up whose active credit is not the gross sum sevDesk last reported (``sevdesk_amount_differs``) - and
+``unpaid_too_long_expression`` - a top-up still owed more than ``TOPUP_UNPAID_DAYS`` after its invoice date.
 """
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 
-from sqlalchemy import ColumnElement, Integer, String, case, cast, literal, null
+from sqlalchemy import ColumnElement, Integer, String, case, cast, literal, null, select
 
-from app.core.db.models import Invoice, InvoiceState
+from app.core.db.models import Invoice, InvoiceKind, InvoiceState, PrepaidEntry
 from app.core.logging import get_logger
 from app.integrations.sevdesk.models import Invoice as SevdeskInvoice
 
@@ -34,6 +38,8 @@ PAID_STATUS = 1000
 """Paid - or a cancelled original, which reads 1000 with nothing paid (Q12)."""
 PAYMENT_TERM_DAYS = 14
 """The payment term while ``timeToPay`` reads ``null`` (decision L)."""
+TOPUP_UNPAID_DAYS = 14
+"""How long after its invoice date a top-up may stay owed before it is flagged (billing spec, "Credit accounts")."""
 
 
 class DisplayState(StrEnum):
@@ -70,6 +76,8 @@ class PaymentRead:
 
     paid_cents: int
     gross_cents: int
+    invoice_on: date
+    """sevDesk's ``invoiceDate``, a Berlin day: a top-up's credit counts from it (SFP-2b)."""
     paid_on: date | None
     due_on: date
     sent_at: datetime | None
@@ -107,11 +115,13 @@ def _parsed(read: SevdeskInvoice) -> PaymentRead:
         raise _Unparsable("paidAmount missing")
     if read.paid_amount_cents < 0:
         raise _Unparsable("paidAmount below 0")
+    invoice_on = _day(read.invoice_date, "invoiceDate")
     return PaymentRead(
         paid_cents=read.paid_amount_cents,
         gross_cents=read.sum_gross_cents,
+        invoice_on=invoice_on,
         paid_on=None if read.pay_date is None else _day(read.pay_date, "payDate"),
-        due_on=due_on(_day(read.invoice_date, "invoiceDate"), _days(read.time_to_pay)),
+        due_on=due_on(invoice_on, _days(read.time_to_pay)),
         sent_at=None if read.send_date is None else _aware(read.send_date, "sendDate"),
     )
 
@@ -171,4 +181,30 @@ def open_cents_expression(today: date) -> ColumnElement[int | None]:
         (state.in_([value.value for value in OWED]), Invoice.sevdesk_gross_cents - Invoice.sevdesk_paid_cents),
         (state == DisplayState.PAID.value, literal(0)),
         else_=cast(null(), Integer),
+    )
+
+
+def amount_differs_expression() -> ColumnElement[bool]:
+    """Whether the ``Invoice`` of the query is an issued top-up whose active credit differs from the gross sum sevDesk
+    last reported - a top-up without an active credit included: the warning ``sevdesk_amount_differs``, which only
+    ``accept-sevdesk-amount`` clears (billing spec, "Credit accounts"; SFP-2b). Derived, never stored."""
+    credit = (
+        select(PrepaidEntry.amount_cents)
+        .where(PrepaidEntry.invoice_id == Invoice.id, PrepaidEntry.voided_at.is_(None))
+        .correlate(Invoice)
+        .scalar_subquery()
+    )
+    return (
+        (Invoice.kind == InvoiceKind.TOPUP)
+        & (Invoice.state == InvoiceState.ISSUED)
+        & Invoice.sevdesk_gross_cents.is_distinct_from(credit)
+    )
+
+
+def unpaid_too_long_expression(today: date) -> ColumnElement[bool]:
+    """Whether the ``Invoice`` of the query is a top-up still owed - display state ``open``, ``partly_paid`` or
+    ``overdue`` - on the Berlin day ``today``, more than ``TOPUP_UNPAID_DAYS`` after its invoice date."""
+    owed = display_state_expression(today).in_([value.value for value in OWED])
+    return (
+        (Invoice.kind == InvoiceKind.TOPUP) & owed & (Invoice.invoice_date < today - timedelta(days=TOPUP_UNPAID_DAYS))
     )
