@@ -10,15 +10,25 @@ from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, select, text
 
 from app.core.db import Database
-from app.core.db.models import Invoice, Lesson, LessonCharge, LessonStatus, Party, PreferredMeetingTool, PrepaidAccount
-from app.services.billing import lessons
+from app.core.db.models import (
+    Invoice,
+    Lesson,
+    LessonCharge,
+    LessonStatus,
+    Party,
+    PreferredMeetingTool,
+    PrepaidAccount,
+    PrepaidEntry,
+)
+from app.services.billing import lessons, prepaid
 from app.services.billing.errors import (
     LessonAlreadyExistsError,
     LessonChargedError,
     PrepaidAccountClosedError,
+    PrepaidAccountNotSettledError,
     UnknownStudentError,
 )
 from app.services.billing.prepaid import balance_cents, open_prepaid_account
@@ -29,6 +39,7 @@ from tests.db.billing.charge_support import CHARGING, charge
 pytestmark = pytest.mark.db
 
 START = datetime(2026, 3, 29, 0, 30, tzinfo=UTC)
+PRINCIPAL = {"principal_type": "application", "principal_id": "operator"}
 
 
 @pytest.fixture
@@ -52,6 +63,8 @@ async def students(db: Database) -> AsyncIterator[list[uuid.UUID]]:
         async with db.session() as cleanup:
             await cleanup.execute(delete(LessonCharge).where(LessonCharge.student_party_id.in_(ids)))
             await cleanup.execute(delete(Invoice).where(Invoice.payer_party_id.in_(ids)))
+            accounts = select(PrepaidAccount.id).where(PrepaidAccount.payer_party_id.in_(ids))
+            await cleanup.execute(delete(PrepaidEntry).where(PrepaidEntry.prepaid_account_id.in_(accounts)))
             await cleanup.execute(delete(PrepaidAccount).where(PrepaidAccount.payer_party_id.in_(ids)))
             await cleanup.execute(delete(Lesson).where(Lesson.student_party_id.in_(ids)))
             await cleanup.execute(delete(Party).where(Party.id.in_(ids)))
@@ -252,41 +265,57 @@ async def test_two_overlapping_ticks_charge_the_lesson_once(db: Database, studen
 
 
 @pytest.mark.parametrize(
-    ("write", "first", "charges", "balance"),
+    ("write", "first", "closed", "charges", "credit"),
     [
-        pytest.param("tick", "close", [], 0, id="tick after the close"),
-        pytest.param("tick", "write", [True], -3000, id="tick before the close"),
-        pytest.param("untick", "close", [True], -3000, id="untick after the close"),
-        pytest.param("untick", "write", [False], 0, id="untick before the close"),
+        pytest.param("tick", "close", True, [], None, id="tick after the close"),
+        pytest.param("tick", "write", False, [True], None, id="tick before the close"),
+        pytest.param("untick", "close", True, [True], True, id="untick after the close"),
+        pytest.param("untick", "write", False, [False], True, id="untick before the close"),
+        pytest.param("void", "close", True, [True], True, id="void after the close"),
+        pytest.param("void", "write", False, [True], False, id="void before the close"),
     ],
 )
 async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_closed(
-    db: Database, students: list[uuid.UUID], write: str, first: str, charges: list[bool], balance: int
+    db: Database,
+    students: list[uuid.UUID],
+    write: str,
+    first: str,
+    closed: bool,
+    charges: list[bool],
+    credit: bool | None,
 ):
-    """The close is a stand-in for SFP-1c's: the account `FOR UPDATE`, then its balance in a statement of its own,
-    then `closed_on`. A write that meets a close under way waits for it: a tick then charges nothing - its lesson
-    routes to the invoice -, an untick is `prepaid_account_closed` and the charge stays. A close that meets a write
-    under way waits for it and reads the balance the write left."""
+    """The close (`close_prepaid_account`) takes the account `FOR UPDATE`, then reads its balance in a statement of
+    its own. A write that meets a close under way waits for it and finds the account closed: a tick charges nothing -
+    its lesson routes to the invoice -, an untick is `prepaid_account_closed` and a void of an adjustment
+    `prepaid_account_not_settled`, and the closed account stays at 0. A close that meets a write under way waits for
+    it, reads the balance the write left and is `prepaid_account_not_settled`. Before an untick or a void, the account
+    holds the lesson's charge and an adjustment that settles it."""
     account_id, lesson_id = await _prepaid_lesson(db, students[0])
-    if write == "untick":
+    entry_id = None
+    if write != "tick":
         async with db.session() as setup:
             await _tick(setup, lesson_id)
-    status = LessonStatus.HELD if write == "tick" else LessonStatus.PLANNED
+            entry = await prepaid.add_adjustment(
+                setup, account_id, amount_cents=3000, note="Synthetic", effective_on=date(2026, 3, 1), **PRINCIPAL
+            )
+            entry_id = entry.id
     closing, writing = db.session_factory(), db.session_factory()
 
-    async def close() -> int | None:
-        await closing.execute(select(PrepaidAccount.id).where(PrepaidAccount.id == account_id).with_for_update())
-        balance = await closing.scalar(select(balance_cents()).where(PrepaidAccount.id == account_id))
-        await closing.execute(update(PrepaidAccount).where(PrepaidAccount.id == account_id).values(closed_on=START))
-        return balance
+    async def close() -> None:
+        await prepaid.close_prepaid_account(closing, account_id, today=date(2026, 4, 1))
 
-    async def change() -> int | None:
-        await lessons.update_lesson(writing, lesson_id, status=status, charging=CHARGING)
-        return None
+    async def change() -> None:
+        if write == "void":
+            assert entry_id is not None
+            await prepaid.void_adjustment(writing, account_id, entry_id, reason="Synthetic")
+        else:
+            status = LessonStatus.HELD if write == "tick" else LessonStatus.PLANNED
+            await lessons.update_lesson(writing, lesson_id, status=status, charging=CHARGING)
 
+    refused = {"untick": PrepaidAccountClosedError, "void": PrepaidAccountNotSettledError}
     try:
         if first == "close":
-            read_balance = await close()
+            await close()
             pending = asyncio.create_task(change())
         else:
             await change()
@@ -295,21 +324,29 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
         assert not pending.done(), "the second waits for the first"
 
         await (closing if first == "close" else writing).commit()
-        if first == "close" and write == "untick":
-            with pytest.raises(PrepaidAccountClosedError):
+        if first == "close" and write in refused:
+            with pytest.raises(refused[write]):
+                await asyncio.wait_for(pending, timeout=10)
+        elif first == "write":
+            with pytest.raises(PrepaidAccountNotSettledError):
                 await asyncio.wait_for(pending, timeout=10)
         else:
-            outcome = await asyncio.wait_for(pending, timeout=10)
-            read_balance = outcome if first == "write" else read_balance
-            await (writing if first == "close" else closing).commit()
+            await asyncio.wait_for(pending, timeout=10)
+            await writing.commit()
     finally:
         await closing.close()
         await writing.close()
 
+    async with db.session(write=False) as check:
+        account = await check.get(PrepaidAccount, account_id)
+        balance = await check.scalar(select(balance_cents()).where(PrepaidAccount.id == account_id))
+        active = await check.scalar(select(PrepaidEntry.voided_at.is_(None)).where(PrepaidEntry.id == entry_id))
+        lesson = await lessons.get_lesson(check, lesson_id)
+        read = await lessons.lesson_read(check, lesson, default_cents_per_hour=3000)
+    assert account is not None
+    assert (account.closed_on is not None) == closed
     assert [active for _, active in await _charges(db, lesson_id)] == charges
-    assert read_balance == balance
+    assert active is credit
+    assert (balance == 0) == closed
     if write == "tick" and first == "close":
-        async with db.session(write=False) as check:
-            lesson = await lessons.get_lesson(check, lesson_id)
-            read = await lessons.lesson_read(check, lesson, default_cents_per_hour=3000)
         assert (read.route.value, read.prepaid_account_id) == ("invoice", None)

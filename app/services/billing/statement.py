@@ -1,0 +1,243 @@
+"""The statement of a credit account (billing spec, "Credit accounts", decisions S and U, PD12; SFP-1c).
+
+A row is a credit entry (``topup``, ``adjustment``) or a lesson's charge on the account (``lesson``). The rows are
+ordered by day - an entry's ``effective_on``, a charge's lesson's Berlin day -, credits before lessons on the same day,
+then ``created_at``, then id; a running balance follows them. Both are computed in one SQL statement over the stored
+rows: no column stores a balance (money rule 6), and a voided row counts nothing, so its balance is the one before it.
+
+Each active top-up starts a section: the carry-over (the balance before it), the top-up, the rows up to the next active
+top-up, the lessons per child (the active charges' count, minutes and cents) and the remainder (the balance after the
+section's last row). Rows before the first active top-up form a section without a top-up, carried over from 0. A
+negative remainder is the next section's carry-over. Voided rows show only on request: they sort like active rows and
+start no section - a voided top-up neither -, so sections, sums and the balance are the same with them and without.
+The golden statements in ``tests/billing/scenarios/statements/`` spell this out.
+"""
+
+import enum
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime
+
+from sqlalchemy import UUID, Date, DateTime, Integer, Text, case, cast, func, literal, select, union_all
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db.models import Invoice, Lesson, LessonCharge, PrepaidAccount, PrepaidEntry
+from app.services.crm.names import display_names
+
+from .berlin import BILLING_TIME_ZONE
+from .errors import PrepaidAccountNotFoundError
+
+
+class StatementRowKind(enum.StrEnum):
+    TOPUP = "topup"
+    """A top-up invoice's credit."""
+    ADJUSTMENT = "adjustment"
+    """A manual correction with its note (PD12)."""
+    LESSON = "lesson"
+    """A lesson's charge on the account."""
+
+
+_CREDIT, _DEBIT = 0, 1
+"""On one day the credits come before the lessons."""
+
+
+@dataclass(frozen=True, slots=True)
+class StatementRow:
+    kind: StatementRowKind
+    id: uuid.UUID
+    """The entry's id, or the charge's."""
+    day: date
+    amount_cents: int
+    """Signed: an entry's amount as stored, a lesson's charge negated."""
+    balance_cents: int
+    """The running balance after the row; a voided row's is the one before it."""
+    created_at: datetime
+    voided_at: datetime | None
+    void_reason: str | None
+    note: str | None
+    """An adjustment's note."""
+    invoice_id: uuid.UUID | None
+    invoice_number: str | None
+    """A top-up's sevDesk invoice number, once it has one."""
+    lesson_id: uuid.UUID | None
+    student_id: uuid.UUID | None
+    """The student frozen on the charge."""
+    student_name: str | None
+    subject: str | None
+    starts_at: datetime | None
+    minutes: int | None
+    """The minutes frozen on the charge."""
+    rate_cents_per_hour: int | None
+    """The rate frozen on the charge."""
+
+
+@dataclass(frozen=True, slots=True)
+class ChildLessons:
+    """The active charges of one child in a section."""
+
+    student_id: uuid.UUID
+    student_name: str
+    lesson_count: int
+    minutes: int
+    amount_cents: int
+    """Positive: what the lessons cost."""
+
+
+@dataclass(frozen=True, slots=True)
+class StatementSection:
+    carry_over_cents: int
+    topup: StatementRow | None
+    """The active top-up that starts the section; ``None`` for the rows before the first one."""
+    rows: tuple[StatementRow, ...]
+    """The section's other rows, in the statement's order."""
+    children: tuple[ChildLessons, ...]
+    """By name, then id."""
+    remainder_cents: int
+
+
+@dataclass(frozen=True, slots=True)
+class Statement:
+    account: PrepaidAccount
+    balance_cents: int
+    sections: tuple[StatementSection, ...]
+
+
+async def prepaid_statement(session: AsyncSession, account_id: uuid.UUID, *, include_voided: bool = False) -> Statement:
+    """The account's statement in sections, at three statements: the account, the rows with their running balance, and
+    the students' names. Voided rows only ``include_voided``. An unknown id is ``PrepaidAccountNotFoundError``."""
+    account = await session.scalar(
+        select(PrepaidAccount).where(PrepaidAccount.id == account_id).execution_options(populate_existing=True)
+    )
+    if account is None:
+        raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
+    rows = await _rows(session, account_id, include_voided=include_voided)
+    names = await display_names(session, {row.student_id for row in rows if row.student_id is not None})
+    named = [row if row.student_id is None else replace(row, student_name=names[row.student_id]) for row in rows]
+    sections = _sections(named)
+    return Statement(account, sections[-1].remainder_cents if sections else 0, tuple(sections))
+
+
+async def _rows(session: AsyncSession, account_id: uuid.UUID, *, include_voided: bool) -> list[StatementRow]:
+    """The account's rows in the statement's order with their running balance, in one statement."""
+    entries = (
+        select(
+            PrepaidEntry.id.label("id"),
+            cast(PrepaidEntry.kind, Text).label("kind"),
+            PrepaidEntry.effective_on.label("day"),
+            literal(_CREDIT).label("rank"),
+            PrepaidEntry.created_at.label("created_at"),
+            PrepaidEntry.amount_cents.label("amount_cents"),
+            PrepaidEntry.voided_at.label("voided_at"),
+            PrepaidEntry.void_reason.label("void_reason"),
+            PrepaidEntry.note.label("note"),
+            PrepaidEntry.invoice_id.label("invoice_id"),
+            Invoice.sevdesk_number.label("invoice_number"),
+            literal(None, UUID(as_uuid=True)).label("lesson_id"),
+            literal(None, UUID(as_uuid=True)).label("student_id"),
+            literal(None, Text).label("subject"),
+            literal(None, DateTime(timezone=True)).label("starts_at"),
+            literal(None, Integer).label("minutes"),
+            literal(None, Integer).label("rate_cents_per_hour"),
+        )
+        .outerjoin(Invoice, Invoice.id == PrepaidEntry.invoice_id)
+        .where(PrepaidEntry.prepaid_account_id == account_id)
+    )
+    charges = (
+        select(
+            LessonCharge.id,
+            literal(StatementRowKind.LESSON.value, Text),
+            cast(func.timezone(BILLING_TIME_ZONE.key, Lesson.starts_at), Date),
+            literal(_DEBIT),
+            LessonCharge.created_at,
+            -LessonCharge.amount_cents,
+            LessonCharge.voided_at,
+            LessonCharge.void_reason,
+            literal(None, Text),
+            literal(None, UUID(as_uuid=True)),
+            literal(None, Text),
+            LessonCharge.lesson_id,
+            LessonCharge.student_party_id,
+            Lesson.subject,
+            Lesson.starts_at,
+            LessonCharge.minutes,
+            LessonCharge.rate_cents_per_hour,
+        )
+        .join(Lesson, Lesson.id == LessonCharge.lesson_id)
+        .where(LessonCharge.prepaid_account_id == account_id)
+    )
+    every = union_all(entries, charges).subquery("every_row")
+    order = (every.c.day, every.c.rank, every.c.created_at, every.c.id)
+    counted = case((every.c.voided_at.is_(None), every.c.amount_cents), else_=0)
+    running = select(every, func.sum(counted).over(order_by=order).label("balance_cents")).subquery("running")
+    query = select(running)
+    if not include_voided:
+        query = query.where(running.c.voided_at.is_(None))
+    result = await session.execute(query.order_by(running.c.day, running.c.rank, running.c.created_at, running.c.id))
+    return [
+        StatementRow(
+            kind=StatementRowKind(row.kind),
+            id=row.id,
+            day=row.day,
+            amount_cents=row.amount_cents,
+            balance_cents=row.balance_cents,
+            created_at=row.created_at,
+            voided_at=row.voided_at,
+            void_reason=row.void_reason,
+            note=row.note,
+            invoice_id=row.invoice_id,
+            invoice_number=row.invoice_number,
+            lesson_id=row.lesson_id,
+            student_id=row.student_id,
+            student_name=None,
+            subject=row.subject,
+            starts_at=row.starts_at,
+            minutes=row.minutes,
+            rate_cents_per_hour=row.rate_cents_per_hour,
+        )
+        for row in result
+    ]
+
+
+@dataclass
+class _Open:
+    carry_over_cents: int
+    topup: StatementRow | None
+    rows: list[StatementRow] = field(default_factory=list)
+
+
+def _sections(rows: Sequence[StatementRow]) -> list[StatementSection]:
+    """Cut the ordered rows into sections at each active top-up."""
+    opened: list[_Open] = []
+    balance = 0
+    for row in rows:
+        if row.kind is StatementRowKind.TOPUP and row.voided_at is None:
+            opened.append(_Open(balance, row))
+        elif not opened:
+            opened.append(_Open(0, None, [row]))
+        else:
+            opened[-1].rows.append(row)
+        balance = row.balance_cents
+    sections: list[StatementSection] = []
+    for section in opened:
+        last = section.rows[-1] if section.rows else section.topup
+        assert last is not None, "a section holds a row"
+        rows = tuple(section.rows)
+        sections.append(
+            StatementSection(section.carry_over_cents, section.topup, rows, _children(rows), last.balance_cents)
+        )
+    return sections
+
+
+def _children(rows: Sequence[StatementRow]) -> tuple[ChildLessons, ...]:
+    """The active charges among ``rows`` per child, by name, then id."""
+    totals: dict[uuid.UUID, list[int]] = {}
+    names: dict[uuid.UUID, str] = {}
+    for row in rows:
+        if row.kind is StatementRowKind.LESSON and row.voided_at is None:
+            assert row.student_id is not None and row.student_name is not None and row.minutes is not None
+            count, minutes, cents = totals.get(row.student_id, (0, 0, 0))
+            totals[row.student_id] = [count + 1, minutes + row.minutes, cents - row.amount_cents]
+            names[row.student_id] = row.student_name
+    children = (ChildLessons(student, names[student], *totals[student]) for student in totals)
+    return tuple(sorted(children, key=lambda child: (child.student_name, child.student_id)))
