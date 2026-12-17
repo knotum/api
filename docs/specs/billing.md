@@ -1020,11 +1020,13 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   `failed`. Anything else - several matches, candidates that differ - leaves the invoice `unknown`, and from SF6-4 on
   reconcile's answer lists the candidates (sevDesk id, number, sum, created), which the admin app shows. _Amended
   2026-12-09: was "the helper shows the candidates"._ A listing that is not complete or cannot be read changes
-  nothing. A `pending` row younger than the create's sevDesk calls - the preview's parts read, `saveInvoice` and the
-  read-back's two reads, each at the transport's timeout (`DEFAULT_TIMEOUT_SECONDS`) - plus one minute (`RECONCILE_GRACE`)
-  is refused (`invoice_state`): its call may still be running. _Amended 2026-12-17 (SF6-2, after SF6-1's review): was
-  "the transport's write timeout plus one minute", which the create's read-back and its parts read can outlast._ The call's own outcome is stored only on a row that
-  is still `pending`.
+  nothing. A `pending` or `unknown` row younger than the create's sevDesk calls - the preview's parts read,
+  `saveInvoice` and the read-back's two reads, each at the transport's timeout (`DEFAULT_TIMEOUT_SECONDS`) - plus one
+  minute (`RECONCILE_GRACE`), counted on the database clock from the row's insert, is refused (`invoice_state`): its
+  call may still be running. _Proposed in #465 (SF6-2, after SF6-1's review), open there: was "a `pending` row younger
+  than the transport's write timeout plus one minute", which the create's read-back and its parts read can outlast,
+  and which let an `unknown` row - whose create timed out only on its own clock - be reconciled at once._ The call's
+  own outcome is stored only on a row that is still `pending`.
 - **Refresh** reads status, number, positions and sums. It sets `drift` when positions or the sum differ from the
   snapshot, and it changes no charge (PD7). An invoice of kind `manual` (SF6-9, M19) is the
   exception: sevDesk holds the maintainer's aggregated position while billing holds one charge per lesson, so its
@@ -2412,8 +2414,9 @@ write (`invoices.py`)._
   `origin` and - unless SF-PAY landed first - the type (`invoiceType`), which `mark-cancelled` reads; it has neither
   today. _Built (2026-12-17): `invoice_actions.py`; SF-PAY had added `invoiceType`, this slice adds `origin`, `create`
   (`created`) and a position's `text`; the client lists a contact's invoices (`contact_invoices`) and `get_invoice`
-  answers `None` only for a `404`; the refresh answers its `differences` (`sum`, `positions`); the pending guard
-  covers the create's four sevDesk calls (`RECONCILE_GRACE`, see [Invoice states](#invoice-states)). No migration._
+  answers `None` only for a `404`; the refresh answers its `differences` (`sum`, `positions`); the age guard
+  covers the create's four sevDesk calls for a `pending` and an `unknown` row (`RECONCILE_GRACE`, proposed in #465,
+  see [Invoice states](#invoice-states)). No migration._
 - _Tests:_ BIL-20, BIL-51. _Added with the slice: the actions had no contract row._
 - _Acceptance criteria:_
   - [x] Reconcile: exactly one matching candidate - `created`; no candidate in a complete listing - `failed`,
@@ -2424,7 +2427,8 @@ write (`invoices.py`)._
         to the same draft: the description decides. One match among several candidates is `created`.
   - [x] Reconcile and `mark-cancelled` read the contact frozen on the invoice; relinking the payer changes neither.
   - [x] Reconcile refuses a `pending` row younger than the write timeout plus one minute (`invoice_state`).
-        _Amended 2026-12-17: the create's four sevDesk calls at the transport's timeout, plus one minute._
+        _Proposed in #465: a `pending` or `unknown` row, younger than the create's four sevDesk calls at the
+        transport's timeout, plus one minute._
   - [x] Refresh never changes a charge - not on a `404`, a `401` or a `5xx` (one test each).
   - [x] Refresh sets `drift` when positions or the sum differ, and names the difference (S16).
   - [x] No route changes the charges or the snapshot of an issued invoice, except `mark-cancelled`.
@@ -3327,7 +3331,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-48 $ | The invoice preview changes no row and reads sevDesk only for a selection without a blocker; the same state gives the same fingerprint, and a changed rate, duration, payer, sevDesk contact or part name another (money rule 2); every blocker of the closed list is reported at once with its lessons, `payer_changed` warns and blocks nothing, lessons of two payers are `mixed_payers`; a failed sevDesk read is `502 sevdesk_unavailable`, a refusal - no token, another account - `502 sevdesk_refused`, and neither stores anything; `SEVDESK__MODE=fake` answers from the fake client and sends nothing, and is refused with `SEVDESK__ACCOUNT=live`; the fake mode previews, creates and reads back in-process and sends nothing, and creates only on a local database (_proposed in SF6-1's PR_). | DB, Unit (integrations) | SF5-4 |
 | BIL-49 | An item of the calendar list carries the appointment's length as a lesson's minutes - `null` for an all-day entry and a length no lesson can have - and its lesson's student's name, `null` without a lesson, at a fixed number of statements per page. | DB | SF4-6 |
 | BIL-50 $ | Creating a draft commits its pending row and charges before `saveInvoice` leaves, sends it once and never again, and stores its outcome only on a row still `pending`: `failed` - charges voided - only for a `4xx` or a refusal before sending, `unknown` - charges kept - for anything else; two creates of one lesson charge it once, the other is `lesson_charged` before any call; a blocker or an outdated fingerprint - also one a change committed while the create waits for its lessons makes - stores and sends nothing, and so does a create that could not send its draft (no hour unit, no contact person), which is `sevdesk_refused`; the sum read back equals the local total to the cent and the number of positions the one submitted, else `drift`; `dry_run` answers the planned draft and stores and sends nothing; only the create takes the `Database`. | DB, Unit | SF6-1 |
-| BIL-51 $ | An action on a stored invoice voids only on proof read from sevDesk, and a read that fails or is incomplete changes nothing: reconcile reads the frozen contact's whole list, binds exactly one draft whose sum and positions - quantity, price, description - equal the charges, fails the invoice only when the list holds no candidate, and refuses a `pending` row while its create's sevDesk calls may still run; refresh never changes a charge and sets `drift` exactly when the sum or the positions differ, naming which; discard voids a draft only after sevDesk's `404`; mark-cancelled voids an issued invoice only on one `SR` that names it and negates its sum exactly; no other action changes an issued invoice's charges or snapshot. | DB | SF6-2 |
+| BIL-51 $ | An action on a stored invoice voids only on proof read from sevDesk, and a read that fails or is incomplete changes nothing: reconcile reads the frozen contact's whole list, binds exactly one draft whose sum and positions - quantity, price, description - equal the charges, fails the invoice only when the list holds no candidate, and refuses a `pending` or `unknown` row while its create's sevDesk calls may still run; refresh never changes a charge and sets `drift` exactly when the sum or the positions differ, naming which; discard voids a draft only after sevDesk's `404`; mark-cancelled voids an issued invoice only on one `SR` that names it and negates its sum exactly; no other action changes an issued invoice's charges or snapshot. | DB | SF6-2 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
 - **BIL-20 changes with SF6-8:** the client's writes are `saveInvoice` and the one send call; nothing cancels,

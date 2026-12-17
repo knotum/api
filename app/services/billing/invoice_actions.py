@@ -13,9 +13,10 @@ nothing.
   sevDesk created no earlier than ``CANDIDATE_LEAD`` before the pending row; one whose type or creation sevDesk does not
   report stays a candidate. A candidate matches when its ``sumNet`` is the invoice's total and its positions equal the
   charges in quantity, price and description. Exactly one match: ``created``. No candidate at all: ``failed``, its
-  charges voided. Anything else leaves the invoice as it is. A ``pending`` row younger than ``RECONCILE_GRACE`` is
-  refused: the create may still be waiting for sevDesk, and a draft saved after a reconcile found none would stand
-  behind a ``failed`` row.
+  charges voided. Anything else leaves the invoice as it is. A ``pending`` or ``unknown`` row younger than
+  ``RECONCILE_GRACE`` is refused: its create may still be waiting for sevDesk - an ``unknown`` one too, when the
+  create's timeout was only its own - and a draft saved after a reconcile found none would stand behind a ``failed``
+  row.
 - **Refresh** reads a draft's or an issued invoice's status, number, positions and sums, sets ``drift`` when the
   positions or the sum differ from the charges and names the difference, and turns a draft whose status is 200 or more
   ``issued``. It never changes a charge (PD7).
@@ -53,11 +54,12 @@ from .invoice_create import FAILED_VOID_REASON
 from .sevdesk import SevdeskApi, SevdeskConnect, translated
 
 CREATE_CALLS = 4
-"""The sevDesk calls a create makes once its pending row's transaction has begun - the preview's parts read,
-``saveInvoice``, and the read-back of the invoice and of its positions - each bounded by the transport's timeout."""
+"""The sevDesk calls a create makes around its pending row - the preview's parts read, ``saveInvoice``, and the
+read-back of the invoice and of its positions. An estimate, not a bound: the transport's timeout bounds each phase of
+a request (connect, read, write, pool), not a whole call, and the parts read may take several pages."""
 RECONCILE_GRACE = timedelta(seconds=DEFAULT_TIMEOUT_SECONDS * CREATE_CALLS) + timedelta(minutes=1)
-"""How long a ``pending`` row is left to its create: the transport's timeout for each of its calls, plus one minute.
-The row's ``created_at`` is its transaction's start, before the first of them."""
+"""How long a ``pending`` or ``unknown`` row is left to its create: the transport's timeout for each of its calls,
+plus one minute. The row's ``created_at`` is the database clock at its insert, compared with the database clock."""
 CANDIDATE_LEAD = timedelta(minutes=5)
 """How much earlier than its pending row sevDesk may have created a draft that a reconcile still considers."""
 CANCELLATION_TYPE = "SR"
@@ -95,16 +97,15 @@ class Refreshed:
 
 async def reconcile_invoice(session: AsyncSession, connect: SevdeskConnect, invoice_id: uuid.UUID) -> Invoice:
     """Resolve a ``pending`` or ``unknown`` invoice from the frozen contact's complete invoice list, as the module
-    says; return it as stored. ``invoice_state`` for any other state and for a ``pending`` row inside
-    ``RECONCILE_GRACE``; a two-reconcile race for one draft is ``invoice_state`` too."""
+    says; return it as stored. ``invoice_state`` for any other state and for a row inside ``RECONCILE_GRACE``; a
+    two-reconcile race for one draft is ``invoice_state`` too."""
     invoice = await _locked(session, invoice_id)
     if invoice.state not in {InvoiceState.PENDING, InvoiceState.UNKNOWN}:
         raise InvoiceStateError(f"only a pending or unknown invoice is reconciled, not a {invoice.state} one")
-    if invoice.state is InvoiceState.PENDING:
-        database_now = await session.scalar(select(func.now()))
-        assert database_now is not None
-        if database_now - invoice.created_at < RECONCILE_GRACE:
-            raise InvoiceStateError("the create of a pending invoice may still be running")
+    database_now = await session.scalar(select(func.now()))
+    assert database_now is not None
+    if database_now - invoice.created_at < RECONCILE_GRACE:
+        raise InvoiceStateError("the create of this invoice may still be running")
     charged = await _charged_positions(session, invoice.id)
 
     async with translated("invoice_reconcile"), connect() as client:

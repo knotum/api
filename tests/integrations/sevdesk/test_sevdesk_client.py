@@ -248,18 +248,11 @@ async def test_an_unknown_id_reads_as_none(settings, fake_sevdesk: FakeSevdesk):
         assert await client.get_contact(22) is None
 
 
-async def test_an_invoice_reads_as_gone_only_on_a_404_and_a_contact_listing_holds_only_that_contact(
-    settings, fake_sevdesk: FakeSevdesk
-):
-    """Q17: a discard voids only on sevDesk's own "not found"; an empty answer, or another contact's invoice in a
-    reconcile's listing, is refused rather than read as proof."""
-    fake_sevdesk.on("GET", "/Invoice/502", objects([]))
+async def test_a_contact_listing_that_holds_another_contacts_invoice_is_refused(settings, fake_sevdesk: FakeSevdesk):
+    """A reconcile's candidates are the frozen contact's alone: another contact's invoice is refused, not matched."""
     fake_sevdesk.on("GET", "/Invoice", page([{**INVOICE, "contact": {"id": "22", "objectName": "Contact"}}]))
 
     async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
-        assert await client.get_invoice(501) is None  # the fake answers 404
-        with pytest.raises(UnexpectedResponseError, match=r"GET /Invoice/\{id\}: the answer is not the object"):
-            await client.get_invoice(502)
         with pytest.raises(UnexpectedResponseError, match="an invoice of another contact"):
             await client.contact_invoices(21)
 
@@ -344,6 +337,13 @@ def _endless(request: httpx.Request) -> httpx.Response:
     return page([_part(offset + 1), _part(offset + 2)], total=99)
 
 
+def _shrinking(request: httpx.Request) -> httpx.Response:
+    """A full page of a listing of three, then an empty one that counts two: the two listed match the last total."""
+    if request.url.params["offset"] == "0":
+        return page([_part(1), _part(2)], total=3)
+    return page([], total=2)
+
+
 BROKEN_LISTINGS = {
     "a page longer than the limit": (page([_part(1), _part(2), _part(3)], total=3), "a page longer than 2"),
     "an id twice in a page": (page([_part(1), _part(1)], total=4), "an object appears twice"),
@@ -352,6 +352,7 @@ BROKEN_LISTINGS = {
     "more objects than the total": (page([_part(1), _part(2)], total=1), "2 objects listed of 1"),
     "no total": (objects([_part(1)]), "GET /Part: listing without countAll total"),
     "a negative total": (page([], total=-1), r"unexpected response at \['total'\]"),
+    "a total that shrinks after a full page": (_shrinking, "the total changed between pages"),
     "pages without end": (_endless, "more than 3 pages"),
 }
 

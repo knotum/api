@@ -272,16 +272,22 @@ class SevdeskClient:
     async def _get_all[M: SevdeskObject](self, model: type[M], path: str, params: Params | None = None) -> list[M]:
         """Every page of a listing, complete or refused: pages of ``PAGE_LIMIT`` until sevDesk's ``total`` is read.
 
-        A page longer than the limit, an object seen twice, more than ``MAX_PAGES`` pages or a listing that ends
-        short of its ``total`` is an ``UnexpectedResponseError``: an incomplete list must not pass for a whole one.
+        A page longer than the limit, an object seen twice, a ``total`` that changes between pages, more than
+        ``MAX_PAGES`` pages or a listing that ends short of its ``total`` is an ``UnexpectedResponseError``: an
+        incomplete list must not pass for a whole one.
         Whether sevDesk reports ``total`` on every listing is a spike check.
         """
         where = _get(path)
         items: list[M] = []
         seen: set[int] = set()
+        first_total: int | None = None
         for _ in range(MAX_PAGES):
             page_params = {**(params or {}), "limit": PAGE_LIMIT, "offset": len(items), "countAll": True}
             total, page = _page(model, await self._reply(path, page_params), where)
+            if first_total is None:
+                first_total = total
+            elif total != first_total:
+                raise UnexpectedResponseError(f"sevdesk {where}: the total changed between pages")
             if len(page) > PAGE_LIMIT:
                 raise UnexpectedResponseError(f"sevdesk {where}: a page longer than {PAGE_LIMIT}")
             ids = {item.id for item in page}
