@@ -48,6 +48,7 @@ class AuditEventType(StrEnum):
     INVITATION_ISSUED = "invitation.issued"
     PASSWORD_RESET_ISSUED = "password_reset.issued"
     PASSWORD_SET = "password.set"
+    PASSWORD_CHANGE_DENIED = "password.change_denied"
     SESSION_REVOKED = "session.revoked"
     SESSION_REUSE_DETECTED = "session.reuse_detected"
     DISCORD_LINK_ADDED = "discord_link.added"
@@ -86,18 +87,20 @@ async def write_user_account_audit_log(
     what: str,
     *,
     actor: Actor,
+    success: bool = True,
 ) -> None:
     """Record what happened to a user account: ``detail`` reads ``<what> by <actor>.``
 
-    The account is the subject of the entry, the way the client services record the client they changed.
-    ``what`` never names a secret or an e-mail address.
+    The account is the subject of the entry, the way the client services record the client they changed; a refused
+    request that wrote state - a wrong current password - is recorded with ``success=False``. ``what`` never names a
+    secret or an e-mail address.
     """
     await write_auth_audit_log(
         session,
         principal_type=PrincipalType.USER,
         principal_id=user_id,
         event_type=event_type,
-        success=True,
+        success=success,
         detail=f"{what} by {format_actor(actor)}.",
     )
 
