@@ -12,17 +12,18 @@ nothing.
   never the payer's current link - and keeps as candidates those of type ``RE`` that no invoice row names and that
   sevDesk created no earlier than ``CANDIDATE_LEAD`` before the pending row; one whose type or creation sevDesk does not
   report stays a candidate. A candidate matches when its ``sumNet`` is the invoice's total and its positions equal the
-  charges in quantity, price and description. Exactly one match: ``created``. No candidate at all: ``failed``, its
-  charges voided. Anything else leaves the invoice as it is and answers the candidates (SF6-4). A ``pending`` row
-  younger than ``RECONCILE_GRACE`` is refused (``invoice_reconcile_too_early``): its create may still be waiting for
-  sevDesk. So is an ``unknown`` row younger than ``UNKNOWN_RECONCILE_GRACE``: its create gave up, but sevDesk may still
-  be saving the draft, and a draft saved after a reconcile found none would stand behind a ``failed`` row.
+  charges - a top-up's ``topup_position`` rows - in quantity, price and description. Exactly one match: ``created``. No
+  candidate at all: ``failed``, its charges voided. Anything else leaves the invoice as it is and answers the candidates
+  (SF6-4). A ``pending`` row younger than ``RECONCILE_GRACE`` is refused (``invoice_reconcile_too_early``): its create
+  may still be waiting for sevDesk. So is an ``unknown`` row younger than ``UNKNOWN_RECONCILE_GRACE``: its create gave
+  up, but sevDesk may still be saving the draft, and a draft saved after a reconcile found none would stand behind a
+  ``failed`` row.
 - **Refresh** reads a draft's or an issued invoice's status, number, positions and sums, sets ``drift`` when the
-  positions or the sum differ from the charges and names the difference, and turns a draft whose status is 200 or more
-  ``issued``. It stores the payment state sevDesk reports (``payment_state.py``) - or, when an issued invoice's read
-  lacks it, nothing at all; a draft without one stores none. A ``404`` stores only ``sevdesk_missing``, which the next
-  successful read clears; either moves ``refresh_attempted_at``. It never changes a charge (PD7) - the route and the
-  scheduled refresh (``jobs.py``) alike.
+  positions or the sum differ from the charges - a top-up's ``topup_position`` rows - and names the difference, and
+  turns a draft whose status is 200 or more ``issued``. It stores the payment state sevDesk reports
+  (``payment_state.py``) - or, when an issued invoice's read lacks it, nothing at all; a draft without one stores
+  none. A ``404`` stores only ``sevdesk_missing``, which the next successful read clears; either moves
+  ``refresh_attempted_at``. It never changes a charge (PD7) - the route and the scheduled refresh (``jobs.py``) alike.
 - **Discard** voids a draft's charges only after sevDesk answered ``404`` for it (Q17).
 - **Mark-cancelled** voids an issued invoice's charges only when the frozen contact's complete invoice list holds one
   cancellation (``SR``) whose ``origin`` is the invoice and whose ``sumNet`` is the original's, as listed, negated
@@ -44,7 +45,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.integrity import violated_constraint
-from app.core.db.models import Invoice, InvoiceState, LessonCharge
+from app.core.db.models import Invoice, InvoiceKind, InvoiceState, LessonCharge, TopupPosition
 from app.core.logging import get_logger
 from app.integrations.sevdesk.invoices import INVOICE_TYPE, hours
 from app.integrations.sevdesk.models import Invoice as SevdeskInvoice
@@ -136,7 +137,7 @@ async def reconcile_invoice(session: AsyncSession, connect: SevdeskConnect, invo
     grace = RECONCILE_GRACE if invoice.state is InvoiceState.PENDING else UNKNOWN_RECONCILE_GRACE
     if database_now - invoice.created_at < grace:
         raise InvoiceReconcileTooEarlyError(f"a {invoice.state} invoice is reconciled {grace} after its insert")
-    charged = await _charged_positions(session, invoice.id)
+    charged = await _sent_positions(session, invoice)
 
     async with translated("invoice_reconcile"), connect() as client:
         listed = await client.contact_invoices(int(invoice.sevdesk_contact_id))
@@ -187,7 +188,7 @@ async def refresh_invoice(
     invoice = await _locked(session, invoice_id)
     if invoice.state not in {InvoiceState.CREATED, InvoiceState.ISSUED} or invoice.sevdesk_invoice_id is None:
         raise InvoiceStateError(f"only a created or issued invoice is refreshed, not a {invoice.state} one")
-    charged = await _charged_positions(session, invoice.id)
+    charged = await _sent_positions(session, invoice)
 
     async with translated("invoice_refresh"), connect() as client:
         read = await client.get_invoice(int(invoice.sevdesk_invoice_id))
@@ -270,14 +271,18 @@ async def _stored(session: AsyncSession, invoice: Invoice) -> Invoice:
     return invoice
 
 
-async def _charged_positions(session: AsyncSession, invoice_id: uuid.UUID) -> Counter[_Position]:
-    """The invoice's active charges as positions: what was sent, frozen (decisions F and O)."""
-    charges = await session.execute(
-        select(LessonCharge.minutes, LessonCharge.rate_cents_per_hour, LessonCharge.description).where(
-            LessonCharge.invoice_id == invoice_id, LessonCharge.voided_at.is_(None)
+async def _sent_positions(session: AsyncSession, invoice: Invoice) -> Counter[_Position]:
+    """The positions the invoice was sent with, frozen (decisions F and O): a lessons invoice's active charges, a
+    top-up's ``topup_position`` rows (SFP-2a)."""
+    if invoice.kind is InvoiceKind.TOPUP:
+        sent = select(TopupPosition.minutes, TopupPosition.rate_cents_per_hour, TopupPosition.description).where(
+            TopupPosition.invoice_id == invoice.id
         )
-    )
-    return Counter((hours(minutes), rate, description) for minutes, rate, description in charges)
+    else:
+        sent = select(LessonCharge.minutes, LessonCharge.rate_cents_per_hour, LessonCharge.description).where(
+            LessonCharge.invoice_id == invoice.id, LessonCharge.voided_at.is_(None)
+        )
+    return Counter((hours(minutes), rate, description) for minutes, rate, description in await session.execute(sent))
 
 
 def _positions(positions: Iterable[InvoicePosition]) -> Counter[_Position]:

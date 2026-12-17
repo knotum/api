@@ -30,6 +30,7 @@ from app.core.db.models import (
     SevdeskContact,
     Student,
     StudentSubject,
+    TopupPosition,
     Tutor,
     TutorSubject,
 )
@@ -86,6 +87,7 @@ EXTERNAL_LINKS = (
     ExternalLink("lesson_charge", LessonCharge.student_party_id, true()),
     ExternalLink("prepaid_account", PrepaidAccount.payer_party_id, true()),
     ExternalLink("payer_deferral", PayerDeferral.payer_party_id, true()),
+    ExternalLink("topup_position", TopupPosition.student_party_id, true()),
 )
 
 # Sorts persons ("Mustermann Max") and companies into one case-insensitive order.

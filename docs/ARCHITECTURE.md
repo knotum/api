@@ -52,7 +52,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   - `billing/` - `lessons.py` (the lesson routes), `rates.py` (a student's rates), `payers.py` (payers, sevDesk contact
     links, manual billing, deferrals), `calendar.py` (the calendar import, its occurrences and the aliases),
     `invoices.py` (the open lessons, the preview, the create and the invoice reads), `blocks.py` (the payer blocks and
-    their summary), `prepaid.py` (the credit accounts, their statement, entries and close), `subjects.py` (the
+    their summary), `prepaid.py` (the credit accounts, their statement, entries, close and top-ups), `subjects.py` (the
     subject labels with a sevDesk part), `sync_status.py` (how current billing's copies are), `params.py`,
     `schemas.py` (see [Billing](#billing)).
   - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
@@ -81,8 +81,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   open lessons, the invoice reads: `InvoiceView` and `in_view`, the list, the summary and the detail with positions and
   history), `payment_state.py` (what a refresh stores of the
   payment and the display state: `payment_read`, `display_state_expression`, `open_cents_expression`), `preview.py` (the invoice preview and
-  `lesson_findings`), `invoice_create.py` (the create of a draft), `invoice_actions.py` (reconcile, refresh, discard and
-  mark-cancelled), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
+  `lesson_findings`), `invoice_create.py` (the create of a draft), `topups.py` (a credit account's top-up: the
+  preview, the proposal and the create), `invoice_actions.py` (reconcile, refresh, discard and mark-cancelled), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
   `open_prepaid_account`, the charges on them: `settle_prepaid`, `settle_account`, the adjustments and the close),
   `statement.py` (a credit account's statement), `sevdesk.py` (sevDesk for
   billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned
@@ -673,9 +673,9 @@ payment page's client, in no role and never vouched.
   a closed account is frozen like an invoice's: a write that would void, rebook or re-rate it is
   `prepaid_account_closed`, since an account closes only at balance 0 (decision S). Every account a write would charge,
   or whose charge it would void or rebook, is read `FOR KEY SHARE` and checked again before anything is written
-  (`_hold`), so a write racing a close (`close_prepaid_account`, `FOR UPDATE`) either commits before the close reads the
-  balance or finds the account closed - a tick then charges nothing, a correction is refused; the insert is `ON CONFLICT
-  DO NOTHING` on `uq_lesson_charge_active`. `POST /billing/prepaid-accounts` and `POST
+  (`hold_accounts`), so a write racing a close (`close_prepaid_account`, `FOR UPDATE`) either commits before the close
+  reads the balance or finds the account closed - a tick then charges nothing, a correction is refused; the insert is
+  `ON CONFLICT DO NOTHING` on `uq_lesson_charge_active`. `POST /billing/prepaid-accounts` and `POST
   /billing/prepaid-accounts/{account_id}/settle` (`settle_account`) charge the lessons in the window that have none -
   billable, the account's payer, from `opened_on` on, locked `FOR UPDATE` in id order - and answer them as
   `charged_lesson_ids`; a closed account charges nothing. A lesson charged to an account is not open: no list, block,
@@ -699,6 +699,22 @@ payment page's client, in no role and never vouched.
   `ck_prepaid_account_window` holds `closed_on` on or after `opened_on`. `just billing-backfill` opens credit accounts
   from its columns `prepaid_opened_on` and `default_topup_cents`, with no opening balance (decision U); the lessons
   an opening charges it reports as a count (`prepaid_charges`, `count_unsettled` in a dry run).
+- **Top-ups.** A top-up is an invoice of kind `topup` naming its credit account (`invoice.kind`,
+  `invoice.prepaid_account_id`, `ck_invoice_topup_account`); it bills no lesson, so its positions are frozen in
+  `billing.topup_position`, one per child and subject. `POST /billing/prepaid-accounts/{account_id}/topups/preview`
+  (`preview_topup` in `topups.py`, `billing:read`) plans it with `build_topup` in `builder.py` - the subject's part,
+  the minutes as hours, the child's rate on the draft's Berlin day (`rate_on`), no date, the description from
+  `texts.py` - and fingerprints it with the account; without `positions` it proposes the last top-up's rows that
+  sevDesk may hold (not `failed` or `discarded`) at today's rates (`last_topup`). It refuses a closed account
+  (`prepaid_account_not_settled`), a child outside `students_paid_by` (`mixed_payers`), and quarter hours outside a
+  remainder top-up or a total below 1 cent (`topup_amount_out_of_range`), and reports `no_sevdesk_contact` and
+  `subject_without_part` as blockers before it reads sevDesk. `POST .../topups` (`create_topup`) is the create's path
+  (`invoice_create.py`: `refuse_unsendable`, `save_draft`, `store_outcome`): it holds the account `FOR KEY SHARE` and
+  each child (`hold_party`), repeats the preview, commits the `pending` invoice with its positions, sends
+  `saveInvoice` once and stores the outcome; it changes no balance. Reconcile and refresh compare a top-up's sevDesk
+  positions with its `topup_position` rows (`_sent_positions` in `invoice_actions.py`); the list carries `kind`,
+  `prepaid_account_id` and `topup_minutes` and filters by `kind`, the detail answers the rows as positions. A
+  position keeps its child from being deleted (`topup_position` in `EXTERNAL_LINKS`).
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no

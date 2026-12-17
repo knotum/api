@@ -1,6 +1,7 @@
 """Creating an invoice draft on Postgres (billing spec, SF6-1; BIL-50): the pending row before the call, one call,
 the outcome on proof, the read-back, the concurrency and the dry run; and the actions on a stored invoice (SF6-2;
-BIL-51): reconcile, refresh, discard and mark-cancelled, each voiding only on proof. Every name is synthetic.
+BIL-51): reconcile, refresh, discard and mark-cancelled, each voiding only on proof; a top-up's create, reconcile and
+drift on the same path (SFP-2a). Every name is synthetic.
 
 The create opens its own sessions and commits, so it cannot run on the rolled-back ``session`` fixture: these tests
 commit their data and remove it afterwards. sevDesk is a synthetic one behind ``httpx.MockTransport``
@@ -37,7 +38,9 @@ from app.core.db.models import (
     Party,
     PartyRelationType,
     PreferredMeetingTool,
+    PrepaidAccount,
     Rate,
+    TopupPosition,
 )
 from app.core.logging import LogFormat, LoggingSettings, configure_logging
 from app.integrations.config import IntegrationAccount, IntegrationMode
@@ -1095,3 +1098,135 @@ async def test_mark_cancelled_voids_only_on_one_cancellation_that_negates_the_in
     assert response.status_code == status, response.text
     assert _listing_contact(fake) == CONTACT
     assert await _stored(db, family.payer) == [(InvoiceState(state), 2, active)]
+
+
+# --- SFP-2a: a top-up's create, reconcile and drift (BIL-50, BIL-51) ---
+
+
+@pytest.fixture
+async def account(db: Database, family: Family) -> AsyncIterator[uuid.UUID]:
+    """The family's payer's committed credit account; afterwards its top-ups and the account are removed."""
+    async with db.session() as setup:
+        opened = PrepaidAccount(payer_party_id=family.payer, opened_on=date(2026, 1, 1))
+        setup.add(opened)
+        await setup.flush()
+        account_id = opened.id
+    try:
+        yield account_id
+    finally:
+        async with db.session() as cleanup:
+            topups = select(Invoice.id).where(Invoice.prepaid_account_id == account_id)
+            await cleanup.execute(delete(TopupPosition).where(TopupPosition.invoice_id.in_(topups)))
+            await cleanup.execute(delete(Invoice).where(Invoice.prepaid_account_id == account_id))
+            await cleanup.execute(delete(PrepaidAccount).where(PrepaidAccount.id == account_id))
+
+
+async def _topup(api: AsyncClient, account: uuid.UUID, student: uuid.UUID) -> httpx.Response:
+    """Two hours of Mathe for ``student`` at the default rate: 6000 cents, as the fake reads back."""
+    body = {"positions": [{"student_id": str(student), "subject": "Mathe", "minutes": 120}]}
+    preview = (await api.post(f"/prepaid-accounts/{account}/topups/preview", json=body)).json()
+    return await api.post(f"/prepaid-accounts/{account}/topups", json={**body, "fingerprint": preview["fingerprint"]})
+
+
+async def _topups(db: Database, account: uuid.UUID) -> list[tuple[InvoiceState, int]]:
+    """Each top-up of the account: its state and its positions."""
+    async with db.session(write=False) as session:
+        rows = await session.execute(
+            select(Invoice.state, func.count(TopupPosition.id))
+            .outerjoin(TopupPosition, TopupPosition.invoice_id == Invoice.id)
+            .where(Invoice.prepaid_account_id == account)
+            .group_by(Invoice.id)
+        )
+        return [(state, count) for state, count in rows]
+
+
+async def _sent_topup(db: Database, invoice_id: str) -> Sent:
+    async with db.session(write=False) as session:
+        rows = await session.execute(
+            select(TopupPosition.minutes, TopupPosition.rate_cents_per_hour, TopupPosition.description).where(
+                TopupPosition.invoice_id == uuid.UUID(invoice_id)
+            )
+        )
+        return [(str(hours(minutes)), euros(rate), description) for minutes, rate, description in rows]
+
+
+async def test_a_topup_draft_commits_its_positions_before_the_call_and_changes_no_balance(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family, account: uuid.UUID
+):
+    """Money rule 8 on SFP-2a's path: a second session reads the pending top-up with its position inside the mocked
+    call. A draft carries no credit (SFP-2b), so the balance stays. The answer, the detail and the list's `kind` show
+    a top-up: its account, its minutes, no lesson."""
+    seen = []
+
+    async def save(request: httpx.Request) -> httpx.Response:
+        seen.extend(await _topups(db, account))
+        return _saved()
+
+    _answer_save(fake, save)
+    before = (await api.get(f"/prepaid-accounts/{account}")).json()["balance_cents"]
+
+    response = await _topup(api, account, family.student)
+
+    assert seen == [(InvoiceState.PENDING, 1)]
+    assert response.status_code == 201, response.text
+    created = response.json()
+    assert (created["kind"], created["prepaid_account_id"], created["topup_minutes"], created["lesson_count"]) == (
+        "topup",
+        str(account),
+        120,
+        0,
+    )
+    assert (created["state"], created["total_cents"], created["sevdesk_total_cents"]) == ("created", 6000, 6000)
+    assert response.headers["location"] == f"/api/v1/billing/invoices/{created['id']}"
+    positions = (await api.get(f"/invoices/{created['id']}")).json()["positions"]
+    assert [(p["lesson_id"], p["student_id"], p["starts_at"], p["minutes"], p["amount_cents"]) for p in positions] == [
+        (None, str(family.student), None, 120, 6000)
+    ]
+    listed = {
+        kind: [
+            item["id"]
+            for item in (await api.get("/invoices", params={"kind": kind, "payer_id": str(family.payer)})).json()[
+                "items"
+            ]
+        ]
+        for kind in ("topup", "lessons")
+    }
+    assert listed == {"topup": [created["id"]], "lessons": []}
+    assert (await api.get(f"/prepaid-accounts/{account}")).json()["balance_cents"] == before
+    assert await _topups(db, account) == [(InvoiceState.CREATED, 1)]
+
+
+async def test_a_reconcile_binds_a_topups_draft_by_its_positions(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family, account: uuid.UUID
+):
+    """Decision O on SFP-2a's path: a top-up's draft matches by its `topup_position` rows, as a lessons invoice's by
+    its charges."""
+    fake.on("POST", SAVE, httpx.Response(500, json={"error": {"message": "synthetic"}}))
+    invoice = (await _topup(api, account, family.student)).json()["id"]
+    await _set(db, invoice, created_at=func.now() - AGED)
+    _listed(fake, _draft(901, "60"))
+    _positions(fake, 901, await _sent_topup(db, invoice))
+
+    response = await api.post(f"/invoices/{invoice}/reconcile")
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["invoice"]["state"], response.json()["invoice"]["sevdesk_invoice_id"]) == ("created", "901")
+
+
+@pytest.mark.parametrize(("edit", "differences"), [(list, []), (_edited, ["positions"])], ids=["as sent", "edited"])
+async def test_a_refresh_compares_a_topup_with_its_positions_as_sent(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    account: uuid.UUID,
+    edit: Callable[[Sent], Sent],
+    differences: list[str],
+):
+    invoice = (await _topup(api, account, family.student)).json()["id"]
+    _reads(edit=edit)(fake, await _sent_topup(db, invoice))
+
+    response = await api.post(f"/invoices/{invoice}/refresh")
+
+    assert response.status_code == 200, response.text
+    assert (response.json()["differences"], response.json()["invoice"]["drift"]) == (differences, bool(differences))

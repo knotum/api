@@ -18,6 +18,7 @@ from app.core.db.models import (
     CancellationChannel,
     CancellationKind,
     CancellationReason,
+    InvoiceKind,
     InvoiceState,
     Lesson,
     LessonStatus,
@@ -32,7 +33,13 @@ from app.core.db.models import (
     SyncSource,
 )
 from app.services.billing.blocks import BlockState, BlockStudent, BlockSummary, PayerBlock
-from app.services.billing.builder import PlannedInvoice, PlannedPosition
+from app.services.billing.builder import (
+    PlannedInvoice,
+    PlannedPosition,
+    PlannedTopup,
+    PlannedTopupPosition,
+    TopupRequest,
+)
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
 from app.services.billing.invoice_actions import Candidate, InvoiceDifference, Reconciled
@@ -54,6 +61,7 @@ from app.services.billing.prepaid import AccountStudent, PrepaidAccountRead
 from app.services.billing.preview import Finding, InvoicePreview, PreviewBlocker, PreviewWarning
 from app.services.billing.statement import ChildLessons, Statement, StatementRow, StatementRowKind, StatementSection
 from app.services.billing.sync_state import SyncStatus
+from app.services.billing.topups import PlannedTopupDraft, TopupBlocker, TopupPreview
 from app.services.crm.inputs import require_storable_text
 
 # A lesson longer than a day is a typo. Rule G (minutes divisible by 15) is request validation: the catalog has no
@@ -64,6 +72,8 @@ MAX_LESSON_MINUTES = 24 * 60
 MAX_CENTS_PER_HOUR = 2**31 - 1
 # A credit entry's amount is an INTEGER column.
 MAX_ENTRY_CENTS = 2**31 - 1
+# A top-up position's minutes are an INTEGER column: the largest whole number of hours it holds.
+MAX_TOPUP_MINUTES = (2**31 - 1) // 60 * 60
 # One import reads at most this many days (billing spec, "Calendar import"): a quarter covers any
 # catch-up, a longer range is most likely a typo, and it keeps one Graph read within its page and time limits.
 MAX_IMPORT_DAYS = 92
@@ -1124,14 +1134,22 @@ class InvoiceResponse(ApiModel):
     """sevDesk's id of the invoice, for the link into sevDesk; `null` until the draft is known to exist."""
     sevdesk_number: str | None
     """sevDesk's invoice number; `null` until sevDesk assigns one, final once the invoice is issued."""
+    kind: InvoiceKind
+    """What the invoice bills: `lessons`, or `topup` - credit for a credit account, with no lesson."""
+    prepaid_account_id: uuid.UUID | None
+    """ID of the credit account a top-up adds credit to - its statement's section shows the top-up's use; `null` for
+    `lessons`."""
     invoice_date: date
     """The invoice's date, a Berlin day."""
     delivery_from: date
-    """The first lesson's Berlin day."""
+    """The first lesson's Berlin day; a top-up's is the day of its draft."""
     delivery_until: date | None
-    """The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`."""
+    """The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`, and for a top-up."""
     lesson_count: int
-    """The invoice's lessons: its charges, voided ones included - a cancelled invoice still counts its lessons."""
+    """The invoice's lessons: its charges, voided ones included - a cancelled invoice still counts its lessons; 0 for a
+    top-up."""
+    topup_minutes: int | None
+    """A top-up's positions' minutes summed - the credit bought, in minutes; `null` for `lessons`."""
     total_cents: int
     """The sum of the invoice's positions as the knotum API sent them, in cents."""
     sevdesk_total_cents: int | None
@@ -1171,10 +1189,13 @@ class InvoiceResponse(ApiModel):
             payer_name=read.payer_name,
             sevdesk_invoice_id=invoice.sevdesk_invoice_id,
             sevdesk_number=invoice.sevdesk_number,
+            kind=invoice.kind,
+            prepaid_account_id=invoice.prepaid_account_id,
             invoice_date=invoice.invoice_date,
             delivery_from=invoice.delivery_from,
             delivery_until=invoice.delivery_until,
             lesson_count=read.lesson_count,
+            topup_minutes=read.topup_minutes,
             total_cents=invoice.total_cents,
             sevdesk_total_cents=invoice.sevdesk_total_cents,
             drift=invoice.drift,
@@ -1188,31 +1209,34 @@ class InvoiceResponse(ApiModel):
 
 
 class InvoicePositionResponse(ApiModel):
-    """A lesson of the invoice as its charge froze it at the create; a voided charge stays, with `voided_at`."""
+    """A lesson of the invoice as its charge froze it at the create; a voided charge stays, with `voided_at`. On a
+    top-up: a child's and subject's position as sent, with no lesson."""
 
-    lesson_id: uuid.UUID
-    """ID of the lesson."""
+    lesson_id: uuid.UUID | None
+    """ID of the lesson; `null` on a top-up."""
     student_id: uuid.UUID
-    """ID of the lesson's student when it was charged."""
+    """ID of the lesson's student when it was charged; on a top-up, the child the credit is bought for."""
     student_name: str
     """The student's name as the CRM shows it."""
-    starts_at: AwareDatetime
+    starts_at: AwareDatetime | None
     """When the lesson starts now: a charge stores no start. While the charge counts, the lesson cannot be edited;
     once it is voided - the invoice cancelled, discarded or failed - the lesson may move, and this shows the new start
-    while `description` keeps the text that was sent."""
+    while `description` keeps the text that was sent. `null` on a top-up."""
     minutes: int
-    """The lesson's minutes as charged."""
+    """The lesson's minutes as charged; on a top-up, the minutes bought (whole hours, quarter hours in a remainder
+    top-up)."""
     subject: str
     """The lesson's subject label (`Mathe`) now: a charge stores no subject, so after a void it may differ from what
-    was sent, as `starts_at` may."""
+    was sent, as `starts_at` may. On a top-up, the label as requested."""
     part_name: str
     """The position's name as sent: the sevDesk part's name."""
     description: str
-    """The position's description as sent: the lesson's day and time."""
+    """The position's description as sent: the lesson's day and time; on a top-up, the prepayment's text."""
     amount_cents: int
     """The position's amount as frozen, in cents."""
     voided_at: AwareDatetime | None
-    """When the charge stopped counting - the invoice failed, was discarded or cancelled; `null` while it counts."""
+    """When the charge stopped counting - the invoice failed, was discarded or cancelled; `null` while it counts, and
+    always on a top-up, whose positions are never voided."""
 
     @classmethod
     def from_model(cls, position: InvoicePosition) -> Self:
@@ -1254,7 +1278,8 @@ class InvoiceDetailResponse(InvoiceResponse):
     """An invoice with its positions and its history."""
 
     positions: list[InvoicePositionResponse]
-    """Every charge of the invoice by the lesson's start, voided ones included."""
+    """Every charge of the invoice by the lesson's start, voided ones included; a top-up's positions in the order they
+    were sent."""
     history: list[InvoiceHistoryEntryResponse]
     """What its stored columns say, in this order: created, sent, partly paid, paid, overdue, cancelled or
     discarded."""
@@ -1403,6 +1428,217 @@ class PlannedDraftResponse(ApiModel):
             lesson_ids=list(draft.lesson_ids),
             payer_id=draft.payer_id,
             invoice=PlannedInvoiceResponse.from_model(draft.invoice),
+            fingerprint=draft.fingerprint,
+            request=PlannedRequestResponse(method=draft.request.method, url=draft.request.url, body=body),
+        )
+
+
+def _distinct_pairs(positions: list[TopupPositionRequest]) -> list[TopupPositionRequest]:
+    if len({(position.student_id, position.subject) for position in positions}) != len(positions):
+        raise ValueError("Value must name each child and subject once")
+    return positions
+
+
+class TopupPositionRequest(ApiModel):
+    """A top-up's position: a child of the credit account, a subject and the minutes bought."""
+
+    student_id: uuid.UUID
+    """ID of the child: one of the account read's `students`."""
+    subject: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    """A subject's label, as `GET /subjects` lists it (`Mathe`)."""
+    minutes: Annotated[int, Field(gt=0, multiple_of=15, le=MAX_TOPUP_MINUTES)]
+    """The minutes bought: whole hours (a multiple of 60; 60 is "1 x"); quarter hours only in a remainder top-up,
+    whose total equals the account's minus exactly."""
+
+    @classmethod
+    def from_model(cls, position: TopupRequest) -> Self:
+        return cls(student_id=position.student_id, subject=position.subject, minutes=position.minutes)
+
+    def as_request(self) -> TopupRequest:
+        return TopupRequest(self.student_id, self.subject, self.minutes)
+
+
+type TopupPositions = Annotated[
+    list[TopupPositionRequest], Field(min_length=1, max_length=MAX_PAGE_LIMIT), AfterValidator(_distinct_pairs)
+]
+
+
+class TopupPreviewRequest(ApiModel):
+    """Body of `POST /prepaid-accounts/{account_id}/topups/preview`: the positions, or none for the proposal."""
+
+    positions: TopupPositions | None = None
+    """One per child and subject, at most 100; leave it out for the proposal: the last top-up's positions at today's
+    rates."""
+
+
+class TopupCreateRequest(ApiModel):
+    """Body of `POST /prepaid-accounts/{account_id}/topups`: a preview's positions and its fingerprint."""
+
+    positions: TopupPositions
+    """The positions of the preview, one per child and subject."""
+    fingerprint: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    """The `fingerprint` of the preview of these positions: a top-up that would differ now is `preview_outdated`."""
+
+
+class PlannedTopupPositionResponse(ApiModel):
+    """One child's and subject's position of a planned top-up, its rate frozen; it carries no date."""
+
+    student_id: uuid.UUID
+    """ID of the child."""
+    subject: str
+    """The subject's label as requested."""
+    part_name: str
+    """The position's name: the sevDesk part's name for the subject, as sevDesk holds it now."""
+    description: str
+    """The position's text: the prepayment, with the child's first name when the top-up holds several children."""
+    minutes: int
+    """The minutes bought."""
+    quantity: str
+    """Hours as an exact decimal string (`3`, `1.25`): `minutes` / 60."""
+    rate_cents_per_hour: int
+    """The child's rate on the draft's Berlin day, frozen on the position, in cents per hour."""
+    rate_source: RateSource
+    """Where the rate comes from: `student` (the child's rate valid on the draft's Berlin day) or `default`."""
+    amount_cents: int
+    """The position's amount in cents: `minutes // 15 * (rate_cents_per_hour // 4)`."""
+
+    @classmethod
+    def from_model(cls, position: PlannedTopupPosition) -> Self:
+        return cls(
+            student_id=position.student_id,
+            subject=position.subject,
+            part_name=position.part_name,
+            description=position.description,
+            minutes=position.minutes,
+            quantity=position.quantity,
+            rate_cents_per_hour=position.rate_cents_per_hour,
+            rate_source=RateSource(position.rate_source.value),
+            amount_cents=position.amount_cents,
+        )
+
+
+class PlannedTopupResponse(ApiModel):
+    """The top-up invoice a create would send, texts as sevDesk receives them."""
+
+    invoice_date: date
+    """The Berlin day of the preview: a create on another day plans another top-up."""
+    delivery_from: date
+    """The day of the draft, as `invoice_date`."""
+    delivery_until: None
+    """Always `null`: a top-up has no delivery range."""
+    header: str
+    """The document title."""
+    head_text: str
+    """The text above the positions, as HTML."""
+    foot_text: str
+    """The text below the positions: the payment request with due date and invoice number, as HTML."""
+    tax_text: str
+    """The section 19 line sevDesk requires with tax rule 11."""
+    time_to_pay_days: int
+    """The payment term in days."""
+    positions: list[PlannedTopupPositionResponse]
+    """One per child and subject: by the child's first name, then the subject."""
+    total_cents: int
+    """The sum of the positions' amounts, in cents."""
+
+    @classmethod
+    def from_model(cls, invoice: PlannedTopup) -> Self:
+        return cls(
+            invoice_date=invoice.invoice_date,
+            delivery_from=invoice.delivery_from,
+            delivery_until=invoice.delivery_until,
+            header=invoice.header,
+            head_text=invoice.head_text,
+            foot_text=invoice.foot_text,
+            tax_text=invoice.tax_text,
+            time_to_pay_days=invoice.time_to_pay_days,
+            positions=[PlannedTopupPositionResponse.from_model(position) for position in invoice.positions],
+            total_cents=invoice.total_cents,
+        )
+
+
+class TopupPreviewPosition(TopupPositionRequest):
+    """A position of the preview as the create takes it back, with the child's name."""
+
+    student_name: str
+    """The child's name as the CRM shows it."""
+
+
+class TopupPreviewResponse(ApiModel):
+    """What a top-up would make: its positions, its sum beside the account's default top-up, and the planned invoice
+    with its fingerprint - or its blockers."""
+
+    account_id: uuid.UUID
+    """ID of the credit account."""
+    payer_id: uuid.UUID
+    """ID of the account's payer, the invoice's recipient."""
+    payer_name: str
+    """The payer's display name, as the CRM shows it."""
+    proposed: bool
+    """`true` when the request named no positions: `positions` is the proposal - the last top-up's children, subjects
+    and minutes, priced at today's rates; none before the account's first top-up."""
+    positions: list[TopupPreviewPosition]
+    """What a create sends back with the fingerprint: one per child and subject, by the child's first name, then the
+    subject. Empty for the proposal before the first top-up."""
+    total_cents: int
+    """The positions priced at today's rates, in cents; 0 without positions."""
+    default_topup_cents: int
+    """The account's default top-up, shown beside the sum; it is never applied."""
+    blockers: list[TopupBlocker]
+    """Every blocker, in this order: `no_sevdesk_contact` (the payer has no sevDesk contact), `subject_without_part`
+    (no sevDesk part for a position's subject). Empty when the top-up can be created."""
+    invoice: PlannedTopupResponse | None
+    """The planned top-up; `null` without positions or while a blocker is reported."""
+    fingerprint: str | None
+    """What the create compares to refuse an outdated preview: it changes with the payer, its sevDesk contact, any
+    rate, minutes, part name, text or the day. `null` without an invoice."""
+
+    @classmethod
+    def from_model(cls, preview: TopupPreview) -> Self:
+        return cls(
+            account_id=preview.account_id,
+            payer_id=preview.payer_id,
+            payer_name=preview.payer_name,
+            proposed=preview.proposed,
+            positions=[
+                TopupPreviewPosition(
+                    student_id=position.student_id,
+                    subject=position.subject,
+                    minutes=position.minutes,
+                    student_name=preview.student_names[position.student_id],
+                )
+                for position in preview.positions
+            ],
+            total_cents=preview.total_cents,
+            default_topup_cents=preview.default_topup_cents,
+            blockers=list(preview.blockers),
+            invoice=PlannedTopupResponse.from_model(preview.invoice) if preview.invoice is not None else None,
+            fingerprint=preview.fingerprint,
+        )
+
+
+class PlannedTopupDraftResponse(ApiModel):
+    """What a top-up's create in `dry_run` answers: the draft it would have created, nothing stored or sent."""
+
+    account_id: uuid.UUID
+    """ID of the credit account."""
+    payer_id: uuid.UUID
+    """ID of the payer, the invoice's recipient."""
+    invoice: PlannedTopupResponse
+    """The planned top-up."""
+    fingerprint: str
+    """The fingerprint the create compared."""
+    request: PlannedRequestResponse
+    """The `saveInvoice` request it would have sent."""
+
+    @classmethod
+    def from_model(cls, draft: PlannedTopupDraft) -> Self:
+        body = draft.request.body
+        assert isinstance(body, dict)
+        return cls(
+            account_id=draft.account_id,
+            payer_id=draft.payer_id,
+            invoice=PlannedTopupResponse.from_model(draft.invoice),
             fingerprint=draft.fingerprint,
             request=PlannedRequestResponse(method=draft.request.method, url=draft.request.url, body=body),
         )

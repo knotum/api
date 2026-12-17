@@ -178,9 +178,10 @@ async def create_invoice(
 @router.get("/invoices", dependencies=[require_scopes(Scope.BILLING_READ)])
 async def list_invoices(params: InvoiceListQuery, session: DBSession) -> Page[InvoiceResponse]:
     """List the invoices of one view, newest first: by invoice date, then by when they were stored, then by id, so
-    paging is stable. Each carries its payer's name, its lesson count, and its display state and open amount as of
-    today in Berlin; the view selects by that same display state, so a view, its count in `GET /invoices/summary` and
-    its items agree. Only the invoices the knotum API created are listed. Calls no sevDesk."""
+    paging is stable. Each carries its kind, its payer's name, its lesson count - a top-up's minutes instead -, and its
+    display state and open amount as of today in Berlin; the view selects by that same display state, so a view, its
+    count in `GET /invoices/summary` and its items agree. Only the invoices the knotum API created are listed. Calls no
+    sevDesk."""
     reads, total = await invoices_service.list_invoices(
         session,
         limit=params.limit,
@@ -189,6 +190,7 @@ async def list_invoices(params: InvoiceListQuery, session: DBSession) -> Page[In
         view=params.view,
         q=params.q,
         payer_id=params.payer_id,
+        kind=params.kind,
     )
     return Page.of([InvoiceResponse.from_model(read) for read in reads], total=total, params=params)
 
@@ -207,9 +209,9 @@ async def get_invoice_summary(session: DBSession) -> InvoiceSummaryResponse:
     responses=error_responses(InvoiceNotFoundError),
 )
 async def get_invoice(invoice_id: InvoiceId, session: DBSession) -> InvoiceDetailResponse:
-    """One invoice as listed, with its positions - every charge by the lesson's start, voided ones included, each
-    naming its student - and a history derived from stored columns only: created, sent, partly paid, paid, overdue,
-    cancelled or discarded. Calls no sevDesk."""
+    """One invoice as listed, with its positions - every charge by the lesson's start, voided ones included, each naming
+    its student; a top-up's positions per child and subject, in the order they were sent - and a history derived from
+    stored columns only: created, sent, partly paid, paid, overdue, cancelled or discarded. Calls no sevDesk."""
     return InvoiceDetailResponse.from_detail(
         await invoices_service.get_invoice_detail(session, invoice_id, now=datetime.now(UTC))
     )
