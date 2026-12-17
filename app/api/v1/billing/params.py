@@ -6,10 +6,10 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import Depends, Path, Query
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 from app.api.v1.common import PageParams
-from app.api.v1.common.pagination import MAX_PAGE_LIMIT
+from app.api.v1.common.pagination import MAX_PAGE_LIMIT, MAX_SEARCH_LENGTH
 from app.core.auth import Principal, Scope, require_scopes
 from app.core.config import BillingSettings, get_settings
 from app.core.db import Database
@@ -17,9 +17,11 @@ from app.core.db.dependencies import get_database
 from app.core.db.models import LessonStatus
 from app.services.billing.blocks import BlockState
 from app.services.billing.calendar import CalendarReader, graph_calendar
+from app.services.billing.invoices import InvoiceView
 from app.services.billing.payment_requests import INVOICE_NUMBER_PATTERN
 from app.services.billing.prepaid import Charging
 from app.services.billing.sevdesk import SevdeskConnect, part_ids, sevdesk_connect
+from app.services.crm.inputs import require_storable_text
 
 LessonId = Annotated[
     uuid.UUID,
@@ -150,6 +152,30 @@ class PrepaidAccountListParams(PageParams):
 
 
 type PrepaidAccountListQuery = Annotated[PrepaidAccountListParams, Query()]
+
+
+class InvoiceListParams(PageParams):
+    """Filters of `GET /invoices`. They never fail: a combination nothing matches is an empty page."""
+
+    view: InvoiceView = Field(
+        InvoiceView.ALL,
+        description="Only the invoices of this view: `all`; `draft`; `open` (display states `open`, `partly_paid` and "
+        "`overdue`); `overdue`; `paid`; `cancelled` (`cancelled` and `discarded`); `attention` - what waits for a "
+        "person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with `drift`. A `failed`, "
+        "`cancelled` or `discarded` invoice is never in `attention`, whatever its flags.",
+    )
+    q: Annotated[str, AfterValidator(require_storable_text)] | None = Field(
+        None,
+        min_length=2,
+        max_length=MAX_SEARCH_LENGTH,
+        description="Search text, split on whitespace: an invoice matches when every word appears, ignoring case, in "
+        "its sevDesk number, or when every word matches its payer as `GET /crm/parties?q=` matches a party - the "
+        "first name, the last name, the company name or a contact value. Students are not searched.",
+    )
+    payer_id: uuid.UUID | None = Field(None, description="Only the invoices of this payer's party.")
+
+
+type InvoiceListQuery = Annotated[InvoiceListParams, Query()]
 
 
 # The database itself, for the one route whose service opens its sessions: the create commits its pending row before

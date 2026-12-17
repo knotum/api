@@ -60,8 +60,8 @@ _OWN_STATES = (
     InvoiceState.DISCARDED,
 )
 """The states that show as themselves."""
-_OWED = (DisplayState.OPEN, DisplayState.PARTLY_PAID, DisplayState.OVERDUE)
-"""The display states with an amount still to pay."""
+OWED = (DisplayState.OPEN, DisplayState.PARTLY_PAID, DisplayState.OVERDUE)
+"""The display states with an amount still to pay: the list's ``open`` view."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +168,7 @@ def open_cents_expression(today: date) -> ColumnElement[int | None]:
     """``sumGross`` minus ``paidAmount`` while the invoice is owed, 0 once it is paid, ``NULL`` otherwise."""
     state = display_state_expression(today)
     return case(
-        (state.in_([value.value for value in _OWED]), Invoice.sevdesk_gross_cents - Invoice.sevdesk_paid_cents),
+        (state.in_([value.value for value in OWED]), Invoice.sevdesk_gross_cents - Invoice.sevdesk_paid_cents),
         (state == DisplayState.PAID.value, literal(0)),
         else_=cast(null(), Integer),
     )

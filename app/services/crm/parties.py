@@ -13,7 +13,6 @@ from app.core.db.models import (
     ClockodoCustomer,
     ClockodoProject,
     Company,
-    ContactInfo,
     DiscordAccount,
     Invoice,
     Lesson,
@@ -37,6 +36,7 @@ from app.core.db.models import (
 
 from .errors import PartyInUseError, PartyNotFoundError
 from .inputs import PartyRole
+from .names import words_match
 
 # Everything a party representation may touch. Async SQLAlchemy cannot lazy-load, so a mapper that
 # needs more extends this tuple instead of loading on its own.
@@ -223,17 +223,7 @@ def _filters(
             case None:
                 filters.append(or_(learns, teaches))
 
-    # Every token must match somewhere; autoescape keeps "%" and "_" literal.
-    for token in (q or "").split():
-        filters.append(
-            or_(
-                Person.firstname.icontains(token, autoescape=True),
-                Person.lastname.icontains(token, autoescape=True),
-                Company.name.icontains(token, autoescape=True),
-                exists().where(ContactInfo.party_id == Party.id, ContactInfo.value.icontains(token, autoescape=True)),
-            )
-        )
-
+    filters.extend(words_match(q))
     return filters
 
 
