@@ -34,7 +34,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 
 - **`app/main.py`** - FastAPI entry point. Mounts the top-level `app.api` router (which aggregates
   the `system` and `v1` routers and, outside the schema, the `graph` router), registers request logging and the
-  exception handlers, exposes `GET /` (welcome), and finishes with `customize_openapi(app)`.
+  exception handlers, exposes `GET /` (welcome), and finishes with `register_no_store(app)` and
+  `customize_openapi(app)`.
 - **`app/api/graph/`** - the two routes Microsoft Graph calls, `POST /graph/notifications` and `POST /graph/lifecycle`
   (`notifications.py`), with their request vocabulary and bounds in `params.py` (see [Calendar](#calendar)).
 - **`app/api/system/`** - `health.py`: `GET /health` (aggregate over all dependencies **and**

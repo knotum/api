@@ -429,4 +429,7 @@ written against the target shape, so steps 1-4 come before the CRM surface grows
 - Do not change paths, status codes, query parameter names or response field names, and rename schemas or
   operations only where a requirement above says so (decision L). If a criterion cannot be met without such a change, stop and report.
 - Stay inside the requirement's PR scope; opportunistic bot restyling belongs to P1.
+- A response field that holds a plaintext secret - a token, a client secret - is typed `PlaintextSecret`
+  ([`no_store.py`](../../app/api/v1/common/no_store.py)): its route then answers `Cache-Control: no-store`, and
+  `tests/api/test_openapi_contract.py` refuses a response's `token`/`secret` string without it (#163).
 - Tick the acceptance checkboxes in this file in the PR that fulfils them and flip the status line when P0 is done.

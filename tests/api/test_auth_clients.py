@@ -1,5 +1,5 @@
 """The client routes over their service seams: the grant mode (ADR 0008) in the grant body, in the revoke path and
-per list in the answer, the window of the list (AUTH-6, AUTH-7, API-4), and a new secret no cache keeps (AUTH-24)."""
+per list in the answer, and the window of the list (AUTH-6, AUTH-7, API-4)."""
 
 from __future__ import annotations
 
@@ -11,14 +11,7 @@ import pytest
 
 from app.api.v1.auth.schemas import ApplicationClientResponse
 from app.core.auth import Scope
-from app.core.db.models import (
-    ApplicationClient,
-    ApplicationClientScopeGrant,
-    ApplicationClientSecret,
-    ApplicationClientStatus,
-    GrantMode,
-)
-from app.services.auth.results import CreatedClientSecret
+from app.core.db.models import ApplicationClient, ApplicationClientScopeGrant, ApplicationClientStatus, GrantMode
 from tests.api.stubbed_app import application_headers, stubbed_client
 
 CLIENTS = "/api/v1/auth/clients"
@@ -77,21 +70,6 @@ async def test_the_revoke_hands_the_mode_of_its_path_to_the_service(monkeypatch)
 
     assert response.status_code == 204
     assert captured == {"client_id": "portal", "scope_key": "crm:read", "mode": GrantMode.DELEGATED}
-
-
-async def test_a_new_client_secret_is_answered_in_plain_text_that_no_cache_may_keep(monkeypatch):
-    secret = ApplicationClientSecret(id=uuid4(), label="primary", created_at=_NOW)
-
-    async def fake_create(session, **kwargs):
-        return CreatedClientSecret(plaintext="sf_cs_the-new-secret", secret=secret)
-
-    monkeypatch.setattr("app.api.v1.auth.clients.create_application_client_secret", fake_create)
-
-    async with stubbed_client() as client:
-        response = await client.post(f"{CLIENTS}/portal/secrets", json={"label": "primary"}, headers=MANAGE)
-
-    assert (response.status_code, response.json()["client_secret"]) == (201, "sf_cs_the-new-secret")
-    assert response.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize(
