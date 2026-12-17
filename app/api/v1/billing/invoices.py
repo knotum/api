@@ -194,12 +194,12 @@ async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: 
     """Resolve a `pending` or `unknown` invoice: is its draft in sevDesk?
 
     Reads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for
-    drafts sevDesk created at most five minutes before the invoice was stored that no other invoice names. Exactly one
-    whose sum and positions (quantity, price, description) equal the invoice's makes it `created`; none at all makes
-    it `failed` and opens its lessons again; several, or drafts that differ, leave it as it is. A `pending` invoice
-    whose create may still be running - stored less than three minutes ago - and any other state are
-    `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable` and changes
-    nothing."""
+    invoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice
+    names. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;
+    none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is.
+    A `pending` or `unknown` invoice whose create may still be running - stored less than three minutes ago - and any
+    other state are `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`
+    and changes nothing."""
     return InvoiceResponse.from_model(await actions_service.reconcile_invoice(session, sevdesk, invoice_id))
 
 

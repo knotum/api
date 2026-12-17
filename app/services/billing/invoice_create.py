@@ -35,7 +35,7 @@ from contextlib import AsyncExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import Database
@@ -232,7 +232,9 @@ async def _ready(
 async def _store_pending(
     session: AsyncSession, preview: InvoicePreview, *, principal_type: str, principal_id: str
 ) -> uuid.UUID:
-    """The invoice in state ``pending`` and one charge per position, frozen as planned (decisions F and O).
+    """The invoice in state ``pending`` and one charge per position, frozen as planned (decisions F and O). Its
+    ``created_at`` is the database clock at the insert, not the transaction's start: the reconcile's grace counts from
+    it (``RECONCILE_GRACE`` in ``invoice_actions.py``).
 
     No party lock is taken: every party named here - the payer, each student - is named by a locked lesson under a
     ``RESTRICT`` key, so none can be deleted before this transaction ends."""
@@ -251,6 +253,7 @@ async def _store_pending(
         total_cents=planned.total_cents,
         principal_type=principal_type,
         principal_id=principal_id,
+        created_at=func.clock_timestamp(),
     )
     session.add(invoice)
     await session.flush()
@@ -322,11 +325,21 @@ async def _read_back(client: SevdeskApi, sevdesk_invoice_id: int, invoice_id: uu
 async def _store_outcome(session: AsyncSession, invoice_id: uuid.UUID, outcome: InvoiceState | _Created) -> Invoice:
     """Store the call's outcome on the invoice, if it is still ``pending``; a ``failed`` one's charges are voided.
 
-    A reconcile may have resolved the row meanwhile: its state stands, and the call's outcome is only logged."""
+    A reconcile may have resolved the row meanwhile: its state stands, and the call's outcome is only logged - at error
+    level when sevDesk saved a draft the row does not name, a draft no invoice row holds. Billing's only alert path is a
+    job's finding (``REPORT_LABEL`` in ``app/workers/jobs.py``), which a request has not."""
     invoice = await session.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
     assert invoice is not None, "an invoice row is never deleted"
     if invoice.state is not InvoiceState.PENDING:
-        logger.warning("invoice_create_outcome_kept", invoice_id=str(invoice_id), state=invoice.state.value)
+        if isinstance(outcome, _Created) and invoice.sevdesk_invoice_id != str(outcome.sevdesk_invoice_id):
+            logger.error(
+                "invoice_create_draft_unbound",
+                invoice_id=str(invoice_id),
+                state=invoice.state.value,
+                sevdesk_invoice_id=outcome.sevdesk_invoice_id,
+            )
+        else:
+            logger.warning("invoice_create_outcome_kept", invoice_id=str(invoice_id), state=invoice.state.value)
         return invoice
 
     match outcome:

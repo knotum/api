@@ -11368,7 +11368,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}/reconcile": {
       "post": {
-        "description": "Resolve a `pending` or `unknown` invoice: is its draft in sevDesk?\n\nReads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for\ndrafts sevDesk created at most five minutes before the invoice was stored that no other invoice names. Exactly one\nwhose sum and positions (quantity, price, description) equal the invoice's makes it `created`; none at all makes\nit `failed` and opens its lessons again; several, or drafts that differ, leave it as it is. A `pending` invoice\nwhose create may still be running - stored less than three minutes ago - and any other state are\n`invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable` and changes\nnothing.",
+        "description": "Resolve a `pending` or `unknown` invoice: is its draft in sevDesk?\n\nReads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for\ninvoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice\nnames. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;\nnone at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is.\nA `pending` or `unknown` invoice whose create may still be running - stored less than three minutes ago - and any\nother state are `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`\nand changes nothing.",
         "operationId": "billing_reconcile_invoice",
         "parameters": [
           {

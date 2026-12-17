@@ -150,7 +150,7 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   confirms the account (`verify_account` in `identity.py`): the `SevClient` the token belongs to must have
   `SEVDESK__EXPECTED_ACCOUNT_ID` and, for a `trial` account, a company name containing `TRIAL` - anything else, a failed
   read included, is an `IdentityCheckError`, and an unconfirmed client refuses every other call. A listing is read whole
-  or refused (`countAll` total, no repeated id, at most `MAX_PAGES`); an invoice's positions, which report no total,
+  or refused (`countAll` total, the same on every page, no repeated id, at most `MAX_PAGES`); an invoice's positions, which report no total,
   come in one read of `POSITIONS_LIMIT`, refused once the page is as long (Q18). `contact_invoices` lists a contact's
   invoices of every status and type and refuses one of another contact; `get_invoice` answers `None` only for sevDesk's
   `404` (Q17). The client's one write is `saveInvoice`: no call sends, enshrines, cancels, books or deletes
@@ -562,7 +562,8 @@ payment page's client, in no role and never vouched.
   blocker is `invoice_blocked`, a fingerprint that differs `preview_outdated` - and commits a `pending` invoice with one
   charge per position. Then `saveInvoice` leaves once, never repeated; the draft's request (`invoice_draft`) sets no
   `customerInternalNote` (decision R) and names each position by its part's name (PD4). A second session stores the
-  outcome only on a row still `pending`: `failed`, its charges voided, for a `4xx` or a refusal before sending,
+  outcome only on a row still `pending` - a saved draft that a row resolved meanwhile does not hold is logged as an
+  error (`invoice_create_draft_unbound`): `failed`, its charges voided, for a `4xx` or a refusal before sending,
   `created` with the read-back for a `2xx`, else `unknown` with the charges kept. The read-back sets `drift` unless
   sevDesk's `sumNet`, the sum of its positions and the local total agree to the cent; a read-back that fails sets it
   too. In `dry_run` the create answers `200` with the `PlannedDraft` - the planned invoice and the request - and stores
@@ -573,11 +574,12 @@ payment page's client, in no role and never vouched.
   `FOR UPDATE` - so two actions, and the create's outcome, run one after the other - reads sevDesk under the lock and
   decides in the request's transaction; none locks a lesson. A read that fails or is incomplete is
   `sevdesk_unavailable` and changes nothing; an action that does not fit the state is `invoice_state` (`409`). Reconcile
-  (`pending` or `unknown`) reads the invoices of the contact frozen on the invoice whole: candidates are `RE` drafts no
-  invoice row names, created by sevDesk at most `CANDIDATE_LEAD` (five minutes) before the row; one whose sum and
+  (`pending` or `unknown`) reads the invoices of the contact frozen on the invoice whole: candidates are `RE` invoices of any
+  status no invoice row names, created by sevDesk at most `CANDIDATE_LEAD` (five minutes) before the row; one whose sum and
   positions (quantity, price, description) equal the charges binds it `created`, none at all makes it `failed` and voids
-  its charges, anything else leaves it. A `pending` row younger than `RECONCILE_GRACE` - the transport's timeout for
-  each of the create's `CREATE_CALLS` sevDesk calls, plus one minute - is refused. Refresh (`created` or `issued`) stores
+  its charges, anything else leaves it. A `pending` or `unknown` row younger than `RECONCILE_GRACE` - the transport's
+  timeout for each of the create's `CREATE_CALLS` sevDesk calls, plus one minute, from the row's insert on the
+  database clock - is refused. Refresh (`created` or `issued`) stores
   status, number and `sumNet`, turns a draft with status 200 or more `issued`, sets `drift` when the sum or the
   positions differ and answers the differences (`InvoiceDifference`); it never touches a charge, and a `404` is
   `invoice_state`. Discard (`created`) voids only after sevDesk's `404`; mark-cancelled (`issued`) only when the frozen
