@@ -381,6 +381,12 @@ _CHARGE_INSERT = (
     f"'{{lesson_id}}', '{_INVOICE_ID}', '{_CHARGE_STUDENT_ID}', 60, 0, 'default', {{amount_cents}}, '', '', "
     "'application', 'operator')"
 )
+_PREPAID_CHARGE_INSERT = (
+    "INSERT INTO billing.lesson_charge (id, lesson_id, invoice_id, prepaid_account_id, student_party_id, minutes, "
+    "rate_cents_per_hour, rate_source, amount_cents, description, part_name, principal_type, principal_id) VALUES "
+    f"(gen_random_uuid(), '{{lesson_id}}', {{invoice_id}}, {{account_id}}, '{_CHARGE_STUDENT_ID}', 60, 0, 'default', "
+    "0, '', '', 'application', 'operator')"
+)
 _MAILBOX_INSERT = "INSERT INTO calendar.mailbox (id, address, subscription_id) VALUES (gen_random_uuid(), {})"
 _ENTRY_INSERT = (
     "INSERT INTO billing.prepaid_entry (id, prepaid_account_id, kind, amount_cents, effective_on, invoice_id, note, "
@@ -492,6 +498,26 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             _CHARGE_INSERT.format(lesson_id=_CHARGED_LESSON_ID, amount_cents=0),
             "uq_lesson_charge_active",
             id="second active charge",
+        ),
+        pytest.param(
+            _PREPAID_CHARGE_INSERT.format(
+                lesson_id=_CHARGED_LESSON_ID, invoice_id="NULL", account_id=f"'{_PREPAID_ACCOUNT_ID}'"
+            ),
+            "uq_lesson_charge_active",
+            id="second active charge on the other path",
+        ),
+        # A charge is on exactly one path: an invoice or a credit account (SFP-1b).
+        pytest.param(
+            _PREPAID_CHARGE_INSERT.format(
+                lesson_id=_VOIDED_LESSON_ID, invoice_id=f"'{_INVOICE_ID}'", account_id=f"'{_PREPAID_ACCOUNT_ID}'"
+            ),
+            "ck_lesson_charge_target",
+            id="charge on both paths",
+        ),
+        pytest.param(
+            _PREPAID_CHARGE_INSERT.format(lesson_id=_VOIDED_LESSON_ID, invoice_id="NULL", account_id="NULL"),
+            "ck_lesson_charge_target",
+            id="charge on no path",
         ),
         pytest.param(
             f"DELETE FROM billing.lesson WHERE id = '{_VOIDED_LESSON_ID}'",
@@ -868,6 +894,35 @@ _ROUND_TRIPS = [
                                            principal_type, principal_id)
             VALUES (gen_random_uuid(), '{_PREPAID_ACCOUNT_ID}', 'adjustment', 500, '2026-11-02', 'Synthetic',
                     'application', 'operator');
+        """,
+    ),
+    # A lesson charged on an invoice and a credit account before the prepaid charge; then a second lesson charged to
+    # the account, which the downgrade deletes: the previous schema has no place for it.
+    _RoundTrip(
+        "0031_billing_prepaid_charge",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable) VALUES
+            ('{_CHARGED_LESSON_ID}', '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'held', true),
+            ('{_VOIDED_LESSON_ID}', '{_PARTY_ID}', 'Mathe', '2026-11-03 15:00+00', 60, 'held', true);
+        INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from,
+                                     head_text, foot_text, total_cents, principal_type, principal_id)
+            VALUES ('{_INVOICE_ID}', '{_PARTY_ID}', 'created', '1', '2026-11-03', '2026-11-02', 'Head', 'Foot', 3000,
+                    'application', 'operator');
+        INSERT INTO billing.lesson_charge (id, lesson_id, invoice_id, student_party_id, minutes, rate_cents_per_hour,
+                                           rate_source, amount_cents, description, part_name, principal_type,
+                                           principal_id)
+            VALUES (gen_random_uuid(), '{_CHARGED_LESSON_ID}', '{_INVOICE_ID}', '{_PARTY_ID}', 60, 3000, 'student',
+                    3000, 'Position', 'Mathe-Online', 'application', 'operator');
+        INSERT INTO billing.prepaid_account (id, payer_party_id, opened_on)
+            VALUES ('{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', '2026-11-01');
+        """,
+        after=f"""
+        INSERT INTO billing.lesson_charge (id, lesson_id, prepaid_account_id, student_party_id, minutes,
+                                           rate_cents_per_hour, rate_source, amount_cents, description, part_name,
+                                           principal_type, principal_id)
+            VALUES (gen_random_uuid(), '{_VOIDED_LESSON_ID}', '{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', 60, 3000,
+                    'default', 3000, '', '', 'application', 'operator');
         """,
     ),
 ]

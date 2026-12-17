@@ -36,6 +36,7 @@ from tests.db.billing.calendar_support import (
     reader,
     snapshot,
 )
+from tests.db.billing.charge_support import CHARGING
 from tests.integrations.graph.fake_graph import (
     CALENDARS,
     GRAPH_HOST,
@@ -561,7 +562,7 @@ async def test_assign_refuses_a_start_off_the_minute_before_it_stores_the_alias(
 
     with pytest.raises(CalendarEventNotAssignableError):
         await calendar.assign_event(
-            session, event_id, student_id=student, subject="Mathe", minutes=60, alias="Student Z"
+            session, event_id, student_id=student, subject="Mathe", minutes=60, alias="Student Z", charging=CHARGING
         )
 
     assert await session.scalar(select(func.count()).select_from(CalendarAlias)) == 0
@@ -574,7 +575,13 @@ async def test_assign_of_an_occurrence_off_the_minute_that_has_a_lesson_is_calen
     off = dt.timedelta(seconds=30)
     event_id = await _waiting_at(api, fake, session, off, off)
     await lessons.create_lesson(
-        session, student_id=student, subject="Mathe", starts_at=START + off, minutes=60, calendar_event_id=event_id
+        session,
+        student_id=student,
+        subject="Mathe",
+        starts_at=START + off,
+        minutes=60,
+        calendar_event_id=event_id,
+        charging=CHARGING,
     )
 
     response = await api.post(

@@ -36,6 +36,7 @@ from tests.db.billing.calendar_support import (
     reader,
     snapshot,
 )
+from tests.db.billing.charge_support import CHARGING
 from tests.integrations.graph.fake_graph import VIEW_PATH, Credential, FakeGraph
 
 pytestmark = pytest.mark.db
@@ -252,6 +253,7 @@ async def test_a_run_beside_the_route_waits_for_it_and_changes_nothing_twice(
             first_day=dt.date(2026, 11, 23),
             last_day=dt.date(2026, 12, 13),
             now=EARLIER,
+            charging=CHARGING,
         )
         await record_sync(route, SyncSource.CALENDAR_IMPORT, now=EARLIER, counts=asdict(counts))
         job = asyncio.create_task(_handler(fake)(context, {}))

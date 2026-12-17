@@ -7,18 +7,19 @@ what it created.
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 
 from app.core.db import Database
-from app.core.db.models import Invoice, Lesson, LessonCharge, LessonStatus, Party, PreferredMeetingTool
+from app.core.db.models import Invoice, Lesson, LessonCharge, LessonStatus, Party, PreferredMeetingTool, PrepaidAccount
 from app.services.billing import lessons
 from app.services.billing.errors import LessonAlreadyExistsError, LessonChargedError, UnknownStudentError
+from app.services.billing.prepaid import balance_cents, open_prepaid_account
 from app.services.crm import parties, persons
 from app.services.crm.inputs import StudentRoleData
-from tests.db.billing.charge_support import charge
+from tests.db.billing.charge_support import CHARGING, charge
 
 pytestmark = pytest.mark.db
 
@@ -27,8 +28,8 @@ START = datetime(2026, 3, 29, 0, 30, tzinfo=UTC)
 
 @pytest.fixture
 async def students(db: Database) -> AsyncIterator[list[uuid.UUID]]:
-    """Two committed synthetic students; afterwards their charges, invoices, lessons and whatever is left of them are
-    removed."""
+    """Two committed synthetic students; afterwards their charges, invoices, credit accounts, lessons and whatever is
+    left of them are removed."""
     async with db.session() as setup:
         created = [
             await persons.create_person(
@@ -46,12 +47,15 @@ async def students(db: Database) -> AsyncIterator[list[uuid.UUID]]:
         async with db.session() as cleanup:
             await cleanup.execute(delete(LessonCharge).where(LessonCharge.student_party_id.in_(ids)))
             await cleanup.execute(delete(Invoice).where(Invoice.payer_party_id.in_(ids)))
+            await cleanup.execute(delete(PrepaidAccount).where(PrepaidAccount.payer_party_id.in_(ids)))
             await cleanup.execute(delete(Lesson).where(Lesson.student_party_id.in_(ids)))
             await cleanup.execute(delete(Party).where(Party.id.in_(ids)))
 
 
 async def _add(session, student_id: uuid.UUID) -> Lesson:
-    return await lessons.create_lesson(session, student_id=student_id, subject="Mathe", starts_at=START, minutes=60)
+    return await lessons.create_lesson(
+        session, student_id=student_id, subject="Mathe", starts_at=START, minutes=60, charging=CHARGING
+    )
 
 
 async def test_an_overlapping_add_of_the_same_lesson_waits_and_then_is_lesson_already_exists(
@@ -88,7 +92,7 @@ async def test_a_write_naming_a_student_whose_delete_is_under_way_waits_and_then
     async def name_the_deleted_student(session):
         if write == "add":
             return await _add(session, deleted)
-        return await lessons.update_lesson(session, lesson_id, student_id=deleted)
+        return await lessons.update_lesson(session, lesson_id, student_id=deleted, charging=CHARGING)
 
     deleting, writing = db.session_factory(), db.session_factory()
     try:
@@ -112,15 +116,15 @@ async def test_an_overlapping_patch_waits_and_then_starts_from_the_others_row(db
     explicit `billable: true`."""
     async with db.session() as setup:
         lesson_id = (await _add(setup, students[0])).id
-        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.HELD)
+        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.HELD, charging=CHARGING)
 
     first, second = db.session_factory(), db.session_factory()
     try:
         # Goodwill on the held lesson, not committed yet ...
-        await lessons.update_lesson(first, lesson_id, billable=False)
+        await lessons.update_lesson(first, lesson_id, billable=False, charging=CHARGING)
         # ... when the maintainer bills it as a late cancellation.
         overlapping = asyncio.create_task(
-            lessons.update_lesson(second, lesson_id, status=LessonStatus.CANCELLED, billable=True)
+            lessons.update_lesson(second, lesson_id, status=LessonStatus.CANCELLED, billable=True, charging=CHARGING)
         )
         await asyncio.sleep(0.5)
         assert not overlapping.done(), "the second PATCH waits for the first"
@@ -144,14 +148,16 @@ async def test_an_edit_overlapping_a_charge_insert_waits_and_then_is_lesson_char
     blocks: a charge committed meanwhile is seen, and its frozen price never drifts from the lesson (money rule 2)."""
     async with db.session() as setup:
         lesson_id = (await _add(setup, students[0])).id
-        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.HELD)
+        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.HELD, charging=CHARGING)
 
     charging, editing = db.session_factory(), db.session_factory()
     try:
         # The charge is inserted, not committed yet ...
         await charge(charging, lesson_id)
         # ... when the edit arrives: it waits on the lesson's lock instead of checking before it.
-        pending = asyncio.create_task(lessons.update_lesson(editing, lesson_id, note="Synthetic note"))
+        pending = asyncio.create_task(
+            lessons.update_lesson(editing, lesson_id, note="Synthetic note", charging=CHARGING)
+        )
         await asyncio.sleep(0.5)
         assert not pending.done(), "the edit waits for the charge"
 
@@ -184,10 +190,101 @@ async def test_the_student_lock_blocks_neither_another_lesson_write_nor_a_crm_wr
 
         # ... and neither a second lesson write naming the student nor a CRM write on it waits.
         await lessons.create_lesson(
-            other, student_id=student, subject="Mathe", starts_at=START + timedelta(days=7), minutes=60
+            other,
+            student_id=student,
+            subject="Mathe",
+            starts_at=START + timedelta(days=7),
+            minutes=60,
+            charging=CHARGING,
         )
         assert await crm.scalar(NO_KEY_UPDATE, {"party_id": student}) == student
     finally:
         await holding.close()
         await other.close()
         await crm.close()
+
+
+async def _prepaid_lesson(db: Database, student: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
+    """A planned lesson of a student who pays for itself from an open credit account; both committed."""
+    async with db.session() as setup:
+        opened = await open_prepaid_account(setup, student, opened_on=date(2026, 3, 1), charging=CHARGING)
+        lesson_id = (await _add(setup, student)).id
+    return opened.account.id, lesson_id
+
+
+async def _tick(session, lesson_id: uuid.UUID) -> Lesson:
+    return await lessons.update_lesson(session, lesson_id, status=LessonStatus.HELD, charging=CHARGING)
+
+
+async def _charges(db: Database, lesson_id: uuid.UUID) -> list[tuple[uuid.UUID | None, bool]]:
+    async with db.session(write=False) as check:
+        rows = await check.execute(
+            select(LessonCharge.prepaid_account_id, LessonCharge.voided_at.is_(None)).where(
+                LessonCharge.lesson_id == lesson_id
+            )
+        )
+        return [(account_id, active) for account_id, active in rows]
+
+
+async def test_two_overlapping_ticks_charge_the_lesson_once(db: Database, students: list[uuid.UUID]):
+    """The second tick waits for the first and finds the lesson charged: one charge, none voided (money rule 5)."""
+    account_id, lesson_id = await _prepaid_lesson(db, students[0])
+    first, second = db.session_factory(), db.session_factory()
+    try:
+        await _tick(first, lesson_id)
+        overlapping = asyncio.create_task(_tick(second, lesson_id))
+        await asyncio.sleep(0.5)
+        assert not overlapping.done(), "the second tick waits for the first"
+
+        await first.commit()
+        await asyncio.wait_for(overlapping, timeout=10)
+        await second.commit()
+    finally:
+        await first.close()
+        await second.close()
+
+    assert await _charges(db, lesson_id) == [(account_id, True)]
+
+
+@pytest.mark.parametrize("first", ["close", "tick"])
+async def test_a_tick_that_races_a_close_lands_before_it_or_routes_to_the_invoice(
+    db: Database, students: list[uuid.UUID], first: str
+):
+    """The close is a stand-in for SFP-1c's: the account `FOR UPDATE`, its balance, then `closed_on`. A tick that
+    meets a close under way waits for it and charges nothing - its lesson routes to the invoice; a close that meets a
+    tick under way waits for it and reads the balance with its charge."""
+    account_id, lesson_id = await _prepaid_lesson(db, students[0])
+    closing, ticking = db.session_factory(), db.session_factory()
+
+    async def close() -> int | None:
+        await closing.execute(select(PrepaidAccount.id).where(PrepaidAccount.id == account_id).with_for_update())
+        balance = await closing.scalar(select(balance_cents()).where(PrepaidAccount.id == account_id))
+        await closing.execute(update(PrepaidAccount).where(PrepaidAccount.id == account_id).values(closed_on=START))
+        return balance
+
+    try:
+        if first == "close":
+            await close()
+            pending = asyncio.create_task(_tick(ticking, lesson_id))
+        else:
+            await _tick(ticking, lesson_id)
+            pending = asyncio.create_task(close())
+        await asyncio.sleep(0.5)
+        assert not pending.done(), f"the {'tick' if first == 'close' else 'close'} waits"
+
+        await (closing if first == "close" else ticking).commit()
+        result = await asyncio.wait_for(pending, timeout=10)
+        await (ticking if first == "close" else closing).commit()
+    finally:
+        await closing.close()
+        await ticking.close()
+
+    if first == "close":
+        assert await _charges(db, lesson_id) == []
+        async with db.session(write=False) as check:
+            lesson = await lessons.get_lesson(check, lesson_id)
+            read = await lessons.lesson_read(check, lesson, default_cents_per_hour=3000)
+        assert (read.route.value, read.prepaid_account_id) == ("invoice", None)
+    else:
+        assert await _charges(db, lesson_id) == [(account_id, True)]
+        assert result == -3000

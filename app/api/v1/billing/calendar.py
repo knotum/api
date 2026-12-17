@@ -21,7 +21,7 @@ from app.services.billing.errors import (
     UnknownStudentError,
 )
 
-from .params import LESSON_LOCATION, AliasId, BillingConfig, CalendarSource, EventId
+from .params import LESSON_LOCATION, AliasId, BillingConfig, CalendarSource, Charger, EventId
 from .schemas import (
     CalendarAliasCreateRequest,
     CalendarAliasResponse,
@@ -37,11 +37,10 @@ router = APIRouter(prefix="/calendar")
 
 @router.post(
     "/import",
-    dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(CalendarUnavailableError),
 )
 async def import_calendar(
-    request: CalendarImportRequest, reader: CalendarSource, session: DBSession
+    request: CalendarImportRequest, reader: CalendarSource, session: DBSession, charging: Charger
 ) -> CalendarImportResponse:
     """Import the lesson calendar for a range of Berlin days: the calendar proposes, a person confirms.
 
@@ -60,7 +59,7 @@ async def import_calendar(
     """
     now = datetime.now(UTC)
     counts = await calendar_service.import_calendar(
-        session, reader, first_day=request.first_day, last_day=request.last_day, now=now
+        session, reader, first_day=request.first_day, last_day=request.last_day, now=now, charging=charging
     )
     await sync_state_service.record_sync(session, SyncSource.CALENDAR_IMPORT, now=now, counts=asdict(counts))
     return CalendarImportResponse.from_model(counts)
@@ -76,7 +75,6 @@ async def list_calendar_events(params: PageQuery, session: DBSession) -> Page[Ca
 @router.post(
     "/events/{event_id}/assign",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(
         CalendarEventNotFoundError,
         UnknownStudentError,
@@ -92,11 +90,12 @@ async def assign_calendar_event(
     response: Response,
     session: DBSession,
     settings: BillingConfig,
+    charging: Charger,
 ) -> LessonResponse:
     """Create the lesson of an occurrence without one - `cancelled` for a cancelled occurrence - and optionally store
     its name as the student's alias. The lesson starts at the occurrence's start: one off the whole minute cannot be
     assigned. The `Location` header points to the lesson."""
-    lesson = await calendar_service.assign_event(session, event_id, **request.model_dump())
+    lesson = await calendar_service.assign_event(session, event_id, charging=charging, **request.model_dump())
     response.headers["Location"] = LESSON_LOCATION.format(lesson_id=lesson.id)
     read = await lessons_service.lesson_read(
         session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour

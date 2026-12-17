@@ -53,7 +53,6 @@ from app.core.errors import DomainError
 from app.integrations.sevdesk.invoices import euros
 from app.services.billing import payers, rates
 from app.services.billing.errors import RateNotQuarterHourError, UnknownStudentError
-from app.services.billing.prepaid import prepaid_windows
 from app.services.billing.students import require_student
 from app.services.crm import relations
 from app.services.crm.errors import PartyNotFoundError
@@ -308,7 +307,7 @@ class _Stored:
             contact_of=contact_of,
             party_of={contact_id: party_id for party_id, contact_id in contact_of.items()},
             marked=set(marked),
-            prepaid=set(await prepaid_windows(session, payer_ids)),
+            prepaid=set(await payers.prepaid_windows(session, payer_ids)),
             rates={(student_id, day): cents for student_id, day, cents in stored_rates},
         )
 

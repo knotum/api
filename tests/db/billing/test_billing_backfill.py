@@ -43,6 +43,7 @@ from app.services.billing.errors import PayerBilledByHandError, SevdeskContactAl
 from app.services.crm import companies, parties, persons, relations, roles
 from app.services.crm.errors import PartyInUseError
 from app.services.crm.inputs import StudentRoleData
+from tests.db.billing.charge_support import CHARGING
 from tests.db.billing.test_seed_demo import _snapshot
 
 pytestmark = pytest.mark.db
@@ -361,7 +362,7 @@ async def _unmarked_in_the_file_marked_in_the_database(session: AsyncSession, fa
 
 
 async def _marked_in_the_file_with_an_open_account(session: AsyncSession, family: Family):
-    await prepaid.open_prepaid_account(session, family.parent, opened_on=DAY)
+    await prepaid.open_prepaid_account(session, family.parent, opened_on=DAY, charging=CHARGING)
     return [_row(family.student, family.parent, manual_billing="true")], ["line 4: manual_billing_conflict"]
 
 
@@ -820,7 +821,7 @@ async def test_an_account_opened_between_the_check_and_the_mark_never_ends_besid
 
     async def open_account() -> None:
         async with own_database.session() as elsewhere:
-            await prepaid.open_prepaid_account(elsewhere, payer, opened_on=DAY)
+            await prepaid.open_prepaid_account(elsewhere, payer, opened_on=DAY, charging=CHARGING)
 
     async def write_while_an_open_waits(session: AsyncSession, plan: Any) -> None:
         opens.append(asyncio.create_task(open_account()))

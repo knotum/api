@@ -2,6 +2,9 @@
 hand (PD5) or from a credit account (decision S) - and so the route a lesson takes (``route_lesson``, the one route
 rule) - and whose block is deferred (decision AB).
 
+The marks ``route_lesson`` reads live here too: the manual marks (``manual_payers``) and the window of each payer's
+open credit account (``prepaid_windows``), which ``prepaid.py`` writes and charges.
+
 The payer is the CRM's (``resolve_payer``) and is stored on a lesson when it becomes billable, so a later change of
 ``pays_for`` leaves the lesson with the payer it had; ``lessons.py`` decides when, this module what. It is the one
 writer of ``ext.sevdesk_contact`` (architecture test), of ``billing.manual_payer`` and of ``billing.payer_deferral``.
@@ -18,20 +21,13 @@ from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Lesson, ManualPayer, PayerDeferral, SevdeskContact
+from app.core.db.models import ManualPayer, PayerDeferral, PrepaidAccount, SevdeskContact
 from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.payers import PayerResolution, resolve_payer
 
-from . import charges
 from .berlin import berlin_day
-from .errors import (
-    DeferralNotAfterTodayError,
-    LessonNotFoundError,
-    PrepaidAccountAlreadyOpenError,
-    SevdeskContactAlreadyLinkedError,
-)
+from .errors import DeferralNotAfterTodayError, PrepaidAccountAlreadyOpenError, SevdeskContactAlreadyLinkedError
 from .locks import hold_party, lock_payer_mode
-from .prepaid import PrepaidWindow, prepaid_windows
 
 
 class LessonRoute(enum.StrEnum):
@@ -43,6 +39,35 @@ class LessonRoute(enum.StrEnum):
     """By hand: its payer is billed by hand (PD5), so it never reaches a draft."""
     PREPAID = "prepaid"
     """From its payer's credit account (decision S): settled to the account, not invoiced."""
+
+
+@dataclass(frozen=True, slots=True)
+class PrepaidWindow:
+    """The window of a payer's open credit account: from ``opened_on`` on, with no end while the account is open."""
+
+    account_id: uuid.UUID
+    opened_on: date
+
+    def holds(self, day: date) -> bool:
+        """Whether a lesson on the Berlin day ``day`` belongs to the account."""
+        return self.opened_on <= day
+
+
+async def prepaid_windows(
+    session: AsyncSession, payer_party_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, PrepaidWindow]:
+    """The window of each payer among ``payer_party_ids`` that has an open account, in one statement.
+
+    A closed account routes nothing - after a close, lessons inside its window go to the invoice (billing spec,
+    "Closing") - so a window here has no end."""
+    if not payer_party_ids:
+        return {}
+    found = await session.execute(
+        select(PrepaidAccount.payer_party_id, PrepaidAccount.id, PrepaidAccount.opened_on).where(
+            PrepaidAccount.payer_party_id.in_(set(payer_party_ids)), PrepaidAccount.closed_on.is_(None)
+        )
+    )
+    return {payer_id: PrepaidWindow(account_id, opened_on) for payer_id, account_id, opened_on in found}
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,22 +161,6 @@ async def lesson_payer(session: AsyncSession, *, student_id: uuid.UUID, billable
         payer_id = (await resolve_payer(session, student_id)).payer_id
         if payer_id is None or await hold_party(session, payer_id):
             return payer_id
-
-
-async def resolve_lesson_payer(session: AsyncSession, lesson_id: uuid.UUID) -> Lesson:
-    """Resolve the payer of a lesson afresh and store it: the maintainer's choice when the CRM's payer changed (PD1).
-
-    A lesson that is not billable keeps no payer, so nothing changes for it. A lesson with an active charge on an
-    invoice keeps the payer it was billed to (``LessonChargedError``).
-    """
-    lesson = await session.get(Lesson, lesson_id, with_for_update=True, populate_existing=True)
-    if lesson is None:
-        raise LessonNotFoundError(f"No lesson with id {lesson_id}")
-    await charges.require_not_charged(session, lesson.id)
-
-    lesson.payer_party_id = await lesson_payer(session, student_id=lesson.student_party_id, billable=lesson.billable)
-    await session.flush()
-    return lesson
 
 
 # Every unique key of `ext.sevdesk_contact`, each one a link's insert can meet; the look after an insert that did

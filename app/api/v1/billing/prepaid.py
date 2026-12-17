@@ -11,8 +11,13 @@ from app.services.billing.errors import (
 )
 from app.services.crm.errors import PartyNotFoundError
 
-from .params import PREPAID_ACCOUNT_LOCATION, AccountId, PrepaidAccountListQuery
-from .schemas import PrepaidAccountCreateRequest, PrepaidAccountResponse, PrepaidAccountUpdateRequest
+from .params import PREPAID_ACCOUNT_LOCATION, AccountId, Charger, PrepaidAccountListQuery
+from .schemas import (
+    PrepaidAccountCreateRequest,
+    PrepaidAccountResponse,
+    PrepaidAccountUpdateRequest,
+    PrepaidSettlementResponse,
+)
 
 router = APIRouter(prefix="/prepaid-accounts")
 
@@ -30,7 +35,6 @@ async def list_prepaid_accounts(params: PrepaidAccountListQuery, session: DBSess
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(
         PartyNotFoundError,
         PayerBilledByHandError,
@@ -39,21 +43,24 @@ async def list_prepaid_accounts(params: PrepaidAccountListQuery, session: DBSess
     ),
 )
 async def open_prepaid_account(
-    request: PrepaidAccountCreateRequest, response: Response, session: DBSession
-) -> PrepaidAccountResponse:
-    """Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons without an active
-    charge are settled to it, not invoiced. A payer has one open account at a time, and a new one starts on or after
-    the day the last one closed. A payer billed by hand is `payer_billed_by_hand`: remove the mark first
+    request: PrepaidAccountCreateRequest, response: Response, session: DBSession, charging: Charger
+) -> PrepaidSettlementResponse:
+    """Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's ticked lessons are charged to
+    it, not invoiced: those ticked already that have no active charge are charged now and listed in
+    `charged_lesson_ids`, and the balance counts them. A payer has one open account at a time, and a new one starts on
+    or after the day the last one closed. A payer billed by hand is `payer_billed_by_hand`: remove the mark first
     (`DELETE /parties/{party_id}/manual-billing`). The `Location` header points to it."""
-    account = await prepaid_service.open_prepaid_account(
+    settled = await prepaid_service.open_prepaid_account(
         session,
         request.payer_id,
         opened_on=request.opened_on,
+        charging=charging,
         default_topup_cents=request.default_topup_cents,
         note=request.note,
     )
-    response.headers["Location"] = PREPAID_ACCOUNT_LOCATION.format(account_id=account.id)
-    return PrepaidAccountResponse.from_model(await prepaid_service.prepaid_account_read(session, account.id))
+    response.headers["Location"] = PREPAID_ACCOUNT_LOCATION.format(account_id=settled.account.id)
+    read = await prepaid_service.prepaid_account_read(session, settled.account.id)
+    return PrepaidSettlementResponse.from_settlement(read, settled.charged_lesson_ids)
 
 
 @router.get(
@@ -78,3 +85,17 @@ async def update_prepaid_account(
     nothing."""
     account = await prepaid_service.update_prepaid_account(session, account_id, **request.model_dump())
     return PrepaidAccountResponse.from_model(await prepaid_service.prepaid_account_read(session, account.id))
+
+
+@router.post("/{account_id}/settle", responses=error_responses(PrepaidAccountNotFoundError))
+async def settle_prepaid_account(
+    account_id: AccountId, session: DBSession, charging: Charger
+) -> PrepaidSettlementResponse:
+    """Charge every lesson in the account's window that is ticked and has no active charge - a `prepaid` block's
+    lessons - and list them in `charged_lesson_ids`. A tick charges its lesson itself, and opening the account charges
+    the lessons ticked before; this settles any lesson left over, such as one ticked while the account was opened.
+    Idempotent: a second call charges
+    nothing. A closed account charges nothing: its lessons go to the invoice."""
+    settled = await prepaid_service.settle_account(session, account_id, charging=charging)
+    read = await prepaid_service.prepaid_account_read(session, settled.account.id)
+    return PrepaidSettlementResponse.from_settlement(read, settled.charged_lesson_ids)

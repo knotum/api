@@ -26,6 +26,7 @@ from app.services.billing import lessons
 from app.services.crm import persons
 from app.services.crm.inputs import StudentRoleData
 from app.services.crm.parties import load_party
+from tests.db.billing.charge_support import CHARGING
 
 pytestmark = pytest.mark.db
 
@@ -495,7 +496,7 @@ async def test_the_list_filters_by_berlin_days_both_included(
 
 async def _as_the_import_cancels(session: AsyncSession, lesson: dict[str, Any]) -> None:
     """Cancel the lesson as the import does from `Abgesagt`: no person's decision."""
-    await lessons.update_lesson(session, uuid.UUID(lesson["id"]), status=LessonStatus.CANCELLED)
+    await lessons.update_lesson(session, uuid.UUID(lesson["id"]), status=LessonStatus.CANCELLED, charging=CHARGING)
 
 
 async def _with_occurrence(session: AsyncSession, student: uuid.UUID, **flags: bool) -> Lesson:
@@ -512,7 +513,13 @@ async def _with_occurrence(session: AsyncSession, student: uuid.UUID, **flags: b
     session.add(event)
     await session.flush()
     return await lessons.create_lesson(
-        session, student_id=student, subject="Mathe", starts_at=start, minutes=60, calendar_event_id=event.id
+        session,
+        student_id=student,
+        subject="Mathe",
+        starts_at=start,
+        minutes=60,
+        calendar_event_id=event.id,
+        charging=CHARGING,
     )
 
 

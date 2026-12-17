@@ -31,6 +31,7 @@ from app.services.jobs.handler import JobContext
 from app.workers import jobs as worker
 from tests.db.billing.calendar_support import MAX, NOW, answer_view, graph_settings, new_student, reader
 from tests.db.billing.calendar_support import graph_event as view_event
+from tests.db.billing.charge_support import CHARGING
 from tests.integrations.graph.fake_graph import CALENDAR_ID, MAILBOX, SUBJECT, Credential, FakeGraph, graph_event
 
 pytestmark = pytest.mark.db
@@ -60,13 +61,21 @@ async def _lesson(session: AsyncSession, student: uuid.UUID, *, with_occurrence:
         await session.flush()
         event_id = event.id
     lesson = await lessons.create_lesson(
-        session, student_id=student, subject="Mathe", starts_at=START, minutes=60, calendar_event_id=event_id
+        session,
+        student_id=student,
+        subject="Mathe",
+        starts_at=START,
+        minutes=60,
+        calendar_event_id=event_id,
+        charging=CHARGING,
     )
     return lesson.id
 
 
 async def _cancel(session: AsyncSession, lesson_id: uuid.UUID, status: LessonStatus = LessonStatus.CANCELLED) -> None:
-    await lessons.record_cancellation(session, lesson_id, kind=CancellationKind.FAMILY, status=status, billable=False)
+    await lessons.record_cancellation(
+        session, lesson_id, kind=CancellationKind.FAMILY, status=status, billable=False, charging=CHARGING
+    )
 
 
 async def _marks(session: AsyncSession) -> list[Job]:
@@ -170,7 +179,7 @@ async def test_the_job_sends_nothing_when_the_category_is_there_the_event_is_gon
     fake.on("GET", EVENT_PATH, answers.get(case, _event()))
     if case == "no-longer-cancelled":
         async with db.session() as session:
-            await lessons.update_lesson(session, cancelled, status=LessonStatus.HELD, decided=True)
+            await lessons.update_lesson(session, cancelled, status=LessonStatus.HELD, decided=True, charging=CHARGING)
 
     await _run(_context(db, credential), fake, cancelled)
 
@@ -203,12 +212,16 @@ async def test_a_cancellation_taken_back_before_the_next_import_is_flagged_and_n
 
     async def take_back() -> None:
         async with db.session() as session:
-            await lessons.update_lesson(session, cancelled, status=LessonStatus.PLANNED, decided=True)
+            await lessons.update_lesson(
+                session, cancelled, status=LessonStatus.PLANNED, decided=True, charging=CHARGING
+            )
 
     async def import_with(*categories: str) -> ImportCounts:
         answer_view(fake, [view_event(EVENT_ID, "Mathe mit Max Mustermann", START, categories=categories)])
         async with db.session() as session:
-            return await import_calendar(session, read, first_day=START.date(), last_day=START.date(), now=NOW)
+            return await import_calendar(
+                session, read, first_day=START.date(), last_day=START.date(), now=NOW, charging=CHARGING
+            )
 
     async def answer(request: httpx.Request) -> httpx.Response:
         if request.method == "PATCH" and taken_back != "after the job":
