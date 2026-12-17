@@ -75,8 +75,11 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `calendar_aliases.py`, `jobs.py` (billing's job handlers: `billing.import_calendar`,
   `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of `billing.sync_state`, and
   `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`, `require_not_charged`,
-  `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the open lessons, the invoice reads), `preview.py`
-  (the invoice preview and `lesson_findings`), `invoice_create.py` (the create of a draft), `blocks.py` (the payer
+  `with_charge_history`, `active_charges`, `void_invoice_charges`),
+  `invoices.py` (`is_open`, the open lessons, the invoice reads), `preview.py`
+  (the invoice preview and
+  `lesson_findings`), `invoice_create.py` (the create of a draft), `invoice_actions.py` (reconcile, refresh, discard and
+  mark-cancelled), `blocks.py` (the payer
   blocks, their state and summary), `prepaid.py` (the credit accounts, `prepaid_windows` and `open_prepaid_account`),
   `sevdesk.py` (sevDesk for billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and
   `builder.py` (the planned invoice; pure), `errors.py` (the error catalog). Imports only `app.core`,
@@ -150,7 +153,10 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   `SEVDESK__EXPECTED_ACCOUNT_ID` and, for a `trial` account, a company name containing `TRIAL` - anything else, a failed
   read included, is an `IdentityCheckError`, and an unconfirmed client refuses every other call. A listing is read whole
   or refused (`countAll` total, no repeated id, at most `MAX_PAGES`); an invoice's positions, which report no total,
-  come in one read of `POSITIONS_LIMIT`, refused once the page is as long (Q18). The models (`models.py`) parse
+  come in one read of `POSITIONS_LIMIT`, refused once the page is as long (Q18). `contact_invoices` lists a contact's
+  invoices of every status and type and refuses one of another contact; `get_invoice` answers `None` only for sevDesk's
+  `404` (Q17). The client's one write is `saveInvoice`: no call sends, enshrines, cancels, books or deletes
+  (architecture test). The models (`models.py`) parse
   sevDesk's string-typed numbers and booleans into strict types, hold amounts in whole cents and read no field the
   knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11) with
   its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float; a position
@@ -572,6 +578,21 @@ payment page's client, in no role and never vouched.
   planned invoice and the request - and stores and sends nothing (PD10); a `201` carries the invoice's `Location`. `GET
   /billing/invoices` and `GET /billing/invoices/{invoice_id}` (`invoices.py`, `billing:read`) read the stored invoices,
   newest invoice date first.
+- **Invoice actions.** `POST /billing/invoices/{invoice_id}/reconcile`, `.../refresh`, `.../discard` and
+  `.../mark-cancelled` (`invoice_actions.py`, `billing:write`) take the request's session: each locks the invoice row
+  `FOR UPDATE` - so two actions, and the create's outcome, run one after the other - reads sevDesk under the lock and
+  decides in the request's transaction; none locks a lesson. A read that fails or is incomplete is
+  `sevdesk_unavailable` and changes nothing; an action that does not fit the state is `invoice_state` (`409`). Reconcile
+  (`pending` or `unknown`) reads the invoices of the contact frozen on the invoice whole: candidates are `RE` drafts no
+  invoice row names, created by sevDesk at most `CANDIDATE_LEAD` (five minutes) before the row; one whose sum and
+  positions (quantity, price, description) equal the charges binds it `created`, none at all makes it `failed` and voids
+  its charges, anything else leaves it. A `pending` row younger than `RECONCILE_GRACE` - the transport's timeout for
+  each of the create's `CREATE_CALLS` sevDesk calls, plus one minute - is refused. Refresh (`created` or `issued`) stores
+  status, number and `sumNet`, turns a draft with status 200 or more `issued`, sets `drift` when the sum or the
+  positions differ and answers the differences (`InvoiceDifference`); it never touches a charge, and a `404` is
+  `invoice_state`. Discard (`created`) voids only after sevDesk's `404`; mark-cancelled (`issued`) only when the frozen
+  contact's whole list holds exactly one `SR` whose `origin` is the invoice and whose `sumNet` negates the original's -
+  the one action that changes an issued invoice's charges (money rule 4).
 - **Payer blocks and deferrals.** `GET /billing/billable-payers` (`list_payer_blocks` in `blocks.py`) groups the open
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so

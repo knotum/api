@@ -62,7 +62,6 @@ POSITION = {
 
 LISTING = {"limit": "100", "offset": "0", "countAll": "true"}
 USER = {"id": "11", "objectName": "SevUser", "sevClient": {"id": str(ACCOUNT_ID), "objectName": "SevClient"}}
-NOTE = "knotum-api:run-0001"
 
 type Call = Callable[[SevdeskClient], Awaitable[object]]
 
@@ -112,13 +111,14 @@ READS = [
         {"limit": "1000"},
         [601],
     ),
+    # Every status and type, the cancellation included (Q10, `deleted-read-187`).
     _read(
-        "invoices by note, another note's dropped",
-        lambda c: c.find_invoices(NOTE),
+        "a contact's invoices",
+        lambda c: c.contact_invoices(21),
         "/Invoice",
-        page([INVOICE, {**INVOICE, "id": "502", "customerInternalNote": "knotum-api:run-0002"}]),
-        {"customerInternalNote": NOTE, **LISTING},
-        [501],
+        page([INVOICE, {**INVOICE, "id": "502", "invoiceType": "SR", "origin": {"id": "501", "objectName": "x"}}]),
+        {"contact[id]": "21", "contact[objectName]": "Contact", **LISTING},
+        [501, 502],
     ),
     # The documented filter; whether sevDesk matches it exactly is open (Q19), so the caller compares the number.
     _read(
@@ -246,6 +246,22 @@ async def test_an_unknown_id_reads_as_none(settings, fake_sevdesk: FakeSevdesk):
     async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
         assert await client.get_contact(21) is None  # the fake answers 404
         assert await client.get_contact(22) is None
+
+
+async def test_an_invoice_reads_as_gone_only_on_a_404_and_a_contact_listing_holds_only_that_contact(
+    settings, fake_sevdesk: FakeSevdesk
+):
+    """Q17: a discard voids only on sevDesk's own "not found"; an empty answer, or another contact's invoice in a
+    reconcile's listing, is refused rather than read as proof."""
+    fake_sevdesk.on("GET", "/Invoice/502", objects([]))
+    fake_sevdesk.on("GET", "/Invoice", page([{**INVOICE, "contact": {"id": "22", "objectName": "Contact"}}]))
+
+    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
+        assert await client.get_invoice(501) is None  # the fake answers 404
+        with pytest.raises(UnexpectedResponseError, match=r"GET /Invoice/\{id\}: the answer is not the object"):
+            await client.get_invoice(502)
+        with pytest.raises(UnexpectedResponseError, match="an invoice of another contact"):
+            await client.contact_invoices(21)
 
 
 WRONG_OBJECTS = {

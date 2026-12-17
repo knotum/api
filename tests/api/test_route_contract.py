@@ -209,6 +209,13 @@ SEVDESK_UNAVAILABLE: Error = (
     "sevdesk_unavailable",
     "sevDesk could not be read",
 )
+INVOICE_NOT_FOUND: Error = (billing.InvoiceNotFoundError(INTERNAL), 404, "invoice_not_found", "Invoice not found")
+INVOICE_STATE: Error = (
+    billing.InvoiceStateError(INTERNAL),
+    409,
+    "invoice_state",
+    "The invoice's state does not allow this action",
+)
 SEVDESK_REFUSED: Error = (
     billing.SevdeskRefusedError(INTERNAL),
     502,
@@ -615,9 +622,24 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/api/v1/billing/invoices"): Route(Scope.BILLING_READ),
     ("GET", "/api/v1/billing/invoices/{invoice_id}"): _billing(
         "invoices.get_invoice",
-        (billing.InvoiceNotFoundError(INTERNAL), 404, "invoice_not_found", "Invoice not found"),
+        INVOICE_NOT_FOUND,
         scope=Scope.BILLING_READ,
     ),
+    **{
+        ("POST", f"/api/v1/billing/invoices/{{invoice_id}}/{action}"): _billing(
+            f"invoice_actions.{stub}",
+            INVOICE_NOT_FOUND,
+            INVOICE_STATE,
+            SEVDESK_UNAVAILABLE,
+            SEVDESK_REFUSED,
+        )
+        for action, stub in [
+            ("reconcile", "reconcile_invoice"),
+            ("refresh", "refresh_invoice"),
+            ("discard", "discard_invoice"),
+            ("mark-cancelled", "mark_invoice_cancelled"),
+        ]
+    },
     ("GET", "/api/v1/billing/sync-status"): Route(Scope.BILLING_READ),
     ("GET", "/api/v1/billing/prepaid-accounts"): Route(Scope.BILLING_READ),
     ("POST", "/api/v1/billing/prepaid-accounts"): _billing(

@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
 
-from sqlalchemy import Exists, exists, select
+from sqlalchemy import Exists, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import Lesson, LessonCharge
@@ -69,6 +69,16 @@ async def active_charges(session: AsyncSession, lesson_ids: Collection[uuid.UUID
         )
         for lesson_id, invoice_id, rate, source, amount in found
     }
+
+
+async def void_invoice_charges(session: AsyncSession, invoice_id: uuid.UUID, reason: str) -> None:
+    """Void the invoice's active charges with ``reason``: its lessons are open again (money rule 5 - a charge is
+    voided, never deleted). Only a proven outcome calls it: ``failed``, ``discarded`` or ``cancelled``."""
+    await session.execute(
+        update(LessonCharge)
+        .where(LessonCharge.invoice_id == invoice_id, LessonCharge.voided_at.is_(None))
+        .values(voided_at=func.now(), void_reason=reason)
+    )
 
 
 async def with_charge_history(session: AsyncSession, lesson_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:

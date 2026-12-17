@@ -11,6 +11,7 @@ client that saved it, and no later client lists it. The mode is refused with ``S
 import secrets
 from collections.abc import AsyncGenerator, Iterable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Self
 
 from app.integrations.config import IntegrationAccount
@@ -49,7 +50,7 @@ count across processes."""
 
 
 class FakeSevdeskClient:
-    """sevDesk's reads over synthetic data, in the shape of ``SevdeskClient``'s; it lists no invoice."""
+    """sevDesk's reads over synthetic data, in the shape of ``SevdeskClient``'s; it lists only the drafts it saved."""
 
     plans_writes = False
     """The fake saves what it is given: there is no ``dry_run`` in the mode ``fake``."""
@@ -83,6 +84,9 @@ class FakeSevdeskClient:
     async def invoices_by_number(self, invoice_number: str) -> list[Invoice]:
         return []
 
+    async def contact_invoices(self, contact_id: int) -> list[Invoice]:
+        return [saved.invoice for saved in self._saved.values() if saved.invoice.contact.id == contact_id]
+
     async def get_invoice(self, invoice_id: int) -> Invoice | None:
         saved = self._saved.get(invoice_id)
         return saved.invoice if saved is not None else None
@@ -108,6 +112,7 @@ class FakeSevdeskClient:
                 "sumNet": euros(cents),
                 "positionNumber": number,
                 "name": position.name,
+                "text": position.text,
             })
             for number, (position, cents) in enumerate(zip(draft.positions, sums, strict=True))
         ]
@@ -118,6 +123,7 @@ class FakeSevdeskClient:
             "contact": {"id": draft.contact_id, "objectName": "Contact"},
             "sumNet": euros(sum(sums)),
             "sumGross": euros(sum(sums)),
+            "create": datetime.now(UTC).isoformat(),
         })
         saved = SavedInvoice(invoice=invoice, positions=positions)
         self._saved[invoice_id] = saved

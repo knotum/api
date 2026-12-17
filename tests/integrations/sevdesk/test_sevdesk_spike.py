@@ -157,7 +157,8 @@ async def test_delete_reads_first_and_deletes_only_a_draft_of_this_run(found, li
 
 
 async def test_delete_of_an_invoice_sevdesk_does_not_know_deletes_nothing(live_settings, trial, tmp_path):
-    trial.on("GET", "/Invoice/501", objects([]))
+    """sevDesk answers `404` for an id it does not know (Q17)."""
+    trial.on("GET", "/Invoice/501", httpx.Response(404, json={"error": {"message": "Not found"}}))
 
     with pytest.raises(SystemExit, match="no draft of this run"):
         await _spike(live_settings, trial, tmp_path, "--step", "delete", "--invoice-id", "501")
