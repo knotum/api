@@ -33,7 +33,7 @@ from app.services.jobs import queue
 
 from . import builder, charges, payers
 from .berlin import berlin_day, berlin_midnight
-from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError
+from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError, LessonNotStartedError
 from .payers import LessonRoute
 from .prepaid import Charging, price_after_edit, settle_prepaid
 from .rates import as_billable, require_quarter_hour_rate, student_rates
@@ -44,6 +44,10 @@ from .students import require_named_student
 BILLABLE_STATUSES = frozenset({LessonStatus.HELD, LessonStatus.CANCELLED})
 
 _UNIQUE_START = "uq_lesson_student_start"
+
+HELD_WINDOW = timedelta(minutes=30)
+"""How long before its start a lesson may be ticked (billing spec, decision AO, SF2-8): a person's write that leaves a
+lesson ``held`` while its start is further ahead of the request's time is ``LessonNotStartedError``."""
 
 
 class CalendarState(enum.StrEnum):
@@ -240,6 +244,7 @@ async def list_lessons(
     billable: bool | None = None,
     ended: bool | None = None,
     confirmed: bool | None = None,
+    starts_before: datetime | None = None,
     now: datetime | None = None,
 ) -> tuple[list[Lesson], int]:
     """Return one page of lessons by start, plus the size of the filtered set (``lesson_filters``).
@@ -255,6 +260,7 @@ async def list_lessons(
         billable=billable,
         ended=ended,
         confirmed=confirmed,
+        starts_before=starts_before,
         now=now,
     )
     total = await session.scalar(select(func.count()).select_from(Lesson).where(*filters))
@@ -274,13 +280,16 @@ def lesson_filters(
     billable: bool | None = None,
     ended: bool | None = None,
     confirmed: bool | None = None,
+    starts_before: datetime | None = None,
     now: datetime | None = None,
 ) -> list[ColumnElement[bool]]:
     """The conditions of ``GET /lessons``' filters; ``None`` filters nothing.
 
     ``from_day`` and ``to_day`` are Berlin days, both included. ``ended`` compares a lesson's end with ``now``, the
     request's time: a lesson that ends at ``now`` has ended. ``payer_id`` is the stored payer (PD1).
-    ``ended=True, confirmed=False`` is "not confirmed yet" (decision AA).
+    ``ended=True, confirmed=False`` is "not confirmed yet" (decision AA). ``starts_before`` keeps the lessons that
+    start at that instant or earlier: with ``now + HELD_WINDOW`` and ``confirmed=False`` it lists the lessons that may
+    be ticked and nobody decided (decision AO).
     """
     filters: list[ColumnElement[bool]] = []
     if from_day is not None:
@@ -301,6 +310,8 @@ def lesson_filters(
         filters.append(lesson_end() <= now if ended else lesson_end() > now)
     if confirmed is not None:
         filters.append(Lesson.confirmed_at.is_not(None) if confirmed else Lesson.confirmed_at.is_(None))
+    if starts_before is not None:
+        filters.append(Lesson.starts_at <= starts_before)
     return filters
 
 
@@ -324,16 +335,19 @@ async def create_lesson(
     calendar_event_id: uuid.UUID | None = None,
     status: LessonStatus = LessonStatus.PLANNED,
     decided: bool = False,
+    now: datetime | None = None,
     charging: Charging,
 ) -> Lesson:
     """Add a lesson - by hand, or for an occurrence of the lesson calendar (``calendar_event_id``; the import and an
     assignment). It starts ``planned`` and not billable, or - added by hand as ``held`` - ticked: billable, with its
     payer stored (PD1), and charged to its payer's credit account when it routes there (``settle_prepaid``).
     ``decided`` says that a person added it (decision AA): a lesson that starts in another status than ``planned`` is
-    then confirmed at once."""
+    then confirmed at once. ``now``, the request's time of a person's write, refuses a ``held`` lesson that starts
+    more than ``HELD_WINDOW`` later (``require_started``) before anything is stored."""
     await require_named_student(session, student_id)
     if rate_cents_per_hour is not None:
         require_quarter_hour_rate(rate_cents_per_hour)
+    require_started(status, starts_at, now=now)
 
     billable = status == LessonStatus.HELD
     lesson = Lesson(
@@ -382,6 +396,7 @@ async def update_lesson(
     rate_cents_per_hour: int | None | Unset = UNSET,
     note: str | None | Unset = UNSET,
     decided: bool = False,
+    now: datetime | None = None,
     charging: Charging,
 ) -> Lesson:
     """Change the given fields, then bring the lesson's charge on a credit account in line (``settle_prepaid``): a
@@ -401,6 +416,7 @@ async def update_lesson(
         rate_cents_per_hour=rate_cents_per_hour,
         note=note,
         decided=decided,
+        now=now,
     )
     await settle_prepaid(session, lesson, charging=charging, reprice=reprice)
     return lesson
@@ -419,6 +435,7 @@ async def _update_lesson(
     rate_cents_per_hour: int | None | Unset,
     note: str | None | Unset,
     decided: bool,
+    now: datetime | None,
 ) -> tuple[Lesson, bool]:
     """Change the given fields; return the lesson and whether the change moves what its rate depends on - the
     student, the Berlin day or the own rate (``_reprices``). ``None`` means unchanged for the ``NOT NULL`` columns,
@@ -434,6 +451,10 @@ async def _update_lesson(
     confirms a lesson that ends up in another status than ``planned`` - also when the value equals the stored one,
     since deciding to keep it is a decision. A lesson that ends up ``planned`` is unconfirmed, whoever moves it. The
     import never passes ``decided``.
+
+    ``now`` is the request's time of a person's write: a change that leaves the lesson ``held`` with a start more than
+    ``HELD_WINDOW`` later is ``LessonNotStartedError`` before anything is changed (``require_started``) - a tick, a
+    ``held`` lesson moved ahead, and any other change of a ``held`` lesson that starts that late.
 
     A ``cancelled`` or ``not_held`` lesson set to ``planned`` or ``held`` takes its cancellation back. Its occurrence is
     then stored as cancelled and what was acknowledged of it ends (``dismissed`` cleared), whatever an import has seen:
@@ -466,6 +487,7 @@ async def _update_lesson(
         sent["note"] = note
 
     changes = _changed(lesson, sent)
+    require_started(changes.get("status", lesson.status), changes.get("starts_at", lesson.starts_at), now=now)
     if "status" in changes:
         # A status set here takes a recorded cancellation back; `record_cancellation` writes it again after this.
         changes.update(dict.fromkeys(CANCELLATION_DETAILS))
@@ -534,6 +556,7 @@ async def record_cancellation(
         rate_cents_per_hour=UNSET,
         note=UNSET,
         decided=True,
+        now=None,
     )
     details = dict(zip(CANCELLATION_DETAILS, (kind, cancelled_at, channel, reason), strict=True))
     if any(getattr(lesson, name) != value for name, value in details.items()):
@@ -625,6 +648,15 @@ def minutes_before(starts_at: datetime, cancelled_at: datetime | None) -> int | 
         return None
     # In UTC: two datetimes that share a zone subtract by wall clock, which is off by an hour across a clock change.
     return (starts_at.astimezone(UTC) - cancelled_at.astimezone(UTC)) // timedelta(minutes=1)
+
+
+def require_started(status: LessonStatus, starts_at: datetime, *, now: datetime | None) -> None:
+    """Refuse a lesson that would be ``held`` while it starts more than ``HELD_WINDOW`` after ``now`` (decision AO):
+    a lesson is ticked once it is about to start, not ahead. A lesson that starts exactly ``HELD_WINDOW`` later may be
+    ticked. ``None`` checks nothing: only a person's write passes the request's time - the import never ticks, and a
+    cancellation is never refused for its time."""
+    if now is not None and status == LessonStatus.HELD and starts_at - now > HELD_WINDOW:
+        raise LessonNotStartedError("held more than HELD_WINDOW before the start")
 
 
 def billable_after(lesson: Lesson, *, status: LessonStatus | None, billable: bool | None) -> bool:
