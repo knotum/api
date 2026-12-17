@@ -6726,7 +6726,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the create compares to refuse an outdated preview: it changes with the payer, its sevDesk contact, any\nrate, minutes, part name, text or the day. `null` without an invoice.",
+            "description": "What the create compares to refuse an outdated preview: it changes with the payer, its sevDesk contact, any\nrate, minutes, part name, text or the day, and with any top-up of the account stored since - so one preview\ncreates one top-up. `null` without an invoice.",
             "title": "Fingerprint"
           },
           "invoice": {
@@ -17268,7 +17268,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/topups": {
       "post": {
-        "description": "Create the sevDesk draft of a top-up with a preview's positions and fingerprint. The draft carries no credit:\nno balance changes until sevDesk issues it.\n\nThe preview is repeated: its errors answer as there, a blocker is `invoice_blocked`, and a top-up that would\ndiffer now - a rate, a part name, the payer's contact or the day changed - `preview_outdated`; none of them stores\nor sends anything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly\nonce. The answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum\ndiffers or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a reconcile\ndecides). In `dry_run` it answers `200` with the planned draft and stores nothing. The `Location` header of a `201`\npoints to the invoice. A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a refused\nconfiguration - no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a database\nthat is not local - `sevdesk_refused`.",
+        "description": "Create the sevDesk draft of a top-up with a preview's positions and fingerprint. The draft carries no credit:\nno balance changes until sevDesk issues it.\n\nThe preview is repeated: its errors answer as there, a blocker is `invoice_blocked`, and a top-up that would\ndiffer now - a rate, a part name, the payer's contact or the day changed, or a top-up of the account was stored\nsince, so a second create with one preview's fingerprint - is `preview_outdated`; none of them stores\nor sends anything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly\nonce. The answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum\ndiffers or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a reconcile\ndecides). In `dry_run` it answers `200` with the planned draft and stores nothing. The `Location` header of a `201`\npoints to the invoice. A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a refused\nconfiguration - no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a database\nthat is not local - `sevdesk_refused`.",
         "operationId": "billing_create_topup",
         "parameters": [
           {

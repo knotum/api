@@ -1196,6 +1196,55 @@ async def test_a_topup_draft_commits_its_positions_before_the_call_and_changes_n
     assert await _topups(db, account) == [(InvoiceState.CREATED, 1)]
 
 
+@pytest.mark.parametrize("at_once", [False, True], ids=["one after the other", "at once"])
+async def test_one_topup_preview_creates_one_draft_and_a_second_create_is_preview_outdated_before_any_call(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family, account: uuid.UUID, at_once: bool
+):
+    """Money rule 8, as `uq_lesson_charge_active` keeps it for lessons (BIL-50): a double click or a retry with one
+    fingerprint bills once. At once, both creates wait for the account a holder keeps locked; once it is free, one
+    stores its top-up first and the other reads it."""
+    body = {"positions": [{"student_id": str(family.student), "subject": "Mathe", "minutes": 120}]}
+    preview = (await api.post(f"/prepaid-accounts/{account}/topups/preview", json=body)).json()
+
+    async def create() -> httpx.Response:
+        return await api.post(
+            f"/prepaid-accounts/{account}/topups", json={**body, "fingerprint": preview["fingerprint"]}
+        )
+
+    if at_once:
+        async with db.session() as holder:
+            await holder.execute(select(PrepaidAccount.id).where(PrepaidAccount.id == account).with_for_update())
+            creates = [asyncio.create_task(create()) for _ in range(2)]
+            await asyncio.sleep(0.5)
+            assert not any(task.done() for task in creates), "both creates wait for the account"
+        answers = await asyncio.wait_for(asyncio.gather(*creates), timeout=10)
+    else:
+        answers = [await create(), await create()]
+
+    assert sorted((answer.status_code, answer.json().get("code")) for answer in answers) == [
+        (201, None),
+        (409, "preview_outdated"),
+    ]
+    assert fake.sent("POST") == [f"POST {SAVE}"]
+    assert await _topups(db, account) == [(InvoiceState.CREATED, 1)]
+
+
+async def test_a_topup_dry_run_answers_the_planned_draft_and_stores_and_sends_nothing(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family, account: uuid.UUID
+):
+    """PD10 on SFP-2a's path."""
+    _use(fake, _settings(mode=IntegrationMode.DRY_RUN))
+
+    response = await _topup(api, account, family.student)
+
+    assert response.status_code == 200, response.text
+    planned = response.json()
+    assert (planned["account_id"], planned["invoice"]["total_cents"]) == (str(account), 6000)
+    assert planned["request"]["url"].endswith(SAVE)
+    assert fake.sent("POST") == []
+    assert await _topups(db, account) == []
+
+
 async def test_a_reconcile_binds_a_topups_draft_by_its_positions(
     api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family, account: uuid.UUID
 ):

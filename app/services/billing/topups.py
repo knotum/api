@@ -16,9 +16,13 @@ changes no balance: credit counts once sevDesk issued the invoice (SFP-2b).
   newest that sevDesk may hold: neither ``failed`` nor ``discarded``.
 - **Blockers** are listed, never raised: a payer without a sevDesk contact, a subject without a part. Only a top-up
   without one reads sevDesk, for the parts' names (PD4), and is planned with its fingerprint (PD2).
-- **The create** is SF6-1's (``invoice_create.py``): it holds the account ``FOR KEY SHARE`` - a close waits for it,
-  or it finds the account closed - repeats the preview, compares the fingerprint, commits the ``pending`` invoice with
-  its positions, sends ``saveInvoice`` once and stores the outcome in a second session.
+- **The create** is SF6-1's (``invoice_create.py``): it holds the account ``FOR NO KEY UPDATE`` (``_hold_for_topup``),
+  repeats the preview, compares the fingerprint, commits the ``pending`` invoice with its positions, sends
+  ``saveInvoice`` once and stores the outcome in a second session. The fingerprint covers the account's newest top-up,
+  so one preview creates one top-up: a second create with it - after the first, or waiting for its lock - finds the
+  first's row and is ``PreviewOutdatedError`` before any call. The lock serializes top-up creates of one account only:
+  a tick, an adjustment and its void (``FOR KEY SHARE``) run beside it, and a close (``FOR UPDATE``) waits for it, or
+  it finds the account closed.
 - **A closed account** takes no top-up: ``PrepaidAccountNotSettledError``, as an adjustment (the proposal of #469's
   Decide 1; asked again in the SFP-2a PR).
 
@@ -36,7 +40,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import Database
-from app.core.db.models import Invoice, InvoiceKind, InvoiceState, SevdeskContact, TopupPosition
+from app.core.db.models import Invoice, InvoiceKind, InvoiceState, PrepaidAccount, SevdeskContact, TopupPosition
 from app.integrations.transport import PlannedRequest
 
 from . import builder
@@ -51,7 +55,7 @@ from .errors import (
 )
 from .invoice_create import invoice_draft, refuse_unsendable, save_draft, store_outcome
 from .locks import hold_party
-from .prepaid import hold_accounts, prepaid_account_read
+from .prepaid import prepaid_account_read
 from .preview import fingerprint, first_names, read_parts
 from .rates import student_rates
 from .sevdesk import SevdeskConnect, translated
@@ -172,8 +176,18 @@ async def preview_topup(
         parts=parts,
         as_of=now,
     )
+    newest = await session.scalar(
+        select(Invoice.id)
+        .where(Invoice.prepaid_account_id == account.id)
+        .order_by(Invoice.created_at.desc(), Invoice.id.desc())
+        .limit(1)
+    )
     digest = fingerprint(
-        planned, payer_id=account.payer_party_id, sevdesk_contact_id=contact_id, prepaid_account_id=account.id
+        planned,
+        payer_id=account.payer_party_id,
+        sevdesk_contact_id=contact_id,
+        prepaid_account_id=account.id,
+        newest_topup_id=newest,
     )
     return replace(preview, invoice=planned, fingerprint=digest)
 
@@ -204,7 +218,7 @@ async def create_topup(
         refuse_unsendable(client, database)
 
         async with database.session() as session:
-            if account_id not in await hold_accounts(session, [account_id]):
+            if not await _hold_for_topup(session, account_id):
                 raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
             preview = await preview_topup(
                 session,
@@ -267,6 +281,20 @@ async def topup_positions(session: AsyncSession, invoice_ids: Collection[uuid.UU
         return str(row.invoice_id), builder.topup_order(position, names)
 
     return sorted(rows, key=order)
+
+
+async def _hold_for_topup(session: AsyncSession, account_id: uuid.UUID) -> bool:
+    """Lock the account ``FOR NO KEY UPDATE`` until the create's first session ends; return whether it exists.
+
+    Two top-up creates of the account take it one after the other, so the second reads the first's committed pending
+    row and its fingerprint differs. ``FOR KEY SHARE`` - a tick's, an adjustment's (``hold_accounts``), the insert's
+    foreign key - does not conflict with it; the close's ``FOR UPDATE`` does and waits. The create locks the account,
+    then each child (``hold_party``); nothing that locks a child or a lesson first then waits for this lock."""
+    # key_share=True renders FOR NO KEY UPDATE (see `hold_party`).
+    held = await session.scalar(
+        select(PrepaidAccount.id).where(PrepaidAccount.id == account_id).with_for_update(key_share=True)
+    )
+    return held is not None
 
 
 def _refuse_out_of_range(positions: Sequence[builder.TopupRequest], total_cents: int, *, balance_cents: int) -> None:

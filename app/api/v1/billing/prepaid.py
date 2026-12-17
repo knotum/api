@@ -298,7 +298,8 @@ async def create_topup(
     no balance changes until sevDesk issues it.
 
     The preview is repeated: its errors answer as there, a blocker is `invoice_blocked`, and a top-up that would
-    differ now - a rate, a part name, the payer's contact or the day changed - `preview_outdated`; none of them stores
+    differ now - a rate, a part name, the payer's contact or the day changed, or a top-up of the account was stored
+    since, so a second create with one preview's fingerprint - is `preview_outdated`; none of them stores
     or sends anything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly
     once. The answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum
     differs or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a reconcile
