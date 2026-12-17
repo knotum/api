@@ -5,7 +5,8 @@ A top-up is a normal invoice with one position per child and subject - the subje
 the child's rate on the draft's Berlin day, no date (``builder.build_topup``). Its positions bill no lesson: they are
 frozen in ``billing.topup_position``, which reconcile and a draft's drift compare as they compare a lessons invoice's
 charges (``invoice_actions.py``), and which the next top-up's proposal reads. A draft carries **no credit** and
-changes no balance: credit counts once sevDesk issued the invoice (SFP-2b).
+changes no balance: credit counts once sevDesk issued the invoice, posted by its refresh (``post_topup_credit`` in
+``prepaid.py``; SFP-2b).
 
 - **The request.** ``positions``, one per child and subject: whole hours, quarter hours only in a remainder top-up
   whose total equals the account's minus exactly (M6); a total of at least 1 cent, with no upper bound (M28) beyond
@@ -124,7 +125,7 @@ async def preview_topup(
     """Preview the top-up of ``positions`` - or, with ``None``, of the proposal - on the account at ``now``; reads
     only. ``PrepaidAccountNotFoundError`` for an unknown account, ``PrepaidAccountNotSettledError`` for a closed one,
     then ``MixedPayersError`` and ``TopupAmountOutOfRangeError`` as the module says."""
-    read = await prepaid_account_read(session, account_id)
+    read = await prepaid_account_read(session, account_id, now=now, default_cents_per_hour=default_cents_per_hour)
     account = read.account
     if account.closed_on is not None:
         raise PrepaidAccountNotSettledError(f"Credit account {account_id} is closed")

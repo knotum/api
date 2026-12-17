@@ -23,31 +23,57 @@ an account closes only at balance 0 (decision S), and a void would leave credit 
 write either commits before the close reads the balance, or waits for the close and finds the account closed - a tick
 then charges nothing and the lesson routes to the invoice, a correction of a charge on it is refused. An adjustment and
 its void hold the account the same way.
+
+**A top-up's credit** (SFP-2b) is one ``topup`` entry per invoice (``uq_prepaid_entry_invoice_active``), posted once
+sevDesk issued the top-up, with sevDesk's gross sum and invoice date (``post_topup_credit``, from a refresh);
+``rebook_topup_credit`` voids it and posts the sum a person accepted (``accept-sevdesk-amount``), and
+``void_topup_credit`` voids it when the top-up was cancelled. Each holds the account ``FOR KEY SHARE`` as a tick does.
+A closed account takes no credit and gives none back: a refresh posts nothing and the top-up shows
+``sevdesk_amount_differs``; a rebook or a void that would change its balance is ``PrepaidAccountNotSettledError``.
+An entry is never deleted.
+
+**The hint.** ``topup_pending`` - a top-up of the account still without its credit: ``pending``, ``created`` or
+``unknown`` - and ``low_credit`` - an open account without a pending top-up whose balance is one hour or less at the
+highest rate valid today among the children of its read (decision E, M11) - are SQL expressions the account read and its
+filter both select, so they cannot disagree.
 """
 
 import uuid
 from collections.abc import AsyncGenerator, Collection, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
-from sqlalchemy import ColumnElement, ScalarSelect, and_, func, select, update
+from sqlalchemy import ColumnElement, ScalarSelect, Select, and_, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.integrity import violated_constraint
-from app.core.db.models import Lesson, LessonCharge, PrepaidAccount, PrepaidEntry, PrepaidEntryKind, RateSource
+from app.core.db.models import (
+    Invoice,
+    InvoiceKind,
+    InvoiceState,
+    Lesson,
+    LessonCharge,
+    PrepaidAccount,
+    PrepaidEntry,
+    PrepaidEntryKind,
+    Rate,
+    RateSource,
+)
 from app.core.db.models.billing.prepaid_account import UQ_PREPAID_ACCOUNT_PAYER_OPEN
+from app.core.logging import get_logger
 from app.core.unset import UNSET, Unset
 from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.names import display_names
-from app.services.crm.payers import students_paid_by
+from app.services.crm.payers import paid_students, students_paid_by
 
 from . import builder
 from .berlin import berlin_day, berlin_midnight
 from .charges import active_charge
 from .errors import (
+    InvoiceStateError,
     LessonChargedError,
     PrepaidAccountAlreadyOpenError,
     PrepaidAccountNotFoundError,
@@ -66,6 +92,14 @@ CORRECTED_VOID_REASON = "corrected"
 REMOVED_VOID_REASON = "removed"
 """Why a charge on an account was voided without a successor: its lesson is no longer due one - the tick removed,
 ``not_held``, ``billable`` switched off, or its route left the account."""
+REBOOKED_VOID_REASON = "sevdesk_amount_accepted"
+"""Why a top-up's credit was voided and booked anew: a person accepted the sum sevDesk shows now."""
+TOPUP_CANCELLED_VOID_REASON = "cancelled"
+"""Why a top-up's credit was voided: sevDesk holds the cancellation that negates the top-up."""
+UNCREDITED_STATES = (InvoiceState.PENDING, InvoiceState.CREATED, InvoiceState.UNKNOWN)
+"""The states of a top-up that carries no credit yet but may still: ``topup_pending``."""
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +129,41 @@ def balance_cents() -> ScalarSelect[int]:
     return select(credits - debits).scalar_subquery()
 
 
+def topup_pending() -> ColumnElement[bool]:
+    """Whether the ``PrepaidAccount`` of the query has a top-up that carries no credit yet: one in state ``pending``,
+    ``created`` or ``unknown``."""
+    return exists().where(
+        Invoice.prepaid_account_id == PrepaidAccount.id,
+        Invoice.kind == InvoiceKind.TOPUP,
+        Invoice.state.in_(UNCREDITED_STATES),
+    )
+
+
+def low_credit(today: date, default_cents_per_hour: int) -> ColumnElement[bool]:
+    """Whether the ``PrepaidAccount`` of the query is flagged ``low_credit`` on the Berlin day ``today`` (M11): open,
+    without a pending top-up, and with a balance of one hour or less at the highest rate valid today among the
+    students its read lists - each student's rate with the latest ``valid_from`` on or before ``today``, else the
+    default (decision E, ``rate_on``); the default, too, for an account without students. No threshold is stored."""
+    paid = paid_students()
+    rate_today = (
+        select(Rate.cents_per_hour)
+        .where(Rate.student_party_id == paid.c.student_id, Rate.valid_from <= today)
+        .order_by(Rate.valid_from.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    highest = (
+        select(func.max(func.coalesce(rate_today, default_cents_per_hour)))
+        .where(paid.c.payer_id == PrepaidAccount.payer_party_id)
+        .scalar_subquery()
+    )
+    return and_(
+        PrepaidAccount.closed_on.is_(None),
+        ~topup_pending(),
+        balance_cents() <= func.coalesce(highest, default_cents_per_hour),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class AccountStudent:
     id: uuid.UUID
@@ -112,6 +181,10 @@ class PrepaidAccountRead:
     students: tuple[AccountStudent, ...]
     """Every student whose payer the CRM resolves to the account's payer now (``students_paid_by``), by name, then
     id: the children a top-up of the account accepts."""
+    topup_pending: bool
+    """A top-up of the account carries no credit yet (``topup_pending``)."""
+    low_credit: bool
+    """The hint of M11 (``low_credit``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -487,52 +560,187 @@ async def update_prepaid_account(
     return account
 
 
-async def prepaid_account_read(session: AsyncSession, account_id: uuid.UUID) -> PrepaidAccountRead:
-    """Read one credit account; an unknown id is ``PrepaidAccountNotFoundError``."""
+async def prepaid_account_read(
+    session: AsyncSession, account_id: uuid.UUID, *, now: datetime, default_cents_per_hour: int
+) -> PrepaidAccountRead:
+    """Read one credit account at ``now``; an unknown id is ``PrepaidAccountNotFoundError``."""
     row = (
         await session.execute(
-            select(PrepaidAccount, balance_cents())
+            _read_columns(berlin_day(now), default_cents_per_hour)
             .where(PrepaidAccount.id == account_id)
             .execution_options(populate_existing=True)
         )
     ).one_or_none()
     if row is None:
         raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
-    return (await _reads(session, [(row[0], row[1])]))[0]
+    return (await _reads(session, [row.tuple()]))[0]
 
 
 async def list_prepaid_accounts(
-    session: AsyncSession, *, limit: int, offset: int, payer_id: uuid.UUID | None = None
+    session: AsyncSession,
+    *,
+    limit: int,
+    offset: int,
+    now: datetime,
+    default_cents_per_hour: int,
+    payer_id: uuid.UUID | None = None,
+    low_credit_only: bool | None = None,
 ) -> tuple[list[PrepaidAccountRead], int]:
-    """Return one page of credit accounts, newest ``opened_on`` first, then by id - only the payer's, if given - plus
-    the size of the filtered set, at a fixed number of statements for any page."""
+    """Return one page of credit accounts read at ``now``, newest ``opened_on`` first, then by id - only the payer's,
+    if given, and only those whose ``low_credit`` is ``low_credit_only``, if given - plus the size of the filtered set,
+    at a fixed number of statements for any page. The filter selects the item's own expression."""
+    today = berlin_day(now)
     filters = [] if payer_id is None else [PrepaidAccount.payer_party_id == payer_id]
+    if low_credit_only is not None:
+        flagged = low_credit(today, default_cents_per_hour)
+        filters.append(flagged if low_credit_only else ~flagged)
     total = await session.scalar(select(func.count()).select_from(PrepaidAccount).where(*filters))
     rows = await session.execute(
-        select(PrepaidAccount, balance_cents())
+        _read_columns(today, default_cents_per_hour)
         .where(*filters)
         .order_by(PrepaidAccount.opened_on.desc(), PrepaidAccount.id)
         .limit(limit)
         .offset(offset)
         .execution_options(populate_existing=True)
     )
-    return await _reads(session, [(account, balance) for account, balance in rows]), total or 0
+    return await _reads(session, [row.tuple() for row in rows]), total or 0
 
 
-async def _reads(session: AsyncSession, rows: Sequence[tuple[PrepaidAccount, int]]) -> list[PrepaidAccountRead]:
-    """The reads of the accounts with their balances: the payers' students and every name, in two statements."""
-    payer_ids = {account.payer_party_id for account, _ in rows}
+type _ReadRow = tuple[PrepaidAccount, int, bool, bool]
+
+
+def _read_columns(today: date, default_cents_per_hour: int) -> Select[PrepaidAccount, int, bool, bool]:
+    return select(PrepaidAccount, balance_cents(), topup_pending(), low_credit(today, default_cents_per_hour))
+
+
+async def _reads(session: AsyncSession, rows: Sequence[_ReadRow]) -> list[PrepaidAccountRead]:
+    """The reads of the accounts with their balances and flags: the payers' students and every name, in two
+    statements."""
+    payer_ids = {account.payer_party_id for account, *_ in rows}
     students = await students_paid_by(session, payer_ids)
     names = await display_names(session, payer_ids | {student for paid in students.values() for student in paid})
 
-    def read(account: PrepaidAccount, balance: int) -> PrepaidAccountRead:
+    def read(account: PrepaidAccount, balance: int, pending: bool, low: bool) -> PrepaidAccountRead:
         listed = sorted(
             (AccountStudent(student, names[student]) for student in students[account.payer_party_id]),
             key=lambda student: (student.name, student.id),
         )
-        return PrepaidAccountRead(account, names[account.payer_party_id], balance, tuple(listed))
+        return PrepaidAccountRead(account, names[account.payer_party_id], balance, tuple(listed), pending, low)
 
-    return [read(account, balance) for account, balance in rows]
+    return [read(*row) for row in rows]
+
+
+async def post_topup_credit(
+    session: AsyncSession,
+    invoice: Invoice,
+    *,
+    amount_cents: int,
+    effective_on: date,
+    principal_type: str,
+    principal_id: str,
+) -> bool:
+    """Post the credit of a top-up sevDesk issued - ``amount_cents`` its gross sum, ``effective_on`` its invoice date
+    - unless it has an active one: posted exactly once (``uq_prepaid_entry_invoice_active``), so a second refresh posts
+    nothing. The caller holds the invoice ``FOR UPDATE``. The account is held ``FOR KEY SHARE``: a close under way makes
+    this wait. A closed account, or a sum that is no credit - 0 or below -, posts nothing and warns; the top-up then
+    shows ``sevdesk_amount_differs``. Return whether it posted."""
+    assert invoice.kind is InvoiceKind.TOPUP and invoice.prepaid_account_id is not None
+    if await _active_credit(session, invoice.id) is not None:
+        return False
+    account = (await hold_accounts(session, [invoice.prepaid_account_id]))[invoice.prepaid_account_id]
+    if account.closed_on is not None:
+        logger.warning("topup_credit_account_closed", invoice_id=str(invoice.id))
+        return False
+    if amount_cents <= 0:
+        logger.warning("topup_credit_not_positive", invoice_id=str(invoice.id))
+        return False
+    # A credit another transaction committed meanwhile wins: this one does nothing.
+    posted = await session.scalar(
+        insert(PrepaidEntry)
+        .values(
+            id=uuid.uuid4(),
+            prepaid_account_id=invoice.prepaid_account_id,
+            kind=PrepaidEntryKind.TOPUP,
+            amount_cents=amount_cents,
+            effective_on=effective_on,
+            invoice_id=invoice.id,
+            principal_type=principal_type,
+            principal_id=principal_id,
+        )
+        .on_conflict_do_nothing(index_elements=[PrepaidEntry.invoice_id], index_where=PrepaidEntry.voided_at.is_(None))
+        .returning(PrepaidEntry.id)
+    )
+    if posted is not None:
+        logger.info("topup_credit_posted", invoice_id=str(invoice.id))
+    return posted is not None
+
+
+async def rebook_topup_credit(
+    session: AsyncSession,
+    invoice: Invoice,
+    *,
+    amount_cents: int,
+    effective_on: date,
+    principal_type: str,
+    principal_id: str,
+) -> bool:
+    """Make ``amount_cents`` - the gross sum a person's own read of sevDesk shows - the issued top-up's one active
+    credit: an active credit of that sum changes nothing; another is voided (``REBOOKED_VOID_REASON``) and the sum
+    posted, in one transaction. The caller holds the invoice ``FOR UPDATE``, so two rebooks run one after the other and
+    leave one active credit. A closed account is ``PrepaidAccountNotSettledError`` and a sum of 0 or below
+    ``InvoiceStateError``, both changing nothing. Return whether it rebooked."""
+    assert invoice.kind is InvoiceKind.TOPUP and invoice.prepaid_account_id is not None
+    active = await _active_credit(session, invoice.id)
+    if active is not None and active.amount_cents == amount_cents:
+        return False
+    account = (await hold_accounts(session, [invoice.prepaid_account_id]))[invoice.prepaid_account_id]
+    if account.closed_on is not None:
+        raise PrepaidAccountNotSettledError(f"Credit account {invoice.prepaid_account_id} is closed")
+    if amount_cents <= 0:
+        raise InvoiceStateError("sevDesk's sum of the top-up is no credit")
+    if active is not None:
+        active.voided_at = func.now()
+        active.void_reason = REBOOKED_VOID_REASON
+        await session.flush()
+    session.add(
+        PrepaidEntry(
+            prepaid_account_id=invoice.prepaid_account_id,
+            kind=PrepaidEntryKind.TOPUP,
+            amount_cents=amount_cents,
+            effective_on=effective_on,
+            invoice_id=invoice.id,
+            principal_type=principal_type,
+            principal_id=principal_id,
+        )
+    )
+    await session.flush()
+    logger.info("topup_credit_rebooked", invoice_id=str(invoice.id))
+    return True
+
+
+async def void_topup_credit(session: AsyncSession, invoice: Invoice) -> None:
+    """Void the active credit of a top-up sevDesk holds cancelled (``TOPUP_CANCELLED_VOID_REASON``); the row stays.
+    The caller holds the invoice ``FOR UPDATE``. Without an active credit nothing changes; on a closed account a void
+    is ``PrepaidAccountNotSettledError``: it would leave the account off 0 (decision S)."""
+    assert invoice.kind is InvoiceKind.TOPUP and invoice.prepaid_account_id is not None
+    active = await _active_credit(session, invoice.id)
+    if active is None:
+        return
+    account = (await hold_accounts(session, [invoice.prepaid_account_id]))[invoice.prepaid_account_id]
+    if account.closed_on is not None:
+        raise PrepaidAccountNotSettledError(f"Credit account {invoice.prepaid_account_id} is closed")
+    active.voided_at = func.now()
+    active.void_reason = TOPUP_CANCELLED_VOID_REASON
+    await session.flush()
+
+
+async def _active_credit(session: AsyncSession, invoice_id: uuid.UUID) -> PrepaidEntry | None:
+    return await session.scalar(
+        select(PrepaidEntry)
+        .where(PrepaidEntry.invoice_id == invoice_id, PrepaidEntry.voided_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
 
 
 @asynccontextmanager

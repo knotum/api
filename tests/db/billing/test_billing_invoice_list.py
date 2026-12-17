@@ -1,7 +1,7 @@
 """The invoice list for the screens on Postgres (billing spec, "The invoice list", SF6-4; BIL-32): the views by display
 state and flag, the summary's counts and open sum, the newest-first order, a page at a fixed number of statements, and
-the detail's positions and history. The invoices are written directly, in every state the views tell apart; every
-name is synthetic.
+the detail's positions and history; a top-up's `sevdesk_amount_differs` in `attention`, its payment badge and its
+14-day flag (SFP-2b). The invoices are written directly, in every state the views tell apart; every name is synthetic.
 """
 
 import uuid
@@ -12,10 +12,21 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Invoice, InvoiceState, LessonCharge, LessonStatus, RateSource
+from app.core.db.models import (
+    Invoice,
+    InvoiceKind,
+    InvoiceState,
+    LessonCharge,
+    LessonStatus,
+    PrepaidAccount,
+    PrepaidEntry,
+    PrepaidEntryKind,
+    RateSource,
+)
 from app.services.billing import lessons
 from app.services.billing.berlin import berlin_day
 from app.services.billing.invoices import InvoiceView, invoice_summary, list_invoices
+from app.services.billing.statement import prepaid_statement
 from app.services.crm import persons
 from tests.db.billing.charge_support import CHARGING
 
@@ -36,6 +47,12 @@ def _issued(status: int, gross: int, paid: int, due: date, **fields: Any) -> dic
     }
 
 
+def _topup(*credits: tuple[int, bool], **fields: Any) -> dict[str, Any]:
+    """A top-up with its credit entries: each an amount and whether it was voided."""
+    return {"kind": InvoiceKind.TOPUP, "credits": credits, **fields}
+
+
+PAID_TOPUP = _issued(1000, 6000, 6000, TODAY - timedelta(days=30))
 CASES: dict[str, dict[str, Any]] = {
     "pending": {"state": InvoiceState.PENDING},
     "unknown": {"state": InvoiceState.UNKNOWN},
@@ -54,10 +71,16 @@ CASES: dict[str, dict[str, Any]] = {
     "cancelled with drift": {"state": InvoiceState.CANCELLED, "drift": True},
     "discarded with drift": {"state": InvoiceState.DISCARDED, "drift": True},
     "discarded and missing in sevDesk": {"state": InvoiceState.DISCARDED, "sevdesk_missing": True},
+    "top-up credited as read": _topup((6000, False), **PAID_TOPUP),
+    "top-up whose sum differs": _topup((5000, False), **PAID_TOPUP),
+    "top-up accepted": _topup((5000, True), (6000, False), **PAID_TOPUP),
+    "top-up without its credit": _topup(**PAID_TOPUP),
+    "top-up draft with drift": _topup(state=InvoiceState.CREATED, drift=True),
 }
+TOPUPS_PAID = {"top-up credited as read", "top-up whose sum differs", "top-up accepted", "top-up without its credit"}
 VIEWS = {
     InvoiceView.ALL: set(CASES),
-    InvoiceView.DRAFT: {"draft", "draft with drift", "draft missing in sevDesk"},
+    InvoiceView.DRAFT: {"draft", "draft with drift", "draft missing in sevDesk", "top-up draft with drift"},
     InvoiceView.OPEN: {
         "open on its due day",
         "partly paid",
@@ -66,7 +89,7 @@ VIEWS = {
         "open and missing in sevDesk",
     },
     InvoiceView.OVERDUE: {"overdue", "overdue and partly paid"},
-    InvoiceView.PAID: {"paid", "paid with drift"},
+    InvoiceView.PAID: {"paid", "paid with drift", *TOPUPS_PAID},
     InvoiceView.CANCELLED: {"cancelled with drift", "discarded with drift", "discarded and missing in sevDesk"},
     InvoiceView.ATTENTION: {
         "pending",
@@ -76,6 +99,9 @@ VIEWS = {
         "paid with drift",
         "needs check",
         "open and missing in sevDesk",
+        "top-up whose sum differs",
+        "top-up without its credit",
+        "top-up draft with drift",
     },
 }
 
@@ -104,11 +130,44 @@ async def _invoice(session: AsyncSession, payer: uuid.UUID, **fields: Any) -> In
     return invoice
 
 
+async def _account(session: AsyncSession, payer: uuid.UUID) -> uuid.UUID:
+    account = PrepaidAccount(payer_party_id=payer, opened_on=date(2026, 1, 1))
+    session.add(account)
+    await session.flush()
+    return account.id
+
+
+async def _credited(session: AsyncSession, account: uuid.UUID, payer: uuid.UUID, **fields: Any) -> Invoice:
+    """The invoice of the fields; a top-up on the account, with its credit entries - dated ``credited_on``, sevDesk's
+    invoice date, else the draft's."""
+    credits = fields.pop("credits", ())
+    credited_on = fields.pop("credited_on", None)
+    if fields.get("kind") is InvoiceKind.TOPUP:
+        fields["prepaid_account_id"] = account
+    invoice = await _invoice(session, payer, **fields)
+    session.add_all(
+        PrepaidEntry(
+            prepaid_account_id=account,
+            kind=PrepaidEntryKind.TOPUP,
+            amount_cents=amount,
+            effective_on=credited_on or invoice.invoice_date,
+            invoice_id=invoice.id,
+            voided_at=NOW if voided else None,
+            principal_type="application",
+            principal_id="operator",
+        )
+        for amount, voided in credits
+    )
+    await session.flush()
+    return invoice
+
+
 @pytest.fixture
 async def invoices(session: AsyncSession) -> dict[uuid.UUID, str]:
     """One invoice per case, by id."""
     payer = await _payer(session)
-    return {(await _invoice(session, payer, **fields)).id: name for name, fields in CASES.items()}
+    account = await _account(session, payer)
+    return {(await _credited(session, account, payer, **fields)).id: name for name, fields in CASES.items()}
 
 
 @pytest.mark.parametrize("view", list(InvoiceView))
@@ -116,7 +175,8 @@ async def test_each_view_holds_exactly_its_display_states_and_flags_and_the_summ
     session: AsyncSession, invoices: dict[uuid.UUID, str], view: InvoiceView
 ):
     """`attention` holds no final invoice - `failed`, `cancelled`, `discarded` - whatever its flags, and a `created` or
-    `issued` one with `drift` or `sevdesk_missing`."""
+    `issued` one with `drift` or `sevdesk_missing`; an issued top-up whose credit is not sevDesk's sum, or that has
+    none, but no accepted one (SFP-2b)."""
     reads, total = await list_invoices(session, limit=50, offset=0, now=NOW, view=view)
     summary = await invoice_summary(session, now=NOW)
 
@@ -245,3 +305,58 @@ async def test_the_detail_names_each_positions_student_counts_voided_charges_and
         )
         for entry in body["history"]
     ] == [("created", datetime.fromisoformat(body["created_at"]), None, None), *history]
+
+
+@pytest.mark.parametrize(
+    ("fields", "badge", "flagged", "credited_on"),
+    [
+        (
+            _issued(200, 6000, 0, TODAY + timedelta(days=1), invoice_date=TODAY - timedelta(days=14)),
+            "open",
+            False,
+            None,
+        ),
+        (
+            _issued(200, 6000, 0, TODAY - timedelta(days=1), invoice_date=TODAY - timedelta(days=15)),
+            "overdue",
+            True,
+            None,
+        ),
+        (
+            _issued(750, 6000, 2000, TODAY + timedelta(days=1), invoice_date=TODAY - timedelta(days=20)),
+            "partly_paid",
+            True,
+            None,
+        ),
+        (
+            _issued(1000, 6000, 6000, TODAY - timedelta(days=16), invoice_date=TODAY - timedelta(days=30)),
+            "paid",
+            False,
+            None,
+        ),
+        (
+            _issued(200, 6000, 0, TODAY + timedelta(days=1), invoice_date=TODAY - timedelta(days=20)),
+            "open",
+            False,
+            TODAY - timedelta(days=10),
+        ),
+    ],
+    ids=["owed for 14 days", "owed for 15 days", "partly paid for 20 days", "paid", "issued later in sevDesk"],
+)
+async def test_a_topup_shows_its_payment_badge_and_is_flagged_when_owed_more_than_14_days(
+    session: AsyncSession, fields: dict[str, Any], badge: str, flagged: bool, credited_on: date | None
+):
+    """Credit accounts: status 750 and 1000 show as a badge on the statement's top-up; a top-up still owed more than 14
+    days after its invoice date - sevDesk's, the day its credit counts from - is flagged on the invoice and on the
+    statement alike."""
+    payer = await _payer(session)
+    account = await _account(session, payer)
+    invoice = await _credited(session, account, payer, credited_on=credited_on, **_topup((6000, False), **fields))
+
+    [read], _ = await list_invoices(session, limit=50, offset=0, now=NOW, payer_id=payer)
+    statement = await prepaid_statement(session, account, now=NOW)
+
+    assert (read.invoice.id, read.display_state, read.unpaid_over_14_days) == (invoice.id, badge, flagged)
+    topup = statement.sections[0].topup
+    assert topup is not None
+    assert (topup.invoice_display_state, topup.unpaid_over_14_days) == (badge, flagged)

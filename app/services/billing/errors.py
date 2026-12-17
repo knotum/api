@@ -167,7 +167,8 @@ class PrepaidAccountStartsBeforeLastCloseError(ConflictError):
 class PrepaidAccountNotSettledError(ConflictError):
     """A credit account closes only at balance 0, and a closed account stays there (decision S): a close whose balance,
     read under the account's ``FOR UPDATE``, is not 0 answers it, and so does an adjustment posted to or voided on a
-    closed account. Its message never names the balance."""
+    closed account, a top-up's preview or create on one, and an ``accept-sevdesk-amount`` or ``mark-cancelled``
+    that would rebook or void a closed account's top-up credit. Its message never names the balance."""
 
     message = "A credit account closes, and stays closed, only at balance 0"
 
