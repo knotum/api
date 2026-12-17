@@ -246,12 +246,14 @@ async def refresh_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Se
     A draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,
     the day it was paid, the due day and when it was sent are stored, and the display state follows from them.
     `drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is
-    cleared when they agree again. A refresh never changes a lesson's charge. An invoice without a sevDesk draft, and
-    one sevDesk does not know - a draft deleted there, which `discard` then records - are `invoice_state`; a sevDesk
-    read that fails is `sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the
-    invoice date, the gross sum or the paid amount, or reports a paid amount below 0 or a payment term that is no
-    whole number of days; a draft's such read stores no payment state and answers as usual."""
-    refreshed = await actions_service.refresh_invoice(session, sevdesk, invoice_id)
+    cleared when they agree again. An invoice sevDesk does not know - a draft deleted there, which `discard` then
+    records - is flagged `sevdesk_missing` and keeps everything else as last read, with empty `differences`; the next
+    successful read clears the flag. A refresh never changes a lesson's charge, and the scheduled refresh does exactly
+    the same once a day. An invoice without a sevDesk draft is `invoice_state`; a sevDesk read that fails is
+    `sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the invoice date, the gross
+    sum or the paid amount, or reports a paid amount below 0 or a payment term that is no whole number of days; a
+    draft's such read stores no payment state and answers as usual."""
+    refreshed = await actions_service.refresh_invoice(session, sevdesk, invoice_id, now=datetime.now(UTC))
     return InvoiceRefreshResponse.from_model(await _read(session, invoice_id), refreshed.differences)
 
 

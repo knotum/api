@@ -89,6 +89,11 @@ class Invoice(TimestampMixin, BillingBase):
     """``invoiceDate`` plus ``timeToPay`` days as last read, plus 14 days while ``timeToPay`` reads ``null``."""
     sevdesk_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     """``sendDate`` as last read."""
+    sevdesk_missing: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=false())
+    """sevDesk's last read answered ``404``: a flag for a person, never a reason to void (PD7; SF6-5). The next
+    successful read clears it."""
+    refresh_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    """When a refresh last tried to read the invoice, whatever its outcome: the scheduled refresh's order (SF6-5)."""
     principal_type: Mapped[str] = mapped_column(Text, nullable=False)
     """Who created the invoice, as in ``auth.auth_audit_log``."""
     principal_id: Mapped[str] = mapped_column(Text, nullable=False)

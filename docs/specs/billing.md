@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) and SF6-3 (the payment state: `payment_state.py`, the invoice columns of revision `0032_billing_invoice_payment`, `display_state`, `paid_cents`, `open_cents` and `due_on` on every invoice response) and SF6-4 (the invoice list: `view`, `q` and `payer_id` on `GET /invoices`, `GET /invoices/summary`, the detail's positions and history, reconcile's candidates; `words_match` and `party_ids_matching` in `app/services/crm/names.py`; no migration) and SFP-1c (the statement in `statement.py`, adjustments and their void, the close in `prepaid.py`; `ck_prepaid_account_window`, revision `0033_billing_prepaid_close`; `just billing-backfill` opens credit accounts) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) and SF6-3 (the payment state: `payment_state.py`, the invoice columns of revision `0032_billing_invoice_payment`, `display_state`, `paid_cents`, `open_cents` and `due_on` on every invoice response) and SF6-4 (the invoice list: `view`, `q` and `payer_id` on `GET /invoices`, `GET /invoices/summary`, the detail's positions and history, reconcile's candidates; `words_match` and `party_ids_matching` in `app/services/crm/names.py`; no migration) and SFP-1c (the statement in `statement.py`, adjustments and their void, the close in `prepaid.py`; `ck_prepaid_account_window`, revision `0033_billing_prepaid_close`; `just billing-backfill` opens credit accounts) and SF6-5 (the scheduled refresh: `billing.refresh_invoices`, `refresh_invoices_job` in `jobs.py`, the invoice columns `sevdesk_missing` and `refresh_attempted_at` of revision `0034_billing_invoice_refresh`, `sevdesk_missing` in `attention`, ADR 0013 `Proposed`; the refresh route's `404` now flags instead of answering `invoice_state`; `HANDLER_TIMEOUT` moved to `app/services/jobs/handler.py`) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -1078,7 +1078,7 @@ _Added 2026-12-09 (roadmap deviation 3, decisions AG and AH)._
   - any other failure of one invoice stores nothing for it and is counted;
   - `refresh_attempted_at` moves on every attempt, whatever its outcome.
 
-  A run stops taking new invoices before `HANDLER_TIMEOUT` (`app/workers/jobs.py`) and commits what it read. It stores
+  A run stops taking new invoices before `HANDLER_TIMEOUT` (`app/services/jobs/handler.py`) and commits what it read. It stores
   its successor in its last transaction: at once when it stopped before it reached every due invoice - at
   `REFRESH_BATCH` or before the timeout - else at the next `REFRESH_AT`; a run whose identity check fails reads
   nothing and stores its successor at the next `REFRESH_AT` as well. It writes `billing.sync_state` for
@@ -3136,29 +3136,39 @@ posts a top-up's credit at issue as any refresh does; whichever of this slice an
   `invoice_refresh`; the ADR in `docs/decisions/` with the next free number. `AGENTS.md`'s sentence on
   `just worker-jobs` names sevDesk.
 - _Tests that change:_ the refresh and list tests of SF6-2 and SF6-4 gain the two columns.
+  _Built (2026-12-17): the handler, `last_refresh_at`, `next_refresh_at`, `store_refresh` and `REFRESH_TIME_LEFT`
+  (3 min before `HANDLER_TIMEOUT`, which moved to `app/services/jobs/handler.py` so billing's handler can count on it)
+  in `jobs.py`; revision `0034_billing_invoice_refresh`, whose downgrade drops both columns. The job connects once
+  and hands the confirmed client to `refresh_invoice` for each invoice, in a transaction of its own; any failure of one
+  invoice - a failed read, or one that cannot be stored - is rolled back to a savepoint and stores only
+  `refresh_attempted_at`; only a database that cannot take that stamp raises. The refresh route's `404` stores
+  `sevdesk_missing` and answers `200` with empty `differences` - it answered `invoice_state` (SF6-2) - since a raised
+  error would roll the flag back. `GET /sync-status`'s `invoice_refresh.counts` is typed (`refreshed`, `missing`,
+  `failed`). SFP-2b is not built, so the M23 criterion waits for it._
 - _Tests:_ BIL-27, BIL-32, BIL-33, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] A run refreshes at most `REFRESH_BATCH` of the due invoices, never tried first, then oldest attempt; one
+  - [x] A run refreshes at most `REFRESH_BATCH` of the due invoices, never tried first, then oldest attempt; one
         attempted since the last `REFRESH_AT` is not due.
-  - [ ] A run stores one successor: at once when due invoices remain at `REFRESH_BATCH` or at the timeout, else -
+  - [x] A run stores one successor: at once when due invoices remain at `REFRESH_BATCH` or at the timeout, else -
         also after a failed identity check - at the next `REFRESH_AT` (09:00 Berlin), across a change of daylight
         saving time too (one test each).
-  - [ ] Each invoice commits on its own: a `404` sets `sevdesk_missing` and voids nothing; a read error of one
+  - [x] Each invoice commits on its own: a `404` sets `sevdesk_missing` and voids nothing; a read error of one
         invoice is counted and moves its `refresh_attempted_at`; a run where one invoice keeps failing still
         refreshes the others (one test each).
-  - [ ] A run never reconciles, discards, marks cancelled or voids a charge - not on a `404`, a `401` or a `5xx` -
+  - [x] A run never reconciles, discards, marks cancelled or voids a charge - not on a `404`, a `401` or a `5xx` -
         and records a failing run only when the identity check fails or every read it tried failed.
-  - [ ] `attention` holds a `created` or `issued` invoice with `sevdesk_missing`, and no `discarded` one that keeps
+  - [x] `attention` holds a `created` or `issued` invoice with `sevdesk_missing`, and no `discarded` one that keeps
         the flag (_added 2026-12-10_).
-  - [ ] Without a token, or with `SEVDESK__MODE=fake`, the start stores no refresh; with one, it stores the refresh
+  - [x] Without a token, or with `SEVDESK__MODE=fake`, the start stores no refresh; with one, it stores the refresh
         due at the next `REFRESH_AT`, and a pending one keeps an earlier time.
-  - [ ] The ADR exists, amends ADR 0010 point 4 for scheduled sevDesk reads only, records decision AM (M24), says
+  - [x] The ADR exists, amends ADR 0010 point 4 for scheduled sevDesk reads only, records decision AM (M24), says
         that the daily `REFRESH_AT` is the due time of a successor the handler stores - no schedule in the queue
-        (ADR 0011 point 1) - and the index lists it.
+        (ADR 0011 point 1) - and the index lists it. _ADR 0013, `Proposed`: the maintainer accepts it before the
+        merge._
   - [ ] Once SFP-2b exists - in whichever of the two lands second (M23): a run that sees a top-up issued posts its
         credit once, a second run posts nothing, and no run voids an entry; with the job's refresh skipping the
-        credit, a named test fails.
-  - [ ] Mutation probe: with the job calling reconcile on an `unknown` invoice, a named test fails.
+        credit, a named test fails. _Not this slice's: SFP-2b is not built, so SFP-2b proves it._
+  - [x] Mutation probe: with the job calling reconcile on an `unknown` invoice, a named test fails.
 
 **SF6-6 - Dunning level.** _Needs SF6-3 and SP-SD2 (Q25)._
 
@@ -3196,7 +3206,7 @@ route._
   `sending_enabled`; the send call in `SevdeskClient` as SP-SD2 chose it; `send_invoice` in
   `app/services/billing/sending.py`, taking the `Database` and opening two short sessions, the first reading the
   invoice row `FOR UPDATE`; the send refuses a draft with `drift`, also when a refresh before it commits `pending`
-  sets it (M22); `POST /invoices/{invoice_id}/send`; reconcile learns a send; the mail texts in
+  sets it (M22) - and stops when that refresh answers `missing`, since a `404` raises no error since SF6-5; `POST /invoices/{invoice_id}/send`; reconcile learns a send; the mail texts in
   `texts.py` as approved; `InvoiceSendingOffError` ([Sending](#sending)); the `attention` view gains a draft whose
   `send_state` is `pending`, `unknown` or `failed` (_added 2026-12-10_). The architecture test of SF6-2 allows this
   one call, from `sending.py` only. _For the maintainer_ names turning the switch on, only after knotum Site's A-U4
