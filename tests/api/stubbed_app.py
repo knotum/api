@@ -1,4 +1,4 @@
-"""The app with its database session stubbed out, and the tokens the API tests send to it."""
+"""The app with its database and its session stubbed out, and the tokens the API tests send to it."""
 
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from app.core.auth import AuthSettings, Login, PasswordLogin, UserPrincipal, create_access_token
 from app.core.auth import create_application_access_token as _application_token
 from app.core.auth.dependencies import get_auth_settings
-from app.core.db.dependencies import get_db_session
+from app.core.db.dependencies import get_database, get_db_session
 from app.main import app
 
 SETTINGS = AuthSettings(secret_key=SecretStr("test-signing-secret-with-at-least-32-bytes"))
@@ -30,10 +30,16 @@ async def _no_db_session() -> AsyncIterator[object]:
     yield _UnusableSession()
 
 
+def _no_database() -> object:
+    """The database of a route whose service opens its own sessions: any use answers ``418`` as well."""
+    return _UnusableSession()
+
+
 @asynccontextmanager
 async def stubbed_client(*, raise_app_exceptions: bool = True) -> AsyncGenerator[AsyncClient]:
     """A client of the app without a database: a route that reaches its session answers ``418``."""
     app.dependency_overrides[get_db_session] = _no_db_session
+    app.dependency_overrides[get_database] = _no_database
     app.dependency_overrides[get_auth_settings] = lambda: SETTINGS
     transport = ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions)
     try:

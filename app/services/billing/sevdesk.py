@@ -6,7 +6,8 @@ The real one refuses without a token, so a missing token selects nothing - every
 ``part_ids`` reads the parts' configuration the same way.
 ``translated`` turns an integration error into the catalog's ``UpstreamError``: a refusal - mode, allowlist, token or
 identity said no, nothing was sent - is ``SevdeskRefusedError``, every other failure of a read
-``SevdeskUnavailableError``. No message, log line or chained cause carries the remote system's text, an id or a name.
+``SevdeskUnavailableError``. The create's ``saveInvoice`` is never translated: its outcome is stored on the invoice
+(``invoice_create.py``). No message, log line or chained cause carries the remote system's text, an id or a name.
 """
 
 from collections.abc import AsyncGenerator, Callable, Mapping
@@ -19,16 +20,26 @@ from app.integrations.errors import IntegrationError, IntegrationRefusedError
 from app.integrations.sevdesk.client import SevdeskClient
 from app.integrations.sevdesk.config import SevdeskSettings
 from app.integrations.sevdesk.fake import FAKE_PART_IDS, FakeSevdeskClient
-from app.integrations.sevdesk.models import Contact, Invoice, Part
-from app.integrations.transport import InnerTransport
+from app.integrations.sevdesk.invoices import InvoiceDraft
+from app.integrations.sevdesk.models import Contact, Invoice, InvoicePosition, Part, SavedInvoice
+from app.integrations.transport import InnerTransport, PlannedRequest
 
 from .errors import SevdeskRefusedError, SevdeskUnavailableError
 
 logger = get_logger(__name__)
 
 
-class SevdeskReads(Protocol):
-    """The reads of sevDesk the billing services make: ``SevdeskClient``'s, and the fake's."""
+class SevdeskApi(Protocol):
+    """The calls of sevDesk the billing services make: ``SevdeskClient``'s, and the fake's - reads, and the one write,
+    ``saveInvoice``, which creates a draft."""
+
+    @property
+    def plans_writes(self) -> bool:
+        """Whether a write returns its planned request instead of leaving (``dry_run``)."""
+        ...
+
+    @property
+    def hour_unit_id(self) -> int | None: ...
 
     async def parts(self) -> list[Part]: ...
 
@@ -36,8 +47,14 @@ class SevdeskReads(Protocol):
 
     async def invoices_by_number(self, invoice_number: str) -> list[Invoice]: ...
 
+    async def get_invoice(self, invoice_id: int) -> Invoice | None: ...
 
-type SevdeskConnect = Callable[[], AbstractAsyncContextManager[SevdeskReads]]
+    async def invoice_positions(self, invoice_id: int) -> list[InvoicePosition]: ...
+
+    async def save_invoice(self, draft: InvoiceDraft) -> SavedInvoice | PlannedRequest: ...
+
+
+type SevdeskConnect = Callable[[], AbstractAsyncContextManager[SevdeskApi]]
 """A sevDesk client for one block - the real one after its identity check, or the fake; raises an
 ``IntegrationError``."""
 

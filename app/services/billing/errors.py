@@ -22,7 +22,8 @@ class LessonAlreadyExistsError(ConflictError):
 
 class LessonChargedError(ConflictError):
     """The lesson has an active charge on an invoice, so it cannot be edited: the invoice is discarded or cancelled
-    first, which voids the charge (billing spec, "A lesson's life")."""
+    first, which voids the charge (billing spec, "A lesson's life"). A create naming such a lesson - charged before it
+    or by another create meanwhile - answers it too, before anything is stored or sent."""
 
     message = "The lesson is charged on an invoice"
 
@@ -158,3 +159,25 @@ class PrepaidAccountStartsBeforeLastCloseError(ConflictError):
     after the last ``closed_on``, so no two windows overlap (billing spec, "Credit accounts")."""
 
     message = "A new credit account must start on or after the day the last one closed"
+
+
+class InvoiceNotFoundError(NotFoundError):
+    """No invoice exists for the requested invoice_id."""
+
+    message = "Invoice not found"
+
+
+class InvoiceBlockedError(DomainValidationError):
+    """A create whose preview reports a blocker - a lesson that is not billable or has not ended, a payer missing,
+    ambiguous, unlinked, billed by hand or settled to a credit account, a subject without a sevDesk part. Nothing was
+    stored or sent; the preview lists the blockers. A lesson with an active charge is ``LessonChargedError``."""
+
+    message = "The lessons cannot be invoiced: their preview reports a blocker"
+
+
+class PreviewOutdatedError(ConflictError):
+    """The fingerprint of a create is not the one its selection has now (billing spec, PD2): a rate, a duration, the
+    payer, its sevDesk contact, a part's name or the day changed since the preview. Nothing was stored or sent; a new
+    preview shows what a create would make."""
+
+    message = "The invoice would differ from its preview: preview it again"

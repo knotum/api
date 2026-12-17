@@ -1,6 +1,8 @@
-"""The invoice's texts are the spec's and the builders plan only what an invoice may hold (BIL-46); an amount is what
-sevDesk computes from the wire (BIL-16) and nothing is rounded (BIL-2)."""
+"""The invoice's texts are the spec's and the builders plan only what an invoice may hold (BIL-46); the create sends
+each golden scenario's planned request (BIL-46, SF6-1); an amount is what sevDesk computes from the wire (BIL-16) and
+nothing is rounded (BIL-2)."""
 
+import json
 import re
 import uuid
 from collections.abc import Callable
@@ -9,12 +11,20 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
+from app.integrations.config import IntegrationAccount, IntegrationMode
+from app.integrations.sevdesk.client import BASE_URL, SevdeskClient
+from app.integrations.sevdesk.config import SevdeskSettings
 from app.integrations.sevdesk.invoices import euros, hours
 from app.services.billing import texts
 from app.services.billing.berlin import BILLING_TIME_ZONE
-from app.services.billing.builder import BillableLesson, Part, build_invoice
+from app.services.billing.builder import BillableLesson, Part, StudentRate, build_invoice
+from app.services.billing.invoice_create import invoice_draft
 from app.services.billing.money import amount_cents, quantity
+from tests.billing.scenarios.schema import Scenario
+from tests.billing.scenarios.test_billing_scenarios import SCENARIOS
+from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, objects
 
 SPEC = Path(__file__).resolve().parents[1] / "docs/specs/billing.md"
 
@@ -66,6 +76,58 @@ def test_an_amount_off_rule_g_is_refused_never_rounded(refused: Callable[[], obj
     """BIL-2, money rule 3: off the quarter hour the formula would floor, so it refuses."""
     with pytest.raises(ValueError):
         refused()
+
+
+@pytest.mark.parametrize("path", SCENARIOS, ids=[path.stem for path in SCENARIOS])
+async def test_the_create_sends_a_golden_scenarios_planned_request(path: Path):
+    """BIL-46 from SF6-1: the request that leaves for the scenario's planned invoice - the create's draft through the
+    client, sent on a mocked transport - is the scenario's ``save_invoice`` exactly, so no ``customerInternalNote``
+    (decision R) and each position named by its frozen part (PD4)."""
+    scenario = Scenario.model_validate_json(path.read_bytes())
+    given = scenario.input
+    students = {student.key: uuid.uuid4() for student in given.students}
+    planned = build_invoice(
+        [
+            BillableLesson(
+                uuid.uuid4(),
+                students[lesson.student],
+                lesson.subject,
+                lesson.starts_at,
+                lesson.minutes,
+                lesson.rate_cents_per_hour,
+            )
+            for lesson in given.lessons
+        ],
+        rates=[StudentRate(students[rate.student], rate.valid_from, rate.cents_per_hour) for rate in given.rates],
+        default_cents_per_hour=given.default_rate_cents_per_hour,
+        first_names={students[student.key]: student.firstname for student in given.students},
+        parts={subject: Part(part.id, part.name) for subject, part in given.sevdesk.parts.items()},
+        as_of=given.now,
+    )
+    sevdesk = FakeSevdesk()
+    sevdesk.on(
+        "POST",
+        "/Invoice/Factory/saveInvoice",
+        objects({"invoice": {"id": "1", "status": "100", "contact": {"id": "21", "objectName": "Contact"}}}),
+    )
+    settings = SevdeskSettings(
+        _env_file=None,
+        mode=IntegrationMode.LIVE,
+        account=IntegrationAccount.TRIAL,
+        token=SecretStr(TOKEN),
+        expected_account_id=ACCOUNT_ID,
+        contact_person_id=given.sevdesk.contact_person_id,
+    )
+
+    async with SevdeskClient.connect(settings, transport=sevdesk.transport) as client:
+        await client.save_invoice(
+            invoice_draft(planned, contact_id=given.payer.sevdesk_contact_id, hour_unit_id=given.sevdesk.hour_unit_id)
+        )
+
+    expected = json.loads(path.read_bytes())["expected"]["save_invoice"]
+    [sent] = [request for request in sevdesk.requests if request.method == "POST"]
+    assert (sent.method, str(sent.url)) == (expected["method"], f"{BASE_URL}{expected['path']}")
+    assert json.loads(sent.content) == expected["body"]
 
 
 START = datetime(2026, 10, 25, 0, 30, tzinfo=UTC)

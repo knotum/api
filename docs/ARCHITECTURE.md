@@ -51,9 +51,9 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
     models with their `from_model` mappers (see [CRM](#crm)).
   - `billing/` - `lessons.py` (the lesson routes), `rates.py` (a student's rates), `payers.py` (payers, sevDesk contact
     links, manual billing, deferrals), `calendar.py` (the calendar import, its occurrences and the aliases),
-    `invoices.py` (the open lessons and the preview), `blocks.py` (the payer blocks and their summary), `prepaid.py`
-    (the credit accounts), `subjects.py` (the subject labels with a sevDesk part), `sync_status.py` (how current
-    billing's copies are), `params.py`, `schemas.py` (see [Billing](#billing)).
+    `invoices.py` (the open lessons, the preview, the create and the invoice reads), `blocks.py` (the payer blocks and
+    their summary), `prepaid.py` (the credit accounts), `subjects.py` (the subject labels with a sevDesk part),
+    `sync_status.py` (how current billing's copies are), `params.py`, `schemas.py` (see [Billing](#billing)).
   - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
 - **`app/services/auth/`** - the auth services, same shape as the CRM's: `clients.py`, `scopes.py` (grants
   per mode, `resolve_token_scopes`), `secrets.py` (client secrets), `tokens.py` (the four grants),
@@ -75,11 +75,12 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `jobs.py` (billing's job handlers: `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py`
   (`record_sync`, the one writer of `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges
   allow: `active_charge`, `require_not_charged`, `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the
-  open lessons), `preview.py` (the invoice preview and `lesson_findings`), `blocks.py` (the payer blocks, their state
-  and summary), `prepaid.py` (the credit accounts, `prepaid_windows` and `open_prepaid_account`), `sevdesk.py` (sevDesk
-  for billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned
-  invoice; pure), `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
-  `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
+  open lessons, the invoice reads), `preview.py` (the invoice preview and `lesson_findings`), `invoice_create.py` (the
+  create of a draft), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
+  `prepaid_windows` and `open_prepaid_account`), `sevdesk.py` (sevDesk for billing), `texts.py` (every family-visible
+  German text), `money.py`, `berlin.py` and `builder.py` (the planned invoice; pure), `errors.py` (the error catalog).
+  Imports only `app.core`, `app.integrations`, the CRM services, `app/services/jobs/` and itself; `AGENTS.md` beside
+  them holds the money rules.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
@@ -143,21 +144,22 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   (`tests/test_architecture.py`) - with one exception: `app/core/config.py` imports
   `app.integrations.sevdesk.config`, `app.integrations.graph.config` and `app.integrations.alerts.config`, so that
   `Settings` nests `SevdeskSettings`, `GraphSettings` and `AlertSettings`.
-- **sevDesk** (`sevdesk/`): settings `SEVDESK__*` (`SevdeskSettings`, all optional, an empty id means unset, an
-  empty token is refused; account-specific ids are configuration). A `SevdeskClient` comes from `connect`, which
-  first confirms the account (`verify_account` in `identity.py`): the `SevClient` the token belongs to must have
-  `SEVDESK__EXPECTED_ACCOUNT_ID` and, for a `trial` account, a company name containing `TRIAL` - anything else, a
-  failed read included, is an `IdentityCheckError`, and an unconfirmed client refuses every other call. A listing
-  is read whole or refused (`countAll` total, no repeated id, at most `MAX_PAGES`). The models (`models.py`) parse
-  sevDesk's string-typed numbers and booleans into strict types, hold amounts in whole cents and read no field
-  the knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11)
-  with its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float;
-  a position keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4).
-  `SEVDESK__PART_IDS` maps a subject label to its part, as JSON; a label named twice once stripped is refused.
-  `SEVDESK__MODE=fake` selects `FakeSevdeskClient` (`fake.py`): the reads the billing services make, answered
-  in-process from a synthetic catalog - parts for the demo subjects, contacts for the demo payers - with no token, no
-  identity check and nothing sent; `SevdeskSettings` refuses it with `SEVDESK__ACCOUNT=live`, and the fake refuses a
-  live account itself.
+- **sevDesk** (`sevdesk/`): settings `SEVDESK__*` (`SevdeskSettings`, all optional, an empty id means unset, an empty
+  token is refused; account-specific ids are configuration). A `SevdeskClient` comes from `connect`, which first
+  confirms the account (`verify_account` in `identity.py`): the `SevClient` the token belongs to must have
+  `SEVDESK__EXPECTED_ACCOUNT_ID` and, for a `trial` account, a company name containing `TRIAL` - anything else, a failed
+  read included, is an `IdentityCheckError`, and an unconfirmed client refuses every other call. A listing is read whole
+  or refused (`countAll` total, no repeated id, at most `MAX_PAGES`); an invoice's positions, which report no total,
+  come in one read of `POSITIONS_LIMIT`, refused once the page is as long (Q18). The models (`models.py`) parse
+  sevDesk's string-typed numbers and booleans into strict types, hold amounts in whole cents and read no field the
+  knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11) with
+  its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float; a position
+  keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4). `SEVDESK__PART_IDS` maps a
+  subject label to its part, as JSON; a label named twice once stripped is refused. `SEVDESK__MODE=fake` selects
+  `FakeSevdeskClient` (`fake.py`): the reads the billing services make, answered in-process from a synthetic catalog -
+  parts for the demo subjects, contacts for the demo payers - and a draft it saves, kept for the client's life, with no
+  token, no identity check and nothing sent; `SevdeskSettings` refuses it with `SEVDESK__ACCOUNT=live`, and the fake
+  refuses a live account itself.
 - **Microsoft Graph** (`graph/`): the read of billing's lesson calendar, and the events, subscription, category
   list and delta of a lesson mailbox row. Settings `GRAPH__*` (`GraphSettings`, all optional; the certificate and its
   key are PEM texts base64-encoded into one line, as secrets; `GRAPH__NOTIFICATION_BASE_URL` loads only as an https
@@ -547,6 +549,19 @@ payment page's client, in no role and never vouched.
   `sevdesk_unavailable` - and plan the invoice with `build_invoice` at the request's time; its `fingerprint` (SHA-256
   over the canonical JSON of `FINGERPRINT_VERSION`, the payer, its sevDesk contact id and the whole `PlannedInvoice`) is
   what the create will compare (PD2). A blocked preview has no invoice and no fingerprint.
+- **Invoice create.** `POST /billing/invoices` (`create_invoice` in `invoice_create.py`, `billing:write`) is the one
+  billing endpoint that takes the `Database` (`BillingDatabase` in `params.py`, architecture test) instead of the
+  request's session, as ADR 0010 asks: a first session locks the lessons (`FOR UPDATE`, in id order) - one with an
+  active charge is `lesson_charged` -, repeats the preview on one sevDesk client - a blocker is `invoice_blocked`, a
+  fingerprint that differs `preview_outdated` - and commits a `pending` invoice with one charge per position. Then
+  `saveInvoice` leaves once, never repeated; the draft's request (`invoice_draft`) sets no `customerInternalNote`
+  (decision R) and names each position by its part's name (PD4). A second session stores the outcome only on a row
+  still `pending`: `failed`, its charges voided, for a `4xx` or a refusal before sending, `created` with the read-back
+  for a `2xx`, else `unknown` with the charges kept. The read-back sets `drift` unless sevDesk's `sumNet`, the sum of
+  its positions and the local total agree to the cent; a read-back that fails sets it too. In `dry_run` the create
+  answers `200` with the `PlannedDraft` - the planned invoice and the request - and stores and sends nothing (PD10).
+  `GET /billing/invoices` and `GET /billing/invoices/{invoice_id}` (`invoices.py`, `billing:read`) read the stored
+  invoices, newest invoice date first.
 - **Payer blocks and deferrals.** `GET /billing/billable-payers` (`list_payer_blocks` in `blocks.py`) groups the open
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so

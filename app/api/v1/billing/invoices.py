@@ -1,20 +1,32 @@
 from datetime import UTC, datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response, status
 
-from app.api.v1.common import DBSession, Page, error_responses
+from app.api.v1.common import DBSession, Page, PageQuery, error_responses
 from app.core.auth import Scope, require_scopes
+from app.services.billing import invoice_create as create_service
 from app.services.billing import invoices as invoices_service
 from app.services.billing import preview as preview_service
 from app.services.billing.errors import (
+    InvoiceBlockedError,
+    InvoiceNotFoundError,
+    LessonChargedError,
     LessonNotFoundError,
     MixedPayersError,
+    PreviewOutdatedError,
     SevdeskRefusedError,
     SevdeskUnavailableError,
 )
 
-from .params import BillableLessonListQuery, BillingConfig, PartIds, Sevdesk
-from .schemas import InvoicePreviewRequest, InvoicePreviewResponse, LessonResponse
+from .params import BillableLessonListQuery, BillingConfig, BillingDatabase, BillingWriter, InvoiceId, PartIds, Sevdesk
+from .schemas import (
+    InvoiceCreateRequest,
+    InvoicePreviewRequest,
+    InvoicePreviewResponse,
+    InvoiceResponse,
+    LessonResponse,
+    PlannedDraftResponse,
+)
 
 router = APIRouter()
 
@@ -72,3 +84,84 @@ async def preview_invoice(
         now=datetime.now(UTC),
     )
     return InvoicePreviewResponse.from_model(preview)
+
+
+# The answer's status depends on the mode, so both bodies are documented here and the response model is left out.
+@router.post(
+    "/invoices",
+    status_code=status.HTTP_201_CREATED,
+    response_model=None,
+    responses={
+        status.HTTP_201_CREATED: {
+            "model": InvoiceResponse,
+            "description": "The invoice as stored: `created`, `failed` or `unknown`.",
+        },
+        status.HTTP_200_OK: {
+            "model": PlannedDraftResponse,
+            "description": "In `dry_run`: the draft it would have created; nothing stored, nothing sent.",
+        },
+        **error_responses(
+            LessonNotFoundError,
+            MixedPayersError,
+            InvoiceBlockedError,
+            LessonChargedError,
+            PreviewOutdatedError,
+            SevdeskUnavailableError,
+            SevdeskRefusedError,
+        ),
+    },
+)
+async def create_invoice(
+    request: InvoiceCreateRequest,
+    response: Response,
+    database: BillingDatabase,
+    sevdesk: Sevdesk,
+    part_ids: PartIds,
+    settings: BillingConfig,
+    principal: BillingWriter,
+) -> InvoiceResponse | PlannedDraftResponse:
+    """Create the sevDesk draft for the lessons of a preview, with that preview's fingerprint.
+
+    The preview is repeated: a blocker is `invoice_blocked`, a lesson charged meanwhile - by another create, say -
+    `lesson_charged`, and a selection that would make another invoice now - a changed rate, duration, payer, part
+    name or day - `preview_outdated`; none of them stores or sends anything. Then the invoice and one charge per lesson
+    are stored as `pending` before `saveInvoice` is sent, exactly once. The answer is `201` with the invoice in the
+    state the call proved: `created` - read back, `drift` set when sevDesk's sum differs from the one sent or could
+    not be read -, `failed` when sevDesk rejected the draft or it was never sent (the lessons are open again), or
+    `unknown` when the outcome is not proven (the lessons stay charged until a reconcile decides). In `dry_run` it
+    answers `200` with the planned draft and the request it would have sent, and stores nothing.
+
+    A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a configuration that is refused -
+    no token, the account not confirmed, no hour unit - `sevdesk_refused`."""
+    created = await create_service.create_invoice(
+        database,
+        sevdesk,
+        request.lesson_ids,
+        request.fingerprint,
+        part_ids=part_ids,
+        default_cents_per_hour=settings.default_rate_cents_per_hour,
+        principal_type=principal.principal_type,
+        principal_id=str(principal.principal_id),
+        now=datetime.now(UTC),
+    )
+    if isinstance(created, create_service.PlannedDraft):
+        response.status_code = status.HTTP_200_OK
+        return PlannedDraftResponse.from_model(created)
+    return InvoiceResponse.from_model(created)
+
+
+@router.get("/invoices", dependencies=[require_scopes(Scope.BILLING_READ)])
+async def list_invoices(params: PageQuery, session: DBSession) -> Page[InvoiceResponse]:
+    """List the invoices, newest first: by invoice date, then by when they were stored. Calls no sevDesk."""
+    invoices, total = await invoices_service.list_invoices(session, limit=params.limit, offset=params.offset)
+    return Page.of([InvoiceResponse.from_model(invoice) for invoice in invoices], total=total, params=params)
+
+
+@router.get(
+    "/invoices/{invoice_id}",
+    dependencies=[require_scopes(Scope.BILLING_READ)],
+    responses=error_responses(InvoiceNotFoundError),
+)
+async def get_invoice(invoice_id: InvoiceId, session: DBSession) -> InvoiceResponse:
+    """One invoice with its state, number, sums and drift, as stored. Calls no sevDesk."""
+    return InvoiceResponse.from_model(await invoices_service.get_invoice(session, invoice_id))
