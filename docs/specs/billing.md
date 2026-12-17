@@ -2778,7 +2778,9 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
   `unpaid_too_long_expression` in `payment_state.py`, `PaymentRead.invoice_on`; `topup_pending` and `low_credit` in
   `prepaid.py` over `paid_students` (`app/services/crm/payers.py`); the statement's top-up row carries
   `invoice_display_state` (the payment badge) and `unpaid_over_14_days`. No column: `sevdesk_amount_differs`,
-  `topup_pending`, `low_credit` and the 14-day flag are derived. Proposed in the slice's PR: `sevdesk_amount_differs`
+  `topup_pending`, `low_credit` and the 14-day flag are derived; the flag counts from the active credit's
+  `effective_on` - sevDesk's invoice date -, else from the draft's `invoice_date`. A refresh posts only on a read
+  that shows the top-up issued too: one reset to a draft in sevDesk posts nothing. Proposed in the slice's PR: `sevdesk_amount_differs`
   compares the active credit with `sevdesk_gross_cents`, the sum the credit is posted with (§ 19 makes it equal to
   `sevdesk_total_cents`), and a top-up without an active credit shows it too; a refresh on a closed account posts
   nothing and flags the top-up (Decide 1); `accept-sevdesk-amount` and `mark-cancelled` on a closed account's top-up
@@ -3528,6 +3530,7 @@ slice that needs one does not start before its answer is here.
 | Q29 | Does a `PATCH` of `categories` on an occurrence of a series through the app's grant make it an exception carrying `Abgesagt`, and keep the other occurrences as they are? | SP-CAL2 | The release of SF2-7's write |
 | Q30 | Does the location's Exchange grant (ADR 0011 point 5) cover a write to the lesson calendar of `GRAPH__MAILBOX`? | SP-CAL2 | The release of SF2-7's write |
 | Q31 | What do `invoiceDate` and `timeToPay` read on an invoice the knotum API created (`timeToPay` 14) after the old editor's issue and after the API's send? Every issued invoice of SP-SD's run reads `timeToPay` `null`. | SP-SD2, S26 and S30 | none (SF6-3 falls back to 14 days, decision L; a different answer changes `due_on`'s source) |
+| Q32 | Does an invoice read carry its `currency`, and what does a top-up switched to another currency in sevDesk read? The recorded fixtures scrub `currency`, so the refresh reads none and credits a top-up's gross sum as euro cents. _Added 2026-12-17 by SFP-2b's review._ | A new recording on the trial | none (until then a top-up is issued in euro only; a different answer adds a currency check before the credit) |
 
 ### Before SF-PAY's release
 

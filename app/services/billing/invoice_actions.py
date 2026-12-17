@@ -217,7 +217,8 @@ async def refresh_invoice(
 
     payment = payment_read(read)
     differences = _store_read(invoice, read, positions, charged, payment, now=now)
-    if _issued_topup(invoice):
+    if _issued_topup(invoice) and read.status >= ISSUED_STATUS:
+        # The read must show it issued too: a top-up reset to a draft in sevDesk is no credit (decision T).
         assert payment is not None
         await post_topup_credit(
             session,

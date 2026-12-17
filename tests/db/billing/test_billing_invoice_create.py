@@ -54,8 +54,9 @@ from app.integrations.sevdesk.invoices import InvoiceDraft, euros, hours
 from app.integrations.sevdesk.models import SavedInvoice
 from app.integrations.transport import DEFAULT_TIMEOUT_SECONDS
 from app.main import app
-from app.services.billing import invoices, lessons, payers
+from app.services.billing import invoice_actions, invoices, lessons, payers
 from app.services.billing.berlin import berlin_midnight
+from app.services.billing.errors import InvoiceStateError
 from app.services.billing.sevdesk import sevdesk_connect
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
@@ -1389,18 +1390,22 @@ async def _attention(api: AsyncClient, family: Family) -> list[str]:
     return [item["id"] for item in listed.json()["items"]]
 
 
+EDITED_DRAFT = _reads(edit=_edited)
+
+
 @pytest.mark.parametrize(
-    ("setup", "closed", "status", "credits", "drift", "differs"),
+    ("before", "setup", "closed", "status", "credits", "drift", "differs"),
     [
-        (_issued_topup(), False, 200, [6000], False, False),
-        (_issued_topup(edit=_edited), False, 200, [6000], False, False),
-        (_reads(), False, 200, [], False, False),
-        (_issued_topup(gross="60.001"), False, 502, [], True, False),
-        (_issued_topup(gross="0"), False, 200, [], False, True),
-        (_issued_topup(), True, 200, [], False, True),
-        (_answer(NOT_FOUND), False, 200, [], True, False),
-        (_answer(httpx.Response(401, json={"message": "synthetic"})), False, 502, [], True, False),
-        (_answer(FAILING), False, 502, [], True, False),
+        (EDITED_DRAFT, _issued_topup(gross="58"), False, 200, [5800], False, False),
+        (EDITED_DRAFT, _issued_topup(edit=_edited), False, 200, [6000], False, False),
+        (EDITED_DRAFT, _reads(), False, 200, [], False, False),
+        (EDITED_DRAFT, _issued_topup(gross="60.001"), False, 502, [], True, False),
+        (EDITED_DRAFT, _issued_topup(gross="0"), False, 200, [], False, True),
+        (_issued_topup(gross="0"), _reads(sumGross="60"), False, 200, [], False, True),
+        (EDITED_DRAFT, _issued_topup(), True, 200, [], False, True),
+        (EDITED_DRAFT, _answer(NOT_FOUND), False, 200, [], True, False),
+        (EDITED_DRAFT, _answer(httpx.Response(401, json={"message": "synthetic"})), False, 502, [], True, False),
+        (EDITED_DRAFT, _answer(FAILING), False, 502, [], True, False),
     ],
     ids=[
         "issued",
@@ -1408,6 +1413,7 @@ async def _attention(api: AsyncClient, family: Family) -> list[str]:
         "still a draft",
         "a sum below a cent",
         "a sum of 0",
+        "issued, then a draft again",
         "issued on a closed account",
         "404",
         "401",
@@ -1420,6 +1426,7 @@ async def test_a_topups_refresh_posts_its_credit_once_at_issue_with_sevdesks_gro
     fake: FakeSevdesk,
     family: Family,
     account: uuid.UUID,
+    before: Setup,
     setup: Setup,
     closed: bool,
     status: int,
@@ -1428,13 +1435,14 @@ async def test_a_topups_refresh_posts_its_credit_once_at_issue_with_sevdesks_gro
     differs: bool,
 ):
     """Decision T, M23's refresh, money rule 13: a refresh that sees status >= 200 posts one `topup` entry, a second
-    posts nothing; a sum that does not parse, a failed read and a `404` post nothing. An issued top-up's refresh clears
+    posts nothing, with sevDesk's sum, not the one sent; a read that shows a draft again, a sum that does not parse, a
+    failed read and a `404` post nothing. An issued top-up's refresh clears
     the `drift` of its draft, whatever its positions; a top-up without its credit - its account closed before the
     issue, a sum that is no credit - shows `sevdesk_amount_differs` and waits in `attention`."""
     invoice = (await _topup(api, account, family.student)).json()["id"]
     sent = await _sent_topup(db, invoice)
-    _reads(edit=_edited)(fake, sent)
-    assert (await api.post(f"/invoices/{invoice}/refresh")).json()["invoice"]["drift"] is True
+    before(fake, sent)
+    assert (await api.post(f"/invoices/{invoice}/refresh")).json()["invoice"]["drift"] is (before is EDITED_DRAFT)
     if closed:
         await _close_account(db, account)
     setup(fake, sent)
@@ -1526,3 +1534,42 @@ async def test_mark_cancelled_on_a_topup_voids_its_credit_unless_its_account_is_
     assert (response.status_code, response.json().get("code")) == status
     assert (await api.get(f"/invoices/{invoice}")).json()["state"] == state
     assert await _credits(db, account) == [(6000, ISSUED_ON, voided)]
+
+
+async def test_an_accept_that_waits_for_mark_cancelled_finds_the_topup_cancelled_and_posts_nothing(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family, account: uuid.UUID
+):
+    """Money rule 13 under a race: `accept-sevdesk-amount` reads sevDesk before it locks the invoice; one that waits
+    for a `mark-cancelled` reads the row again after the wait, finds the top-up cancelled - `invoice_state` - and
+    posts no credit beside the voided one."""
+    invoice = (await _topup(api, account, family.student)).json()["id"]
+    sent = await _sent_topup(db, invoice)
+    _issued_topup()(fake, sent)
+    assert (await api.post(f"/invoices/{invoice}/refresh")).status_code == 200
+    _issued_topup(gross="58")(fake, sent)
+    _listed(fake, _draft(SEVDESK_INVOICE, status="1000"), _cancellation(902, SEVDESK_INVOICE, "-60"))
+    connect = sevdesk_connect(_settings(), transport=fake.transport)
+    cancelling, accepting = db.session_factory(), db.session_factory()
+    try:
+        await invoice_actions.mark_invoice_cancelled(cancelling, connect, uuid.UUID(invoice))
+        waiting = asyncio.create_task(
+            invoice_actions.accept_sevdesk_amount(
+                accepting,
+                connect,
+                uuid.UUID(invoice),
+                now=datetime.now(UTC),
+                principal_type="application",
+                principal_id="operator",
+            )
+        )
+        await asyncio.sleep(0.5)
+        assert not waiting.done(), "the accept waits for the cancellation"
+
+        await cancelling.commit()
+        with pytest.raises(InvoiceStateError):
+            await asyncio.wait_for(waiting, timeout=10)
+    finally:
+        await cancelling.close()
+        await accepting.close()
+
+    assert await _credits(db, account) == [(6000, ISSUED_ON, True)]

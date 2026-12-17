@@ -19,8 +19,9 @@ still owed more than ``TOPUP_UNPAID_DAYS`` after its invoice date.
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
+from typing import Any
 
-from sqlalchemy import ColumnElement, Integer, String, case, cast, literal, null, select
+from sqlalchemy import ColumnElement, Integer, String, case, cast, func, literal, null, select
 
 from app.core.db.models import Invoice, InvoiceKind, InvoiceState, PrepaidEntry
 from app.core.logging import get_logger
@@ -189,27 +190,31 @@ def open_cents_expression(today: date) -> ColumnElement[int | None]:
     )
 
 
-def amount_differs_expression() -> ColumnElement[bool]:
-    """Whether the ``Invoice`` of the query is an issued top-up whose active credit differs from the gross sum sevDesk
-    last reported - a top-up without an active credit included: the warning ``sevdesk_amount_differs``, which only
-    ``accept-sevdesk-amount`` clears (billing spec, "Credit accounts"; SFP-2b). Derived, never stored."""
-    credit = (
-        select(PrepaidEntry.amount_cents)
+def _active_credit(column: Any) -> Any:
+    """``column`` of the active credit of the ``Invoice`` of the query, a scalar subquery: ``NULL`` without one."""
+    return (
+        select(column)
         .where(PrepaidEntry.invoice_id == Invoice.id, PrepaidEntry.voided_at.is_(None))
         .correlate(Invoice)
         .scalar_subquery()
     )
+
+
+def amount_differs_expression() -> ColumnElement[bool]:
+    """Whether the ``Invoice`` of the query is an issued top-up whose active credit differs from the gross sum sevDesk
+    last reported - a top-up without an active credit included: the warning ``sevdesk_amount_differs``, which only
+    ``accept-sevdesk-amount`` clears (billing spec, "Credit accounts"; SFP-2b). Derived, never stored."""
     return (
         (Invoice.kind == InvoiceKind.TOPUP)
         & (Invoice.state == InvoiceState.ISSUED)
-        & Invoice.sevdesk_gross_cents.is_distinct_from(credit)
+        & Invoice.sevdesk_gross_cents.is_distinct_from(_active_credit(PrepaidEntry.amount_cents))
     )
 
 
 def unpaid_too_long_expression(today: date) -> ColumnElement[bool]:
     """Whether the ``Invoice`` of the query is a top-up still owed - display state ``open``, ``partly_paid`` or
-    ``overdue`` - on the Berlin day ``today``, more than ``TOPUP_UNPAID_DAYS`` after its invoice date."""
+    ``overdue`` - on the Berlin day ``today``, more than ``TOPUP_UNPAID_DAYS`` after its invoice date: sevDesk's, the
+    day its active credit counts from, else the draft's."""
     owed = display_state_expression(today).in_([value.value for value in OWED])
-    return (
-        (Invoice.kind == InvoiceKind.TOPUP) & owed & (Invoice.invoice_date < today - timedelta(days=TOPUP_UNPAID_DAYS))
-    )
+    issued_on = func.coalesce(_active_credit(PrepaidEntry.effective_on), Invoice.invoice_date)
+    return (Invoice.kind == InvoiceKind.TOPUP) & owed & (issued_on < today - timedelta(days=TOPUP_UNPAID_DAYS))
