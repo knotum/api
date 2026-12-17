@@ -18,7 +18,6 @@ from app.core.db.models import (
     CancellationChannel,
     CancellationKind,
     CancellationReason,
-    Invoice,
     InvoiceState,
     Lesson,
     LessonStatus,
@@ -34,11 +33,13 @@ from app.services.billing.blocks import BlockState, BlockStudent, BlockSummary, 
 from app.services.billing.builder import PlannedInvoice, PlannedPosition
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
-from app.services.billing.invoice_actions import InvoiceDifference, Refreshed
+from app.services.billing.invoice_actions import InvoiceDifference
 from app.services.billing.invoice_create import PlannedDraft
+from app.services.billing.invoices import InvoiceRead
 from app.services.billing.lessons import CalendarState, LessonRead, Notice, Quote, minutes_before, suggestion
 from app.services.billing.payers import LessonRoute, StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
+from app.services.billing.payment_state import DisplayState
 from app.services.billing.prepaid import AccountStudent, PrepaidAccountRead
 from app.services.billing.preview import Finding, InvoicePreview, PreviewBlocker, PreviewWarning
 from app.services.billing.sync_state import SyncStatus
@@ -1089,11 +1090,27 @@ class InvoiceResponse(ApiModel):
     drift: bool
     """sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the
     maintainer checks the draft in sevDesk."""
+    display_state: DisplayState
+    """What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as
+    its state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something
+    paid), `overdue` (status 200 or 750, `due_on` before today in Berlin, something open; it wins over partly paid),
+    `partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else, such as status 1000 with
+    nothing paid (a cancellation not yet marked). `drift` stays a flag of its own."""
+    paid_cents: int | None
+    """What sevDesk last reported paid (`paidAmount`), in cents, a part payment included; `null` until a refresh read
+    it."""
+    open_cents: int | None
+    """What is left to pay (`sumGross` minus `paidAmount`), in cents, while the display state is `open`,
+    `partly_paid` or `overdue`; 0 when `paid`; `null` otherwise."""
+    due_on: date | None
+    """The day the invoice is due, as of the last refresh: sevDesk's invoice date plus its payment term (`timeToPay`),
+    or plus 14 days while sevDesk reports none; `null` until a refresh read it."""
     created_at: AwareDatetime
     """When the invoice was stored."""
 
     @classmethod
-    def from_model(cls, invoice: Invoice) -> Self:
+    def from_model(cls, read: InvoiceRead) -> Self:
+        invoice = read.invoice
         return cls(
             id=invoice.id,
             state=invoice.state,
@@ -1106,6 +1123,10 @@ class InvoiceResponse(ApiModel):
             total_cents=invoice.total_cents,
             sevdesk_total_cents=invoice.sevdesk_total_cents,
             drift=invoice.drift,
+            display_state=read.display_state,
+            paid_cents=invoice.sevdesk_paid_cents,
+            open_cents=read.open_cents,
+            due_on=invoice.due_on,
             created_at=invoice.created_at,
         )
 
@@ -1114,16 +1135,16 @@ class InvoiceRefreshResponse(ApiModel):
     """An invoice as a refresh read it from sevDesk, and what differs from what the knotum API sent."""
 
     invoice: InvoiceResponse
-    """The invoice as stored after the refresh: `issued` once sevDesk reports it so, `drift` set exactly when
-    `differences` is not empty."""
+    """The invoice as stored after the refresh: `issued` once sevDesk reports it so, with the payment state sevDesk
+    reports, `drift` set exactly when `differences` is not empty."""
     differences: list[InvoiceDifference]
     """What differs: `sum` - sevDesk's `sumNet` is not `total_cents`, or its positions' sums do not add up to it -
     and `positions` - the positions differ from the lessons charged in number, quantity, price or description. Empty
     when the draft is as it was sent."""
 
     @classmethod
-    def from_model(cls, refreshed: Refreshed) -> Self:
-        return cls(invoice=InvoiceResponse.from_model(refreshed.invoice), differences=list(refreshed.differences))
+    def from_model(cls, read: InvoiceRead, differences: Sequence[InvoiceDifference]) -> Self:
+        return cls(invoice=InvoiceResponse.from_model(read), differences=list(differences))
 
 
 class PlannedRequestResponse(ApiModel):
