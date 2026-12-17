@@ -19,7 +19,8 @@ nothing.
   row.
 - **Refresh** reads a draft's or an issued invoice's status, number, positions and sums, sets ``drift`` when the
   positions or the sum differ from the charges and names the difference, and turns a draft whose status is 200 or more
-  ``issued``. It never changes a charge (PD7).
+  ``issued``. It stores the payment state sevDesk reports (``payment_state.py``) - or, when the read lacks it, nothing
+  at all. It never changes a charge (PD7).
 - **Discard** voids a draft's charges only after sevDesk answered ``404`` for it (Q17).
 - **Mark-cancelled** voids an issued invoice's charges only when the frozen contact's complete invoice list holds one
   cancellation (``SR``) whose ``origin`` is the invoice and whose ``sumNet`` is the original's, as listed, negated
@@ -51,6 +52,7 @@ from app.integrations.transport import DEFAULT_TIMEOUT_SECONDS
 from .charges import void_invoice_charges
 from .errors import InvoiceNotFoundError, InvoiceStateError
 from .invoice_create import FAILED_VOID_REASON
+from .payment_state import payment_read
 from .sevdesk import SevdeskApi, SevdeskConnect, translated
 
 CREATE_CALLS = 4
@@ -143,9 +145,10 @@ async def reconcile_invoice(session: AsyncSession, connect: SevdeskConnect, invo
 
 
 async def refresh_invoice(session: AsyncSession, connect: SevdeskConnect, invoice_id: uuid.UUID) -> Refreshed:
-    """Read a ``created`` or ``issued`` invoice from sevDesk and store what it reports, as the module says; return it
-    with its differences. ``invoice_state`` for an invoice without a sevDesk draft and for one sevDesk answers
-    ``404`` for; no charge changes, whatever sevDesk answers."""
+    """Read a ``created`` or ``issued`` invoice from sevDesk and store what it reports, its payment state included, as
+    the module says; return it with its differences. ``invoice_state`` for an invoice without a sevDesk draft and for
+    one sevDesk answers ``404`` for, ``sevdesk_unavailable`` for a read that fails or lacks its payment state - each
+    storing nothing; no charge changes, whatever sevDesk answers."""
     invoice = await _locked(session, invoice_id)
     if invoice.state not in {InvoiceState.CREATED, InvoiceState.ISSUED} or invoice.sevdesk_invoice_id is None:
         raise InvoiceStateError(f"only a created or issued invoice is refreshed, not a {invoice.state} one")
@@ -157,11 +160,17 @@ async def refresh_invoice(session: AsyncSession, connect: SevdeskConnect, invoic
             raise InvoiceStateError("sevDesk does not know the invoice: a draft deleted there is discarded")
         positions = await client.invoice_positions(read.id)
 
+    payment = payment_read(read)
     differences = _differences(read, positions, invoice.total_cents, charged)
     invoice.sevdesk_status = read.status
     invoice.sevdesk_number = read.invoice_number
     invoice.sevdesk_total_cents = read.sum_net_cents
     invoice.drift = bool(differences)
+    invoice.sevdesk_paid_cents = payment.paid_cents
+    invoice.sevdesk_gross_cents = payment.gross_cents
+    invoice.sevdesk_pay_date = payment.paid_on
+    invoice.due_on = payment.due_on
+    invoice.sevdesk_sent_at = payment.sent_at
     invoice.refreshed_at = datetime.now(UTC)
     if invoice.state is InvoiceState.CREATED and read.status >= ISSUED_STATUS:
         invoice.state = InvoiceState.ISSUED

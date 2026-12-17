@@ -7,11 +7,10 @@ so a person's name, address or bank data is never read where it is not needed; a
 value and a ``float`` are refused, never rounded.
 """
 
-from datetime import datetime
 from decimal import Decimal, DecimalException, Inexact, localcontext
 from typing import Annotated
 
-from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, NonNegativeInt, StrictInt
 from pydantic.alias_generators import to_camel
 
 
@@ -121,13 +120,20 @@ class Invoice(SevdeskObject):
     status: int
     contact: ObjectRef
     contact_person: ObjectRef | None = None
-    invoice_date: datetime | None = None
+    invoice_date: AwareDatetime | None = None
+    time_to_pay: NonNegativeInt | None = None
+    """The payment term in days, as the string ``"14"``, or ``null`` - as every issued invoice of SP-SD's run reads
+    (``read-back-158``, Q31)."""
     tax_rule: ObjectRef | None = None
     small_settlement: bool | None = None
     sum_net_cents: Money | None = Field(default=None, alias="sumNet")
     sum_gross_cents: Money | None = Field(default=None, alias="sumGross")
     paid_amount_cents: Money | None = Field(default=None, alias="paidAmount")
     """What has been paid; sevDesk sends it as a JSON number (Q14), which ``Reply.json`` reads as a ``Decimal``."""
+    pay_date: AwareDatetime | None = None
+    """The day sevDesk records the invoice as paid; ``None`` until then, a part payment included (``read-back-195``)."""
+    send_date: AwareDatetime | None = None
+    """When the invoice was sent or marked sent."""
     customer_internal_note: str | None = None
     origin: ObjectRef | None = None
     """What a cancellation (``SR``) cancels: the original invoice (Q12); ``None`` on an ``RE``."""
