@@ -50,7 +50,7 @@ CASES: dict[str, dict[str, Any]] = {
     "paid with drift": _issued(1000, 3000, 3000, TODAY - timedelta(days=30), drift=True),
     "needs check": _issued(1000, 3000, 0, TODAY - timedelta(days=30)),
     "cancelled with drift": {"state": InvoiceState.CANCELLED, "drift": True},
-    "discarded": {"state": InvoiceState.DISCARDED},
+    "discarded with drift": {"state": InvoiceState.DISCARDED, "drift": True},
 }
 VIEWS = {
     InvoiceView.ALL: set(CASES),
@@ -58,7 +58,7 @@ VIEWS = {
     InvoiceView.OPEN: {"open on its due day", "partly paid", "overdue", "overdue and partly paid"},
     InvoiceView.OVERDUE: {"overdue", "overdue and partly paid"},
     InvoiceView.PAID: {"paid", "paid with drift"},
-    InvoiceView.CANCELLED: {"cancelled with drift", "discarded"},
+    InvoiceView.CANCELLED: {"cancelled with drift", "discarded with drift"},
     InvoiceView.ATTENTION: {"pending", "unknown", "draft with drift", "paid with drift", "needs check"},
 }
 
@@ -120,31 +120,37 @@ async def test_the_open_sum_is_the_open_views_open_amounts_with_a_part_payment_c
 async def test_a_page_is_newest_first_with_a_stable_tie_break_and_costs_a_fixed_number_of_statements(
     session: AsyncSession, statements: list[str]
 ):
-    """Invoices of one day are stored in one transaction - one `created_at` - in ascending id order, so only the id
-    orders them. `q` finds the payer by the CRM's rule, or the number; another payer's invoice stays out."""
+    """Of one day, the invoice stored last comes first though its id is the smallest; the others share one
+    `created_at` and are stored in ascending id order, so only the id orders them. `q` finds the payer by the CRM's
+    rule, or the number by every word; `payer_id` keeps one payer's invoices."""
     payer, other = await _payer(session), await _payer(session, "Otto", "Other")
-    ids = sorted(uuid.uuid4() for _ in range(6))
+    ids = sorted(uuid.uuid4() for _ in range(8))
     for n, invoice_id in enumerate(ids):
-        await _invoice(session, payer, id=invoice_id, invoice_date=date(2026, 12, 1 + n % 2))
+        created = datetime(2026, 12, 9, 11 if n < 2 else 10, tzinfo=UTC)
+        await _invoice(session, payer, id=invoice_id, invoice_date=date(2026, 12, 1 + n % 2), created_at=created)
     await _invoice(session, other, invoice_date=date(2026, 12, 9), sevdesk_number="RE-1042")
-    newest_first = [*reversed(ids[1::2]), *reversed(ids[0::2])]
+    newest_first = [ids[1], *reversed(ids[3::2]), ids[0], *reversed(ids[2::2])]
     session.expunge_all()
 
     pages: dict[int, list[uuid.UUID]] = {}
     counts = set()
-    for limit in (1, 3, 6):
+    for limit in (1, 4, 8):
         pages[limit] = []
-        for offset in range(0, 6, limit):
+        for offset in range(0, 8, limit):
             statements.clear()
             reads, _ = await list_invoices(session, limit=limit, offset=offset, now=NOW, q="paula PAYER")
             counts.add(len([statement for statement in statements if statement.startswith("SELECT")]))
             pages[limit] += [read.invoice.id for read in reads]
             session.expunge_all()
-    found, _ = await list_invoices(session, limit=50, offset=0, now=NOW, q="1042")
+    searches: list[dict[str, Any]] = [{"q": "1042"}, {"q": "1042 9999"}, {"payer_id": other}]
+    found = [
+        [read.payer_name for read in (await list_invoices(session, limit=50, offset=0, now=NOW, **filters))[0]]
+        for filters in searches
+    ]
 
-    assert pages == {1: newest_first, 3: newest_first, 6: newest_first}
+    assert pages == {1: newest_first, 4: newest_first, 8: newest_first}
     assert len(counts) == 1, counts
-    assert [read.payer_name for read in found] == ["Otto Other"]
+    assert found == [["Otto Other"], [], ["Otto Other"]]
 
 
 SENT = datetime(2026, 12, 2, 9, tzinfo=UTC)
