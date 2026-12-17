@@ -36,6 +36,12 @@ An entry is never deleted.
 ``unknown`` - and ``low_credit`` - an open account without a pending top-up whose balance is one hour or less at the
 highest rate valid today among the children of its read (decision E, M11) - are SQL expressions the account read and its
 filter both select, so they cannot disagree.
+
+**Credit in hours** (SFP-2c, M20). ``hours_left`` is the balance at that same rate (``account_rate_cents``), in whole
+quarter hours rounded down - toward minus infinity, so a balance never shows more hours than it pays and a minus shows
+the quarter hours that cover it - computed at the read, never stored; the balance stays money (decision S). It is a
+count, not an amount: no amount is ever derived from it (money rule 3 concerns prices). At a rate of 0 no hours follow
+from a balance, and it is ``None``. A closed account is read like any other: it closed at balance 0.
 """
 
 import uuid
@@ -84,6 +90,7 @@ from .errors import (
     PrepaidEntryNotVoidableError,
 )
 from .locks import hold_party
+from .money import QUARTER_HOURS_PER_HOUR, hours_text
 from .payers import LessonRoute, route_lesson, route_marks
 from .rates import as_billable, student_rates
 
@@ -139,11 +146,11 @@ def topup_pending() -> ColumnElement[bool]:
     )
 
 
-def low_credit(today: date, default_cents_per_hour: int) -> ColumnElement[bool]:
-    """Whether the ``PrepaidAccount`` of the query is flagged ``low_credit`` on the Berlin day ``today`` (M11): open,
-    without a pending top-up, and with a balance of one hour or less at the highest rate valid today among the
-    students its read lists - each student's rate with the latest ``valid_from`` on or before ``today``, else the
-    default (decision E, ``rate_on``); the default, too, for an account without students. No threshold is stored."""
+def account_rate_cents(today: date, default_cents_per_hour: int) -> ColumnElement[int]:
+    """The rate of the ``PrepaidAccount`` of the query on the Berlin day ``today``, in cents per hour: the highest
+    rate valid today among the students its read lists - each student's rate with the latest ``valid_from`` on or
+    before ``today``, else the default (decision E, ``rate_on``); the default, too, for an account without students.
+    The one basis of ``low_credit`` (M11) and ``hours_left`` (M20)."""
     paid = paid_students()
     rate_today = (
         select(Rate.cents_per_hour)
@@ -157,11 +164,26 @@ def low_credit(today: date, default_cents_per_hour: int) -> ColumnElement[bool]:
         .where(paid.c.payer_id == PrepaidAccount.payer_party_id)
         .scalar_subquery()
     )
+    return func.coalesce(highest, default_cents_per_hour)
+
+
+def low_credit(today: date, default_cents_per_hour: int) -> ColumnElement[bool]:
+    """Whether the ``PrepaidAccount`` of the query is flagged ``low_credit`` on the Berlin day ``today`` (M11): open,
+    without a pending top-up, and with a balance of one hour or less at its rate (``account_rate_cents``). No
+    threshold is stored."""
     return and_(
         PrepaidAccount.closed_on.is_(None),
         ~topup_pending(),
-        balance_cents() <= func.coalesce(highest, default_cents_per_hour),
+        balance_cents() <= account_rate_cents(today, default_cents_per_hour),
     )
+
+
+def hours_left(balance: int, cents_per_hour: int) -> str | None:
+    """The balance at the rate in whole quarter hours, rounded down, as hours in an exact decimal string (M20): 4000
+    cents at 4000 an hour are ``"1"``, 3999 are ``"0.75"``, -1 is ``"-0.25"``; ``None`` at a rate of 0."""
+    if cents_per_hour == 0:
+        return None
+    return hours_text(balance * QUARTER_HOURS_PER_HOUR // cents_per_hour)
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +207,8 @@ class PrepaidAccountRead:
     """A top-up of the account carries no credit yet (``topup_pending``)."""
     low_credit: bool
     """The hint of M11 (``low_credit``)."""
+    hours_left: str | None
+    """The balance in hours at the account's rate (``hours_left``, M20)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -606,11 +630,17 @@ async def list_prepaid_accounts(
     return await _reads(session, [row.tuple() for row in rows]), total or 0
 
 
-type _ReadRow = tuple[PrepaidAccount, int, bool, bool]
+type _ReadRow = tuple[PrepaidAccount, int, bool, bool, int]
 
 
-def _read_columns(today: date, default_cents_per_hour: int) -> Select[PrepaidAccount, int, bool, bool]:
-    return select(PrepaidAccount, balance_cents(), topup_pending(), low_credit(today, default_cents_per_hour))
+def _read_columns(today: date, default_cents_per_hour: int) -> Select[PrepaidAccount, int, bool, bool, int]:
+    return select(
+        PrepaidAccount,
+        balance_cents(),
+        topup_pending(),
+        low_credit(today, default_cents_per_hour),
+        account_rate_cents(today, default_cents_per_hour),
+    )
 
 
 async def _reads(session: AsyncSession, rows: Sequence[_ReadRow]) -> list[PrepaidAccountRead]:
@@ -620,12 +650,13 @@ async def _reads(session: AsyncSession, rows: Sequence[_ReadRow]) -> list[Prepai
     students = await students_paid_by(session, payer_ids)
     names = await display_names(session, payer_ids | {student for paid in students.values() for student in paid})
 
-    def read(account: PrepaidAccount, balance: int, pending: bool, low: bool) -> PrepaidAccountRead:
+    def read(account: PrepaidAccount, balance: int, pending: bool, low: bool, rate: int) -> PrepaidAccountRead:
         listed = sorted(
             (AccountStudent(student, names[student]) for student in students[account.payer_party_id]),
             key=lambda student: (student.name, student.id),
         )
-        return PrepaidAccountRead(account, names[account.payer_party_id], balance, tuple(listed), pending, low)
+        payer_name = names[account.payer_party_id]
+        return PrepaidAccountRead(account, payer_name, balance, tuple(listed), pending, low, hours_left(balance, rate))
 
     return [read(*row) for row in rows]
 
