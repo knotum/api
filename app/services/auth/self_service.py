@@ -47,8 +47,8 @@ async def change_password(
     if not meets_password_policy(new_password):
         raise WeakPasswordError("The new password violates the policy")
 
-    # Read and verified without a lock, as the login does: Argon2 is slow by design, and a lock held through it
-    # would hold the account against every login meanwhile. The re-read under the lock decides.
+    # Read and verified without a lock, as the login does: a lock held through a refused attempt's Argon2 would hold
+    # the account against every login meanwhile. The re-read under the lock decides.
     found = await get_user_account(session, caller.user_id)
     if found.status is UserAccountStatus.DISABLED:
         raise UserAccountStateError(f"User account {found.id} is disabled")
@@ -58,16 +58,18 @@ async def change_password(
 
     checked_hash = found.password_hash
     verified = await verify_secret_async(current_password, checked_hash)
-    new_hash = await hash_secret_async(new_password) if verified else None
 
     account = await lock_user_account(session, caller.user_id)
     if _changed_since(account, checked_hash, now=now):
         return await _deny(session, caller, "the account changed during the request")
-    if new_hash is None:
+    if not verified:
         count_failed_login(account, settings, now=now)
         return await _deny(session, caller, "wrong current password")
 
-    account.password_hash = new_hash
+    # Hashed only now that the change is certain, under the lock: every refusal above costs exactly one verification,
+    # whether the password was right or wrong, so its timing tells nothing (no extra guesses while concurrent
+    # attempts race the lock). The lock is held for one Argon2 on a real change only.
+    account.password_hash = await hash_secret_async(new_password)
     account.failed_login_count = 0
     account.locked_until = None
     await write_user_account_audit_log(

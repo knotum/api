@@ -442,13 +442,15 @@ any later way to obtain a token without a password.
 3. The login is locked (`locked_until > now`) or the account has no password: verify against
    `dummy_password_hash()`, write `password.change_denied`, return `invalid_current_password`. The counter does not
    move.
-4. Verify the current password and, when it matches, hash the new one - both before the row lock, as the login does.
+4. Verify the current password before the row lock, as the login does.
 5. Lock the row. A status, lock or hash that changed since step 2 is the same `invalid_current_password`, and the
    verification counts for nothing. A wrong password counts exactly like a wrong login (`count_failed_login` in
    [`accounts.py`](../../app/services/auth/accounts.py)): `failed_login_count` rises, from
    `login_lockout_threshold` on `locked_until` is set, and `password.change_denied` is written - all returned, not
    raised, so they commit.
-6. Store the hash, clear counter and lock, write `password.set` ("Changed the password by user:<id>."), revoke every
+6. Only now hash the new password - under the lock, on a real change only - so that every refusal above costs exactly
+   one verification whether the password was right or wrong, and its timing tells nothing. Store the hash, clear
+   counter and lock, write `password.set` ("Changed the password by user:<id>."), revoke every
    other live session (`password_change`, one `session.revoked` entry when there was one) and invalidate the
    account's unused invitations and resets (`PASSWORD_PURPOSES`). The caller's session stays and keeps refreshing;
    the access tokens of the ended sessions live out their 15 minutes (decision L).
@@ -558,8 +560,8 @@ The catalog is closed: a requirement that seems to need another class or `code` 
   minutes per attempt); existing sessions are unaffected.
 - **Plaintext exists once.** Refresh and action tokens appear in the response that creates them and are stored as
   digests only; never in logs, audit details or error messages.
-- **Denials are returned** (decision O). `create_token` is the single place that turns a denial into an
-  `ApiError` response, for all three grants.
+- **Denials are returned** (decision O). `create_token` turns a denial into an `ApiError` response for every grant,
+  and `change_my_password` for a refused password change (P1-2); no other route returns one.
 - **Client-only scopes never reach a person's token:** they are grantable in `application` mode only and are in no
   role's scopes; `test_no_role_carries_client_only_scopes` pins the second half.
 - **Access tokens are not revocable.** Every revocation acts on the session; the access token dies within 15
