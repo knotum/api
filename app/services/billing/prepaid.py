@@ -15,9 +15,14 @@ lack of credit (decision S). A correction voids and books anew (money rule 5): t
 (money rule 2), a new student, Berlin day or own rate - or a new tick after the old one was removed - resolves the
 rate afresh, and a lesson no longer due a charge has its charge voided. A charge on an invoice is never touched here.
 
-**The race with a close.** The account is read ``FOR KEY SHARE`` and checked open again before a charge names it: a
-close (SFP-1c) takes ``FOR UPDATE``, so a tick either commits its charge before the close reads the balance, or waits
-for the close, finds the account closed and charges nothing - the lesson routes to the invoice.
+**A closed account's charges are frozen.** A charge on a closed account is treated like a charge on an issued
+invoice: it is left as it is, and a write that would void, rebook or re-rate it is refused (``LessonChargedError``) -
+an account closes only at balance 0 (decision S), and a void would leave credit on it.
+
+**The race with a close.** Every account a write would charge, or whose charge it would void or rebook, is read
+``FOR KEY SHARE`` and checked again before anything is written: a close (SFP-1c) takes ``FOR UPDATE``, so the write
+either commits before the close reads the balance, or waits for the close and finds the account closed - a tick then
+charges nothing and the lesson routes to the invoice, a correction of a charge on it is refused.
 """
 
 import uuid
@@ -43,6 +48,7 @@ from . import builder
 from .berlin import berlin_day, berlin_midnight
 from .charges import active_charge
 from .errors import (
+    LessonChargedError,
     PayerBilledByHandError,
     PrepaidAccountAlreadyOpenError,
     PrepaidAccountNotFoundError,
@@ -208,7 +214,9 @@ async def settle_prepaid(session: AsyncSession, lesson: Lesson, *, charging: Cha
     booked anew: at its frozen rate when only the minutes or the account changed, at the rate resolved afresh when
     ``reprice`` - the write changed the student, the Berlin day or the own rate - or the student differs. A charge no
     longer due is voided. A lesson's charge on an invoice is left as it is: the writes refuse such a lesson first.
-    Ticking is never refused for lack of credit. Idempotent: called again, it changes nothing."""
+    A charge on a closed account is left as it is while the write left the lesson as the charge priced it, else the
+    write is ``LessonChargedError``. Ticking is never refused for lack of credit. Idempotent: called again, it changes
+    nothing."""
     await _settle(session, [lesson], charging=charging, reprice=reprice)
 
 
@@ -234,8 +242,9 @@ async def _settle(
         if lesson.billable and payer_id is not None:
             if route_lesson(payer_id, berlin_day(lesson.starts_at), marks) is LessonRoute.PREPAID:
                 due[lesson.id] = marks.prepaid[payer_id].account_id
-    still_open = await _hold_open(session, set(due.values()))
-    due = {lesson_id: account_id for lesson_id, account_id in due.items() if account_id in still_open}
+    charged_to = {charge.prepaid_account_id for charge in active.values() if charge.prepaid_account_id is not None}
+    held = await _hold(session, set(due.values()) | charged_to)
+    due = {lesson_id: account_id for lesson_id, account_id in due.items() if held[account_id].closed_on is None}
     rates = await student_rates(session, {lesson.student_party_id for lesson in lessons if lesson.id in due})
 
     voided: dict[str, list[uuid.UUID]] = {CORRECTED_VOID_REASON: [], REMOVED_VOID_REASON: []}
@@ -244,6 +253,12 @@ async def _settle(
         charge = active.get(lesson.id)
         if charge is not None and charge.invoice_id is not None:
             continue
+        if charge is not None and charge.prepaid_account_id is not None:
+            charged_on = held[charge.prepaid_account_id]
+            if charged_on.closed_on is not None:
+                if _priced_as_charged(lesson, charge, charged_on, reprice=reprice):
+                    continue
+                raise LessonChargedError(f"Lesson {lesson.id} has an active charge on a closed credit account")
         account_id = due.get(lesson.id)
         if account_id is None:
             if charge is not None:
@@ -297,18 +312,40 @@ async def _settle(
     return list(inserted)
 
 
-async def _hold_open(session: AsyncSession, account_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
-    """Hold the accounts among ``account_ids`` that are still open ``FOR KEY SHARE`` until the transaction ends, and
-    return them. A close holding one ``FOR UPDATE`` makes this wait; once it committed, its row is read again and no
-    longer open."""
+@dataclass(frozen=True, slots=True)
+class _HeldAccount:
+    payer_party_id: uuid.UUID
+    opened_on: date
+    closed_on: date | None
+
+
+async def _hold(session: AsyncSession, account_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, _HeldAccount]:
+    """Hold the accounts ``FOR KEY SHARE`` until the transaction ends, and return them as they are once held. A close
+    holding one ``FOR UPDATE`` makes this wait; once it committed, the row is read again and shows its ``closed_on``.
+    """
     if not account_ids:
-        return set()
-    held = await session.scalars(
-        select(PrepaidAccount.id)
-        .where(PrepaidAccount.id.in_(set(account_ids)), PrepaidAccount.closed_on.is_(None))
+        return {}
+    rows = await session.execute(
+        select(PrepaidAccount.id, PrepaidAccount.payer_party_id, PrepaidAccount.opened_on, PrepaidAccount.closed_on)
+        .where(PrepaidAccount.id.in_(set(account_ids)))
         .with_for_update(read=True, key_share=True)
     )
-    return set(held)
+    return {account_id: _HeldAccount(payer, opened_on, closed_on) for account_id, payer, opened_on, closed_on in rows}
+
+
+def _priced_as_charged(lesson: Lesson, charge: LessonCharge, account: _HeldAccount, *, reprice: bool) -> bool:
+    """Whether the write left the lesson as its charge on the (closed) account priced it: still billable, the
+    account's payer, the same student and minutes, its Berlin day in the window, and nothing that re-prices it."""
+    day = berlin_day(lesson.starts_at)
+    return (
+        lesson.billable
+        and not reprice
+        and lesson.payer_party_id == account.payer_party_id
+        and lesson.student_party_id == charge.student_party_id
+        and lesson.minutes == charge.minutes
+        and account.opened_on <= day
+        and (account.closed_on is None or day < account.closed_on)
+    )
 
 
 async def update_prepaid_account(

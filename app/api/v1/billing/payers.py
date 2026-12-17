@@ -52,7 +52,8 @@ async def resolve_lesson_payer(lesson_id: LessonId, session: DBSession, charging
 
     A lesson that is not billable has no payer and stays as it is. A lesson charged on an invoice keeps the payer it
     was billed to. A lesson charged to a credit account follows the new payer's route: charged to its account at the
-    same rate, or its charge voided.
+    same rate, or its charge voided; a charge on a closed credit account is frozen, and a new payer is then
+    `lesson_charged`.
     """
     lesson = await lessons_service.resolve_lesson_payer(session, lesson_id, charging=charging)
     return LessonPayerResponse.from_model(lesson)

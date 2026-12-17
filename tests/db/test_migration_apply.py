@@ -896,8 +896,8 @@ _ROUND_TRIPS = [
                     'application', 'operator');
         """,
     ),
-    # A lesson charged on an invoice and a credit account before the prepaid charge; then a second lesson charged to
-    # the account, which the downgrade deletes: the previous schema has no place for it.
+    # A lesson charged on an invoice and a credit account before the prepaid charge. A charge on the account makes the
+    # downgrade refuse (`test_a_failing_migration_changes_nothing`), so none is written here.
     _RoundTrip(
         "0031_billing_prepaid_charge",
         before=f"""
@@ -916,13 +916,6 @@ _ROUND_TRIPS = [
                     3000, 'Position', 'Mathe-Online', 'application', 'operator');
         INSERT INTO billing.prepaid_account (id, payer_party_id, opened_on)
             VALUES ('{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', '2026-11-01');
-        """,
-        after=f"""
-        INSERT INTO billing.lesson_charge (id, lesson_id, prepaid_account_id, student_party_id, minutes,
-                                           rate_cents_per_hour, rate_source, amount_cents, description, part_name,
-                                           principal_type, principal_id)
-            VALUES (gen_random_uuid(), '{_VOIDED_LESSON_ID}', '{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', 60, 3000,
-                    'default', 3000, '', '', 'application', 'operator');
         """,
     ),
 ]
@@ -1181,17 +1174,38 @@ _STRAY_TABLE = "CREATE TABLE {}.stray (id integer PRIMARY KEY)"
             "application_client_client_id_key",
             id="knotum-bot next to skillbot",
         ),
+        # A charge on a credit account, voided or not, is never deleted (money rule 5): the downgrade refuses.
+        pytest.param(
+            "0031_billing_prepaid_charge",
+            f"""
+            INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+            INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable)
+                VALUES ('{_CHARGED_LESSON_ID}', '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'held', true);
+            INSERT INTO billing.prepaid_account (id, payer_party_id, opened_on)
+                VALUES ('{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', '2026-11-01');
+            INSERT INTO billing.lesson_charge (id, lesson_id, prepaid_account_id, student_party_id, minutes,
+                                               rate_cents_per_hour, rate_source, amount_cents, description, part_name,
+                                               principal_type, principal_id, voided_at, void_reason)
+                VALUES (gen_random_uuid(), '{_CHARGED_LESSON_ID}', '{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', 60, 3000,
+                        'default', 3000, '', '', 'application', 'operator', now(), 'removed');
+            """,
+            "0030_billing_prepaid",
+            "Downgrade refused: 1 lesson charges on credit accounts",
+            id="downgrade past a charge on a credit account",
+        ),
     ],
 )
-def test_a_failing_upgrade_changes_nothing(
+def test_a_failing_migration_changes_nothing(
     migration_db_url: str, start: str, seed: str, target: str, error: str
 ) -> None:
+    """A target right before ``start`` is a downgrade, any other an upgrade."""
     _alembic(migration_db_url, "upgrade", start)
     _execute(migration_db_url, seed)
     schema_before = _catalog(migration_db_url)
     data_before = _data(migration_db_url)
 
-    refused = _alembic_result(migration_db_url, "upgrade", target)
+    command = "downgrade" if target == _previous(start) else "upgrade"
+    refused = _alembic_result(migration_db_url, command, target)
 
     assert refused.returncode != 0
     assert error in refused.stderr

@@ -12477,7 +12477,7 @@
         ]
       },
       "patch": {
-        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.\n\nA billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of\ncredit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate\ntakes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided.",
+        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.\n\nA billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of\ncredit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate\ntakes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided. A charge on a\nclosed credit account is frozen: a change that would void, rebook or re-rate it is `lesson_charged`.",
         "operationId": "billing_update_lesson",
         "parameters": [
           {
@@ -12663,7 +12663,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/cancellation": {
       "put": {
-        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself, and a billable one that routes to `prepaid` is charged to the credit account like any\nlesson. Recording the same cancellation again changes nothing; setting the status through\n`PATCH` takes it back. A lesson charged on an invoice cannot be changed until its invoice is discarded or\ncancelled.\n\nA `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly\nafter and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation\nback leaves the category, which is removed in Outlook. Until then the calendar import flags the lesson,\nset to `held` or to `planned`, and never cancels it again; dismissing the event acknowledges it.",
+        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself, and a billable one that routes to `prepaid` is charged to the credit account like any\nlesson. Recording the same cancellation again changes nothing; setting the status through `PATCH` takes it back.\nA lesson charged on an invoice cannot be changed until its invoice is discarded or cancelled, and a change that\nwould void, rebook or re-rate a charge on a closed credit account is `lesson_charged`.\n\nA `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly\nafter and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation\nback leaves the category, which is removed in Outlook. Until then the calendar import flags the lesson,\nset to `held` or to `planned`, and never cancels it again; dismissing the event acknowledges it.",
         "operationId": "billing_record_cancellation",
         "parameters": [
           {
@@ -12961,7 +12961,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/resolve-payer": {
       "post": {
-        "description": "Resolve the payer of a billable lesson afresh and store it, replacing the payer it got when it became billable.\n\nA lesson that is not billable has no payer and stays as it is. A lesson charged on an invoice keeps the payer it\nwas billed to. A lesson charged to a credit account follows the new payer's route: charged to its account at the\nsame rate, or its charge voided.",
+        "description": "Resolve the payer of a billable lesson afresh and store it, replacing the payer it got when it became billable.\n\nA lesson that is not billable has no payer and stays as it is. A lesson charged on an invoice keeps the payer it\nwas billed to. A lesson charged to a credit account follows the new payer's route: charged to its account at the\nsame rate, or its charge voided; a charge on a closed credit account is frozen, and a new payer is then\n`lesson_charged`.",
         "operationId": "billing_resolve_lesson_payer",
         "parameters": [
           {
@@ -14655,7 +14655,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/settle": {
       "post": {
-        "description": "Charge every lesson in the account's window that is ticked and has no active charge - a `prepaid` block's\nlessons - and list them in `charged_lesson_ids`. A tick charges its lesson itself, and opening the account charges\nthe lessons ticked before; this settles any lesson left over, such as one ticked while the account was opened.\nIdempotent: a second call charges\nnothing. A closed account charges nothing: its lessons go to the invoice.",
+        "description": "Charge every lesson in the account's window that is ticked and has no active charge - a `prepaid` block's\nlessons - and list them in `charged_lesson_ids`. A tick charges its lesson itself, and opening the account charges\nthe lessons ticked before; this settles any lesson left over, such as one ticked while the account was opened.\nIdempotent: a second call charges nothing. A closed account charges nothing: its lessons go to the invoice.",
         "operationId": "billing_settle_prepaid_account",
         "parameters": [
           {

@@ -8,8 +8,9 @@ A lesson's charge is an invoice position or a debit on a credit account (billing
 SFP-1b): ``lesson_charge`` gains ``prepaid_account_id``, ``invoice_id`` becomes nullable, and
 ``ck_lesson_charge_target`` holds exactly one of the two. ``uq_lesson_charge_active`` keeps one active charge per
 lesson on both paths (money rule 5). Every existing charge names its invoice, so the CHECK holds on them as they are:
-nothing to backfill. The downgrade deletes the prepaid charges - the previous schema has no place for them - and
-restores ``invoice_id NOT NULL``.
+nothing to backfill. The downgrade refuses while any charge names a credit account, voided ones included: the
+previous schema has no place for them, and a charge is never deleted (money rule 5). Without such a charge it restores
+``invoice_id NOT NULL``.
 """
 
 from collections.abc import Sequence
@@ -48,7 +49,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(sa.text("DELETE FROM billing.lesson_charge WHERE prepaid_account_id IS NOT NULL"))
+    prepaid_charges = op.get_bind().scalar(
+        sa.text("SELECT count(*) FROM billing.lesson_charge WHERE prepaid_account_id IS NOT NULL")
+    )
+    if prepaid_charges:
+        raise RuntimeError(
+            f"Downgrade refused: {prepaid_charges} lesson charges on credit accounts, which the previous revision has "
+            "no place for, and a charge is never deleted (money rule 5). Restore a backup taken before "
+            "0031_billing_prepaid_charge instead."
+        )
     op.drop_index("ix_lesson_charge_prepaid_account_id", table_name="lesson_charge", schema="billing")
     op.drop_constraint("ck_lesson_charge_target", "lesson_charge", schema="billing", type_="check")
     op.alter_column("lesson_charge", "invoice_id", existing_type=sa.UUID(), nullable=False, schema="billing")

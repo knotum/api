@@ -107,7 +107,8 @@ async def update_lesson(
 
     A billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of
     credit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate
-    takes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided.
+    takes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided. A charge on a
+    closed credit account is frozen: a change that would void, rebook or re-rate it is `lesson_charged`.
     """
     lesson = await lessons_service.update_lesson(
         session, lesson_id, decided=True, charging=charging, **request.model_dump()
@@ -127,9 +128,9 @@ async def record_cancellation(
     """Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and
     `billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is
     never billable by itself, and a billable one that routes to `prepaid` is charged to the credit account like any
-    lesson. Recording the same cancellation again changes nothing; setting the status through
-    `PATCH` takes it back. A lesson charged on an invoice cannot be changed until its invoice is discarded or
-    cancelled.
+    lesson. Recording the same cancellation again changes nothing; setting the status through `PATCH` takes it back.
+    A lesson charged on an invoice cannot be changed until its invoice is discarded or cancelled, and a change that
+    would void, rebook or re-rate a charge on a closed credit account is `lesson_charged`.
 
     A `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly
     after and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation

@@ -404,6 +404,53 @@ async def test_opening_an_account_and_settle_charge_what_the_window_holds_once(
     closed = await client.post(f"/prepaid-accounts/{opened['id']}/settle")
 
     assert (opened["charged_lesson_ids"], opened["balance_cents"]) == (lessons[1:], -6000)
-    assert (settled.json()["charged_lesson_ids"], settled.json()["balance_cents"]) == ([missed], -9000)
+    assert (settled.status_code, settled.json()["charged_lesson_ids"], settled.json()["balance_cents"]) == (
+        200,
+        [missed],
+        -9000,
+    )
     assert again.json()["charged_lesson_ids"] == closed.json()["charged_lesson_ids"] == []
     assert [len(await _charges(session, lesson_id)) for lesson_id in [*lessons, missed]] == [0, 1, 1, 1]
+
+
+@pytest.mark.parametrize(
+    ("patch", "status_code"),
+    [
+        pytest.param({"minutes": 90}, 409, id="minutes"),
+        pytest.param({"status": "planned"}, 409, id="tick removed"),
+        pytest.param({"rate_cents_per_hour": 2000}, 409, id="own rate"),
+        pytest.param({"note": "Synthetic note"}, 200, id="note"),
+        pytest.param(TICK, 200, id="ticked again"),
+    ],
+)
+async def test_a_charge_on_a_closed_account_is_frozen(
+    client: AsyncClient, session: AsyncSession, patch: dict[str, Any], status_code: int
+):
+    """BIL-42, decision S: an account closes at balance 0, so its charges are frozen like an invoice's - an edit that
+    would void, rebook or re-rate one is `lesson_charged`, any other leaves it, and the balance stays 0."""
+    child = await _student(session, "A")
+    account = await _open(client, await _parent(session, "P", child), "2026-11-01")
+    body = {"student_id": str(child), "subject": "Mathe", "starts_at": "2026-11-10T15:00:00Z", "minutes": 60}
+    lesson = (await client.post("/lessons", json={**body, "status": "held"})).json()
+    session.add(
+        PrepaidEntry(
+            prepaid_account_id=uuid.UUID(account["id"]),
+            kind=PrepaidEntryKind.ADJUSTMENT,
+            amount_cents=3000,
+            effective_on=date(2026, 11, 2),
+            note="Synthetic credit",
+            **BY,
+        )
+    )
+    await _close(session, account["id"], date(2026, 11, 20))
+
+    response = await client.patch(f"/lessons/{lesson['id']}", json=patch)
+    charges = await _charges(session, lesson["id"])
+    balance = (await client.get(f"/prepaid-accounts/{account['id']}")).json()["balance_cents"]
+
+    assert (response.status_code, response.json().get("code")) == (
+        status_code,
+        "lesson_charged" if status_code == 409 else None,
+    )
+    assert [(charge.amount_cents, charge.voided_at) for charge in charges] == [(3000, None)]
+    assert balance == 0

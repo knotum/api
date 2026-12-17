@@ -1265,12 +1265,16 @@ billing services translate them; no endpoint catches one.
   reprice)`, as every CRM write ends with `saved(...)`. It reads the account `FOR KEY SHARE`, checks `closed_on`
   again, and inserts the charge with `ON CONFLICT DO NOTHING` on `uq_lesson_charge_active`. Ticking is never refused
   for lack of credit. _Amended with SFP-1b: the signature took `charging` (the default rate `resolve_rate` needs and
-  the principal a charge stores) and `reprice` (the write moved the student, the Berlin day or the own rate), and the
-  account is checked before the insert, so a closed one is never named._
+  the principal a charge stores) and `reprice` (the write moved the student, the Berlin day or the own rate)._
+  _Proposed in #464: the account is held and checked before the insert, so a closed one is never named; and so is
+  the account of a charge the write would void or rebook, so a void racing a close lands before it or is refused._
 - **A late cancellation made billable** is charged to the account like any lesson (decision M).
 - **Corrections.** Only the minutes changed: the charge is voided and booked anew at the _same_ rate. The day or
   the student changed, or the lesson was ticked again: route and rate are resolved afresh. The tick was removed or
-  the lesson set to `not_held`: the charge is voided.
+  the lesson set to `not_held`: the charge is voided. _Proposed in #464: "ticked again" means ticked again after the
+  tick was removed - a tick on a lesson still charged changes nothing; an own rate set or cleared re-prices like a
+  day or a student (Decide 1); a charge on a closed account is frozen like an invoice's, and a correction that would
+  void, rebook or re-rate it is `lesson_charged` (Decide 2)._
 - **Opening an account** charges the open lessons in its window and reports them.
 - **Not charged.** A prepaid lesson without a charge - the account was opened later, the payer was fixed later -
   shows in `GET /billable-lessons` with route `prepaid`, ready to be charged, and never in an invoice.
@@ -2586,8 +2590,8 @@ for `payer_name` (knotum Site's ask A-B21)._
   last close (`PrepaidAccountStartsBeforeLastCloseError`), takes the column's default top-up when none is given, and -
   from SFP-1b on, which brings the prepaid charge - charges the open lessons in its window. _Amended 2026-12-09: named,
   since `registration.md`'s RG-7 calls it; the windows `route_lesson` reads come from `prepaid_windows(session,
-  payer_party_ids)` - in `payers.py` since SFP-1b -, which `calendar-week.md`'s `prepaid` marker reads too._ The
-  account read's fields and its filter `payer_id` ([Credit accounts](#credit-accounts)), names through `display_names`; if SF5-6 landed
+  payer_party_ids)` - in `payers.py` since SFP-1b -, which `calendar-week.md`'s `prepaid` marker reads too._ The account
+  read's fields and its filter `payer_id` ([Credit accounts](#credit-accounts)), names through `display_names`; if SF5-6 landed
   first, its blocks gain `prepaid_account_id` here (_added 2026-12-10_). The account's `students` come from
   `students_paid_by(session, payer_party_ids)` in `app/services/crm/payers.py`, beside `resolve_payer`: the same rule
   for a page of payers in one query - the students among the targets of a payer's `pays_for` that no other party pays
@@ -2635,7 +2639,8 @@ for `payer_name` (knotum Site's ask A-B21)._
         here from `payers.py`._
   - [x] A tick on a prepaid lesson creates one charge at the child's frozen rate; two ticks at once create one.
   - [x] A tick that races a close either lands before it or routes to the invoice (DB test). _Built against a
-        stand-in for SFP-1c's close: the account `FOR UPDATE`, its balance, then `closed_on`._
+        stand-in for SFP-1c's close: the account `FOR UPDATE`, its balance, then `closed_on`; a void racing it lands
+        before it or is `lesson_charged`._
   - [x] Corrections follow [Credit accounts](#credit-accounts): minutes only, day or student, tick removed. _Built
         (2026-12-17) with an own rate priced afresh like a day or a student (open in the PR, Decide 1)._
   - [x] A late cancellation made billable is charged like a lesson.
@@ -2645,7 +2650,12 @@ for `payer_name` (knotum Site's ask A-B21)._
 **SFP-1c - Statement, adjustments, close.**
 
 - _Technique:_ the statement query (a running sum in SQL), the entry routes, `close`; `just billing-backfill`
-  learns the prepaid columns (account, default top-up) and no opening balance.
+  learns the prepaid columns (account, default top-up) and no opening balance. _Note from SFP-1b (#464): the close
+  takes the account `FOR UPDATE` and reads the balance in a statement after it - a scalar subquery inside the
+  `SELECT ... FOR UPDATE` sees the snapshot from before the wait. It never calls `settle_account` while it holds the
+  account `FOR UPDATE`: a tick locks the lesson `FOR UPDATE`, then the account `FOR KEY SHARE`, so the two would
+  deadlock. Run `test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_closed` against the real
+  close, its void rows included._
 - _Tests that change:_ none. The statement scenarios land in their own PR first.
 - _Acceptance criteria:_
   - [ ] The balance equals a recomputation in Python over synthetic entries and charges; no column stores it.
