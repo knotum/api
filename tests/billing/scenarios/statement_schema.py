@@ -17,9 +17,12 @@ The statement as the spec describes it, and as these files spell it out:
 - Each active top-up starts a section: the carry-over (the balance before it), the top-up, the rows up to the next
   active top-up, the lessons per child (active charges only), and the remainder (the balance after the section's last
   row). A negative remainder is the next section's carry-over. Rows before the first active top-up form a section
-  without a top-up, carried over from 0; with no such rows there is none.
+  without a top-up, carried over from 0, if at least one of them is active; with none there is none.
 - Voided rows show only on request. They sort like active rows and start no section - a voided top-up neither -, so
-  sections, lessons per child, remainders and the balance are the same with and without them.
+  sections, lessons per child, remainders and the balance are the same with and without them. Voided rows before the
+  first active top-up with no active row among them lead the first section's rows, before its top-up in the order,
+  each with the carry-over as its balance. An account without any active row has one section without a top-up, which
+  holds its voided rows.
 
 These models check the shape and that the parts agree - every key resolves, each row's balance follows from the one
 before, a remainder is the next carry-over, the lessons per child add up -; they compute no expected value. A scenario
@@ -46,6 +49,8 @@ StatementCase = Literal[
     "a voided adjustment",
     "a voided top-up",
     "a lesson's Berlin day after midnight",
+    "a lesson's Berlin day after midnight in summer time",
+    "only voided rows before the first top-up",
 ]
 """The set SFP-1c's acceptance criteria name, spelled out; together the scenarios cover every case."""
 STATEMENT_CASES = frozenset(get_args(StatementCase))
@@ -219,6 +224,9 @@ def _agrees(statement: Statement, given: Input, *, with_voided: bool) -> None:
     charges = {charge.key: charge for charge in given.charges}
     stored = {*(key for key, entry in entries.items() if with_voided or not entry.voided)}
     stored |= {key for key, charge in charges.items() if with_voided or not charge.voided}
+    any_active = any(entry.voided is None for entry in entries.values()) or any(
+        charge.voided is None for charge in charges.values()
+    )
     shown = [row for section in statement.sections for row in _rows(section)]
     if sorted(_unique("statement row", [row.row for row in shown])) != sorted(stored):
         raise ValueError(f"the statement {'with' if with_voided else 'without'} voided rows shows another set of rows")
@@ -230,10 +238,12 @@ def _agrees(statement: Statement, given: Input, *, with_voided: bool) -> None:
             raise ValueError(f"section {number}: only an active top-up starts a section")
         if number > 0 and section.topup is None:
             raise ValueError(f"section {number}: only the first section is without a top-up")
+        if section.topup is None and any_active and all(row.voided for row in section.rows):
+            raise ValueError(f"section {number}: a section without a top-up holds an active row")
         if any(row.row in entries and entries[row.row].kind == "topup" and not row.voided for row in section.rows):
             raise ValueError(f"section {number}: an active top-up inside a section starts the next one")
         children: dict[str, list[int]] = {}
-        for row in _rows(section):
+        for row in _in_order(section, entries, charges, first=number == 0):
             entry, charge = entries.get(row.row), charges.get(row.row)
             voiding = entry.voided if entry is not None else charges[row.row].voided
             if row.voided != (voiding is not None):
@@ -263,6 +273,22 @@ def _agrees(statement: Statement, given: Input, *, with_voided: bool) -> None:
 
 def _rows(section: Section) -> tuple[Row, ...]:
     return (*([section.topup] if section.topup else []), *section.rows)
+
+
+def _in_order(section: Section, entries: dict[str, Entry], charges: dict[str, Charge], *, first: bool) -> list[Row]:
+    """A section's rows in the statement's order: its top-up first, but for the voided rows that lead the first
+    section's rows because they come before its top-up."""
+    if section.topup is None:
+        return list(section.rows)
+
+    def order(row: Row) -> tuple[date, int, AwareDatetime]:
+        stored = entries[row.row] if row.row in entries else charges[row.row]
+        return row.day, 0 if row.row in entries else 1, stored.created_at
+
+    before = [row for row in section.rows if order(row) < order(section.topup)]
+    if before and (not first or not all(row.voided for row in before) or list(section.rows[: len(before)]) != before):
+        raise ValueError("only voided rows lead the first section, before its top-up")
+    return [*before, section.topup, *section.rows[len(before) :]]
 
 
 def _without_voided(statement: Statement) -> dict[str, object]:
