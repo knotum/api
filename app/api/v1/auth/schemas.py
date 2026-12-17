@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import MISSING, BaseModel, ConfigDict, Field
 
-from app.api.v1.common import ApiModel
+from app.api.v1.common import ApiModel, PlaintextSecret
 from app.core.auth.inputs import DiscordUserId, LoginEmail, StrictDiscordUserId
 from app.core.auth.principal import Principal, UserPrincipal
 from app.core.auth.roles import Role
@@ -23,7 +23,7 @@ from app.services.auth.results import CreatedClientSecret, IssuedActionToken, Is
 class AccessTokenResponse(ApiModel):
     """A successful token response (RFC 6749, section 5.1). A person's grants add the session's refresh token."""
 
-    access_token: str
+    access_token: PlaintextSecret
     """The access token: a signed JWT to send as `Authorization: Bearer <token>`."""
     token_type: str
     """Always `bearer`."""
@@ -31,7 +31,7 @@ class AccessTokenResponse(ApiModel):
     """Seconds until the access token expires."""
     scope: str
     """Scopes the token grants, space-separated and canonical: an unqualified scope implies its `:own` form."""
-    refresh_token: str | None = None
+    refresh_token: PlaintextSecret | None = None
     """Only for the `password` and `refresh_token` grants: the session's new refresh token. It replaces the one
     presented, which stops working; the knotum API stores only its hash, so this is the one time it can be read."""
     refresh_expires_in: int | None = None
@@ -176,7 +176,7 @@ def _granted_scopes(client: ApplicationClient, mode: GrantMode) -> list[str]:
 
 
 class CreatedClientSecretResponse(BaseModel):
-    client_secret: str
+    client_secret: PlaintextSecret
     secret: ApplicationClientSecretResponse
 
     @classmethod
@@ -266,7 +266,7 @@ def _list_item_fields(view: UserAccountWithRoles) -> dict[str, Any]:
 class ActionTokenResponse(ApiModel):
     """A one-time token to hand to the person: an invitation, a password reset or a Discord link code."""
 
-    token: str
+    token: PlaintextSecret
     """The token. The knotum API stores only its hash, so this is the one time it can be read."""
     expires_at: datetime
     """When the token stops working. Issuing another of the same purpose invalidates it earlier."""

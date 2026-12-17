@@ -7,6 +7,7 @@ from fastapi.routing import APIRoute
 from app.core.auth.scopes import BASE_OF
 
 from .errors import VALIDATION_ERROR_CODE, VALIDATION_ERROR_DETAIL, code_for_status
+from .no_store import NO_STORE, no_store_operations
 from .schemas import ErrorResponse
 
 ENDPOINT_SUFFIX = "_endpoint"
@@ -60,6 +61,15 @@ VALIDATION_ERROR_EXAMPLE: dict[str, Any] = {
     ],
 }
 
+# Declared on every response of an operation whose response carries a plaintext secret (``no_store.py``).
+NO_STORE_HEADERS: dict[str, Any] = {
+    "Cache-Control": {
+        "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any "
+        "of its responses.",
+        "schema": {"type": "string", "enum": [NO_STORE]},
+    },
+}
+
 # The schemas FastAPI generates for its built-in 422; replaced by the envelope (ADR 0006).
 FRAMEWORK_VALIDATION_SCHEMAS = ("HTTPValidationError", "ValidationError")
 
@@ -94,6 +104,7 @@ def customize_openapi(app: FastAPI) -> None:
     """
     generate_openapi = app.openapi
     customized: dict[str, Any] | None = None
+    no_store = no_store_operations(app)
 
     def openapi() -> dict[str, Any]:
         nonlocal customized
@@ -103,6 +114,7 @@ def customize_openapi(app: FastAPI) -> None:
             _derive_reach_alternatives(schema)
             _document_auth_errors(schema)
             _unify_validation_errors(schema)
+            _document_no_store(schema, no_store)
             customized = schema
         return schema
 
@@ -204,6 +216,14 @@ def _unify_validation_errors(schema: dict[str, Any]) -> None:
     for name in FRAMEWORK_VALIDATION_SCHEMAS:
         if SCHEMA_REF_TEMPLATE.format(model=name) not in _refs(schema):
             schemas.pop(name, None)
+
+
+def _document_no_store(schema: dict[str, Any], operation_ids: frozenset[str]) -> None:
+    """Declare ``Cache-Control: no-store`` on every response of ``operation_ids``, the derived errors included."""
+    for operation in _operations(schema):
+        if operation.get("operationId") in operation_ids:
+            for response in operation["responses"].values():
+                response["headers"] = {**response.get("headers", {}), **NO_STORE_HEADERS}
 
 
 def _operations(schema: dict[str, Any]) -> Iterator[dict[str, Any]]:

@@ -1,4 +1,4 @@
-"""Contract-level assertions over the generated OpenAPI document (API-1, API-4, API-5)."""
+"""Contract-level assertions over the generated OpenAPI document (API-1, API-4, API-5, AUTH-24)."""
 
 import json
 import re
@@ -224,6 +224,23 @@ def test_no_discord_id_is_a_json_number(schema: dict[str, Any]):
     assert [where for where, node in discord_ids if _admits_a_number(node)] == []
 
 
+# A plaintext secret by the name of the property holding it; `token_type` is the token's kind, no secret.
+SECRET_NAME = re.compile(r"(^|_)(token|secret)$")
+
+
+def test_every_token_or_secret_a_response_carries_is_typed_plaintext_secret(schema: dict[str, Any]):
+    """`no-store` follows from `PlaintextSecret` alone (AUTH-24): a secret typed plain `str` would leave its route
+    cacheable unnoticed, so every `token` or `secret` string a response reaches says `format: password`."""
+    secrets = [
+        (where, strings)
+        for where, name, node in _named_schemas(_response_schemas(schema))
+        if SECRET_NAME.search(name) and name != "token_type" and (strings := _strings(node))
+    ]
+
+    assert secrets, "the responses carry tokens (`access_token`), so the check must see some"
+    assert [where for where, strings in secrets if any(s.get("format") != "password" for s in strings)] == []
+
+
 def test_the_committed_contract_holds_no_integer_javascript_would_round():
     """An example or a bound above 2^53, written as a JSON number, comes back changed from JavaScript's JSON.parse."""
     unsafe: list[str] = []
@@ -252,6 +269,31 @@ def _named_schemas(node: Any, where: str = "#") -> Iterator[tuple[str, str, Any]
     elif isinstance(node, list):
         for index, value in enumerate(node):
             yield from _named_schemas(value, f"{where}/{index}")
+
+
+def _response_schemas(schema: dict[str, Any]) -> dict[str, Any]:
+    """Every component schema a response reaches, through any number of `$ref`s - no request body's."""
+    components = schema["components"]["schemas"]
+    reached: dict[str, Any] = {}
+    pending: list[Any] = [operation["responses"] for _, _, operation in _operations(schema)]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and (name := ref.rsplit("/", 1)[1]) not in reached:
+                reached[name] = components[name]
+                pending.append(components[name])
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
+    return reached
+
+
+def _strings(node: Any) -> list[dict[str, Any]]:
+    """The string schemas a property admits: itself, or the members of its `anyOf`."""
+    if not isinstance(node, dict):
+        return []
+    return [member for member in [node, *node.get("anyOf", [])] if member.get("type") == "string"]
 
 
 def _admits_a_number(node: Any) -> bool:

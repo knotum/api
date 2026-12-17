@@ -1,10 +1,11 @@
 """One test per route the app serves: who may call it, and what each of its domain errors answers.
 
 AUTH-2, AUTH-3, BIL-1, CAL-10 and CRM-14 (the guard), API-2, API-3 and API-5 (the domain errors and their
-documentation). ``ROUTES`` names every route with the scope it demands, which must follow its domain's rule; a route
-added without a row fails here, one left out of `openapi.json` too unless ``HIDDEN`` names it. Each error row stubs
-the service function the route calls, raises the error with an internal message and pins the status, ``code`` and
-``detail`` a client sees; every route documents exactly the codes of its rows and its ``declared`` ones.
+documentation), AUTH-24 (`no-store` exactly where a response carries a plaintext secret). ``ROUTES`` names every
+route with the scope it demands, which must follow its domain's rule; a route added without a row fails here, one left
+out of `openapi.json` too unless ``HIDDEN`` names it. Each error row stubs the service function the route calls,
+raises the error with an internal message and pins the status, ``code`` and ``detail`` a client sees; every route
+documents exactly the codes of its rows and its ``declared`` ones.
 """
 
 from __future__ import annotations
@@ -674,6 +675,39 @@ async def test_a_body_the_request_model_refuses_is_a_422_before_the_service_runs
 
     assert (response.status_code, response.json()["code"]) == (422, "validation_error")
     assert calls == []
+
+
+@pytest.mark.parametrize("key", sorted(_operations()), ids=" ".join)
+async def test_every_answer_of_a_route_returning_a_plaintext_secret_is_no_store_and_no_other_routes(
+    key: tuple[str, str], monkeypatch
+):
+    """The routes are read from the response schemas in the document, so a new one cannot be left out: the answer
+    without a token - or to an empty form - and each domain error of its row."""
+    method, template = key
+    route, path = ROUTES[key], template.format(**PATH_VALUES)
+    async with stubbed_client(raise_app_exceptions=False) as client:
+        answers = [await client.request(method, path)]
+        for error, *_ in route.errors:
+            assert route.stub is not None and route.scope is not None
+            monkeypatch.setattr(route.stub, _raises(error))
+            headers = application_headers(route.scope)
+            answers.append(await client.request(method, path, json=route.json, headers=headers))
+
+    expected = "no-store" if _carries_plaintext_secret(_operations()[key]["responses"]) else None
+    assert [answer.headers.get("cache-control") for answer in answers] == [expected] * len(answers)
+
+
+def _carries_plaintext_secret(node: Any, followed: frozenset[str] = frozenset()) -> bool:
+    """Whether a part of the document marks a value as a plaintext secret, `format: password`, following each `$ref`
+    into its schema once: read from the document, not from the code that sets the header."""
+    if isinstance(node, list):
+        return any(_carries_plaintext_secret(item, followed) for item in node)
+    if not isinstance(node, dict):
+        return False
+    if isinstance(ref := node.get("$ref"), str) and ref not in followed:
+        target = app.openapi()["components"]["schemas"][ref.rsplit("/", 1)[1]]
+        node, followed = {**node, "$ref": target}, followed | {ref}
+    return node.get("format") == "password" or any(_carries_plaintext_secret(v, followed) for v in node.values())
 
 
 def _passed_guard_and_validation(status: int) -> bool:

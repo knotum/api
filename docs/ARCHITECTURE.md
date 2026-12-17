@@ -34,7 +34,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 
 - **`app/main.py`** - FastAPI entry point. Mounts the top-level `app.api` router (which aggregates
   the `system` and `v1` routers and, outside the schema, the `graph` router), registers request logging and the
-  exception handlers, exposes `GET /` (welcome), and finishes with `customize_openapi(app)`.
+  exception handlers, exposes `GET /` (welcome), and finishes with `register_no_store(app)` and
+  `customize_openapi(app)`.
 - **`app/api/graph/`** - the two routes Microsoft Graph calls, `POST /graph/notifications` and `POST /graph/lifecycle`
   (`notifications.py`), with their request vocabulary and bounds in `params.py` (see [Calendar](#calendar)).
 - **`app/api/system/`** - `health.py`: `GET /health` (aggregate over all dependencies **and**
@@ -724,6 +725,8 @@ declaration. The full rules, with the *why*, are in the
 - **Lists** take a `PageParams` subclass (`limit`, `offset`, filters; unknown parameters are a
   `422`) and return `Page[Item]` - never a bare array.
 - **Schemas** derive from `ApiModel`: a docstring under a field becomes its OpenAPI description.
+- **Plaintext secrets** in a response are typed `PlaintextSecret` (`no_store.py`): every response of such a route
+  says `Cache-Control: no-store`, and `customize_openapi` declares the header on each of them.
 
 ## Release and deploy
 

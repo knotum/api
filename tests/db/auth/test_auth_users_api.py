@@ -41,6 +41,7 @@ async def _create(operator: AsyncClient, party: Party, **body: object) -> dict:
 async def _invite(operator: AsyncClient, user_id: str) -> str:
     response = await operator.post(f"/users/{user_id}/invitation")
     assert response.status_code == 201, response.text
+    assert response.headers["cache-control"] == "no-store"
     return response.json()["token"]
 
 
@@ -288,6 +289,7 @@ async def test_a_token_the_account_cannot_use_is_user_account_state(
     response = await operator.post(f"/users/{user_id}/{purpose}")
 
     assert (response.status_code, response.json()["code"]) == (409, USER_ACCOUNT_STATE)
+    assert response.headers["cache-control"] == "no-store"
 
 
 async def test_issuing_invalidates_earlier_unused_tokens_of_the_same_purpose(
@@ -320,6 +322,7 @@ async def test_a_reset_token_expires_after_the_configured_hours(
     expires_at = datetime.fromisoformat(response.json()["expires_at"])
     assert response.status_code == 201
     assert set(response.json()) == {"token", "expires_at"}
+    assert response.headers["cache-control"] == "no-store"
     assert (
         timedelta(0)
         <= expires_at - before - timedelta(hours=auth_settings.password_reset_expire_hours)

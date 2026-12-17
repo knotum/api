@@ -493,6 +493,11 @@ The catalog is closed: a requirement that seems to need another class or `code` 
   minutes per attempt); existing sessions are unaffected.
 - **Plaintext exists once.** Refresh and action tokens appear in the response that creates them and are stored as
   digests only; never in logs, audit details or error messages.
+  No cache keeps that response either: a response schema types every plaintext secret - access, refresh and action
+  token, client secret - as `PlaintextSecret`, and each response of its route, the success, an OAuth2 denial or an
+  error, the catch-all 500 excepted (it carries no secret), says `Cache-Control: no-store` (RFC 6749, section 5.1),
+  without `Pragma`, which has no defined meaning in a response and which RFC 9111 deprecates
+  (`app/api/v1/common/no_store.py`, #163).
 - **Denials are returned** (decision O). `create_token` is the single place that turns a denial into an
   `ApiError` response, for all three grants.
 - **Client-only scopes never reach a person's token:** they are grantable in `application` mode only and are in no
