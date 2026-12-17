@@ -16,6 +16,7 @@ from app.core.db import Database
 from app.core.db.models import CalendarEvent, Lesson, Party
 from app.services.billing import calendar
 from tests.db.billing.calendar_support import MAX, NOW, answer_view, fixture_events, graph_settings, new_student, reader
+from tests.db.billing.charge_support import CHARGING
 from tests.integrations.graph.fake_graph import Credential, FakeGraph
 
 pytestmark = pytest.mark.db
@@ -47,12 +48,12 @@ async def test_overlapping_imports_wait_for_each_other_and_store_every_occurrenc
     try:
         # The first import has written its occurrences and lessons but not committed yet ...
         await calendar.import_calendar(
-            first, read, first_day=dt.date(2026, 11, 23), last_day=dt.date(2026, 12, 13), now=NOW
+            first, read, first_day=dt.date(2026, 11, 23), last_day=dt.date(2026, 12, 13), now=NOW, charging=CHARGING
         )
         # ... when an import of an overlapping range arrives: it waits for the first one's lock.
         pending = asyncio.create_task(
             calendar.import_calendar(
-                second, read, first_day=dt.date(2026, 11, 30), last_day=dt.date(2026, 12, 6), now=NOW
+                second, read, first_day=dt.date(2026, 11, 30), last_day=dt.date(2026, 12, 6), now=NOW, charging=CHARGING
             )
         )
         await asyncio.sleep(0.5)

@@ -1,4 +1,5 @@
-"""A student's own rates: each takes effect on its day and holds until the next one (billing spec, decision E).
+"""A student's own rates: each takes effect on its day and holds until the next one (billing spec, decision E) - and
+what ``builder.price`` reads of them and of a lesson (``student_rates``, ``as_billable``).
 
 A rate is addressed by its student and its day. Charges freeze the rate they were priced with (decision F), so
 setting or removing a rate here never touches one.
@@ -12,7 +13,7 @@ from sqlalchemy import ColumnElement, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Rate
+from app.core.db.models import Lesson, Rate
 from app.services.crm.parties import load_party
 
 from . import builder
@@ -82,6 +83,18 @@ async def student_rates(session: AsyncSession, student_ids: Collection[uuid.UUID
         return []
     rates = await session.scalars(select(Rate).where(Rate.student_party_id.in_(set(student_ids))))
     return [builder.StudentRate(rate.student_party_id, rate.valid_from, rate.cents_per_hour) for rate in rates]
+
+
+def as_billable(lesson: Lesson) -> builder.BillableLesson:
+    """The lesson as the builders read it: what ``resolve_rate`` and ``builder.price`` need beside the rates."""
+    return builder.BillableLesson(
+        lesson_id=lesson.id,
+        student_id=lesson.student_party_id,
+        subject=lesson.subject,
+        starts_at=lesson.starts_at,
+        minutes=lesson.minutes,
+        rate_cents_per_hour=lesson.rate_cents_per_hour,
+    )
 
 
 def require_quarter_hour_rate(cents_per_hour: int) -> None:

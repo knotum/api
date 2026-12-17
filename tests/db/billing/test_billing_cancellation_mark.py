@@ -29,6 +29,7 @@ from app.services.billing.jobs import MARK_CANCELLED_CATEGORY, mark_cancelled_ca
 from app.services.jobs.handler import JobContext
 from app.workers import jobs as worker
 from tests.db.billing.calendar_support import MAX, NOW, graph_settings, new_student
+from tests.db.billing.charge_support import CHARGING
 from tests.integrations.graph.fake_graph import CALENDAR_ID, MAILBOX, SUBJECT, Credential, FakeGraph, graph_event
 
 pytestmark = pytest.mark.db
@@ -58,13 +59,21 @@ async def _lesson(session: AsyncSession, student: uuid.UUID, *, with_occurrence:
         await session.flush()
         event_id = event.id
     lesson = await lessons.create_lesson(
-        session, student_id=student, subject="Mathe", starts_at=START, minutes=60, calendar_event_id=event_id
+        session,
+        student_id=student,
+        subject="Mathe",
+        starts_at=START,
+        minutes=60,
+        calendar_event_id=event_id,
+        charging=CHARGING,
     )
     return lesson.id
 
 
 async def _cancel(session: AsyncSession, lesson_id: uuid.UUID, status: LessonStatus = LessonStatus.CANCELLED) -> None:
-    await lessons.record_cancellation(session, lesson_id, kind=CancellationKind.FAMILY, status=status, billable=False)
+    await lessons.record_cancellation(
+        session, lesson_id, kind=CancellationKind.FAMILY, status=status, billable=False, charging=CHARGING
+    )
 
 
 async def _marks(session: AsyncSession) -> list[Job]:
@@ -164,7 +173,7 @@ async def test_the_job_sends_nothing_when_the_category_is_there_the_event_is_gon
     fake.on("GET", EVENT_PATH, answers.get(case, _event()))
     if case == "no-longer-cancelled":
         async with db.session() as session:
-            await lessons.update_lesson(session, cancelled, status=LessonStatus.HELD, decided=True)
+            await lessons.update_lesson(session, cancelled, status=LessonStatus.HELD, decided=True, charging=CHARGING)
 
     await _run(_context(db, credential), fake, cancelled)
 

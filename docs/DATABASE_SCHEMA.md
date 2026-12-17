@@ -318,8 +318,8 @@ UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_d
 
 Lessons, the rates they are billed at, who pays for them and whose block is deferred, the names the lesson calendar
 uses for students, its occurrences as the import last saw them, how current the import is, the invoices with the
-charges of their lessons, and the payers' credit accounts with their credits ([billing spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the
-database for lessons and rates: cents per hour are divisible by 4 and minutes by 15, so every amount is a whole cent.
+charges of their lessons, and the payers' credit accounts with their credits and the lessons charged to them
+([billing spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the database for lessons and rates: cents per hour are divisible by 4 and minutes by 15, so every amount is a whole cent.
 `billing.lesson_charge` copies minutes and rate without a check of its own.
 
 ```sql
@@ -431,25 +431,29 @@ created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE (sevdesk_invoice_id)               -- uq_invoice_sevdesk_invoice_id
 INDEX (payer_party_id)                    -- ix_invoice_payer_party_id
 
--- billing.lesson_charge  (the frozen price of one lesson on an invoice position; never deleted, voided instead)
+-- billing.lesson_charge  (the frozen price of one lesson: an invoice position or a debit on a credit account; never
+--                         deleted, voided instead)
 id UUID PRIMARY KEY DEFAULT uuid4
 lesson_id UUID NOT NULL REFERENCES billing.lesson(id) ON DELETE RESTRICT  -- a lesson with charge history stays
-invoice_id UUID NOT NULL REFERENCES billing.invoice(id)
+invoice_id UUID NULL REFERENCES billing.invoice(id)                  -- the invoice it is a position of
+prepaid_account_id UUID NULL REFERENCES billing.prepaid_account(id)  -- the credit account it is settled to
 student_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- the snapshot starts here
 minutes INTEGER NOT NULL
 rate_cents_per_hour INTEGER NOT NULL
 rate_source rate_source NOT NULL
 amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)  -- ck_lesson_charge_amount_cents
-description TEXT NOT NULL                 -- the position's description as sent
-part_name TEXT NOT NULL                   -- the position's name as sent
+description TEXT NOT NULL                 -- the position's description as sent; '' on a credit account
+part_name TEXT NOT NULL                   -- the position's name as sent; '' on a credit account
 principal_type TEXT NOT NULL              -- who charged it, as in auth.auth_audit_log
 principal_id TEXT NOT NULL
 voided_at TIMESTAMPTZ NULL                -- NULL while the charge is active
 void_reason TEXT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-UNIQUE (lesson_id) WHERE voided_at IS NULL  -- uq_lesson_charge_active: one active charge per lesson
+UNIQUE (lesson_id) WHERE voided_at IS NULL  -- uq_lesson_charge_active: one active charge per lesson, on either path
+CHECK (num_nonnulls(invoice_id, prepaid_account_id) = 1)  -- ck_lesson_charge_target: exactly one path
 INDEX (lesson_id)                         -- ix_lesson_charge_lesson_id: any charge, voided ones included
 INDEX (invoice_id)                        -- ix_lesson_charge_invoice_id
+INDEX (prepaid_account_id)                -- ix_lesson_charge_prepaid_account_id: an account's balance
 INDEX (student_party_id)                  -- ix_lesson_charge_student_party_id
 
 -- billing.prepaid_account  (a payer's credit account; its window is [opened_on, closed_on))
@@ -486,8 +490,8 @@ leaves it as it was; it is empty while the lesson is not billable and when the s
 
 No table stores "billed" or a link from a lesson to its invoice: a lesson is billed while it has an active charge
 (`voided_at IS NULL`), and open while it is billable, has ended and has none. No table stores a balance either: an
-account's balance is the sum of its active entries - from SFP-1b minus its active charges - and an account starts at
-0 (decision U).
+account's balance is the sum of its active entries minus the sum of its active charges, and an account starts at 0
+(decision U).
 
 ## Calendar Schema
 

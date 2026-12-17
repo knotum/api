@@ -1,5 +1,5 @@
-"""Credit accounts on Postgres (billing spec, SFP-1a; BIL-42): opening one, its read with balance and students, and
-the route `prepaid` of a lesson in its window. Every name is synthetic.
+"""Credit accounts on Postgres (billing spec, SFP-1a, SFP-1b; BIL-42): opening one, its read with balance and
+students, the route `prepaid` of a lesson in its window, and the lessons charged to it. Every name is synthetic.
 
 No route writes an entry or closes an account before SFP-1c, so entries and a closed account are written directly.
 """
@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db.models import (
     Invoice,
     InvoiceState,
+    Lesson,
+    LessonCharge,
     PartyRelationType,
     PreferredMeetingTool,
     PrepaidAccount,
@@ -250,9 +252,9 @@ async def test_a_lesson_routes_to_prepaid_from_the_berlin_day_its_payers_open_ac
     route: str,
 ):
     """The lesson read, the open lessons, the quote and the invoice preview answer the same route, from one rule
-    (`route_lesson`) on the lesson's Berlin day: the preview blocks the lesson as `prepaid_payer` exactly when the
-    route is `prepaid`, so no draft plans a lesson the reads settle to the account (money rule 9). A lesson's active
-    charge is the only source of its `prepaid_account_id`, so it stays `null` before SFP-1b."""
+    (`route_lesson`) on the lesson's Berlin day (money rule 9), and the tick charges the lesson to the account exactly
+    when the route is `prepaid`: it is then no open lesson, and the preview blocks it as `prepaid_payer` and
+    `lesson_not_open`, so no draft plans a lesson charged to the account."""
     student = await new_student()
     if manual:
         assert (await client.put(f"/parties/{student}/manual-billing", json={})).status_code == 200
@@ -267,9 +269,120 @@ async def test_a_lesson_routes_to_prepaid_from_the_berlin_day_its_payers_open_ac
     preview = await client.post("/invoices/preview", json={"lesson_ids": [lesson.json()["id"]]})
 
     assert lesson.status_code == 201, lesson.text
-    assert (lesson.json()["route"], lesson.json()["prepaid_account_id"]) == (route, None)
-    assert [item["route"] for item in listed] == [route]
+    charged = route == "prepaid"
+    assert (lesson.json()["route"], lesson.json()["prepaid_account_id"]) == (route, account["id"] if charged else None)
+    assert [item["route"] for item in listed] == ([] if charged else [route])
     assert quote.json()["route"] == route
     assert preview.status_code == 200, preview.text
     blocked = {blocker["code"] for blocker in preview.json()["blockers"]}
-    assert ("prepaid_payer" in blocked) == (route == "prepaid")
+    assert ("prepaid_payer" in blocked) == ("lesson_not_open" in blocked) == charged
+
+
+async def _charges(session: AsyncSession, lesson_id: str) -> list[LessonCharge]:
+    found = await session.scalars(
+        select(LessonCharge)
+        .where(LessonCharge.lesson_id == uuid.UUID(lesson_id))
+        .order_by(LessonCharge.created_at, LessonCharge.voided_at.nulls_last())
+        .execution_options(populate_existing=True)
+    )
+    return list(found)
+
+
+TICK = {"status": "held"}
+
+
+@pytest.mark.parametrize(
+    ("patches", "active", "rows"),
+    [
+        pytest.param([TICK], ("A", 60, 4000), 1, id="ticked again"),
+        pytest.param([{"minutes": 90}], ("A", 90, 4000), 2, id="minutes only"),
+        pytest.param([{"starts_at": "2026-11-11T15:00:00Z"}], ("A", 60, 4800), 2, id="another day"),
+        pytest.param([{"student_id": "B"}], ("B", 60, 3000), 2, id="another student"),
+        pytest.param([{"rate_cents_per_hour": 2000}], ("A", 60, 2000), 2, id="own rate"),
+        pytest.param([{"status": "planned"}, TICK], ("A", 60, 4800), 2, id="tick removed and ticked again"),
+        pytest.param([{"status": "planned"}], None, 1, id="tick removed"),
+        pytest.param([{"status": "not_held"}], None, 1, id="not held"),
+        pytest.param([{"billable": False}], None, 1, id="goodwill"),
+        pytest.param([{"starts_at": "2026-10-31T15:00:00Z"}], None, 1, id="moved before the window"),
+    ],
+)
+async def test_a_tick_charges_the_account_at_the_frozen_rate_and_a_correction_voids_and_books_anew(
+    client: AsyncClient, session: AsyncSession, patches: list[dict[str, Any]], active: tuple | None, rows: int
+):
+    """BIL-42, money rules 2, 5 and 6 ("Corrections"): the tick charges the lesson to its payer's account at the
+    child's rate, never refused for lack of credit, and a later rate change touches the charge not. A correction voids
+    and books anew - the minutes alone at the frozen rate, a new day, student or own rate, or a new tick after the old
+    one was removed, at the rate valid now -, a lesson no longer due a charge has it voided, and a tick again changes
+    nothing. The balance is the active entries minus the active charges."""
+    a, b = await _student(session, "A"), await _student(session, "B")
+    account = await _open(client, await _parent(session, "P", a, b), "2026-11-01")
+    assert (await client.put(f"/students/{a}/rates/2026-11-01", json={"cents_per_hour": 4000})).is_success
+    body = {"student_id": str(a), "subject": "Mathe", "starts_at": "2026-11-10T15:00:00Z", "minutes": 60}
+    lesson = (await client.post("/lessons", json={**body, "status": "held"})).json()
+    assert (await client.put(f"/students/{a}/rates/2026-11-01", json={"cents_per_hour": 4800})).is_success
+    unchanged = (await client.get(f"/lessons/{lesson['id']}")).json()
+
+    for patch in patches:
+        patch = {**patch, "student_id": str(b)} if "student_id" in patch else patch
+        assert (await client.patch(f"/lessons/{lesson['id']}", json=patch)).status_code == 200
+    charges = await _charges(session, lesson["id"])
+    balance = (await client.get(f"/prepaid-accounts/{account['id']}")).json()["balance_cents"]
+
+    assert (lesson["prepaid_account_id"], lesson["invoice_id"], lesson["amount_cents"]) == (account["id"], None, 4000)
+    assert unchanged["amount_cents"] == 4000
+    assert len(charges) == rows
+    kept = [charge for charge in charges if charge.voided_at is None]
+    students = {"A": a, "B": b}
+    expected = [] if active is None else [(students[active[0]], *active[1:], uuid.UUID(account["id"]))]
+    assert [
+        (charge.student_party_id, charge.minutes, charge.rate_cents_per_hour, charge.prepaid_account_id)
+        for charge in kept
+    ] == expected
+    assert balance == -sum(charge.amount_cents for charge in kept)
+
+
+async def test_opening_an_account_and_settle_charge_what_the_window_holds_once(
+    client: AsyncClient, session: AsyncSession
+):
+    """ "Opening an account charges the open lessons in its window and reports them"; `settle` charges a lesson that
+    routed to the account without a write of its own, once; a closed account charges nothing."""
+    child = await _student(session, "A")
+    payer = await _parent(session, "P", child)
+    lessons = [
+        (
+            await client.post(
+                "/lessons",
+                json={
+                    "student_id": str(child),
+                    "subject": "Mathe",
+                    "starts_at": starts_at,
+                    "minutes": 60,
+                    "status": "held",
+                },
+            )
+        ).json()["id"]
+        for starts_at in ("2026-11-09T22:45:00Z", "2026-11-09T23:00:00Z", "2026-11-12T15:00:00Z")
+    ]
+    opened = await _open(client, payer, "2026-11-10")
+    # Ticked without a write of the lesson service: what a tick racing the open can leave behind.
+    missed = (
+        await client.post(
+            "/lessons",
+            json={"student_id": str(child), "subject": "Mathe", "starts_at": "2026-11-13T15:00:00Z", "minutes": 60},
+        )
+    ).json()["id"]
+    await session.execute(
+        update(Lesson).where(Lesson.id == uuid.UUID(missed)).values(status="held", billable=True, payer_party_id=payer)
+    )
+    settled = await client.post(f"/prepaid-accounts/{opened['id']}/settle")
+    again = await client.post(f"/prepaid-accounts/{opened['id']}/settle")
+    await _close(session, opened["id"], date(2026, 11, 20))
+    await session.execute(
+        update(LessonCharge).where(LessonCharge.lesson_id == uuid.UUID(missed)).values(voided_at=datetime.now(UTC))
+    )
+    closed = await client.post(f"/prepaid-accounts/{opened['id']}/settle")
+
+    assert (opened["charged_lesson_ids"], opened["balance_cents"]) == (lessons[1:], -6000)
+    assert (settled.json()["charged_lesson_ids"], settled.json()["balance_cents"]) == ([missed], -9000)
+    assert again.json()["charged_lesson_ids"] == closed.json()["charged_lesson_ids"] == []
+    assert [len(await _charges(session, lesson_id)) for lesson_id in [*lessons, missed]] == [0, 1, 1, 1]

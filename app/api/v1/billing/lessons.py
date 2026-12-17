@@ -14,7 +14,7 @@ from app.services.billing.errors import (
     UnknownStudentError,
 )
 
-from .params import LESSON_LOCATION, BillingConfig, LessonId, LessonListQuery
+from .params import LESSON_LOCATION, BillingConfig, Charger, LessonId, LessonListQuery
 from .schemas import (
     CancellationPreview,
     CancellationPreviewRequest,
@@ -57,15 +57,15 @@ async def list_lessons(params: LessonListQuery, session: DBSession, settings: Bi
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(UnknownStudentError, RateNotQuarterHourError, LessonAlreadyExistsError),
 )
 async def create_lesson(
-    request: LessonCreateRequest, response: Response, session: DBSession, settings: BillingConfig
+    request: LessonCreateRequest, response: Response, session: DBSession, settings: BillingConfig, charging: Charger
 ) -> LessonResponse:
-    """Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once.
-    The `Location` header points to it."""
-    lesson = await lessons_service.create_lesson(session, decided=True, **request.model_dump())
+    """Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once:
+    a ticked lesson that routes to `prepaid` is charged to its payer's credit account. The `Location` header points to
+    it."""
+    lesson = await lessons_service.create_lesson(session, decided=True, charging=charging, **request.model_dump())
     response.headers["Location"] = LESSON_LOCATION.format(lesson_id=lesson.id)
     return LessonResponse.from_model(
         await lessons_service.lesson_read(session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour)
@@ -87,7 +87,6 @@ async def get_lesson(lesson_id: LessonId, session: DBSession, settings: BillingC
 
 @router.patch(
     "/{lesson_id}",
-    dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(
         LessonNotFoundError,
         UnknownStudentError,
@@ -98,15 +97,21 @@ async def get_lesson(lesson_id: LessonId, session: DBSession, settings: BillingC
     ),
 )
 async def update_lesson(
-    lesson_id: LessonId, request: LessonUpdateRequest, session: DBSession, settings: BillingConfig
+    lesson_id: LessonId, request: LessonUpdateRequest, session: DBSession, settings: BillingConfig, charging: Charger
 ) -> LessonResponse:
     """Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.
 
     Only the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a
     `billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an
     invoice cannot be changed until its invoice is discarded or cancelled.
+
+    A billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of
+    credit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate
+    takes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided.
     """
-    lesson = await lessons_service.update_lesson(session, lesson_id, decided=True, **request.model_dump())
+    lesson = await lessons_service.update_lesson(
+        session, lesson_id, decided=True, charging=charging, **request.model_dump()
+    )
     return LessonResponse.from_model(
         await lessons_service.lesson_read(session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour)
     )
@@ -114,15 +119,15 @@ async def update_lesson(
 
 @router.put(
     "/{lesson_id}/cancellation",
-    dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(LessonNotFoundError, LessonChargedError),
 )
 async def record_cancellation(
-    lesson_id: LessonId, request: CancellationRequest, session: DBSession, settings: BillingConfig
+    lesson_id: LessonId, request: CancellationRequest, session: DBSession, settings: BillingConfig, charging: Charger
 ) -> LessonResponse:
     """Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and
     `billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is
-    never billable by itself. Recording the same cancellation again changes nothing; setting the status through
+    never billable by itself, and a billable one that routes to `prepaid` is charged to the credit account like any
+    lesson. Recording the same cancellation again changes nothing; setting the status through
     `PATCH` takes it back. A lesson charged on an invoice cannot be changed until its invoice is discarded or
     cancelled.
 
@@ -131,7 +136,7 @@ async def record_cancellation(
     back leaves the category, which is removed in Outlook. Until then the calendar import flags a lesson set to
     `held`, or set to `planned` with a note, its own rate or another start or length than its appointment; one set
     back to `planned` as the import made it is not flagged."""
-    lesson = await lessons_service.record_cancellation(session, lesson_id, **request.model_dump())
+    lesson = await lessons_service.record_cancellation(session, lesson_id, charging=charging, **request.model_dump())
     return LessonResponse.from_model(
         await lessons_service.lesson_read(session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour)
     )
