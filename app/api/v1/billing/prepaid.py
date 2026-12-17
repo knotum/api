@@ -37,9 +37,9 @@ async def list_prepaid_accounts(params: PrepaidAccountListQuery, session: DBSess
 async def open_prepaid_account(
     request: PrepaidAccountCreateRequest, response: Response, session: DBSession
 ) -> PrepaidAccountResponse:
-    """Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons are settled to it and
-    never invoiced. A payer has one open account at a time, and a new one starts on or after the day the last one
-    closed. The `Location` header points to it."""
+    """Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons without an active
+    charge are settled to it, not invoiced. A payer has one open account at a time, and a new one starts on or after
+    the day the last one closed. The `Location` header points to it."""
     account = await prepaid_service.open_prepaid_account(
         session,
         request.payer_id,

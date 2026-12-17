@@ -218,10 +218,11 @@ class LessonResponse(ApiModel):
     This is what `rate_cents_per_hour` of `POST /lessons` and `PATCH /lessons/{lesson_id}` sets: seed an own-rate
     input from it."""
     route: LessonRoute
-    """How the lesson is billed, by its stored payer and its day in `Europe/Berlin`: `prepaid` (the payer's open
-    credit account was opened on or before that day: the lesson is settled to the account, never invoiced), else
-    `manual` (the payer is billed by hand, so it never reaches a draft), else `invoice` (on an invoice the knotum API
-    creates in sevDesk; also a lesson without a stored payer)."""
+    """The path the lesson takes while it has no active charge, by its stored payer and its day in `Europe/Berlin`:
+    `prepaid` (the payer's open credit account was opened on or before that day: the lesson is settled to the account,
+    not invoiced), else `manual` (the payer is billed by hand, so it never reaches a draft), else `invoice` (on an
+    invoice the knotum API creates in sevDesk; also a lesson without a stored payer). It does not say where a charged
+    lesson was billed: `invoice_id` or `prepaid_account_id` does."""
     invoice_id: uuid.UUID | None
     """ID of the invoice the lesson's active charge is on; `null` while it has no active charge."""
     prepaid_account_id: uuid.UUID | None
@@ -448,8 +449,8 @@ class LessonQuote(ApiModel):
     payer_name: str | None
     """The payer's display name, as the CRM shows it; `null` without a payer."""
     route: LessonRoute
-    """How the lesson would be billed: `prepaid` when the payer's open credit account was opened on or before the
-    lesson's day in `Europe/Berlin`, else `manual` when the payer is billed by hand, else `invoice`."""
+    """The path the lesson would take, not being charged: `prepaid` when the payer's open credit account was opened on
+    or before the lesson's day in `Europe/Berlin`, else `manual` when the payer is billed by hand, else `invoice`."""
 
     @classmethod
     def from_model(cls, quote: Quote) -> Self:
@@ -1185,7 +1186,7 @@ class PrepaidAccountStudent(ApiModel):
 
 class PrepaidAccountResponse(ApiModel):
     """A payer's credit account: credit is money, not hours. Its window is `[opened_on, closed_on)`; while it is open,
-    a lesson of the payer on or after `opened_on` is settled to it and never invoiced."""
+    a lesson of the payer on or after `opened_on` that has no active charge yet is settled to it, not invoiced."""
 
     id: uuid.UUID
     """ID of the credit account."""

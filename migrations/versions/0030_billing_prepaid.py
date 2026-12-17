@@ -77,9 +77,7 @@ def upgrade() -> None:
             name="ck_prepaid_entry_amount",
         ),
         sa.CheckConstraint("(kind = 'topup') = (invoice_id IS NOT NULL)", name="ck_prepaid_entry_source"),
-        sa.CheckConstraint(
-            "kind <> 'adjustment' OR (note IS NOT NULL AND btrim(note) <> '')", name="ck_prepaid_entry_note"
-        ),
+        sa.CheckConstraint(r"kind <> 'adjustment' OR (note IS NOT NULL AND note ~ '\S')", name="ck_prepaid_entry_note"),
         sa.ForeignKeyConstraint(["prepaid_account_id"], ["billing.prepaid_account.id"]),
         sa.ForeignKeyConstraint(["invoice_id"], ["billing.invoice.id"]),
         sa.PrimaryKeyConstraint("id"),

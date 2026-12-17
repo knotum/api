@@ -2132,7 +2132,7 @@
           },
           "route": {
             "$ref": "#/components/schemas/LessonRoute",
-            "description": "How the lesson would be billed: `prepaid` when the payer's open credit account was opened on or before the\nlesson's day in `Europe/Berlin`, else `manual` when the payer is billed by hand, else `invoice`."
+            "description": "The path the lesson would take, not being charged: `prepaid` when the payer's open credit account was opened on\nor before the lesson's day in `Europe/Berlin`, else `manual` when the payer is billed by hand, else `invoice`."
           }
         },
         "required": [
@@ -2376,7 +2376,7 @@
           },
           "route": {
             "$ref": "#/components/schemas/LessonRoute",
-            "description": "How the lesson is billed, by its stored payer and its day in `Europe/Berlin`: `prepaid` (the payer's open\ncredit account was opened on or before that day: the lesson is settled to the account, never invoiced), else\n`manual` (the payer is billed by hand, so it never reaches a draft), else `invoice` (on an invoice the knotum API\ncreates in sevDesk; also a lesson without a stored payer)."
+            "description": "The path the lesson takes while it has no active charge, by its stored payer and its day in `Europe/Berlin`:\n`prepaid` (the payer's open credit account was opened on or before that day: the lesson is settled to the account,\nnot invoiced), else `manual` (the payer is billed by hand, so it never reaches a draft), else `invoice` (on an\ninvoice the knotum API creates in sevDesk; also a lesson without a stored payer). It does not say where a charged\nlesson was billed: `invoice_id` or `prepaid_account_id` does."
           },
           "starts_at": {
             "description": "When the lesson starts, in UTC. Lessons are billed by its day in `Europe/Berlin`.",
@@ -2443,7 +2443,7 @@
         "type": "object"
       },
       "LessonRoute": {
-        "description": "How a lesson is billed.",
+        "description": "The path a lesson without an active charge takes; a charged lesson's charge says where it was billed.",
         "enum": [
           "invoice",
           "manual",
@@ -4124,7 +4124,7 @@
         "type": "object"
       },
       "PrepaidAccountResponse": {
-        "description": "A payer's credit account: credit is money, not hours. Its window is `[opened_on, closed_on)`; while it is open,\na lesson of the payer on or after `opened_on` is settled to it and never invoiced.",
+        "description": "A payer's credit account: credit is money, not hours. Its window is `[opened_on, closed_on)`; while it is open,\na lesson of the payer on or after `opened_on` that has no active charge yet is settled to it, not invoiced.",
         "properties": {
           "balance_cents": {
             "description": "The balance in cents, computed at the request and never stored: the sum of the account's credits that count\n(top-ups and adjustments not voided). It may be negative.",
@@ -8812,7 +8812,7 @@
     },
     "/api/v1/billing/billable-lessons": {
       "get": {
-        "description": "List the open lessons by start - billable, ended and not charged yet - each once, with its stored payer and\nits name, its route (`invoice`, or `manual` for a payer billed by hand) and its price as the invoice preview\nwould freeze it now. A lesson leaves the list when it is charged. Calls no sevDesk.\n\n`lesson_id`, repeated, reads the rows of a block: the open lessons among the ids, also of a block without a\npayer; more than 100 ids are a `422`.",
+        "description": "List the open lessons by start - billable, ended and not charged yet - each once, with its stored payer and\nits name, its route (`invoice`, `manual` for a payer billed by hand, or `prepaid` inside the window of the payer's\nopen credit account) and its price as the invoice preview would freeze it now. A lesson leaves the list when it is\ncharged. Calls no sevDesk.\n\n`lesson_id`, repeated, reads the rows of a block: the open lessons among the ids, also of a block without a\npayer; more than 100 ids are a `422`.",
         "operationId": "billing_list_billable_lessons",
         "parameters": [
           {
@@ -12685,7 +12685,7 @@
         ]
       },
       "post": {
-        "description": "Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons are settled to it and\nnever invoiced. A payer has one open account at a time, and a new one starts on or after the day the last one\nclosed. The `Location` header points to it.",
+        "description": "Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons without an active\ncharge are settled to it, not invoiced. A payer has one open account at a time, and a new one starts on or after\nthe day the last one closed. The `Location` header points to it.",
         "operationId": "billing_open_prepaid_account",
         "requestBody": {
           "content": {

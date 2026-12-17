@@ -573,6 +573,11 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             "ck_prepaid_entry_note",
             id="adjustment with blank note",
         ),
+        pytest.param(
+            _ENTRY_INSERT.format("'adjustment', 500, '2026-11-11', NULL, E' \\t'"),
+            "ck_prepaid_entry_note",
+            id="adjustment with a tab for a note",
+        ),
         # One student per alias, one row per occurrence, one lesson per occurrence.
         pytest.param(
             f"INSERT INTO billing.calendar_alias (id, name_normalized, student_party_id) "

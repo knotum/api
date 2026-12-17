@@ -8,9 +8,10 @@ sevDesk read (``preview.lesson_findings``), so neither rule exists twice. A defe
 groups and never blocks: the preview and the create never read it.
 
 Reads only, at a fixed number of statements whatever the number of blocks: the open lessons, their reads, the
-students' payers now, the payers' sevDesk links, deferrals and open credit accounts, and the students' next planned
-lessons. Every block is built before a page is cut, since a block's state needs all of its lessons. A ``prepaid``
-block names the open account it is settled to (``prepaid_account_id``), the one whose window routed its lessons.
+students' payers now, the payers' sevDesk links and deferrals, and the students' next planned lessons. Every block
+is built before a page is cut, since a block's state needs all of its lessons. A ``prepaid`` block names the open
+account it is settled to (``prepaid_account_id``): the one whose window routed its lessons, as their reads carry it
+(``routed_account_id``), so the route and the account come from the same marks.
 """
 
 import enum
@@ -29,7 +30,6 @@ from .berlin import berlin_day
 from .invoices import is_open
 from .lessons import LessonRead, lesson_filters, lesson_reads
 from .payers import LessonRoute, linked_payers
-from .prepaid import PrepaidWindow, prepaid_windows
 from .preview import Finding, PreviewBlocker, PreviewWarning, findings, lesson_findings
 
 
@@ -146,7 +146,6 @@ async def payer_blocks(
         resolutions=await resolve_payers(session, students),
         linked=await linked_payers(session, payer_ids),
         deferrals=await _deferrals(session, payer_ids),
-        windows=await prepaid_windows(session, payer_ids),
         next_starts=await _next_starts(session, students, now),
         part_ids=part_ids,
         today=berlin_day(now),
@@ -176,8 +175,6 @@ class _Context:
     """The payers that have a sevDesk contact."""
     deferrals: Mapping[uuid.UUID, date]
     """Each deferred payer's ``until``, active or not."""
-    windows: Mapping[uuid.UUID, PrepaidWindow]
-    """The window of each payer's open credit account."""
     next_starts: Mapping[uuid.UUID, datetime]
     """Each student's next ``planned`` start."""
     part_ids: Mapping[str, int]
@@ -221,9 +218,6 @@ def _block(reads: Sequence[LessonRead], context: _Context) -> PayerBlock:
     deferred_until = until if until is not None and is_active(until, context.today) else None
 
     found = findings(blockers)
-    # The window that routed the block's lessons. The reads saw it a statement earlier: a close committed in between
-    # (SFP-1c) leaves the block without an account rather than failing the read.
-    window = context.windows.get(payer_id) if first.route is LessonRoute.PREPAID and payer_id is not None else None
     # A route other than `invoice` never becomes an invoice, so no deferral holds it; a deferral holds an `invoice`
     # block with blockers, which stay listed (decision AN).
     if first.route is not LessonRoute.INVOICE:
@@ -244,7 +238,7 @@ def _block(reads: Sequence[LessonRead], context: _Context) -> PayerBlock:
         next_lesson_on=next_lesson_on,
         until_next_lesson=until_next_lesson,
         deferred_until=deferred_until,
-        prepaid_account_id=window.account_id if window is not None else None,
+        prepaid_account_id=first.routed_account_id,
         state=state,
         blockers=found,
         warnings=findings(warnings),
