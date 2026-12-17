@@ -1,0 +1,107 @@
+{
+  "id": "statement-two-topups",
+  "title": "Two top-ups, two children: two sections with a positive carry-over",
+  "notes": "The plainest statement: each top-up starts a section, the lessons of both children follow by day, and the remainder of the first section is the carry-over of the second. On 21.01.2027 the top-up T2 was entered after the charge C4 was booked, and still comes first: credits before lessons on the same day. L5 starts at 23:15Z, 00:15 the next day in Berlin, so its row is on the Berlin day. A statement ordered by created_at alone would put C4 before T2 and in the first section; one ordered by the UTC day would put C5 on 27.01.",
+  "covers": [
+    "sections, each started by a top-up",
+    "credits before lessons on the same day",
+    "lessons per child",
+    "a lesson's Berlin day after midnight"
+  ],
+  "input": {
+    "account": {"opened_on": "2027-01-04"},
+    "students": [
+      {"key": "A", "firstname": "Student A", "lastname": "Example"},
+      {"key": "B", "firstname": "Student B", "lastname": "Example"}
+    ],
+    "entries": [
+      {"key": "T1", "kind": "topup", "amount_cents": 10000, "effective_on": "2027-01-05", "invoice_number": "RE-9001", "created_at": "2027-01-05T09:00:00Z"},
+      {"key": "T2", "kind": "topup", "amount_cents": 10000, "effective_on": "2027-01-21", "invoice_number": "RE-9002", "created_at": "2027-01-21T10:00:00Z"}
+    ],
+    "lessons": [
+      {"key": "L1", "student": "A", "subject": "Mathe", "starts_at": "2027-01-07T15:00:00Z", "minutes": 60, "notes": "CET (UTC+1) in January: 15:00Z = 16:00 Berlin on Thu, 07.01.2027."},
+      {"key": "L2", "student": "B", "subject": "Physik", "starts_at": "2027-01-07T16:00:00Z", "minutes": 45, "notes": "16:00Z = 17:00 Berlin on 07.01.2027."},
+      {"key": "L3", "student": "A", "subject": "Mathe", "starts_at": "2027-01-14T15:00:00Z", "minutes": 90, "notes": "15:00Z = 16:00 Berlin on 14.01.2027."},
+      {"key": "L4", "student": "B", "subject": "Physik", "starts_at": "2027-01-21T07:00:00Z", "minutes": 60, "notes": "07:00Z = 08:00 Berlin on 21.01.2027, the day of T2."},
+      {"key": "L5", "student": "A", "subject": "Mathe", "starts_at": "2027-01-27T23:15:00Z", "minutes": 45, "notes": "23:15Z on 27.01. = 00:15 Berlin on 28.01.2027: the Berlin day is the 28th."}
+    ],
+    "charges": [
+      {"key": "C1", "lesson": "L1", "student": "A", "minutes": 60, "rate_cents_per_hour": 3000, "amount_cents": 3000, "created_at": "2027-01-07T16:05:00Z", "notes": "60 min / 15 = 4 quarter hours; 3000 / 4 = 750 cents each; 4 x 750 = 3000."},
+      {"key": "C2", "lesson": "L2", "student": "B", "minutes": 45, "rate_cents_per_hour": 3200, "amount_cents": 2400, "created_at": "2027-01-07T16:50:00Z", "notes": "45 min = 3 quarter hours; 3200 / 4 = 800; 3 x 800 = 2400."},
+      {"key": "C3", "lesson": "L3", "student": "A", "minutes": 90, "rate_cents_per_hour": 3000, "amount_cents": 4500, "created_at": "2027-01-14T16:35:00Z", "notes": "90 min = 6 quarter hours; 6 x 750 = 4500."},
+      {"key": "C4", "lesson": "L4", "student": "B", "minutes": 60, "rate_cents_per_hour": 3200, "amount_cents": 3200, "created_at": "2027-01-21T08:05:00Z", "notes": "4 x 800 = 3200. Booked at 08:05Z, before T2 was entered at 10:00Z."},
+      {"key": "C5", "lesson": "L5", "student": "A", "minutes": 45, "rate_cents_per_hour": 3000, "amount_cents": 2250, "created_at": "2027-01-28T08:00:00Z", "notes": "3 x 750 = 2250."}
+    ]
+  },
+  "expected": {
+    "balance_cents": 4650,
+    "sections": [
+      {
+        "carry_over_cents": 0,
+        "topup": {"row": "T1", "day": "2027-01-05", "amount_cents": 10000, "balance_cents": 10000, "voided": false},
+        "rows": [
+          {"row": "C1", "day": "2027-01-07", "amount_cents": -3000, "balance_cents": 7000, "voided": false},
+          {"row": "C2", "day": "2027-01-07", "amount_cents": -2400, "balance_cents": 4600, "voided": false},
+          {"row": "C3", "day": "2027-01-14", "amount_cents": -4500, "balance_cents": 100, "voided": false}
+        ],
+        "children": [
+          {"student": "A", "lesson_count": 2, "minutes": 150, "amount_cents": 7500},
+          {"student": "B", "lesson_count": 1, "minutes": 45, "amount_cents": 2400}
+        ],
+        "remainder_cents": 100,
+        "notes": "0 + 10000 = 10000; - 3000 = 7000; - 2400 = 4600 (C1 before C2 on 07.01.: created 16:05Z before 16:50Z); - 4500 = 100. A: C1 + C3 = 60 + 90 = 150 min, 3000 + 4500 = 7500. B: C2, 45 min, 2400."
+      },
+      {
+        "carry_over_cents": 100,
+        "topup": {"row": "T2", "day": "2027-01-21", "amount_cents": 10000, "balance_cents": 10100, "voided": false},
+        "rows": [
+          {"row": "C4", "day": "2027-01-21", "amount_cents": -3200, "balance_cents": 6900, "voided": false},
+          {"row": "C5", "day": "2027-01-28", "amount_cents": -2250, "balance_cents": 4650, "voided": false}
+        ],
+        "children": [
+          {"student": "A", "lesson_count": 1, "minutes": 45, "amount_cents": 2250},
+          {"student": "B", "lesson_count": 1, "minutes": 60, "amount_cents": 3200}
+        ],
+        "remainder_cents": 4650,
+        "notes": "100 + 10000 = 10100; - 3200 = 6900; - 2250 = 4650. T2 before C4 on 21.01.: a credit before a lesson on the same day, though created later."
+      }
+    ]
+  },
+  "expected_with_voided": {
+    "balance_cents": 4650,
+    "sections": [
+      {
+        "carry_over_cents": 0,
+        "topup": {"row": "T1", "day": "2027-01-05", "amount_cents": 10000, "balance_cents": 10000, "voided": false},
+        "rows": [
+          {"row": "C1", "day": "2027-01-07", "amount_cents": -3000, "balance_cents": 7000, "voided": false},
+          {"row": "C2", "day": "2027-01-07", "amount_cents": -2400, "balance_cents": 4600, "voided": false},
+          {"row": "C3", "day": "2027-01-14", "amount_cents": -4500, "balance_cents": 100, "voided": false}
+        ],
+        "children": [
+          {"student": "A", "lesson_count": 2, "minutes": 150, "amount_cents": 7500},
+          {"student": "B", "lesson_count": 1, "minutes": 45, "amount_cents": 2400}
+        ],
+        "remainder_cents": 100,
+        "notes": "No voided row: the same as the default statement."
+      },
+      {
+        "carry_over_cents": 100,
+        "topup": {"row": "T2", "day": "2027-01-21", "amount_cents": 10000, "balance_cents": 10100, "voided": false},
+        "rows": [
+          {"row": "C4", "day": "2027-01-21", "amount_cents": -3200, "balance_cents": 6900, "voided": false},
+          {"row": "C5", "day": "2027-01-28", "amount_cents": -2250, "balance_cents": 4650, "voided": false}
+        ],
+        "children": [
+          {"student": "A", "lesson_count": 1, "minutes": 45, "amount_cents": 2250},
+          {"student": "B", "lesson_count": 1, "minutes": 60, "amount_cents": 3200}
+        ],
+        "remainder_cents": 4650,
+        "notes": "No voided row: the same as the default statement."
+      }
+    ]
+  },
+  "pending": [
+    {"field": "expected.sections.*.children", "question": "Decide 1 of the PR: \"lessons per child\" read as one sum per child beside the rows, which stay in day order with the running balance."}
+  ]
+}
