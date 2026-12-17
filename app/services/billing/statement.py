@@ -14,6 +14,10 @@ with no active row among them, lead the first section's rows, each showing the c
 active row has one section without a top-up. The sections are cut from every row and the voided ones dropped after,
 so sections, sums and the balance are the same with them and without.
 The golden statements in ``tests/billing/scenarios/statements/`` spell this out.
+
+A top-up row carries its invoice's payment badge - the display state on the Berlin day of the read
+(``payment_state.py``), of which ``paid`` and ``partly_paid`` are sevDesk's status 1000 and 750 - and whether it is
+still owed more than 14 days after its invoice date (SFP-2b).
 """
 
 import enum
@@ -22,14 +26,30 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
-from sqlalchemy import UUID, Date, DateTime, Integer, Text, case, cast, func, literal, select, union_all
+from sqlalchemy import (
+    UUID,
+    Boolean,
+    Date,
+    DateTime,
+    Integer,
+    Text,
+    case,
+    cast,
+    false,
+    func,
+    literal,
+    null,
+    select,
+    union_all,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import Invoice, Lesson, LessonCharge, PrepaidAccount, PrepaidEntry
 from app.services.crm.names import display_names
 
-from .berlin import BILLING_TIME_ZONE
+from .berlin import BILLING_TIME_ZONE, berlin_day
 from .errors import PrepaidAccountNotFoundError
+from .payment_state import DisplayState, display_state_expression, unpaid_too_long_expression
 
 
 class StatementRowKind(enum.StrEnum):
@@ -63,6 +83,11 @@ class StatementRow:
     invoice_id: uuid.UUID | None
     invoice_number: str | None
     """A top-up's sevDesk invoice number, once it has one."""
+    invoice_display_state: DisplayState | None
+    """A top-up's payment badge: its invoice's display state on the Berlin day of the read; ``None`` for any other
+    row."""
+    unpaid_over_14_days: bool
+    """A top-up still owed more than 14 days after its invoice date."""
     lesson_id: uuid.UUID | None
     student_id: uuid.UUID | None
     """The student frozen on the charge."""
@@ -107,15 +132,18 @@ class Statement:
     sections: tuple[StatementSection, ...]
 
 
-async def prepaid_statement(session: AsyncSession, account_id: uuid.UUID, *, include_voided: bool = False) -> Statement:
-    """The account's statement in sections, at three statements: the account, the rows with their running balance, and
-    the students' names. Voided rows only ``include_voided``. An unknown id is ``PrepaidAccountNotFoundError``."""
+async def prepaid_statement(
+    session: AsyncSession, account_id: uuid.UUID, *, now: datetime, include_voided: bool = False
+) -> Statement:
+    """The account's statement read at ``now``, in sections, at three statements: the account, the rows with their
+    running balance, and the students' names. Voided rows only ``include_voided``. An unknown id is
+    ``PrepaidAccountNotFoundError``."""
     account = await session.scalar(
         select(PrepaidAccount).where(PrepaidAccount.id == account_id).execution_options(populate_existing=True)
     )
     if account is None:
         raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
-    rows = await _rows(session, account_id)
+    rows = await _rows(session, account_id, today=berlin_day(now))
     names = await display_names(session, {row.student_id for row in rows if row.student_id is not None})
     named = [row if row.student_id is None else replace(row, student_name=names[row.student_id]) for row in rows]
     sections = _sections(named)
@@ -124,9 +152,10 @@ async def prepaid_statement(session: AsyncSession, account_id: uuid.UUID, *, inc
     return Statement(account, sections[-1].remainder_cents if sections else 0, tuple(sections))
 
 
-async def _rows(session: AsyncSession, account_id: uuid.UUID) -> list[StatementRow]:
+async def _rows(session: AsyncSession, account_id: uuid.UUID, *, today: date) -> list[StatementRow]:
     """Every row of the account, the voided ones too, in the statement's order with the running balance, in one
-    statement."""
+    statement; a top-up's payment badge as of the Berlin day ``today``."""
+    topup = PrepaidEntry.invoice_id.is_not(None)
     entries = (
         select(
             PrepaidEntry.id.label("id"),
@@ -140,6 +169,8 @@ async def _rows(session: AsyncSession, account_id: uuid.UUID) -> list[StatementR
             PrepaidEntry.note.label("note"),
             PrepaidEntry.invoice_id.label("invoice_id"),
             Invoice.sevdesk_number.label("invoice_number"),
+            case((topup, display_state_expression(today)), else_=cast(null(), Text)).label("invoice_display_state"),
+            case((topup, unpaid_too_long_expression(today)), else_=false()).label("unpaid_over_14_days"),
             literal(None, UUID(as_uuid=True)).label("lesson_id"),
             literal(None, UUID(as_uuid=True)).label("student_id"),
             literal(None, Text).label("subject"),
@@ -163,6 +194,8 @@ async def _rows(session: AsyncSession, account_id: uuid.UUID) -> list[StatementR
             literal(None, Text),
             literal(None, UUID(as_uuid=True)),
             literal(None, Text),
+            literal(None, Text),
+            literal(False, Boolean),
             LessonCharge.lesson_id,
             LessonCharge.student_party_id,
             Lesson.subject,
@@ -191,6 +224,8 @@ async def _rows(session: AsyncSession, account_id: uuid.UUID) -> list[StatementR
             note=row.note,
             invoice_id=row.invoice_id,
             invoice_number=row.invoice_number,
+            invoice_display_state=row.invoice_display_state and DisplayState(row.invoice_display_state),
+            unpaid_over_14_days=row.unpaid_over_14_days,
             lesson_id=row.lesson_id,
             student_id=row.student_id,
             student_name=None,

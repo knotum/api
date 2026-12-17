@@ -36,7 +36,14 @@ from .berlin import berlin_day
 from .charges import active_charge
 from .errors import InvoiceNotFoundError
 from .lessons import LessonRead, lesson_end, lesson_reads
-from .payment_state import OWED, DisplayState, display_state_expression, open_cents_expression
+from .payment_state import (
+    OWED,
+    DisplayState,
+    amount_differs_expression,
+    display_state_expression,
+    open_cents_expression,
+    unpaid_too_long_expression,
+)
 from .topups import topup_positions
 
 
@@ -92,8 +99,8 @@ class InvoiceView(StrEnum):
     """``cancelled`` and ``discarded``."""
     ATTENTION = "attention"
     """What waits for a person: ``pending``, ``unknown`` and ``needs_check``, and a ``created`` or ``issued`` invoice
-    with ``drift`` or ``sevdesk_missing``. A final invoice - ``failed``, ``cancelled``, ``discarded`` - never, whatever
-    its flags."""
+    with ``drift`` or ``sevdesk_missing`` - an issued top-up with ``sevdesk_amount_differs``, which takes the place of
+    its ``drift`` (SFP-2b). A final invoice - ``failed``, ``cancelled``, ``discarded`` - never, whatever its flags."""
 
 
 _VIEW_STATES: dict[InvoiceView, tuple[DisplayState, ...]] = {
@@ -117,7 +124,8 @@ def in_view(view: InvoiceView, display_state: ColumnElement[str]) -> ColumnEleme
         case InvoiceView.ALL:
             return true()
         case InvoiceView.ATTENTION:
-            flagged = or_(Invoice.drift, Invoice.sevdesk_missing)
+            # An issued top-up's refresh sets no drift; its credit differing takes the place (SFP-2b).
+            flagged = or_(Invoice.drift, Invoice.sevdesk_missing, amount_differs_expression())
             return or_(display_state.in_(_WAITING), and_(Invoice.state.in_(_FLAGGABLE), flagged))
         case _:
             return display_state.in_(_VIEW_STATES[view])
@@ -135,6 +143,10 @@ class InvoiceRead:
     lesson_count: int
     topup_minutes: int | None
     """A top-up's positions' minutes summed; ``None`` for a lessons invoice."""
+    sevdesk_amount_differs: bool
+    """An issued top-up whose active credit differs from sevDesk's gross sum (``amount_differs_expression``)."""
+    unpaid_over_14_days: bool
+    """A top-up still owed more than 14 days after its invoice date (``unpaid_too_long_expression``)."""
 
 
 _LESSON_COUNT = select(func.count()).where(LessonCharge.invoice_id == Invoice.id).correlate(Invoice).scalar_subquery()
@@ -144,19 +156,38 @@ _TOPUP_MINUTES = (
 ).scalar_subquery()
 """A top-up's positions' minutes summed: ``NULL`` for an invoice without positions of its own, a lessons invoice."""
 
-type _Row = tuple[Invoice, str, int | None, int, int | None]
+type _Row = tuple[Invoice, str, int | None, int, int | None, bool, bool]
 
 
-def _read(display_state: ColumnElement[str], today: date) -> Select[Invoice, str, int | None, int, int | None]:
-    return select(Invoice, display_state, open_cents_expression(today), _LESSON_COUNT, _TOPUP_MINUTES)
+def _read(
+    display_state: ColumnElement[str], today: date
+) -> Select[Invoice, str, int | None, int, int | None, bool, bool]:
+    return select(
+        Invoice,
+        display_state,
+        open_cents_expression(today),
+        _LESSON_COUNT,
+        _TOPUP_MINUTES,
+        amount_differs_expression(),
+        unpaid_too_long_expression(today),
+    )
 
 
 async def _named(session: AsyncSession, rows: Sequence[_Row]) -> list[InvoiceRead]:
     """The rows with their payers' names, read in one statement whatever their number."""
     names = await display_names(session, {invoice.payer_party_id for invoice, *_ in rows})
     return [
-        InvoiceRead(invoice, DisplayState(state), open_cents, names[invoice.payer_party_id], lesson_count, minutes)
-        for invoice, state, open_cents, lesson_count, minutes in rows
+        InvoiceRead(
+            invoice,
+            DisplayState(state),
+            open_cents,
+            names[invoice.payer_party_id],
+            lesson_count,
+            minutes,
+            differs,
+            unpaid,
+        )
+        for invoice, state, open_cents, lesson_count, minutes, differs, unpaid in rows
     ]
 
 

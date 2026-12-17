@@ -18,6 +18,7 @@ from app.services.billing.errors import (
     LessonChargedError,
     LessonNotFoundError,
     MixedPayersError,
+    PrepaidAccountNotSettledError,
     PreviewOutdatedError,
     SevdeskRefusedError,
     SevdeskUnavailableError,
@@ -217,8 +218,8 @@ async def get_invoice(invoice_id: InvoiceId, session: DBSession) -> InvoiceDetai
     )
 
 
-# The four actions on a stored invoice (billing spec, "Invoice states"): each reads sevDesk before it changes anything,
-# and a read that fails changes nothing.
+# The actions on a stored invoice (billing spec, "Invoice states", "Credit accounts"): each reads sevDesk before it
+# changes anything, and a read that fails changes nothing.
 _ACTION_ERRORS = error_responses(InvoiceNotFoundError, InvoiceStateError, SevdeskUnavailableError, SevdeskRefusedError)
 _RECONCILE_ERRORS = error_responses(
     InvoiceNotFoundError,
@@ -248,10 +249,10 @@ async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: 
     return InvoiceReconcileResponse.from_model(await _read(session, invoice_id), reconciled)
 
 
-@router.post(
-    "/invoices/{invoice_id}/refresh", dependencies=[require_scopes(Scope.BILLING_WRITE)], responses=_ACTION_ERRORS
-)
-async def refresh_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceRefreshResponse:
+@router.post("/invoices/{invoice_id}/refresh", responses=_ACTION_ERRORS)
+async def refresh_invoice(
+    invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk, principal: BillingWriter
+) -> InvoiceRefreshResponse:
     """Read a draft or an issued invoice from sevDesk: its status, number, positions, sums and payment state.
 
     A draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,
@@ -260,11 +261,23 @@ async def refresh_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Se
     cleared when they agree again. An invoice sevDesk does not know - a draft deleted there, which `discard` then
     records - is flagged `sevdesk_missing` and keeps everything else as last read, with empty `differences`; the next
     successful read clears the flag. A refresh never changes a lesson's charge, and the scheduled refresh does exactly
-    the same once a day. An invoice without a sevDesk draft is `invoice_state`; a sevDesk read that fails is
+    the same once a day.
+
+    A top-up sevDesk reports issued gets its credit: one entry on its account with sevDesk's gross sum and invoice
+    date, posted once - a second refresh posts nothing. Its `drift` stays `false`, whatever its positions:
+    `sevdesk_amount_differs` shows when sevDesk's sum and the credit differ later, or when its account closed before
+    the issue and it got none. An invoice without a sevDesk draft is `invoice_state`; a sevDesk read that fails is
     `sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the invoice date, the gross
     sum or the paid amount, or reports a paid amount below 0 or a payment term that is no whole number of days; a
     draft's such read stores no payment state and answers as usual."""
-    refreshed = await actions_service.refresh_invoice(session, sevdesk, invoice_id, now=datetime.now(UTC))
+    refreshed = await actions_service.refresh_invoice(
+        session,
+        sevdesk,
+        invoice_id,
+        now=datetime.now(UTC),
+        principal_type=principal.principal_type,
+        principal_id=str(principal.principal_id),
+    )
     return InvoiceRefreshResponse.from_model(await _read(session, invoice_id), refreshed.differences)
 
 
@@ -284,7 +297,13 @@ async def discard_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Se
 @router.post(
     "/invoices/{invoice_id}/mark-cancelled",
     dependencies=[require_scopes(Scope.BILLING_WRITE)],
-    responses=_ACTION_ERRORS,
+    responses=error_responses(
+        InvoiceNotFoundError,
+        InvoiceStateError,
+        PrepaidAccountNotSettledError,
+        SevdeskUnavailableError,
+        SevdeskRefusedError,
+    ),
 )
 async def mark_invoice_cancelled(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceResponse:
     """Record that an issued invoice was cancelled in sevDesk (Storno): `cancelled`, and its lessons are open again.
@@ -293,8 +312,45 @@ async def mark_invoice_cancelled(invoice_id: InvoiceId, session: DBSession, sevd
     (`SR`) that names the invoice as its origin and whose sum is the invoice's sum negated, to the cent. A partial
     cancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less
     than it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges
-    change."""
+    change. A cancelled top-up's credit is voided; on a closed account, which stays at balance 0, that is
+    `prepaid_account_not_settled` and changes nothing."""
     await actions_service.mark_invoice_cancelled(session, sevdesk, invoice_id)
+    return InvoiceResponse.from_model(await _read(session, invoice_id))
+
+
+@router.post(
+    "/invoices/{invoice_id}/accept-sevdesk-amount",
+    responses=error_responses(
+        InvoiceNotFoundError,
+        InvoiceStateError,
+        PrepaidAccountNotSettledError,
+        SevdeskUnavailableError,
+        SevdeskRefusedError,
+    ),
+)
+async def accept_sevdesk_amount(
+    invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk, principal: BillingWriter
+) -> InvoiceResponse:
+    """Accept the sum sevDesk shows for an issued top-up as its credit: the answer to `sevdesk_amount_differs`.
+
+    Reads the top-up from sevDesk first - the invoice and its positions, as a refresh does, without holding any lock
+    while sevDesk answers - and stores what it read. Then, if the gross sum read differs from the active credit, the
+    credit is voided (the row stays) and one with the sum read is posted, in one transaction; the same sum changes
+    nothing. Afterwards the top-up carries neither `drift` nor `sevdesk_amount_differs` and leaves `attention`. Two
+    calls at once leave one active credit. Only reads sevDesk: up to three requests.
+
+    An invoice that is no issued top-up, or one sevDesk does not know or no longer reports issued, is `invoice_state`,
+    and so is a sum of 0 or below; a closed account, which stays at balance 0, is `prepaid_account_not_settled`; a read
+    that fails or does not parse is `sevdesk_unavailable`, a refused configuration `sevdesk_refused`. Each changes
+    nothing."""
+    await actions_service.accept_sevdesk_amount(
+        session,
+        sevdesk,
+        invoice_id,
+        now=datetime.now(UTC),
+        principal_type=principal.principal_type,
+        principal_id=str(principal.principal_id),
+    )
     return InvoiceResponse.from_model(await _read(session, invoice_id))
 
 

@@ -157,6 +157,11 @@ class PrepaidAccountListParams(PageParams):
     payer_id: uuid.UUID | None = Field(
         None, description="Only the accounts of this payer's party, closed ones included."
     )
+    low_credit: bool | None = Field(
+        None,
+        description="Only the accounts whose `low_credit` is this value - `true`: those to remind of a top-up. The "
+        "filter selects the item's own flag.",
+    )
 
 
 type PrepaidAccountListQuery = Annotated[PrepaidAccountListParams, Query()]
@@ -169,8 +174,9 @@ class InvoiceListParams(PageParams):
         InvoiceView.ALL,
         description="Only the invoices of this view: `all`; `draft`; `open` (display states `open`, `partly_paid` and "
         "`overdue`); `overdue`; `paid`; `cancelled` (`cancelled` and `discarded`); `attention` - what waits for a "
-        "person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with `drift`. A `failed`, "
-        "`cancelled` or `discarded` invoice is never in `attention`, whatever its flags.",
+        "person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with `drift` or "
+        "`sevdesk_missing` - an issued top-up with `sevdesk_amount_differs`. A `failed`, `cancelled` or `discarded` "
+        "invoice is never in `attention`, whatever its flags.",
     )
     q: Annotated[str, AfterValidator(require_storable_text)] | None = Field(
         None,

@@ -430,7 +430,9 @@ sevdesk_invoice_id TEXT NULL              -- uq_invoice_sevdesk_invoice_id
 sevdesk_number TEXT NULL                  -- final once issued
 sevdesk_status INTEGER NULL
 sevdesk_total_cents INTEGER NULL          -- the sum as sevDesk last reported it
-drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's sum or its positions differ from what was sent
+drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's sum or its positions differ from what was sent; never on an
+                                          --   issued top-up, whose active credit against sevdesk_gross_cents is
+                                          --   the derived sevdesk_amount_differs (no column)
 refreshed_at TIMESTAMPTZ NULL
 principal_type TEXT NOT NULL              -- who created it, as in auth.auth_audit_log
 principal_id TEXT NOT NULL
@@ -492,15 +494,16 @@ id UUID PRIMARY KEY DEFAULT uuid4
 prepaid_account_id UUID NOT NULL REFERENCES billing.prepaid_account(id)
 kind prepaid_entry_kind NOT NULL
 amount_cents INTEGER NOT NULL             -- ck_prepaid_entry_amount: topup > 0, adjustment <> 0
-effective_on DATE NOT NULL
+effective_on DATE NOT NULL                -- a topup's: sevDesk's invoice date of its top-up
 invoice_id UUID NULL REFERENCES billing.invoice(id)  -- ck_prepaid_entry_source: set exactly for a topup
 note TEXT NULL                            -- ck_prepaid_entry_note: an adjustment's holds a non-whitespace character
-principal_type TEXT NOT NULL              -- who wrote it, as in auth.auth_audit_log
-principal_id TEXT NOT NULL
+principal_type TEXT NOT NULL              -- who wrote it, as in auth.auth_audit_log; a topup posted by the
+principal_id TEXT NOT NULL                --   scheduled refresh: application, billing.refresh_invoices
 voided_at TIMESTAMPTZ NULL                -- NULL while the entry counts
-void_reason TEXT NULL
+void_reason TEXT NULL                     -- a topup's: sevdesk_amount_accepted (rebooked) or cancelled
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-UNIQUE (invoice_id) WHERE voided_at IS NULL  -- uq_prepaid_entry_invoice_active: one active credit per top-up
+UNIQUE (invoice_id) WHERE voided_at IS NULL  -- uq_prepaid_entry_invoice_active: one active credit per top-up, posted
+                                          --   once at issue (ON CONFLICT DO NOTHING)
 INDEX (prepaid_account_id)                -- ix_prepaid_entry_prepaid_account_id
 
 -- billing.topup_position  (a top-up's position as sent, one per child and subject; never changed or deleted)

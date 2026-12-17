@@ -1,6 +1,8 @@
+import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.common import DBSession, Page, error_responses
 from app.core.auth import Scope, require_scopes
@@ -63,11 +65,20 @@ router = APIRouter(prefix="/prepaid-accounts")
 
 
 @router.get("", dependencies=[require_scopes(Scope.BILLING_READ)])
-async def list_prepaid_accounts(params: PrepaidAccountListQuery, session: DBSession) -> Page[PrepaidAccountResponse]:
-    """List credit accounts, newest `opened_on` first, each with its balance at the time of the request and the
-    students its payer pays for."""
+async def list_prepaid_accounts(
+    params: PrepaidAccountListQuery, session: DBSession, settings: BillingConfig
+) -> Page[PrepaidAccountResponse]:
+    """List credit accounts, newest `opened_on` first, each with its balance at the time of the request, the students
+    its payer pays for, `topup_pending` and `low_credit`. The filter `low_credit` selects the item's own flag, so the
+    two cannot disagree."""
     reads, total = await prepaid_service.list_prepaid_accounts(
-        session, limit=params.limit, offset=params.offset, payer_id=params.payer_id
+        session,
+        limit=params.limit,
+        offset=params.offset,
+        now=datetime.now(UTC),
+        default_cents_per_hour=settings.default_rate_cents_per_hour,
+        payer_id=params.payer_id,
+        low_credit_only=params.low_credit,
     )
     return Page.of([PrepaidAccountResponse.from_model(read) for read in reads], total=total, params=params)
 
@@ -99,7 +110,7 @@ async def open_prepaid_account(
         note=request.note,
     )
     response.headers["Location"] = PREPAID_ACCOUNT_LOCATION.format(account_id=settled.account.id)
-    read = await prepaid_service.prepaid_account_read(session, settled.account.id)
+    read = await _account(session, settled.account.id, charging.default_cents_per_hour)
     return PrepaidSettlementResponse.from_settlement(read, settled.charged_lesson_ids)
 
 
@@ -108,9 +119,12 @@ async def open_prepaid_account(
     dependencies=[require_scopes(Scope.BILLING_READ)],
     responses=error_responses(PrepaidAccountNotFoundError),
 )
-async def get_prepaid_account(account_id: AccountId, session: DBSession) -> PrepaidAccountResponse:
-    """Read a credit account with its balance at the time of the request and the students its payer pays for."""
-    return PrepaidAccountResponse.from_model(await prepaid_service.prepaid_account_read(session, account_id))
+async def get_prepaid_account(
+    account_id: AccountId, session: DBSession, settings: BillingConfig
+) -> PrepaidAccountResponse:
+    """Read a credit account with its balance at the time of the request, the students its payer pays for,
+    `topup_pending` and `low_credit`."""
+    return PrepaidAccountResponse.from_model(await _account(session, account_id, settings.default_rate_cents_per_hour))
 
 
 @router.patch(
@@ -119,12 +133,12 @@ async def get_prepaid_account(account_id: AccountId, session: DBSession) -> Prep
     responses=error_responses(PrepaidAccountNotFoundError),
 )
 async def update_prepaid_account(
-    account_id: AccountId, request: PrepaidAccountUpdateRequest, session: DBSession
+    account_id: AccountId, request: PrepaidAccountUpdateRequest, session: DBSession, settings: BillingConfig
 ) -> PrepaidAccountResponse:
     """Change a credit account's default top-up or note. Only the fields that are sent change; an empty body changes
     nothing."""
     account = await prepaid_service.update_prepaid_account(session, account_id, **request.model_dump())
-    return PrepaidAccountResponse.from_model(await prepaid_service.prepaid_account_read(session, account.id))
+    return PrepaidAccountResponse.from_model(await _account(session, account.id, settings.default_rate_cents_per_hour))
 
 
 @router.post("/{account_id}/settle", responses=error_responses(PrepaidAccountNotFoundError))
@@ -136,7 +150,7 @@ async def settle_prepaid_account(
     the lessons ticked before; this settles any lesson left over, such as one ticked while the account was opened.
     Idempotent: a second call charges nothing. A closed account charges nothing: its lessons go to the invoice."""
     settled = await prepaid_service.settle_account(session, account_id, charging=charging)
-    read = await prepaid_service.prepaid_account_read(session, settled.account.id)
+    read = await _account(session, settled.account.id, charging.default_cents_per_hour)
     return PrepaidSettlementResponse.from_settlement(read, settled.charged_lesson_ids)
 
 
@@ -153,7 +167,9 @@ async def get_prepaid_statement(
     the carry-over from the one before (negative included), the lessons per child and the remainder; rows before the
     first top-up form a section without one if one of them is active. Computed at the request; voided rows only with
     `include_voided`, and the sections are the same with them and without."""
-    statement = await statement_service.prepaid_statement(session, account_id, include_voided=params.include_voided)
+    statement = await statement_service.prepaid_statement(
+        session, account_id, now=datetime.now(UTC), include_voided=params.include_voided
+    )
     return PrepaidStatementResponse.from_model(statement)
 
 
@@ -209,7 +225,9 @@ async def void_prepaid_entry(
         PrepaidAccountNotFoundError, PrepaidAccountChargedAheadError, PrepaidAccountNotSettledError
     ),
 )
-async def close_prepaid_account(account_id: AccountId, session: DBSession) -> PrepaidAccountResponse:
+async def close_prepaid_account(
+    account_id: AccountId, session: DBSession, settings: BillingConfig
+) -> PrepaidAccountResponse:
     """Close a credit account at balance 0. While a lesson after today in `Europe/Berlin` is charged to it, the close
     is `prepaid_account_charged_ahead`: untick the lesson, or wait for its day. Any balance other than 0 is
     `prepaid_account_not_settled`: settle it with an adjustment or, a minus, with a top-up. `closed_on` becomes today -
@@ -217,7 +235,7 @@ async def close_prepaid_account(account_id: AccountId, session: DBSession) -> Pr
     payer's lessons go to the invoice, those found later inside the closed window included, and a new account may open
     on or after `closed_on`. A closed account is answered as it is."""
     account = await prepaid_service.close_prepaid_account(session, account_id, today=berlin_day(datetime.now(UTC)))
-    return PrepaidAccountResponse.from_model(await prepaid_service.prepaid_account_read(session, account.id))
+    return PrepaidAccountResponse.from_model(await _account(session, account.id, settings.default_rate_cents_per_hour))
 
 
 _TOPUP_ERRORS = (
@@ -328,3 +346,12 @@ async def create_topup(
         return InvoiceResponse.from_model(
             await invoices_service.get_invoice(session, created.id, now=datetime.now(UTC))
         )
+
+
+async def _account(
+    session: AsyncSession, account_id: uuid.UUID, default_cents_per_hour: int
+) -> prepaid_service.PrepaidAccountRead:
+    """The account as a response shows it: its flags as of now in Berlin."""
+    return await prepaid_service.prepaid_account_read(
+        session, account_id, now=datetime.now(UTC), default_cents_per_hour=default_cents_per_hour
+    )
