@@ -7,9 +7,12 @@ rows: no column stores a balance (money rule 6), and a voided row counts nothing
 
 Each active top-up starts a section: the carry-over (the balance before it), the top-up, the rows up to the next active
 top-up, the lessons per child (the active charges' count, minutes and cents) and the remainder (the balance after the
-section's last row). Rows before the first active top-up form a section without a top-up, carried over from 0. A
-negative remainder is the next section's carry-over. Voided rows show only on request: they sort like active rows and
-start no section - a voided top-up neither -, so sections, sums and the balance are the same with them and without.
+section's last row). Rows before the first active top-up form a section without a top-up, carried over from 0, if at
+least one of them is active. A negative remainder is the next section's carry-over. Voided rows show only on request:
+they sort like active rows and start no section - a voided top-up neither. Voided rows before the first active top-up,
+with no active row among them, lead the first section's rows, each showing the carry-over; an account without any
+active row has one section without a top-up. The sections are cut from every row and the voided ones dropped after,
+so sections, sums and the balance are the same with them and without.
 The golden statements in ``tests/billing/scenarios/statements/`` spell this out.
 """
 
@@ -90,7 +93,8 @@ class StatementSection:
     topup: StatementRow | None
     """The active top-up that starts the section; ``None`` for the rows before the first one."""
     rows: tuple[StatementRow, ...]
-    """The section's other rows, in the statement's order."""
+    """The section's other rows, in the statement's order; the first section's may begin with voided rows that come
+    before its top-up."""
     children: tuple[ChildLessons, ...]
     """By name, then id."""
     remainder_cents: int
@@ -111,15 +115,18 @@ async def prepaid_statement(session: AsyncSession, account_id: uuid.UUID, *, inc
     )
     if account is None:
         raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
-    rows = await _rows(session, account_id, include_voided=include_voided)
+    rows = await _rows(session, account_id)
     names = await display_names(session, {row.student_id for row in rows if row.student_id is not None})
     named = [row if row.student_id is None else replace(row, student_name=names[row.student_id]) for row in rows]
     sections = _sections(named)
+    if not include_voided:
+        sections = [replace(section, rows=_active(section.rows)) for section in sections]
     return Statement(account, sections[-1].remainder_cents if sections else 0, tuple(sections))
 
 
-async def _rows(session: AsyncSession, account_id: uuid.UUID, *, include_voided: bool) -> list[StatementRow]:
-    """The account's rows in the statement's order with their running balance, in one statement."""
+async def _rows(session: AsyncSession, account_id: uuid.UUID) -> list[StatementRow]:
+    """Every row of the account, the voided ones too, in the statement's order with the running balance, in one
+    statement."""
     entries = (
         select(
             PrepaidEntry.id.label("id"),
@@ -169,11 +176,8 @@ async def _rows(session: AsyncSession, account_id: uuid.UUID, *, include_voided:
     every = union_all(entries, charges).subquery("every_row")
     order = (every.c.day, every.c.rank, every.c.created_at, every.c.id)
     counted = case((every.c.voided_at.is_(None), every.c.amount_cents), else_=0)
-    running = select(every, func.sum(counted).over(order_by=order).label("balance_cents")).subquery("running")
-    query = select(running)
-    if not include_voided:
-        query = query.where(running.c.voided_at.is_(None))
-    result = await session.execute(query.order_by(running.c.day, running.c.rank, running.c.created_at, running.c.id))
+    running = select(every, func.sum(counted).over(order_by=order).label("balance_cents"))
+    result = await session.execute(running.order_by(*order))
     return [
         StatementRow(
             kind=StatementRowKind(row.kind),
@@ -204,29 +208,45 @@ class _Open:
     carry_over_cents: int
     topup: StatementRow | None
     rows: list[StatementRow] = field(default_factory=list)
+    remainder_cents: int = 0
 
 
 def _sections(rows: Sequence[StatementRow]) -> list[StatementSection]:
-    """Cut the ordered rows into sections at each active top-up."""
+    """Cut every ordered row, the voided ones too, into sections at each active top-up. Voided rows before the first
+    section wait for it; without any active row they make the one section."""
     opened: list[_Open] = []
+    leading: list[StatementRow] = []
     balance = 0
     for row in rows:
         if row.kind is StatementRowKind.TOPUP and row.voided_at is None:
-            opened.append(_Open(balance, row))
-        elif not opened:
-            opened.append(_Open(0, None, [row]))
-        else:
+            opened.append(_Open(balance, row, leading))
+            leading = []
+        elif opened:
             opened[-1].rows.append(row)
+        elif row.voided_at is None:
+            opened.append(_Open(0, None, [*leading, row]))
+            leading = []
+        else:
+            leading.append(row)
         balance = row.balance_cents
-    sections: list[StatementSection] = []
-    for section in opened:
-        last = section.rows[-1] if section.rows else section.topup
-        assert last is not None, "a section holds a row"
-        rows = tuple(section.rows)
-        sections.append(
-            StatementSection(section.carry_over_cents, section.topup, rows, _children(rows), last.balance_cents)
+        if opened:
+            opened[-1].remainder_cents = balance
+    if leading:
+        opened.append(_Open(0, None, leading))
+    return [
+        StatementSection(
+            section.carry_over_cents,
+            section.topup,
+            tuple(section.rows),
+            _children(section.rows),
+            section.remainder_cents,
         )
-    return sections
+        for section in opened
+    ]
+
+
+def _active(rows: Sequence[StatementRow]) -> tuple[StatementRow, ...]:
+    return tuple(row for row in rows if row.voided_at is None)
 
 
 def _children(rows: Sequence[StatementRow]) -> tuple[ChildLessons, ...]:

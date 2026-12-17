@@ -1638,7 +1638,8 @@ class PrepaidStatementRow(ApiModel):
     id: uuid.UUID
     """ID of the credit entry, or of the lesson's charge. An adjustment's is the `entry_id` its void takes."""
     day: date
-    """The day in `Europe/Berlin` that places the row: an entry's `effective_on`, a lesson's day."""
+    """The day in `Europe/Berlin` that places the row: an entry's `effective_on`, a lesson's day. A voided lesson
+    row takes its lesson's current day, start and subject: a charge stores none; it counts nothing."""
     amount_cents: int
     """Signed: a credit entry's amount as posted, a lesson's charge negated."""
     balance_cents: int
@@ -1725,10 +1726,11 @@ class PrepaidStatementSection(ApiModel):
     carry_over_cents: int
     """The balance before the section: the remainder of the one before, negative included; 0 for the first."""
     topup: PrepaidStatementRow | None
-    """The top-up that starts the section; `null` for the rows before the first top-up. A voided top-up starts no
-    section."""
+    """The top-up that starts the section; `null` for the rows before the first top-up when one of them is active. A
+    voided top-up starts no section."""
     rows: list[PrepaidStatementRow]
-    """The section's other rows: by day, credits before lessons on the same day, then by when they were posted."""
+    """The section's other rows: by day, credits before lessons on the same day, then by when they were posted. The
+    first section's may begin with voided rows that come before its top-up."""
     children: list[PrepaidStatementChild]
     """The lessons per child in this section, by name: the same with and without voided rows."""
     remainder_cents: int

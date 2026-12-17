@@ -13,7 +13,7 @@ import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +27,8 @@ from app.cli import billing_backfill
 from app.cli.billing_backfill import COLUMNS
 from app.core.db import Database
 from app.core.db.models import (
+    Lesson,
+    LessonStatus,
     ManualPayer,
     PartyRelation,
     PartyRelationType,
@@ -64,7 +66,8 @@ RATES = "rates: 31.32 to 31.32 euros per hour"
 # Every line the command may print: counts, the rates' span, line numbers and reason codes.
 OUTPUT_LINE = re.compile(
     r"rows: \d+|rates: \d+\.\d\d to \d+\.\d\d euros per hour"
-    r"|[a-z_]+: \d+ (to add|added), \d+ unchanged|line \d+: [a-z_]+( \([a-z_]+\))?"
+    r"|[a-z_]+: \d+ (to add|added), \d+ unchanged|prepaid_charges: \d+ (to book|booked)"
+    r"|line \d+: [a-z_]+( \([a-z_]+\))?"
     r"|dry run: nothing written; pass --apply to write|written in one transaction"
 )
 
@@ -194,6 +197,22 @@ async def family(session: AsyncSession) -> Family:
     return Family(await _person(session, "A", student=False), await _person(session, "B"), await _person(session, "C"))
 
 
+async def _held_lesson(session: AsyncSession, family: Family) -> None:
+    """A held lesson of student B, paid by parent A, in the account's window: opening the account charges it."""
+    session.add(
+        Lesson(
+            student_party_id=family.student,
+            subject="Mathe",
+            starts_at=datetime(2031, 7, 21, 14, tzinfo=UTC),
+            minutes=60,
+            status=LessonStatus.HELD,
+            billable=True,
+            payer_party_id=family.parent,
+        )
+    )
+    await session.flush()
+
+
 async def _written(session: AsyncSession, family: Family) -> dict[str, list[Any]]:
     return {
         "pays_for": list(
@@ -225,6 +244,7 @@ async def _written(session: AsyncSession, family: Family) -> dict[str, list[Any]
 async def test_a_dry_run_prints_what_it_would_do_and_writes_and_commits_nothing(
     session: AsyncSession, family: Family, backfill, commits: list[str], opened: list[tuple[bool, str | None]]
 ):
+    await _held_lesson(session, family)
     before = await _snapshot(session)
 
     run = await backfill(*family.rows, apply=False)
@@ -238,6 +258,7 @@ async def test_a_dry_run_prints_what_it_would_do_and_writes_and_commits_nothing(
         "manual_billing: 1 to add, 0 unchanged",
         "rate: 1 to add, 0 unchanged",
         "prepaid_account: 1 to add, 0 unchanged",
+        "prepaid_charges: 1 to book",
         DRY_RUN,
     ]
     assert await _snapshot(session) == before
@@ -248,6 +269,7 @@ async def test_a_dry_run_prints_what_it_would_do_and_writes_and_commits_nothing(
 async def test_apply_writes_the_file_and_a_second_run_changes_no_row(
     session: AsyncSession, family: Family, backfill, opened: list[tuple[bool, str | None]]
 ):
+    await _held_lesson(session, family)
     first = await backfill(*family.rows, apply=True)
     after_first = await _snapshot(session)
     second = await backfill(*family.rows, apply=True)
@@ -260,6 +282,7 @@ async def test_apply_writes_the_file_and_a_second_run_changes_no_row(
         "manual_billing: 1 added, 0 unchanged",
         "rate: 1 added, 0 unchanged",
         "prepaid_account: 1 added, 0 unchanged",
+        "prepaid_charges: 1 booked",
         "written in one transaction",
     ]
     # Student C pays for themselves: no relation, the contact and the mark go to the student.
@@ -273,12 +296,13 @@ async def test_apply_writes_the_file_and_a_second_run_changes_no_row(
     assert await _snapshot(session) == after_first
     assert opened == [(True, "SERIALIZABLE")] * 2
     assert second.code is None
-    assert second.lines[2:7] == [
+    assert second.lines[2:8] == [
         "pays_for: 0 added, 2 unchanged",
         "sevdesk_contact: 0 added, 1 unchanged",
         "manual_billing: 0 added, 1 unchanged",
         "rate: 0 added, 1 unchanged",
         "prepaid_account: 0 added, 1 unchanged",
+        "prepaid_charges: 0 booked",
     ]
 
 

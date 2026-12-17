@@ -272,6 +272,8 @@ async def test_two_overlapping_ticks_charge_the_lesson_once(db: Database, studen
         pytest.param("untick", "write", False, [False], True, id="untick before the close"),
         pytest.param("void", "close", True, [True], True, id="void after the close"),
         pytest.param("void", "write", False, [True], False, id="void before the close"),
+        pytest.param("adjust", "close", True, [], None, id="adjust after the close"),
+        pytest.param("adjust", "write", False, [], True, id="adjust before the close"),
     ],
 )
 async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_closed(
@@ -285,13 +287,13 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
 ):
     """The close (`close_prepaid_account`) takes the account `FOR UPDATE`, then reads its balance in a statement of
     its own. A write that meets a close under way waits for it and finds the account closed: a tick charges nothing -
-    its lesson routes to the invoice -, an untick is `lesson_charged` and a void of an adjustment
+    its lesson routes to the invoice -, an untick is `lesson_charged`, and an adjustment or the void of one
     `prepaid_account_not_settled`, and the closed account stays at 0. A close that meets a write under way waits for
     it, reads the balance the write left and is `prepaid_account_not_settled`. Before an untick or a void, the account
     holds the lesson's charge and an adjustment that settles it."""
     account_id, lesson_id = await _prepaid_lesson(db, students[0])
     entry_id = None
-    if write != "tick":
+    if write in ("untick", "void"):
         async with db.session() as setup:
             await _tick(setup, lesson_id)
             entry = await prepaid.add_adjustment(
@@ -304,14 +306,24 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
         await prepaid.close_prepaid_account(closing, account_id, today=date(2026, 4, 1))
 
     async def change() -> None:
-        if write == "void":
+        nonlocal entry_id
+        if write == "adjust":
+            entry = await prepaid.add_adjustment(
+                writing, account_id, amount_cents=500, note="Synthetic", effective_on=date(2026, 3, 2), **PRINCIPAL
+            )
+            entry_id = entry.id
+        elif write == "void":
             assert entry_id is not None
             await prepaid.void_adjustment(writing, account_id, entry_id, reason="Synthetic")
         else:
             status = LessonStatus.HELD if write == "tick" else LessonStatus.PLANNED
             await lessons.update_lesson(writing, lesson_id, status=status, charging=CHARGING)
 
-    refused = {"untick": LessonChargedError, "void": PrepaidAccountNotSettledError}
+    refused = {
+        "untick": LessonChargedError,
+        "void": PrepaidAccountNotSettledError,
+        "adjust": PrepaidAccountNotSettledError,
+    }
     try:
         if first == "close":
             await close()

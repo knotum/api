@@ -31,7 +31,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import ScalarSelect, func, select, update
+from sqlalchemy import ColumnElement, ScalarSelect, and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -181,12 +181,7 @@ async def settle_account(session: AsyncSession, account_id: uuid.UUID, *, chargi
     lessons = list(
         await session.scalars(
             select(Lesson)
-            .where(
-                Lesson.payer_party_id == account.payer_party_id,
-                Lesson.billable,
-                Lesson.starts_at >= berlin_midnight(account.opened_on),
-                ~active_charge(),
-            )
+            .where(_unsettled(account.payer_party_id, account.opened_on))
             .order_by(Lesson.id)
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -197,6 +192,23 @@ async def settle_account(session: AsyncSession, account_id: uuid.UUID, *, chargi
         (lesson for lesson in lessons if lesson.id in charged), key=lambda lesson: (lesson.starts_at, lesson.id)
     )
     return Settlement(account, tuple(lesson.id for lesson in in_order))
+
+
+async def count_unsettled(session: AsyncSession, payer_party_id: uuid.UUID, *, opened_on: date) -> int:
+    """How many lessons an account opened for the payer on ``opened_on`` would charge (``settle_account``), for a
+    payer without an open account and with no close after that day."""
+    count = await session.scalar(select(func.count()).select_from(Lesson).where(_unsettled(payer_party_id, opened_on)))
+    return count or 0
+
+
+def _unsettled(payer_party_id: uuid.UUID, opened_on: date) -> ColumnElement[bool]:
+    """The billable lessons of the payer from the Berlin day ``opened_on`` without an active charge."""
+    return and_(
+        Lesson.payer_party_id == payer_party_id,
+        Lesson.billable,
+        Lesson.starts_at >= berlin_midnight(opened_on),
+        ~active_charge(),
+    )
 
 
 async def settle_prepaid(session: AsyncSession, lesson: Lesson, *, charging: Charging, reprice: bool = False) -> None:
@@ -420,8 +432,8 @@ async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *,
     """Close the account at balance 0 (decision S); any other balance is ``PrepaidAccountNotSettledError``, and an
     unknown id ``PrepaidAccountNotFoundError``. A closed account is answered as it is.
 
-    ``closed_on`` is the first day after the window: the Berlin day ``today``, or later if the account opened later or
-    a lesson charged to it lies on or after today - then the day after that lesson's Berlin day -, so the window holds
+    ``closed_on`` is the first day after the window, the latest of: the Berlin day ``today``; ``opened_on``, if the
+    account opens later; and the day after the Berlin day of the last lesson charged to it, so the window holds
     every lesson that counts on it, as ``_priced_as_charged`` reads it. An entry places no bound: it routes nothing.
     From the close on, the payer's lessons go to the invoice, those found later inside the window included: a closed
     account routes nothing (``prepaid_windows``).

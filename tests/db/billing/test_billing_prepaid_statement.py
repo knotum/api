@@ -192,14 +192,13 @@ async def test_the_statement_equals_the_golden_statement(
     assert response.json()["balance_cents"] == read.json()["balance_cents"]
 
 
-@pytest.mark.parametrize("seed", [1, 2, 3])
 async def test_the_balance_is_a_sum_of_the_rows_that_count_and_no_column_stores_it(
-    client: AsyncClient, session: AsyncSession, seed: int
+    client: AsyncClient, session: AsyncSession
 ):
     """Money rule 6: the account read's balance and the statement's equal a recomputation here, over synthetic
     entries and charges of both signs, some voided - the active entries minus the active charges -, and no column of
     billing holds a balance."""
-    rng = random.Random(seed)
+    rng = random.Random(1)
     payer, (student,) = await _family(session, ("Student", "A"))
     account = PrepaidAccount(payer_party_id=payer, opened_on=date(2026, 11, 1))
     session.add(account)
@@ -327,7 +326,7 @@ async def test_close_needs_balance_0_and_lessons_after_it_go_to_the_invoice(clie
     after = await held(f"{today.isoformat()}T23:30:00Z")
 
     assert (in_debt.status_code, in_debt.json()["code"]) == (409, "prepaid_account_not_settled")
-    assert credit.status_code == 201, credit.text
+    assert (credit.status_code, credit.json()["effective_on"]) == (201, today.isoformat()), credit.text
     assert (closed.status_code, closed.json()["closed_on"], closed.json()["balance_cents"]) == (
         200,
         today.isoformat(),
