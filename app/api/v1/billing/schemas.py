@@ -1150,6 +1150,9 @@ class InvoiceResponse(ApiModel):
     top-up."""
     topup_minutes: int | None
     """A top-up's positions' minutes summed - the credit bought, in minutes; `null` for `lessons`."""
+    hours_total: str | None
+    """A top-up's hours from its positions, as an exact decimal string (`2`, `1.25`): `topup_minutes` / 60; `null`
+    for `lessons`. The credit left in hours is the account's `hours_left`."""
     total_cents: int
     """The sum of the invoice's positions as the knotum API sent them, in cents."""
     sevdesk_total_cents: int | None
@@ -1203,6 +1206,7 @@ class InvoiceResponse(ApiModel):
             delivery_until=invoice.delivery_until,
             lesson_count=read.lesson_count,
             topup_minutes=read.topup_minutes,
+            hours_total=read.hours_total,
             total_cents=invoice.total_cents,
             sevdesk_total_cents=invoice.sevdesk_total_cents,
             drift=invoice.drift,
@@ -1827,6 +1831,11 @@ class PrepaidAccountResponse(ApiModel):
     """The hint to remind the family of a top-up: the balance is one hour or less at the highest rate valid today in
     `Europe/Berlin` among `students` (the default rate for a student without one, and without students). Never while a
     top-up is pending, never on a closed account. No threshold is stored."""
+    hours_left: str | None
+    """The balance in hours at the rate `low_credit` uses, as an exact decimal string (`2`, `0.75`, `-1.25`): whole
+    quarter hours rounded down, so it never shows more than the balance pays, and a negative balance shows the quarter
+    hours that cover its minus. Computed at the request, never stored; `balance_cents` stays the account's money.
+    `null` when that rate is 0. A closed account shows `0`: it closed at balance 0."""
 
     @classmethod
     def from_model(cls, read: PrepaidAccountRead) -> Self:
@@ -1843,6 +1852,7 @@ class PrepaidAccountResponse(ApiModel):
             students=[PrepaidAccountStudent.from_model(student) for student in read.students],
             topup_pending=read.topup_pending,
             low_credit=read.low_credit,
+            hours_left=read.hours_left,
         )
 
 
