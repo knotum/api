@@ -6,6 +6,7 @@
         "properties": {
           "access_token": {
             "description": "The access token: a signed JWT to send as `Authorization: Bearer <token>`.",
+            "format": "password",
             "title": "Access Token",
             "type": "string"
           },
@@ -29,6 +30,7 @@
           "refresh_token": {
             "anyOf": [
               {
+                "format": "password",
                 "type": "string"
               },
               {
@@ -69,6 +71,7 @@
           },
           "token": {
             "description": "The token. The knotum API stores only its hash, so this is the one time it can be read.",
+            "format": "password",
             "title": "Token",
             "type": "string"
           }
@@ -1067,6 +1070,7 @@
       "CreatedClientSecretResponse": {
         "properties": {
           "client_secret": {
+            "format": "password",
             "title": "Client Secret",
             "type": "string"
           },
@@ -4323,7 +4327,18 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -4347,7 +4362,18 @@
                 }
               }
             },
-            "description": "Missing or invalid bearer token"
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -4365,7 +4391,18 @@
                 }
               }
             },
-            "description": "Missing required scope: auth:clients:manage"
+            "description": "Missing required scope: auth:clients:manage",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -4383,7 +4420,18 @@
                 }
               }
             },
-            "description": "Application client not found"
+            "description": "Application client not found",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -4407,7 +4455,18 @@
                 }
               }
             },
-            "description": "Request validation failed"
+            "description": "Request validation failed",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5551,7 +5610,18 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -5587,7 +5657,18 @@
                 }
               }
             },
-            "description": "Unsupported grant_type / Invalid requested scope / Invalid credentials or refresh token / Client may not use this grant"
+            "description": "Unsupported grant_type / Invalid requested scope / Invalid credentials or refresh token / Client may not use this grant",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -5605,7 +5686,18 @@
                 }
               }
             },
-            "description": "Invalid client credentials"
+            "description": "Invalid client credentials",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -5639,7 +5731,18 @@
                 }
               }
             },
-            "description": "A required parameter is missing"
+            "description": "A required parameter is missing",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Create Token",
@@ -6295,7 +6398,18 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -6319,7 +6433,18 @@
                 }
               }
             },
-            "description": "Missing or invalid bearer token"
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -6337,7 +6462,18 @@
                 }
               }
             },
-            "description": "Missing required scope: auth:users:manage"
+            "description": "Missing required scope: auth:users:manage",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -6355,7 +6491,18 @@
                 }
               }
             },
-            "description": "User account not found"
+            "description": "User account not found",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -6373,7 +6520,18 @@
                 }
               }
             },
-            "description": "The state of the user account does not allow this"
+            "description": "The state of the user account does not allow this",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -6397,7 +6555,18 @@
                 }
               }
             },
-            "description": "Request validation failed"
+            "description": "Request validation failed",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6443,7 +6612,18 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -6467,7 +6647,18 @@
                 }
               }
             },
-            "description": "Missing or invalid bearer token"
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -6485,7 +6676,18 @@
                 }
               }
             },
-            "description": "Missing required scope: auth:users:manage"
+            "description": "Missing required scope: auth:users:manage",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -6503,7 +6705,18 @@
                 }
               }
             },
-            "description": "User account not found"
+            "description": "User account not found",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -6521,7 +6734,18 @@
                 }
               }
             },
-            "description": "The state of the user account does not allow this"
+            "description": "The state of the user account does not allow this",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -6545,7 +6769,18 @@
                 }
               }
             },
-            "description": "Request validation failed"
+            "description": "Request validation failed",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6591,7 +6826,18 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -6615,7 +6861,18 @@
                 }
               }
             },
-            "description": "Missing or invalid bearer token"
+            "description": "Missing or invalid bearer token",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -6633,7 +6890,18 @@
                 }
               }
             },
-            "description": "Missing required scope: auth:users:manage"
+            "description": "Missing required scope: auth:users:manage",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -6651,7 +6919,18 @@
                 }
               }
             },
-            "description": "User account not found"
+            "description": "User account not found",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -6669,7 +6948,18 @@
                 }
               }
             },
-            "description": "The state of the user account does not allow this"
+            "description": "The state of the user account does not allow this",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "422": {
             "content": {
@@ -6693,7 +6983,18 @@
                 }
               }
             },
-            "description": "Request validation failed"
+            "description": "Request validation failed",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store`: the operation answers with a plaintext secret, and no cache may keep any of its responses.",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [

@@ -724,6 +724,8 @@ declaration. The full rules, with the *why*, are in the
 - **Lists** take a `PageParams` subclass (`limit`, `offset`, filters; unknown parameters are a
   `422`) and return `Page[Item]` - never a bare array.
 - **Schemas** derive from `ApiModel`: a docstring under a field becomes its OpenAPI description.
+- **Plaintext secrets** in a response are typed `PlaintextSecret` (`no_store.py`): every response of such a route
+  says `Cache-Control: no-store`, and `customize_openapi` declares the header on each of them.
 
 ## Release and deploy
 
