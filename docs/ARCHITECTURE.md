@@ -606,9 +606,10 @@ payment page's client, in no role and never vouched.
   columns only.
 - **Invoice actions.** `POST /billing/invoices/{invoice_id}/reconcile`, `.../refresh`, `.../discard`,
   `.../mark-cancelled` and `.../accept-sevdesk-amount` (`invoice_actions.py`, `billing:write`) take the request's
-  session: each but `accept-sevdesk-amount` locks the invoice row
+  session: each locks the invoice row
   `FOR UPDATE` - so two actions, and the create's outcome, run one after the other - reads sevDesk under the lock and
-  decides in the request's transaction; none locks a lesson. A read that fails or is incomplete is
+  decides in the request's transaction; `accept-sevdesk-amount` alone reads sevDesk first and locks after its read,
+  then reads the row again. None locks a lesson. A read that fails or is incomplete is
   `sevdesk_unavailable` and changes nothing; an action that does not fit the state is `invoice_state` (`409`). Reconcile
   (`pending` or `unknown`) reads the invoices of the contact frozen on the invoice whole: candidates are `RE` invoices of any
   status no invoice row names, created by sevDesk at most `CANDIDATE_LEAD` (five minutes) before the row; one whose sum and
@@ -709,21 +710,23 @@ payment page's client, in no role and never vouched.
   with its `topup_position` rows (`_sent_positions` in `invoice_actions.py`); the list carries `kind`,
   `prepaid_account_id` and `topup_minutes` and filters by `kind`, the detail answers the rows as positions. A
   position keeps its child from being deleted (`topup_position` in `EXTERNAL_LINKS`).
-- **Credit at issue.** A refresh - the route's or the job's - that sees a top-up issued posts its credit in the same
-  transaction (`post_topup_credit` in `prepaid.py`): one `topup` entry with sevDesk's gross sum and its invoice date
-  (`PaymentRead.invoice_on`), `ON CONFLICT DO NOTHING` on `uq_prepaid_entry_invoice_active`, so a second refresh posts
-  nothing; the account is held `FOR KEY SHARE`, and a closed account or a sum of 0 or below posts nothing and warns.
-  An issued top-up's refresh sets no `drift` (`_store_read`): `sevdesk_amount_differs` (`amount_differs_expression` in
-  `payment_state.py`: an issued top-up whose active credit is not `sevdesk_gross_cents`, none included) takes its
-  place in the item and in `attention`. `POST /billing/invoices/{invoice_id}/accept-sevdesk-amount`
-  (`accept_sevdesk_amount`) reads sevDesk first without a row lock, then locks the invoice, stores the read as a
-  refresh does and rebooks with the gross sum read (`rebook_topup_credit`: void and post in one transaction; the same
-  sum changes nothing; a closed account is `prepaid_account_not_settled`, a sum of 0 or below `invoice_state`). An
-  item's `unpaid_over_14_days` (`unpaid_too_long_expression`) flags a top-up still owed more than 14 days after its
-  invoice date; the statement's top-up row carries it and its invoice's display state as the payment badge. The account
-  read's `topup_pending` and `low_credit` (`topup_pending` and `low_credit` in `prepaid.py`: open, no top-up pending,
-  the balance at most the highest rate valid today among `paid_students`, the CRM's one rule of `students_paid_by`, or
-  the default rate) are SQL expressions the item and the filter `low_credit` both select.
+- **Credit at issue.** A refresh - the route's or the job's - of an issued top-up whose read shows it issued too (a
+  top-up reset to a draft in sevDesk posts nothing) posts its credit in the same transaction (`post_topup_credit` in
+  `prepaid.py`): one `topup` entry with sevDesk's gross sum and its invoice date (`PaymentRead.invoice_on`), `ON
+  CONFLICT DO NOTHING` on `uq_prepaid_entry_invoice_active`, so a second refresh posts nothing; the account is held `FOR
+  KEY SHARE`, and a closed account or a sum of 0 or below posts nothing and warns. An issued top-up's refresh sets no
+  `drift` (`_store_read`): `sevdesk_amount_differs` (`amount_differs_expression` in `payment_state.py`: an issued top-up
+  whose active credit is not `sevdesk_gross_cents`, none included) takes its place in the item and in `attention`. `POST
+  /billing/invoices/{invoice_id}/accept-sevdesk-amount` (`accept_sevdesk_amount`) reads sevDesk first without a row
+  lock, then locks the invoice, stores the read as a refresh does and rebooks with the gross sum read
+  (`rebook_topup_credit`: void and post in one transaction; the same sum changes nothing; a closed account is
+  `prepaid_account_not_settled`, a sum of 0 or below `invoice_state`). An item's `unpaid_over_14_days`
+  (`unpaid_too_long_expression`) flags a top-up still owed more than 14 days after its invoice date - its active
+  credit's `effective_on`, sevDesk's, else the draft's; the statement's top-up row carries it and its invoice's display
+  state as the payment badge. The account read's `topup_pending` and `low_credit` (`topup_pending` and `low_credit` in
+  `prepaid.py`: open, no top-up pending, the balance at most the highest rate valid today among `paid_students`, the
+  CRM's one rule of `students_paid_by`, or the default rate) are SQL expressions the item and the filter `low_credit`
+  both select.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no

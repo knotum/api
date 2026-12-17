@@ -15,6 +15,8 @@ from sqlalchemy import delete, select, text
 from app.core.db import Database
 from app.core.db.models import (
     Invoice,
+    InvoiceKind,
+    InvoiceState,
     Lesson,
     LessonCharge,
     LessonStatus,
@@ -61,9 +63,9 @@ async def students(db: Database) -> AsyncIterator[list[uuid.UUID]]:
     finally:
         async with db.session() as cleanup:
             await cleanup.execute(delete(LessonCharge).where(LessonCharge.student_party_id.in_(ids)))
-            await cleanup.execute(delete(Invoice).where(Invoice.payer_party_id.in_(ids)))
             accounts = select(PrepaidAccount.id).where(PrepaidAccount.payer_party_id.in_(ids))
             await cleanup.execute(delete(PrepaidEntry).where(PrepaidEntry.prepaid_account_id.in_(accounts)))
+            await cleanup.execute(delete(Invoice).where(Invoice.payer_party_id.in_(ids)))
             await cleanup.execute(delete(PrepaidAccount).where(PrepaidAccount.payer_party_id.in_(ids)))
             await cleanup.execute(delete(Lesson).where(Lesson.student_party_id.in_(ids)))
             await cleanup.execute(delete(Party).where(Party.id.in_(ids)))
@@ -274,6 +276,8 @@ async def test_two_overlapping_ticks_charge_the_lesson_once(db: Database, studen
         pytest.param("void", "write", False, [True], False, id="void before the close"),
         pytest.param("adjust", "close", True, [], None, id="adjust after the close"),
         pytest.param("adjust", "write", False, [], True, id="adjust before the close"),
+        pytest.param("credit", "close", True, [], None, id="credit at issue after the close"),
+        pytest.param("credit", "write", False, [], True, id="credit at issue before the close"),
     ],
 )
 async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_closed(
@@ -288,7 +292,8 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
     """The close (`close_prepaid_account`) takes the account `FOR UPDATE`, then reads its balance in a statement of
     its own. A write that meets a close under way waits for it and finds the account closed: a tick charges nothing -
     its lesson routes to the invoice -, an untick is `lesson_charged`, and an adjustment or the void of one
-    `prepaid_account_not_settled`, and the closed account stays at 0. A close that meets a write under way waits for
+    `prepaid_account_not_settled`, and the closed account stays at 0; a top-up's credit at issue (SFP-2b) posts
+    nothing. A close that meets a write under way waits for
     it, reads the balance the write left and is `prepaid_account_not_settled`. Before an untick or a void, the account
     holds the lesson's charge and an adjustment that settles it."""
     account_id, lesson_id = await _prepaid_lesson(db, students[0])
@@ -300,6 +305,26 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
                 setup, account_id, amount_cents=3000, note="Synthetic", effective_on=date(2026, 3, 1), **PRINCIPAL
             )
             entry_id = entry.id
+    topup_id = None
+    if write == "credit":
+        async with db.session() as setup:
+            topup = Invoice(
+                payer_party_id=students[0],
+                state=InvoiceState.ISSUED,
+                kind=InvoiceKind.TOPUP,
+                prepaid_account_id=account_id,
+                sevdesk_contact_id="1",
+                sevdesk_invoice_id="9001",
+                invoice_date=date(2026, 3, 2),
+                delivery_from=date(2026, 3, 2),
+                head_text="Synthetic head",
+                foot_text="Synthetic foot",
+                total_cents=500,
+                **PRINCIPAL,
+            )
+            setup.add(topup)
+            await setup.flush()
+            topup_id = topup.id
     closing, writing = db.session_factory(), db.session_factory()
 
     async def close() -> None:
@@ -312,6 +337,13 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
                 writing, account_id, amount_cents=500, note="Synthetic", effective_on=date(2026, 3, 2), **PRINCIPAL
             )
             entry_id = entry.id
+        elif write == "credit":
+            topup = await writing.get(Invoice, topup_id, with_for_update=True)
+            assert topup is not None
+            await prepaid.post_topup_credit(
+                writing, topup, amount_cents=500, effective_on=date(2026, 3, 2), **PRINCIPAL
+            )
+            entry_id = await writing.scalar(select(PrepaidEntry.id).where(PrepaidEntry.invoice_id == topup_id))
         elif write == "void":
             assert entry_id is not None
             await prepaid.void_adjustment(writing, account_id, entry_id, reason="Synthetic")

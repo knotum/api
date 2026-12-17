@@ -138,8 +138,10 @@ async def _account(session: AsyncSession, payer: uuid.UUID) -> uuid.UUID:
 
 
 async def _credited(session: AsyncSession, account: uuid.UUID, payer: uuid.UUID, **fields: Any) -> Invoice:
-    """The invoice of the fields; a top-up on the account, with its credit entries."""
+    """The invoice of the fields; a top-up on the account, with its credit entries - dated ``credited_on``, sevDesk's
+    invoice date, else the draft's."""
     credits = fields.pop("credits", ())
+    credited_on = fields.pop("credited_on", None)
     if fields.get("kind") is InvoiceKind.TOPUP:
         fields["prepaid_account_id"] = account
     invoice = await _invoice(session, payer, **fields)
@@ -148,7 +150,7 @@ async def _credited(session: AsyncSession, account: uuid.UUID, payer: uuid.UUID,
             prepaid_account_id=account,
             kind=PrepaidEntryKind.TOPUP,
             amount_cents=amount,
-            effective_on=invoice.invoice_date,
+            effective_on=credited_on or invoice.invoice_date,
             invoice_id=invoice.id,
             voided_at=NOW if voided else None,
             principal_type="application",
@@ -306,27 +308,50 @@ async def test_the_detail_names_each_positions_student_counts_voided_charges_and
 
 
 @pytest.mark.parametrize(
-    ("fields", "badge", "flagged"),
+    ("fields", "badge", "flagged", "credited_on"),
     [
-        (_issued(200, 6000, 0, TODAY + timedelta(days=1), invoice_date=TODAY - timedelta(days=14)), "open", False),
-        (_issued(200, 6000, 0, TODAY - timedelta(days=1), invoice_date=TODAY - timedelta(days=15)), "overdue", True),
+        (
+            _issued(200, 6000, 0, TODAY + timedelta(days=1), invoice_date=TODAY - timedelta(days=14)),
+            "open",
+            False,
+            None,
+        ),
+        (
+            _issued(200, 6000, 0, TODAY - timedelta(days=1), invoice_date=TODAY - timedelta(days=15)),
+            "overdue",
+            True,
+            None,
+        ),
         (
             _issued(750, 6000, 2000, TODAY + timedelta(days=1), invoice_date=TODAY - timedelta(days=20)),
             "partly_paid",
             True,
+            None,
         ),
-        (_issued(1000, 6000, 6000, TODAY - timedelta(days=16), invoice_date=TODAY - timedelta(days=30)), "paid", False),
+        (
+            _issued(1000, 6000, 6000, TODAY - timedelta(days=16), invoice_date=TODAY - timedelta(days=30)),
+            "paid",
+            False,
+            None,
+        ),
+        (
+            _issued(200, 6000, 0, TODAY + timedelta(days=1), invoice_date=TODAY - timedelta(days=20)),
+            "open",
+            False,
+            TODAY - timedelta(days=10),
+        ),
     ],
-    ids=["owed for 14 days", "owed for 15 days", "partly paid for 20 days", "paid"],
+    ids=["owed for 14 days", "owed for 15 days", "partly paid for 20 days", "paid", "issued later in sevDesk"],
 )
 async def test_a_topup_shows_its_payment_badge_and_is_flagged_when_owed_more_than_14_days(
-    session: AsyncSession, fields: dict[str, Any], badge: str, flagged: bool
+    session: AsyncSession, fields: dict[str, Any], badge: str, flagged: bool, credited_on: date | None
 ):
     """Credit accounts: status 750 and 1000 show as a badge on the statement's top-up; a top-up still owed more than 14
-    days after its invoice date is flagged on the invoice and on the statement alike."""
+    days after its invoice date - sevDesk's, the day its credit counts from - is flagged on the invoice and on the
+    statement alike."""
     payer = await _payer(session)
     account = await _account(session, payer)
-    invoice = await _credited(session, account, payer, **_topup((6000, False), **fields))
+    invoice = await _credited(session, account, payer, credited_on=credited_on, **_topup((6000, False), **fields))
 
     [read], _ = await list_invoices(session, limit=50, offset=0, now=NOW, payer_id=payer)
     statement = await prepaid_statement(session, account, now=NOW)
