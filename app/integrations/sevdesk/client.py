@@ -139,6 +139,15 @@ class SevdeskClient:
         return self._settings.hour_unit_id
 
     @property
+    def contact_person_id(self) -> int | None:
+        """The user a draft names as its contact person (``SEVDESK__CONTACT_PERSON_ID``); ``None`` while unset, and
+        ``save_invoice`` refuses."""
+        return self._settings.contact_person_id
+
+    writes_in_process = False
+    """A saved draft exists in sevDesk, not in this process (the fake's is ``True``)."""
+
+    @property
     def http(self) -> IntegrationHttp:
         """The guarded HTTP client of the confirmed account, for the calls this client does not model (the spike's)."""
         self._ensure_confirmed()

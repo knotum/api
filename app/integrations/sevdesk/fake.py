@@ -41,6 +41,8 @@ FAKE_CONTACTS = (Contact(id=9101, customer_number="9101"), Contact(id=9102, cust
 """The fake's contacts, which ``just seed-demo`` links to its two payers."""
 FAKE_HOUR_UNIT_ID = 9201
 """The fake's unit of a position counted in hours."""
+FAKE_CONTACT_PERSON_ID = 9202
+"""The fake's contact person, whom no draft it saves names."""
 FAKE_INVOICE_IDS = (10**9, 2**31 - 1)
 """The range a saved draft's id is drawn from: an ``invoice`` row keeps a sevDesk id once, and the fake keeps no
 count across processes."""
@@ -52,6 +54,9 @@ class FakeSevdeskClient:
     plans_writes = False
     """The fake saves what it is given: there is no ``dry_run`` in the mode ``fake``."""
     hour_unit_id: int | None = FAKE_HOUR_UNIT_ID
+    contact_person_id: int | None = FAKE_CONTACT_PERSON_ID
+    writes_in_process = True
+    """A saved draft lives in this client only: the create refuses the fake on a database that is not local."""
 
     def __init__(self, *, parts: Iterable[Part] = FAKE_PARTS, contacts: Iterable[Contact] = FAKE_CONTACTS) -> None:
         self._parts = tuple(parts)

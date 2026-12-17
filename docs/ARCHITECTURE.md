@@ -551,17 +551,19 @@ payment page's client, in no role and never vouched.
   what the create will compare (PD2). A blocked preview has no invoice and no fingerprint.
 - **Invoice create.** `POST /billing/invoices` (`create_invoice` in `invoice_create.py`, `billing:write`) is the one
   billing endpoint that takes the `Database` (`BillingDatabase` in `params.py`, architecture test) instead of the
-  request's session, as ADR 0010 asks: a first session locks the lessons (`FOR UPDATE`, in id order) - one with an
-  active charge is `lesson_charged` -, repeats the preview on one sevDesk client - a blocker is `invoice_blocked`, a
-  fingerprint that differs `preview_outdated` - and commits a `pending` invoice with one charge per position. Then
-  `saveInvoice` leaves once, never repeated; the draft's request (`invoice_draft`) sets no `customerInternalNote`
-  (decision R) and names each position by its part's name (PD4). A second session stores the outcome only on a row
-  still `pending`: `failed`, its charges voided, for a `4xx` or a refusal before sending, `created` with the read-back
-  for a `2xx`, else `unknown` with the charges kept. The read-back sets `drift` unless sevDesk's `sumNet`, the sum of
-  its positions and the local total agree to the cent; a read-back that fails sets it too. In `dry_run` the create
-  answers `200` with the `PlannedDraft` - the planned invoice and the request - and stores and sends nothing (PD10).
-  `GET /billing/invoices` and `GET /billing/invoices/{invoice_id}` (`invoices.py`, `billing:read`) read the stored
-  invoices, newest invoice date first.
+  request's session, as ADR 0010 asks. Before anything is stored it refuses (`sevdesk_refused`) a client that could not
+  send the draft - no `SEVDESK__HOUR_UNIT_ID` or `SEVDESK__CONTACT_PERSON_ID` - and the fake client on a database that
+  is not local (`local_host_class`), whose drafts exist only in memory. Then a first session locks the lessons (`FOR
+  UPDATE`, in id order) - one with an active charge is `lesson_charged` -, repeats the preview on one sevDesk client - a
+  blocker is `invoice_blocked`, a fingerprint that differs `preview_outdated` - and commits a `pending` invoice with one
+  charge per position. Then `saveInvoice` leaves once, never repeated; the draft's request (`invoice_draft`) sets no
+  `customerInternalNote` (decision R) and names each position by its part's name (PD4). A second session stores the
+  outcome only on a row still `pending`: `failed`, its charges voided, for a `4xx` or a refusal before sending,
+  `created` with the read-back for a `2xx`, else `unknown` with the charges kept. The read-back sets `drift` unless
+  sevDesk's `sumNet`, the sum of its positions and the local total agree to the cent; a read-back that fails sets it
+  too. In `dry_run` the create answers `200` with the `PlannedDraft` - the planned invoice and the request - and stores
+  and sends nothing (PD10); a `201` carries the invoice's `Location`. `GET /billing/invoices` and `GET
+  /billing/invoices/{invoice_id}` (`invoices.py`, `billing:read`) read the stored invoices, newest invoice date first.
 - **Payer blocks and deferrals.** `GET /billing/billable-payers` (`list_payer_blocks` in `blocks.py`) groups the open
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so

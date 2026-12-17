@@ -18,7 +18,16 @@ from app.services.billing.errors import (
     SevdeskUnavailableError,
 )
 
-from .params import BillableLessonListQuery, BillingConfig, BillingDatabase, BillingWriter, InvoiceId, PartIds, Sevdesk
+from .params import (
+    INVOICE_LOCATION,
+    BillableLessonListQuery,
+    BillingConfig,
+    BillingDatabase,
+    BillingWriter,
+    InvoiceId,
+    PartIds,
+    Sevdesk,
+)
 from .schemas import (
     InvoiceCreateRequest,
     InvoicePreviewRequest,
@@ -129,10 +138,12 @@ async def create_invoice(
     state the call proved: `created` - read back, `drift` set when sevDesk's sum differs from the one sent or could
     not be read -, `failed` when sevDesk rejected the draft or it was never sent (the lessons are open again), or
     `unknown` when the outcome is not proven (the lessons stay charged until a reconcile decides). In `dry_run` it
-    answers `200` with the planned draft and the request it would have sent, and stores nothing.
+    answers `200` with the planned draft and the request it would have sent, and stores nothing. The `Location` header
+    of a `201` points to the invoice.
 
     A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a configuration that is refused -
-    no token, the account not confirmed, no hour unit - `sevdesk_refused`."""
+    no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a database that is not
+    local - `sevdesk_refused`."""
     created = await create_service.create_invoice(
         database,
         sevdesk,
@@ -147,6 +158,7 @@ async def create_invoice(
     if isinstance(created, create_service.PlannedDraft):
         response.status_code = status.HTTP_200_OK
         return PlannedDraftResponse.from_model(created)
+    response.headers["Location"] = INVOICE_LOCATION.format(invoice_id=created.id)
     return InvoiceResponse.from_model(created)
 
 
