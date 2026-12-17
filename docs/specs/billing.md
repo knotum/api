@@ -3055,8 +3055,10 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
   revision `0032_billing_invoice_payment` also stores `sumGross` (`sevdesk_gross_cents`, proposed in this slice's PR:
   `open_cents` counts from it, and no other column holds it) and adds `ck_invoice_payment_read` (paid amount, gross sum
   and due day stored together) and `ck_invoice_sevdesk_paid_cents`; its downgrade refuses while an invoice holds a
-  payment state. A read without an invoice date, a gross sum or a paid amount, or with a paid amount below 0, is
-  `sevdesk_unavailable` and stores nothing._
+  payment state. An issued invoice's read without an invoice date, a gross sum or a paid amount, with a paid amount
+  below 0 or a `timeToPay` that is no whole number of days, is `sevdesk_unavailable` and stores nothing; a draft's
+  such read stores no payment state. `timeToPay`, `payDate` and `sendDate` stay raw on `Invoice` and are parsed only
+  by the refresh (`payment_read`), so a listing never fails on them._
 - _Tests that change:_ the refresh tests of SF6-2 gain the stored fields.
 - _Tests:_ BIL-16, BIL-31, MIG-1 to MIG-4.
 - _Acceptance criteria:_

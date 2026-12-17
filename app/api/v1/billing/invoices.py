@@ -224,8 +224,9 @@ async def refresh_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Se
     `drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is
     cleared when they agree again. A refresh never changes a lesson's charge. An invoice without a sevDesk draft, and
     one sevDesk does not know - a draft deleted there, which `discard` then records - are `invoice_state`; a sevDesk
-    read that fails is `sevdesk_unavailable` and stores nothing, and so is a read that lacks the invoice date, the
-    gross sum or the paid amount."""
+    read that fails is `sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the
+    invoice date, the gross sum or the paid amount, or reports a paid amount below 0 or a payment term that is no
+    whole number of days; a draft's such read stores no payment state and answers as usual."""
     refreshed = await actions_service.refresh_invoice(session, sevdesk, invoice_id)
     return InvoiceRefreshResponse.from_model(await _read(session, invoice_id), refreshed.differences)
 

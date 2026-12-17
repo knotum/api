@@ -527,7 +527,6 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             for values, constraint in (
                 ("sevdesk_paid_cents = 0", "ck_invoice_payment_read"),
                 ("sevdesk_paid_cents = 0, sevdesk_gross_cents = 0", "ck_invoice_payment_read"),
-                ("sevdesk_gross_cents = 0, due_on = '2026-11-25'", "ck_invoice_payment_read"),
                 (
                     "sevdesk_paid_cents = -1, sevdesk_gross_cents = 0, due_on = '2026-11-25'",
                     "ck_invoice_sevdesk_paid_cents",

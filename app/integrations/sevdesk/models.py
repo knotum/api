@@ -7,10 +7,11 @@ so a person's name, address or bank data is never read where it is not needed; a
 value and a ``float`` are refused, never rounded.
 """
 
+from datetime import datetime
 from decimal import Decimal, DecimalException, Inexact, localcontext
 from typing import Annotated
 
-from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, NonNegativeInt, StrictInt
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
 from pydantic.alias_generators import to_camel
 
 
@@ -58,6 +59,15 @@ def _cents(euros: object) -> int:
 
 type Money = Annotated[StrictInt, BeforeValidator(_cents)]
 """An amount in ``int`` cents, parsed exactly from the euros sevDesk sends; a read type, never fed cents."""
+
+
+def _as_text(value: object) -> object:
+    """A field sevDesk sends as a string or a number, kept as the text it reads."""
+    return str(value) if isinstance(value, int) and not isinstance(value, bool) else value
+
+
+type RawText = Annotated[str, BeforeValidator(_as_text)]
+"""A value kept as sevDesk sent it and parsed only where it is used, so a listing never fails on it."""
 
 
 class BookkeepingVersion(SevdeskModel):
@@ -120,19 +130,20 @@ class Invoice(SevdeskObject):
     status: int
     contact: ObjectRef
     contact_person: ObjectRef | None = None
-    invoice_date: AwareDatetime | None = None
-    time_to_pay: NonNegativeInt | None = None
+    invoice_date: datetime | None = None
+    time_to_pay: RawText | None = None
     """The payment term in days, as the string ``"14"``, or ``null`` - as every issued invoice of SP-SD's run reads
-    (``read-back-158``, Q31)."""
+    (``read-back-158``, Q31). Kept raw: only a refresh parses it (``payment_read``), so an older invoice with another
+    value never breaks a listing."""
     tax_rule: ObjectRef | None = None
     small_settlement: bool | None = None
     sum_net_cents: Money | None = Field(default=None, alias="sumNet")
     sum_gross_cents: Money | None = Field(default=None, alias="sumGross")
     paid_amount_cents: Money | None = Field(default=None, alias="paidAmount")
     """What has been paid; sevDesk sends it as a JSON number (Q14), which ``Reply.json`` reads as a ``Decimal``."""
-    pay_date: AwareDatetime | None = None
+    pay_date: datetime | None = None
     """The day sevDesk records the invoice as paid; ``None`` until then, a part payment included (``read-back-195``)."""
-    send_date: AwareDatetime | None = None
+    send_date: datetime | None = None
     """When the invoice was sent or marked sent."""
     customer_internal_note: str | None = None
     origin: ObjectRef | None = None

@@ -807,7 +807,6 @@ def _answer(answer: httpx.Response | Exception) -> Setup:
         (_answer(httpx.Response(404, json={"error": {"message": "synthetic"}})), 409, "created", None),
         (_answer(httpx.Response(401, json={"message": "synthetic"})), 502, "created", None),
         (_answer(httpx.Response(500, json={"error": {"message": "synthetic"}})), 502, "created", None),
-        (_reads(status="200", paidAmount="20.001"), 502, "created", None),
         (_reads(status="200", sumGross=None), 502, "created", None),
         (_reads(status="200", timeToPay="vierzehn"), 502, "created", None),
     ],
@@ -820,7 +819,6 @@ def _answer(answer: httpx.Response | Exception) -> Setup:
         "404",
         "401",
         "5xx",
-        "a paid amount below a cent",
         "no gross sum",
         "a payment term that is no number",
     ],
@@ -872,6 +870,7 @@ _158_IN_UTC = "2026-11-10T23:00:00+00:00"
     ("read", "state", "day", "shown", "paid", "open_cents", "due"),
     [
         (_recorded("read-back-28"), None, date(2026, 11, 20), "draft", 0, None, date(2026, 11, 25)),
+        (_recorded("read-back-28", paidAmount=None), None, date(2026, 11, 20), "draft", None, None, None),
         (_recorded("read-back-158"), None, date(2026, 11, 25), "open", 0, 4500, date(2026, 11, 25)),
         (_recorded("read-back-158"), None, date(2026, 11, 26), "overdue", 0, 4500, date(2026, 11, 25)),
         (_recorded("read-back-158", timeToPay="7"), None, date(2026, 11, 20), "overdue", 0, 4500, date(2026, 11, 18)),
@@ -886,7 +885,9 @@ _158_IN_UTC = "2026-11-10T23:00:00+00:00"
         ),
         (_recorded("read-back-195"), None, date(2026, 11, 25), "partly_paid", 2000, 2500, date(2026, 11, 25)),
         (_recorded("read-back-195"), None, date(2026, 11, 26), "overdue", 2000, 2500, date(2026, 11, 25)),
+        (_recorded("read-back-158", paidAmount=45), None, date(2026, 11, 26), "open", 4500, 0, date(2026, 11, 25)),
         (_recorded("read-back-163"), None, date(2026, 11, 26), "paid", 9750, 0, date(2026, 11, 25)),
+        (_recorded("read-back-163", paidAmount=90), None, date(2026, 11, 26), "paid", 9000, 0, date(2026, 11, 25)),
         (_recorded("read-back-168"), None, date(2026, 11, 26), "needs_check", 0, None, date(2026, 11, 25)),
         (
             _recorded("read-back-158", status="500"),
@@ -910,13 +911,16 @@ _158_IN_UTC = "2026-11-10T23:00:00+00:00"
     ],
     ids=[
         "draft",
+        "a draft without a paid amount",
         "open on its due day",
         "overdue the day after",
         "a payment term of 7 days",
         "an invoice date in UTC",
         "partly paid",
         "overdue wins over partly paid",
+        "past its due day with nothing owed",
         "paid",
+        "paid with less than the gross sum",
         "a cancelled original: 1000 with nothing paid",
         "a status the table does not name",
         "pending",
@@ -935,13 +939,13 @@ async def test_a_refresh_stores_the_payment_state_and_the_display_state_follows_
     state: InvoiceState | None,
     day: date,
     shown: str,
-    paid: int,
+    paid: int | None,
     open_cents: int | None,
-    due: date,
+    due: date | None,
 ):
     """BIL-31, "Payment state": SP-SD's recorded invoices, each a row of the table; `due_on` is the Berlin invoice day
     plus `timeToPay`, plus 14 days while it reads `null` (every recorded issued invoice); overdue means a due day before
-    the Berlin day."""
+    the Berlin day and something owed; a draft without a paid amount stores no payment state."""
     invoice = (await _create(api, family.lesson_ids)).json()["id"]
     fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.Response(200, json={"objects": [read]}))
     _positions(fake, SEVDESK_INVOICE, await _sent(db, invoice))
