@@ -131,7 +131,8 @@ async def get_prepaid_statement(
     """Read a credit account's statement: its top-ups, adjustments and lessons by day - credits before lessons on the
     same day, then by when they were posted - with a running balance, in sections. Each top-up starts a section with
     the carry-over from the one before (negative included), the lessons per child and the remainder; rows before the
-    first top-up form a section without one. Computed at the request; voided rows only with `include_voided`."""
+    first top-up form a section without one if one of them is active. Computed at the request; voided rows only with
+    `include_voided`, and the sections are the same with them and without."""
     statement = await statement_service.prepaid_statement(session, account_id, include_voided=params.include_voided)
     return PrepaidStatementResponse.from_model(statement)
 
@@ -188,9 +189,9 @@ async def void_prepaid_entry(
 )
 async def close_prepaid_account(account_id: AccountId, session: DBSession) -> PrepaidAccountResponse:
     """Close a credit account at balance 0; any other balance is `prepaid_account_not_settled` - settle a minus with a
-    top-up or an adjustment first. `closed_on` becomes today in `Europe/Berlin`, or the day after the account's last
-    charged lesson if that is later. From then on the payer's lessons go to the invoice, those found later inside
-    the closed window included, and a new account may open on or after `closed_on`. A closed account is answered as
-    it is."""
+    top-up or an adjustment first. `closed_on` becomes the latest of today in `Europe/Berlin`, the day the account
+    opened, and the day after the account's last charged lesson. From then on the payer's lessons go to the invoice,
+    those found later inside the closed window included, and a new account may open on or after `closed_on`. A closed
+    account is answered as it is."""
     account = await prepaid_service.close_prepaid_account(session, account_id, today=berlin_day(datetime.now(UTC)))
     return PrepaidAccountResponse.from_model(await prepaid_service.prepaid_account_read(session, account.id))

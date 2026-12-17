@@ -52,8 +52,9 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   - `billing/` - `lessons.py` (the lesson routes), `rates.py` (a student's rates), `payers.py` (payers, sevDesk contact
     links, manual billing, deferrals), `calendar.py` (the calendar import, its occurrences and the aliases),
     `invoices.py` (the open lessons, the preview, the create and the invoice reads), `blocks.py` (the payer blocks and
-    their summary), `prepaid.py` (the credit accounts, their statement, entries and close), `subjects.py` (the subject labels with a sevDesk part),
-    `sync_status.py` (how current billing's copies are), `params.py`, `schemas.py` (see [Billing](#billing)).
+    their summary), `prepaid.py` (the credit accounts, their statement, entries and close), `subjects.py` (the
+    subject labels with a sevDesk part), `sync_status.py` (how current billing's copies are), `params.py`,
+    `schemas.py` (see [Billing](#billing)).
   - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
 - **`app/services/auth/`** - the auth services, same shape as the CRM's: `clients.py`, `scopes.py` (grants
   per mode, `resolve_token_scopes`), `secrets.py` (client secrets), `tokens.py` (the four grants),
@@ -665,16 +666,20 @@ payment page's client, in no role and never vouched.
   `statement.py`) reads an account's entries and charges in one SQL statement - a `UNION ALL` ordered by day (an
   entry's `effective_on`, a charge's lesson's Berlin day), credits first, then `created_at` and `id`, with the running
   balance as a window sum that counts no voided row - and cuts them into sections at each active top-up, with the
-  carry-over, the lessons per child and the remainder; voided rows only with `include_voided`. The golden statements in
+  carry-over, the lessons per child and the remainder. The sections are cut from every row and the voided ones dropped
+  after unless `include_voided`, so both views have the same sections: voided rows alone before the first top-up lead
+  its section. The golden statements in
   `tests/billing/scenarios/statements/` pin it. `POST .../entries` (`add_adjustment`) posts an adjustment with its note,
   `POST .../entries/{entry_id}/void` (`void_adjustment`) voids one - only an adjustment: a top-up's credit or a lesson's
   charge is `prepaid_entry_not_voidable`; both hold the account `FOR KEY SHARE` like a tick and refuse a closed account
   (`prepaid_account_not_settled`). `POST .../close` (`close_prepaid_account`) takes the account `FOR UPDATE`, reads the
   balance in a statement of its own after it - a subquery in the locking statement would read the snapshot from before
-  the wait -, refuses any balance but 0 (`prepaid_account_not_settled`) and sets `closed_on` to the Berlin day, or the
-  day after the last charged lesson if later; it locks no lesson and settles nothing, so it cannot deadlock with a tick.
+  the wait -, refuses any balance but 0 (`prepaid_account_not_settled`) and sets `closed_on` to the latest of the
+  Berlin day, `opened_on` and the day after the last charged lesson; it locks no lesson and settles nothing, so it
+  cannot deadlock with a tick.
   `ck_prepaid_account_window` holds `closed_on` on or after `opened_on`. `just billing-backfill` opens credit accounts
-  from its columns `prepaid_opened_on` and `default_topup_cents`, with no opening balance (decision U).
+  from its columns `prepaid_opened_on` and `default_topup_cents`, with no opening balance (decision U); the lessons
+  an opening charges it reports as a count (`prepaid_charges`, `count_unsettled` in a dry run).
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no

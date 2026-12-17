@@ -169,12 +169,15 @@ class Plan:
     rates: dict[tuple[uuid.UUID, date], int] = field(default_factory=dict)
     accounts: dict[uuid.UUID, tuple[date, int | None]] = field(default_factory=dict)  # payer -> day, top-up
     unchanged: dict[Kind, set[Hashable]] = field(default_factory=lambda: defaultdict(set))
+    charges: int = 0
+    """The lessons the new accounts charge on opening: to book in a dry run, booked once applied."""
 
     def lines(self, *, applied: bool) -> list[str]:
         added = (self.pays_for, self.contacts, self.manual, self.rates, self.accounts)
         adds = dict(zip(Kind, map(len, added), strict=True))
         verb = "added" if applied else "to add"
-        return [f"{kind}: {adds[kind]} {verb}, {len(self.unchanged[kind])} unchanged" for kind in Kind]
+        kinds = [f"{kind}: {adds[kind]} {verb}, {len(self.unchanged[kind])} unchanged" for kind in Kind]
+        return [*kinds, f"prepaid_charges: {self.charges} {'booked' if applied else 'to book'}"]
 
 
 # --- The file ---------------------------------------------------------------------------------------------------
@@ -385,6 +388,8 @@ async def plan_mapping(session: AsyncSession, mapping: Mapping) -> Plan:
         else:
             _collect(plan, row, students[row.student_id], stored)
     plan.problems = sorted(set(plan.problems), key=lambda problem: (problem.line, problem.reason, problem.column or ""))
+    for payer_id, (opened_on, _) in plan.accounts.items():
+        plan.charges += await prepaid.count_unsettled(session, payer_id, opened_on=opened_on)
     return plan
 
 
@@ -495,7 +500,7 @@ def _collect(plan: Plan, row: Row, crm_payer: Reason | uuid.UUID | None, stored:
 
 async def write_plan(session: AsyncSession, plan: Plan, *, charging: Charging) -> None:
     """Add what the plan holds, through the services; the credit accounts last, so that the charges their opening
-    books see the rates and payers of the file."""
+    books see the rates and payers of the file. ``plan.charges`` becomes the count of the charges booked."""
     for student_id, payer_id in plan.pays_for.items():
         await relations.put_relation(session, payer_id, PartyRelationType.PAYS_FOR, student_id)
     for payer_id, contact_id in plan.contacts.items():
@@ -504,10 +509,12 @@ async def write_plan(session: AsyncSession, plan: Plan, *, charging: Charging) -
         await payers.put_manual_payer(session, payer_id)
     for (student_id, day), cents in plan.rates.items():
         await rates.put_rate(session, student_id, day, cents_per_hour=cents)
+    plan.charges = 0
     for payer_id, (opened_on, topup) in plan.accounts.items():
-        await prepaid.open_prepaid_account(
+        opened = await prepaid.open_prepaid_account(
             session, payer_id, opened_on=opened_on, charging=charging, default_topup_cents=topup
         )
+        plan.charges += len(opened.charged_lesson_ids)
 
 
 # --- The command ------------------------------------------------------------------------------------------------

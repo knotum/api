@@ -1294,9 +1294,11 @@ billing services translate them; no endpoint catches one.
   a running balance. Each top-up starts a section: carry-over, top-up (number, date, payment badge), lessons per
   child, remainder. A negative remainder is the next section's carry-over. Voided rows show only on request.
   _Proposed in the SFP-1c PRs (the golden statements' Decide): an entry is a credit whatever its sign; only an active
-  top-up starts a section, and rows before the first one form a section without one, carried over from 0; "lessons
+  top-up starts a section, and rows before the first one form a section without one, carried over from 0, if one of
+  them is active - voided rows alone lead the first section's rows, so both views have the same sections; "lessons
   per child" is one sum per child and section beside the rows; a voided row sorts like an active one, counts nothing
-  and shows the balance before it. The payment badge joins with SF6-3's payment state._
+  and shows the balance before it - a voided lesson row takes its lesson's current day, start and subject, since a
+  charge stores none. The payment badge joins with SF6-3's payment state._
 - **Top-up.** Positions "N x subject" per child, at the child's rate: the subject's part, quantity N (an N is 60
   minutes), no date. The preview proposes the composition of the last top-up and shows the family's
   `default_topup_cents` beside the sum; the maintainer changes it freely. The draft is created on the invoice path
@@ -1332,10 +1334,10 @@ billing services translate them; no endpoint catches one.
   `mark-cancelled` voids the credit. Paid and partly paid (status 1000, 750) are a
   badge; a top-up unpaid for more than 14 days is flagged.
 - **Adjustment.** A manual entry with a sign and a mandatory note - the one way to correct a balance by hand
-  (PD12). _Built with SFP-1c: `effective_on` defaults to the Berlin day of the request; a void takes a reason, and
-  only an adjustment is voided - a top-up's credit or a lesson's charge, by the id the statement shows, is
-  `prepaid_entry_not_voidable`. An adjustment or its void on a closed account is `prepaid_account_not_settled`
-  (proposed in the SFP-1c PR, Decide 1)._
+  (PD12). _Built with SFP-1c: only an adjustment is voided - a top-up's credit or a lesson's charge, by the id the
+  statement shows, is `prepaid_entry_not_voidable`. Proposed in #469: `effective_on` defaults to the Berlin day of
+  the request and a void takes a reason; an adjustment or its void on a closed account is
+  `prepaid_account_not_settled` (Decide 1)._
 - **Hint.** A balance of one hour or less at the highest rate valid today among the account's children
   (decision E) is flagged (`low_credit`), unless a top-up is pending (`topup_pending`) ([M11](#for-the-maintainer)).
   No threshold is stored.
@@ -1343,9 +1345,9 @@ billing services translate them; no endpoint catches one.
   ([M6](#for-the-maintainer)): positions in quarter hours at each child's rate. If no such positions add up to the
   minus exactly, the close is refused and its answer shows it instead of rounding, and the maintainer settles the
   minus with an `adjustment` (_amended 2026-12-09: was "the helper blocks"_). After closing, lessons on or after
-  `closed_on` - and lessons found later inside a closed window - go to the normal invoice. _Built with SFP-1c:
+  `closed_on` - and lessons found later inside a closed window - go to the normal invoice. _Proposed in #469:
   `closed_on` is the Berlin day of the close, or the day the account opened, or the day after its last charged
-  lesson, whichever is latest; a close of a closed account answers it as it is._
+  lesson, whichever is latest (a lesson ticked ahead: Decide 2); a close of a closed account answers it as it is._
 - **A lesson the maintainer cancels** is not charged and nothing is paid back: the credit stays (decision M).
   Refunds, reopening an account and closing with credit left are v1.1.
 
@@ -2682,9 +2684,9 @@ for `payer_name` (knotum Site's ask A-B21)._
 - _Tests:_ BIL-42, BIL-46, MIG-1 to MIG-4. _Built (2026-12-17): the statement in `statement.py`
   (`prepaid_statement`), the adjustment, its void and the close in `prepaid.py` (`add_adjustment`, `void_adjustment`,
   `close_prepaid_account`); `ck_prepaid_account_window` in revision `0033_billing_prepaid_close`; the backfill's
-  columns `prepaid_opened_on` and `default_topup_cents`. A payer billed by hand - in the
-  database or in the file - gets no account: the row is `prepaid_conflict`. The race test runs against the real close, a void of an
-  adjustment included._
+  columns `prepaid_opened_on` and `default_topup_cents`, with the count of the charges an opening books
+  (`prepaid_charges`). A payer billed by hand - in the
+  database or in the file - gets no account: the row is `prepaid_conflict`. The race test runs against the real close, an adjustment and a void of one included._
 - _Acceptance criteria:_
   - [x] The balance equals a recomputation in Python over synthetic entries and charges; no column stores it.
   - [x] The statement's order and sections match the golden statements, a negative carry-over included.

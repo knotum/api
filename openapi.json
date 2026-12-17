@@ -5461,7 +5461,7 @@
             "type": "string"
           },
           "day": {
-            "description": "The day in `Europe/Berlin` that places the row: an entry's `effective_on`, a lesson's day.",
+            "description": "The day in `Europe/Berlin` that places the row: an entry's `effective_on`, a lesson's day. A voided lesson\nrow takes its lesson's current day, start and subject: a charge stores none; it counts nothing.",
             "format": "date",
             "title": "Day",
             "type": "string"
@@ -5671,7 +5671,7 @@
             "type": "integer"
           },
           "rows": {
-            "description": "The section's other rows: by day, credits before lessons on the same day, then by when they were posted.",
+            "description": "The section's other rows: by day, credits before lessons on the same day, then by when they were posted. The\nfirst section's may begin with voided rows that come before its top-up.",
             "items": {
               "$ref": "#/components/schemas/PrepaidStatementRow"
             },
@@ -5687,7 +5687,7 @@
                 "type": "null"
               }
             ],
-            "description": "The top-up that starts the section; `null` for the rows before the first top-up. A voided top-up starts no\nsection."
+            "description": "The top-up that starts the section; `null` for the rows before the first top-up when one of them is active. A\nvoided top-up starts no section."
           }
         },
         "required": [
@@ -15953,7 +15953,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/close": {
       "post": {
-        "description": "Close a credit account at balance 0; any other balance is `prepaid_account_not_settled` - settle a minus with a\ntop-up or an adjustment first. `closed_on` becomes today in `Europe/Berlin`, or the day after the account's last\ncharged lesson if that is later. From then on the payer's lessons go to the invoice, those found later inside\nthe closed window included, and a new account may open on or after `closed_on`. A closed account is answered as\nit is.",
+        "description": "Close a credit account at balance 0; any other balance is `prepaid_account_not_settled` - settle a minus with a\ntop-up or an adjustment first. `closed_on` becomes the latest of today in `Europe/Berlin`, the day the account\nopened, and the day after the account's last charged lesson. From then on the payer's lessons go to the invoice,\nthose found later inside the closed window included, and a new account may open on or after `closed_on`. A closed\naccount is answered as it is.",
         "operationId": "billing_close_prepaid_account",
         "parameters": [
           {
@@ -16584,7 +16584,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/statement": {
       "get": {
-        "description": "Read a credit account's statement: its top-ups, adjustments and lessons by day - credits before lessons on the\nsame day, then by when they were posted - with a running balance, in sections. Each top-up starts a section with\nthe carry-over from the one before (negative included), the lessons per child and the remainder; rows before the\nfirst top-up form a section without one. Computed at the request; voided rows only with `include_voided`.",
+        "description": "Read a credit account's statement: its top-ups, adjustments and lessons by day - credits before lessons on the\nsame day, then by when they were posted - with a running balance, in sections. Each top-up starts a section with\nthe carry-over from the one before (negative included), the lessons per child and the remainder; rows before the\nfirst top-up form a section without one if one of them is active. Computed at the request; voided rows only with\n`include_voided`, and the sections are the same with them and without.",
         "operationId": "billing_get_prepaid_statement",
         "parameters": [
           {
