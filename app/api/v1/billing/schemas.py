@@ -1585,7 +1585,8 @@ class TopupPreviewResponse(ApiModel):
     """The planned top-up; `null` without positions or while a blocker is reported."""
     fingerprint: str | None
     """What the create compares to refuse an outdated preview: it changes with the payer, its sevDesk contact, any
-    rate, minutes, part name, text or the day. `null` without an invoice."""
+    rate, minutes, part name, text or the day, and with any top-up of the account stored since - so one preview
+    creates one top-up. `null` without an invoice."""
 
     @classmethod
     def from_model(cls, preview: TopupPreview) -> Self:

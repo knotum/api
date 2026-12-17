@@ -80,9 +80,10 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   allow: `active_charge`, `require_not_charged`, `with_charge_history`, `active_charges`, `void_invoice_charges`),
   `invoices.py` (`is_open`, the open lessons, the invoice reads: `InvoiceView` and `in_view`, the list, the
   summary and the detail with positions and history), `payment_state.py` (what a refresh stores of the
-  payment and the display state: `payment_read`, `display_state_expression`, `open_cents_expression`), `preview.py` (the invoice preview and
-  `lesson_findings`), `invoice_create.py` (the create of a draft), `topups.py` (a credit account's top-up: the
-  preview, the proposal and the create), `invoice_actions.py` (reconcile, refresh, discard and mark-cancelled), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
+  payment and the display state: `payment_read`, `display_state_expression`, `open_cents_expression`), `preview.py`
+  (the invoice preview and `lesson_findings`), `invoice_create.py` (the create of a draft), `topups.py` (a credit
+  account's top-up: the preview, the proposal and the create), `invoice_actions.py` (reconcile, refresh, discard and
+  mark-cancelled), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
   `open_prepaid_account`, the charges on them: `settle_prepaid`, `settle_account`, the adjustments and the close),
   `statement.py` (a credit account's statement), `sevdesk.py` (sevDesk for
   billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned
@@ -695,9 +696,12 @@ payment page's client, in no role and never vouched.
   (`prepaid_account_not_settled`), a child outside `students_paid_by` (`mixed_payers`), and quarter hours outside a
   remainder top-up or a total below 1 cent (`topup_amount_out_of_range`), and reports `no_sevdesk_contact` and
   `subject_without_part` as blockers before it reads sevDesk. `POST .../topups` (`create_topup`) is the create's path
-  (`invoice_create.py`: `refuse_unsendable`, `save_draft`, `store_outcome`): it holds the account `FOR KEY SHARE` and
-  each child (`hold_party`), repeats the preview, commits the `pending` invoice with its positions, sends
-  `saveInvoice` once and stores the outcome; it changes no balance. Reconcile and refresh compare a top-up's sevDesk
+  (`invoice_create.py`: `refuse_unsendable`, `save_draft`, `store_outcome`): it holds the account `FOR NO KEY UPDATE`
+  (`_hold_for_topup`: top-up creates of one account run one after the other, while ticks and adjustments run beside
+  them and a close waits) and each child (`hold_party`), repeats the preview, commits the `pending` invoice with its
+  positions, sends `saveInvoice` once and stores the outcome; it changes no balance. The fingerprint covers the
+  account's newest top-up, so one preview creates one top-up: a second create with it is `preview_outdated` before
+  any call. Reconcile and refresh compare a top-up's sevDesk
   positions with its `topup_position` rows (`_sent_positions` in `invoice_actions.py`); the list carries `kind`,
   `prepaid_account_id` and `topup_minutes` and filters by `kind`, the detail answers the rows as positions. A
   position keeps its child from being deleted (`topup_position` in `EXTERNAL_LINKS`).

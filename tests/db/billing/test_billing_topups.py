@@ -269,7 +269,7 @@ async def _free_rate(session: AsyncSession, account: uuid.UUID, kid: uuid.UUID) 
 
 
 async def _in_minus(session: AsyncSession, account: uuid.UUID, kid: uuid.UUID) -> None:
-    """A minus of 40.00 EUR: 75 minutes at the default 3000 cents are 3750, not the minus."""
+    """A minus of 40.00 EUR: at the default 3000 cents, 75 minutes are 3750 and 90 minutes 4500 - neither the minus."""
     session.add(
         PrepaidEntry(
             prepaid_account_id=account,
@@ -300,7 +300,11 @@ async def _other_family(session: AsyncSession, account: uuid.UUID, kid: uuid.UUI
 
 
 async def _no_student(session: AsyncSession, account: uuid.UUID, kid: uuid.UUID) -> uuid.UUID:
-    return (await persons.create_person(session, firstname="Person", lastname="Y Example")).id
+    """A person the account's payer pays for, without the student role."""
+    person = (await persons.create_person(session, firstname="Person", lastname="Y Example")).id
+    payer = (await session.get_one(PrepaidAccount, account)).payer_party_id
+    await relations.put_relation(session, payer, PartyRelationType.PAYS_FOR, person)
+    return person
 
 
 @pytest.mark.parametrize(
@@ -308,6 +312,7 @@ async def _no_student(session: AsyncSession, account: uuid.UUID, kid: uuid.UUID)
     [
         (_nothing, {"minutes": 75}, 422, "topup_amount_out_of_range"),
         (_in_minus, {"minutes": 75}, 422, "topup_amount_out_of_range"),
+        (_in_minus, {"minutes": 90}, 422, "topup_amount_out_of_range"),
         (_free_rate, {}, 422, "topup_amount_out_of_range"),
         (_closed, {}, 409, "prepaid_account_not_settled"),
         (_second_payer, {}, 422, "mixed_payers"),
@@ -316,7 +321,8 @@ async def _no_student(session: AsyncSession, account: uuid.UUID, kid: uuid.UUID)
     ],
     ids=[
         "a quarter hour outside a remainder",
-        "a quarter hour that misses the minus",
+        "a quarter hour below the minus",
+        "a quarter hour above the minus",
         "a total below 1 cent",
         "a closed account",
         "a child with a second payer",
