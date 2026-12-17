@@ -1074,13 +1074,14 @@ class PayerBlockResponse(ApiModel):
     """The `until` to send to defer the block "until the next lesson": `next_lesson_on`, at the earliest tomorrow -
     a `PUT` with it on the day it was read is never refused. `null` without a next lesson or without a payer."""
     deferred_until: date | None
-    """The `until` of the payer's deferral while it holds the block; `null` without one, and from its day on."""
+    """The `until` of the payer's deferral while it is active - also on a `manual` block, which stays `blocked`;
+    `null` without one, and from its day on."""
     prepaid_account_id: uuid.UUID | None
     """ID of the open credit account a `prepaid` block is settled to; `null` on every other route - always, until
     credit accounts exist."""
     state: BlockState
-    """`ready` (route `invoice`, no blocker, not deferred), `deferred` (the payer's deferral holds it; its blockers
-    are still listed) or `blocked` (a blocker, or route `manual`)."""
+    """`blocked` on route `manual`, deferred or not; on route `invoice`: `deferred` while the payer's deferral is
+    active (its blockers are still listed), else `blocked` with a blocker, else `ready`."""
     blockers: list[PreviewBlockerItem]
     """The blockers of the invoice preview that need no sevDesk read, with their lessons: `payer_ambiguous`,
     `payer_missing`, `no_sevdesk_contact`, `manual_payer`, `prepaid_payer` or `subject_without_part`."""

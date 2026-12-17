@@ -12,10 +12,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.billing.params import get_part_ids
-from app.core.db.models import PartyRelationType, PreferredMeetingTool
+from app.core.db.models import PartyRelationType, PayerDeferral, PreferredMeetingTool
 from app.main import app
 from app.services.billing import blocks, payers
 from app.services.billing.blocks import BlockState
@@ -87,8 +88,10 @@ async def test_every_open_lesson_is_in_one_block_and_the_states_and_the_summary_
     summary counts blocks - its ready numbers only the ready one - and the lessons not confirmed yet."""
     b, c, d, e, f, g = [await _student(session, letter) for letter in "BCDEFG"]
     family = await _parent(session, "A", b, c)
-    await _parent(session, "E1", e)
+    e1 = await _parent(session, "E1", e)
     await _parent(session, "E2", e)
+    # Only `pays_for` names a payer: E1 as B's parent leaves the family the one payer.
+    await relations.put_relation(session, e1, PartyRelationType.PARENT_OF, b)
     for index, party in enumerate((family, f, g)):
         await _link(client, party, contact=str(1000 + index))
     assert (await client.put(f"/parties/{f}/manual-billing", json={})).status_code == 200
@@ -103,6 +106,7 @@ async def test_every_open_lesson_is_in_one_block_and_the_states_and_the_summary_
     g_held = await _held(client, g, _nov(7))
     await charge(session, uuid.UUID(await _held(client, b, _nov(9))))
     await _lesson(client, b, _nov(10))  # planned and ended: not open, not confirmed yet
+    await _lesson(client, b, _nov(20) + timedelta(days=365))  # planned, not ended: nothing to confirm yet
 
     response = await client.get("/billable-payers")
     ready = await client.get("/billable-payers", params={"state": "ready"})
@@ -198,29 +202,37 @@ async def test_a_page_of_blocks_costs_as_many_statements_as_one_block(
 
 
 @pytest.mark.parametrize(
-    ("planned", "next_lesson_on", "until_next_lesson"),
+    ("planned", "cancelled", "next_lesson_on", "until_next_lesson"),
     [
         # 16:00 in Berlin, today: the block is ready again tomorrow, when that lesson has joined it.
-        pytest.param({"C": datetime(2026, 12, 16, 15, tzinfo=UTC)}, date(2026, 12, 16), date(2026, 12, 17), id="today"),
-        # The sibling's lesson comes first; the other's comes later.
+        pytest.param(
+            {"C": datetime(2026, 12, 16, 15, tzinfo=UTC)}, {}, date(2026, 12, 16), date(2026, 12, 17), id="today"
+        ),
+        # The sibling's lesson comes first; the other's comes later, and a cancelled one counts for nothing.
         pytest.param(
             {"B": datetime(2026, 12, 23, 15, tzinfo=UTC), "C": datetime(2026, 12, 20, 15, tzinfo=UTC)},
+            {"B": datetime(2026, 12, 18, 15, tzinfo=UTC)},
             date(2026, 12, 20),
             date(2026, 12, 20),
             id="a sibling's first",
         ),
         # 00:30 on the 21st in Berlin, still the 20th in UTC.
         pytest.param(
-            {"B": datetime(2026, 12, 20, 23, 30, tzinfo=UTC)}, date(2026, 12, 21), date(2026, 12, 21), id="berlin day"
+            {"B": datetime(2026, 12, 20, 23, 30, tzinfo=UTC)},
+            {},
+            date(2026, 12, 21),
+            date(2026, 12, 21),
+            id="berlin day",
         ),
         # Started at 9:30 in Berlin: no next lesson.
-        pytest.param({"B": datetime(2026, 12, 16, 8, 30, tzinfo=UTC)}, None, None, id="started"),
+        pytest.param({"B": datetime(2026, 12, 16, 8, 30, tzinfo=UTC)}, {}, None, None, id="started"),
     ],
 )
 async def test_the_next_lesson_is_the_students_next_planned_one_and_a_put_with_until_next_lesson_is_accepted_that_day(
     client: AsyncClient,
     session: AsyncSession,
     planned: dict[str, datetime],
+    cancelled: dict[str, datetime],
     next_lesson_on: date | None,
     until_next_lesson: date | None,
 ):
@@ -230,6 +242,9 @@ async def test_the_next_lesson_is_the_students_next_planned_one_and_a_put_with_u
     await _held(client, students["C"], _nov(3))
     for letter, starts_at in planned.items():
         await _lesson(client, students[letter], starts_at)
+    for letter, starts_at in cancelled.items():
+        lesson = await _lesson(client, students[letter], starts_at)
+        assert (await client.patch(f"/lessons/{lesson}", json={"status": "cancelled"})).status_code == 200
 
     (block,) = await _blocks_at(session, NOW)
 
@@ -259,64 +274,92 @@ async def test_a_block_without_a_payer_has_a_next_lesson_but_no_until_and_is_nev
     assert (block.state, block.deferred_until) == (BlockState.BLOCKED, None)
 
 
+EVE = datetime(2026, 12, 23, 22, 59, tzinfo=UTC)
+"""23:59 in Berlin on the day before the deferral's ``until``, 2026-12-24."""
+
+
 @pytest.mark.parametrize(
-    ("now", "state", "deferred_until"),
+    ("route", "now", "state", "deferred_until", "blockers"),
     [
-        # 23:59 in Berlin on the day before `until`.
-        pytest.param(datetime(2026, 12, 23, 22, 59, tzinfo=UTC), BlockState.DEFERRED, date(2026, 12, 24), id="eve"),
+        pytest.param("invoice", EVE, BlockState.DEFERRED, date(2026, 12, 24), [], id="eve"),
         # Midnight in Berlin on `until`, still the 23rd in UTC.
-        pytest.param(datetime(2026, 12, 23, 23, 0, tzinfo=UTC), BlockState.READY, None, id="until"),
+        pytest.param("invoice", datetime(2026, 12, 23, 23, 0, tzinfo=UTC), BlockState.READY, None, [], id="until"),
+        # A deferral holds a blocked `invoice` block and keeps its blockers listed.
+        pytest.param("no contact", EVE, BlockState.DEFERRED, date(2026, 12, 24), ["no_sevdesk_contact"], id="blocker"),
+        # The route `manual` never becomes an invoice: blocked while deferred, the deferral's day still shown.
+        pytest.param("manual", EVE, BlockState.BLOCKED, date(2026, 12, 24), ["manual_payer"], id="manual"),
     ],
 )
-async def test_a_deferral_holds_its_block_until_the_day_before_until_and_lets_it_go_on_that_day(
-    client: AsyncClient, session: AsyncSession, now: datetime, state: BlockState, deferred_until: date | None
+async def test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_lets_it_go_on_that_day(
+    client: AsyncClient,
+    session: AsyncSession,
+    route: str,
+    now: datetime,
+    state: BlockState,
+    deferred_until: date | None,
+    blockers: list[str],
 ):
-    """A deferral groups: a lesson ticked after it joins the deferred block."""
+    """A deferral groups: a lesson ticked after it joins the deferred block. The summary's deferred numbers are the
+    deferred blocks'."""
     student = await _student(session, "G")
-    await _link(client, student)
+    if route != "no contact":
+        await _link(client, student)
+    if route == "manual":
+        assert (await client.put(f"/parties/{student}/manual-billing", json={})).status_code == 200
     first = await _held(client, student, _nov(2))
     await payers.put_deferral(session, student, until=date(2026, 12, 24), now=NOW, **BY)
     joined = await _held(client, student, _nov(9))
 
     (block,) = await _blocks_at(session, now)
+    summary = await blocks.block_summary(session, now=now, default_cents_per_hour=3000, part_ids=PART_IDS)
 
     assert (block.state, block.deferred_until) == (state, deferred_until)
+    assert [finding.code for finding in block.blockers] == blockers
     assert block.lesson_ids == (uuid.UUID(first), uuid.UUID(joined))
+    deferred = state is BlockState.DEFERRED
+    assert (summary.deferred_count, summary.deferred_total_cents) == (int(deferred), 6000 * deferred)
 
 
 @pytest.mark.parametrize(
-    ("now", "until", "accepted"),
+    ("now", "until"),
     [
         # 00:30 on the 17th in Berlin, still the 16th in UTC: the 17th is today.
-        pytest.param(datetime(2026, 12, 16, 23, 30, tzinfo=UTC), date(2026, 12, 17), False, id="berlin today"),
-        pytest.param(datetime(2026, 12, 16, 23, 30, tzinfo=UTC), date(2026, 12, 18), True, id="berlin tomorrow"),
-        pytest.param(NOW, date(2026, 12, 15), False, id="yesterday"),
+        pytest.param(datetime(2026, 12, 16, 23, 30, tzinfo=UTC), date(2026, 12, 17), id="berlin today"),
+        pytest.param(NOW, date(2026, 12, 15), id="yesterday"),
     ],
 )
 async def test_a_deferral_ends_after_the_berlin_day_of_the_request(
-    session: AsyncSession, student: uuid.UUID, now: datetime, until: date, accepted: bool
+    session: AsyncSession, student: uuid.UUID, now: datetime, until: date
 ):
-    if not accepted:
-        with pytest.raises(DeferralNotAfterTodayError):
-            await payers.put_deferral(session, student, until=until, now=now, **BY)
-        return
-    assert (await payers.put_deferral(session, student, until=until, now=now, **BY)).until == until
+    """The day after is accepted: the `today` row of the next-lesson test."""
+    with pytest.raises(DeferralNotAfterTodayError):
+        await payers.put_deferral(session, student, until=until, now=now, **BY)
 
 
 async def test_put_sets_and_moves_a_deferral_refuses_today_and_delete_twice_answers_204(
-    client: AsyncClient, student: uuid.UUID
+    client: AsyncClient, session: AsyncSession, student: uuid.UUID
 ):
+    """The same day again writes nothing: the row keeps who set it. An unknown party is a 404 before its day is
+    looked at."""
     today, later = _berlin_today(), _berlin_today() + timedelta(days=14)
     path = f"/parties/{student}/deferral"
+    author = select(PayerDeferral.principal_id).where(PayerDeferral.payer_party_id == student)
 
+    unknown = await client.put(f"/parties/{uuid.uuid4()}/deferral", json={"until": today.isoformat()})
     refused = await client.put(path, json={"until": today.isoformat()})
     first = await client.put(path, json={"until": later.isoformat()})
+    set_by = await session.scalar(author)
     again = await client.put(path, json={"until": later.isoformat()})
+    await payers.put_deferral(session, student, until=later, now=datetime.now(UTC), **BY)
+    kept_by = await session.scalar(author)
     moved = await client.put(path, json={"until": (later + timedelta(days=7)).isoformat()})
     deleted = [(await client.delete(path)).status_code for _ in range(2)]
 
+    assert (unknown.status_code, unknown.json()["code"]) == (404, "party_not_found")
     assert (refused.status_code, refused.json()["code"]) == (422, "deferral_not_after_today")
     assert (first.status_code, first.json()["party_id"], first.json()["until"]) == (200, str(student), str(later))
     assert again.json() == first.json()
+    assert set_by != BY["principal_id"]
+    assert kept_by == set_by
     assert moved.json()["until"] == str(later + timedelta(days=7))
     assert deleted == [204, 204]

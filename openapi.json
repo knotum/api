@@ -3451,7 +3451,7 @@
                 "type": "null"
               }
             ],
-            "description": "The `until` of the payer's deferral while it holds the block; `null` without one, and from its day on.",
+            "description": "The `until` of the payer's deferral while it is active - also on a `manual` block, which stays `blocked`;\n`null` without one, and from its day on.",
             "title": "Deferred Until"
           },
           "lesson_count": {
@@ -3525,7 +3525,7 @@
           },
           "state": {
             "$ref": "#/components/schemas/BlockState",
-            "description": "`ready` (route `invoice`, no blocker, not deferred), `deferred` (the payer's deferral holds it; its blockers\nare still listed) or `blocked` (a blocker, or route `manual`)."
+            "description": "`blocked` on route `manual`, deferred or not; on route `invoice`: `deferred` while the payer's deferral is\nactive (its blockers are still listed), else `blocked` with a blocker, else `ready`."
           },
           "students": {
             "description": "The students of the block's lessons, by name.",
