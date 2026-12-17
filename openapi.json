@@ -384,6 +384,16 @@
         "title": "BillableSubject",
         "type": "object"
       },
+      "BlockState": {
+        "description": "Where a block stands (decision AN).",
+        "enum": [
+          "ready",
+          "deferred",
+          "blocked"
+        ],
+        "title": "BlockState",
+        "type": "string"
+      },
       "Body_auth_create_token": {
         "properties": {
           "client_id": {
@@ -1381,6 +1391,59 @@
           "secret"
         ],
         "title": "CreatedClientSecretResponse",
+        "type": "object"
+      },
+      "DeferralPutRequest": {
+        "description": "Body of `PUT /parties/{party_id}/deferral`: the day the payer's block is ready again. The same day again\nchanges nothing.",
+        "properties": {
+          "until": {
+            "description": "A day in `Europe/Berlin` after today: the block shows as `deferred` until the day before and is `ready` again\non this day by itself. To defer \"until the next lesson\", send the block's `until_next_lesson`.",
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "until"
+        ],
+        "title": "DeferralPutRequest",
+        "type": "object"
+      },
+      "DeferralResponse": {
+        "description": "A payer's block held back until a day. From `until` on the deferral no longer holds the block; it stays until\nit is deleted or replaced.",
+        "properties": {
+          "created_at": {
+            "description": "When the party was first deferred.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "party_id": {
+            "description": "ID of the payer's party.",
+            "format": "uuid",
+            "title": "Party Id",
+            "type": "string"
+          },
+          "until": {
+            "description": "The day in `Europe/Berlin` the block is ready again.",
+            "format": "date",
+            "title": "Until",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When `until` last changed.",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "party_id",
+          "until",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DeferralResponse",
         "type": "object"
       },
       "DependenciesHealthCheckResponse": {
@@ -3071,6 +3134,41 @@
         "title": "Page[PartyListItem]",
         "type": "object"
       },
+      "Page_PayerBlockResponse_": {
+        "properties": {
+          "items": {
+            "description": "The items of this page, in the order of the list.",
+            "items": {
+              "$ref": "#/components/schemas/PayerBlockResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "The page size that was applied.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of items skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of items matching the request across all pages.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[PayerBlockResponse]",
+        "type": "object"
+      },
       "Page_RateResponse_": {
         "properties": {
           "items": {
@@ -3331,6 +3429,224 @@
         ],
         "title": "PayPalPermission",
         "type": "string"
+      },
+      "PayerBlockResponse": {
+        "description": "One payer's open lessons on one route - one invoice - or the open lessons of one student without a stored\npayer.",
+        "properties": {
+          "blockers": {
+            "description": "The blockers of the invoice preview that need no sevDesk read, with their lessons: `payer_ambiguous`,\n`payer_missing`, `no_sevdesk_contact`, `manual_payer`, `prepaid_payer` or `subject_without_part`.",
+            "items": {
+              "$ref": "#/components/schemas/PreviewBlockerItem"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "deferred_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `until` of the payer's deferral while it is active - also on a `manual` block, which stays `blocked`;\n`null` without one, and from its day on.",
+            "title": "Deferred Until"
+          },
+          "lesson_count": {
+            "description": "The number of `lesson_ids`.",
+            "title": "Lesson Count",
+            "type": "integer"
+          },
+          "lesson_ids": {
+            "description": "IDs of the open lessons, by start: what `GET /billable-lessons?lesson_id=...` reads and\n`POST /invoices/preview` previews.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Lesson Ids",
+            "type": "array"
+          },
+          "next_lesson_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day in `Europe/Berlin` of the next `planned` lesson of any of the block's students that has not started;\n`null` without one.",
+            "title": "Next Lesson On"
+          },
+          "payer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the lessons' stored payer; `null` for a block of lessons without one, which is `blocked` with\n`payer_missing` until `resolve-payer` stores their payer, and then joins that payer's block.",
+            "title": "Payer Id"
+          },
+          "payer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The payer's display name, as the CRM shows it; `null` without a payer.",
+            "title": "Payer Name"
+          },
+          "prepaid_account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the open credit account a `prepaid` block is settled to; `null` on every other route - always, until\ncredit accounts exist.",
+            "title": "Prepaid Account Id"
+          },
+          "route": {
+            "$ref": "#/components/schemas/LessonRoute",
+            "description": "How the lessons are billed: `invoice`, or `manual` when the payer is billed by hand."
+          },
+          "state": {
+            "$ref": "#/components/schemas/BlockState",
+            "description": "`blocked` on route `manual`, deferred or not; on route `invoice`: `deferred` while the payer's deferral is\nactive (its blockers are still listed), else `blocked` with a blocker, else `ready`."
+          },
+          "students": {
+            "description": "The students of the block's lessons, by name.",
+            "items": {
+              "$ref": "#/components/schemas/PayerBlockStudent"
+            },
+            "title": "Students",
+            "type": "array"
+          },
+          "total_cents": {
+            "description": "The sum of the lessons' `amount_cents`, as `GET /billable-lessons` prices them.",
+            "title": "Total Cents",
+            "type": "integer"
+          },
+          "until_next_lesson": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `until` to send to defer the block \"until the next lesson\": `next_lesson_on`, at the earliest tomorrow -\na `PUT` with it on the day it was read is never refused. `null` without a next lesson or without a payer.",
+            "title": "Until Next Lesson"
+          },
+          "warnings": {
+            "description": "The preview's warnings, with their lessons: `payer_changed`.",
+            "items": {
+              "$ref": "#/components/schemas/PreviewWarningItem"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "payer_id",
+          "payer_name",
+          "route",
+          "students",
+          "lesson_ids",
+          "lesson_count",
+          "total_cents",
+          "next_lesson_on",
+          "until_next_lesson",
+          "deferred_until",
+          "prepaid_account_id",
+          "state",
+          "blockers",
+          "warnings"
+        ],
+        "title": "PayerBlockResponse",
+        "type": "object"
+      },
+      "PayerBlockStudent": {
+        "description": "A student of a block.",
+        "properties": {
+          "id": {
+            "description": "ID of the student's party.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "The student's display name, as the CRM shows it.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "PayerBlockStudent",
+        "type": "object"
+      },
+      "PayerBlockSummaryResponse": {
+        "description": "The numbers above the blocks. Every count counts blocks - one block is one invoice - except\n`unconfirmed_count`, which counts lessons.",
+        "properties": {
+          "blocked_count": {
+            "description": "The `blocked` blocks.",
+            "title": "Blocked Count",
+            "type": "integer"
+          },
+          "deferred_count": {
+            "description": "The `deferred` blocks.",
+            "title": "Deferred Count",
+            "type": "integer"
+          },
+          "deferred_total_cents": {
+            "description": "The sum of the `deferred` blocks' `total_cents`.",
+            "title": "Deferred Total Cents",
+            "type": "integer"
+          },
+          "ready_count": {
+            "description": "The `ready` blocks: what \"Create all\" creates.",
+            "title": "Ready Count",
+            "type": "integer"
+          },
+          "ready_total_cents": {
+            "description": "The sum of the `ready` blocks' `total_cents`.",
+            "title": "Ready Total Cents",
+            "type": "integer"
+          },
+          "unconfirmed_count": {
+            "description": "The lessons not confirmed yet: ended, and nobody decided their outcome (`ended=true&confirmed=false`).",
+            "title": "Unconfirmed Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ready_count",
+          "ready_total_cents",
+          "deferred_count",
+          "deferred_total_cents",
+          "blocked_count",
+          "unconfirmed_count"
+        ],
+        "title": "PayerBlockSummaryResponse",
+        "type": "object"
       },
       "PaymentRequest": {
         "description": "The payment state of one invoice - nothing about the person it is for: no name, contact or customer number.",
@@ -8429,6 +8745,220 @@
         ]
       }
     },
+    "/api/v1/billing/billable-payers": {
+      "get": {
+        "description": "List the open lessons as blocks, one per payer and route - one block is one invoice - ordered by the block's\noldest lesson. A lesson without a stored payer forms a block of its own under its student.\n\nEach block carries its lessons' ids and total, its next lesson, its deferral and its state: `ready`, `deferred`\nor `blocked`, with the invoice preview's blockers and warnings that need no sevDesk read. Calls no sevDesk.",
+        "operationId": "billing_list_payer_blocks",
+        "parameters": [
+          {
+            "description": "Maximum number of items to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items to skip before the first returned item.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of items to skip before the first returned item.",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only blocks in this state: `ready`, `deferred` or `blocked`.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BlockState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only blocks in this state: `ready`, `deferred` or `blocked`.",
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PayerBlockResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "List Payer Blocks",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/billable-payers/summary": {
+      "get": {
+        "description": "The numbers above the blocks: the `ready` blocks and their total, the `deferred` blocks and their total, the\n`blocked` blocks, and the lessons not confirmed yet. Calls no sevDesk.",
+        "operationId": "billing_get_payer_block_summary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayerBlockSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "Get Payer Block Summary",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/calendar/aliases": {
       "get": {
         "description": "List the calendar aliases by their normalised name.",
@@ -10808,6 +11338,277 @@
           }
         ],
         "summary": "Resolve Lesson Payer",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/parties/{party_id}/deferral": {
+      "delete": {
+        "description": "Release the payer's block (\"bill now\"). Idempotent: a party without a deferral answers 204 too.",
+        "operationId": "billing_delete_deferral",
+        "parameters": [
+          {
+            "description": "ID of the party: a person or a company.",
+            "in": "path",
+            "name": "party_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the party: a person or a company.",
+              "examples": [
+                "3b8e2c1d-4f5a-4b6c-9d7e-8f9a0b1c2d3e"
+              ],
+              "format": "uuid",
+              "title": "Party Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "party_not_found": {
+                    "value": {
+                      "code": "party_not_found",
+                      "detail": "Party not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Party not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Delete Deferral",
+        "tags": [
+          "billing"
+        ]
+      },
+      "put": {
+        "description": "Defer the payer's block until a day, or move its deferral there. Idempotent.\n\n`until` is a day in `Europe/Berlin` after today, else `deferral_not_after_today`. The block shows as `deferred`\nuntil the day before and is `ready` again on that day; a new open lesson of the payer joins it meanwhile. A\ndeferral only groups: the invoice preview and the create ignore it. The deferral keeps the party from being\ndeleted until it is deleted.",
+        "operationId": "billing_put_deferral",
+        "parameters": [
+          {
+            "description": "ID of the party: a person or a company.",
+            "in": "path",
+            "name": "party_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the party: a person or a company.",
+              "examples": [
+                "3b8e2c1d-4f5a-4b6c-9d7e-8f9a0b1c2d3e"
+              ],
+              "format": "uuid",
+              "title": "Party Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeferralPutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeferralResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "party_not_found": {
+                    "value": {
+                      "code": "party_not_found",
+                      "detail": "Party not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Party not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "deferral_not_after_today": {
+                    "value": {
+                      "code": "deferral_not_after_today",
+                      "detail": "A deferral must end on a day after today"
+                    }
+                  },
+                  "validation_error": {
+                    "value": {
+                      "code": "validation_error",
+                      "detail": "Request validation failed",
+                      "errors": [
+                        {
+                          "loc": [
+                            "query",
+                            "limit"
+                          ],
+                          "message": "Input should be less than or equal to 100",
+                          "type": "less_than_equal"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A deferral must end on a day after today"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Put Deferral",
         "tags": [
           "billing"
         ]

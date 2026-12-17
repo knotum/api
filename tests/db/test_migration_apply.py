@@ -239,6 +239,7 @@ _CHARGE_STUDENT_ID = "13131313-1313-1313-1313-131313131313"
 _INVOICE_ID = "14141414-1414-1414-1414-141414141414"
 _CHARGED_LESSON_ID = "15151515-1515-1515-1515-151515151515"
 _VOIDED_LESSON_ID = "16161616-1616-1616-1616-161616161616"
+_DEFERRED_PAYER_ID = "17171717-1717-1717-1717-171717171717"
 
 # What the domain accepts at its edges: rule G's 15-minute lesson (SP-CAL recorded them), an own rate of 0 (PD3), no
 # own rate, rates of 0 and 4; a billable lesson whose payer is a company (decision I); an occurrence with its lesson,
@@ -249,7 +250,7 @@ _HEAD_SEED = f"""
 INSERT INTO core.party (id, type) VALUES
     ('{_PARTY_ID}', 'PERSON'), ('{_RATE_PARTY_ID}', 'PERSON'), ('{_PAYER_ID}', 'COMPANY'),
     ('{_MANUAL_PAYER_ID}', 'COMPANY'), ('{_ALIAS_STUDENT_ID}', 'PERSON'), ('{_ACCOUNT_PARTY_ID}', 'PERSON'),
-    ('{_INVOICE_PAYER_ID}', 'PERSON'), ('{_CHARGE_STUDENT_ID}', 'PERSON');
+    ('{_INVOICE_PAYER_ID}', 'PERSON'), ('{_CHARGE_STUDENT_ID}', 'PERSON'), ('{_DEFERRED_PAYER_ID}', 'PERSON');
 INSERT INTO billing.calendar_event (id, external_id, starts_at, ends_at, title_subject, title_name, cancelled, reason,
                                     dismissed, changed, last_seen_at) VALUES
     ('{_EVENT_ID}', 'event-a', '2026-11-04 15:00+00', '2026-11-04 17:00+00', 'Mathe', NULL, false, NULL,
@@ -280,6 +281,8 @@ INSERT INTO billing.lesson_charge (id, lesson_id, invoice_id, student_party_id, 
 INSERT INTO billing.rate (id, student_party_id, cents_per_hour, valid_from) VALUES
     (gen_random_uuid(), '{_RATE_PARTY_ID}', 0, '2026-11-01'), (gen_random_uuid(), '{_RATE_PARTY_ID}', 4, '2026-12-01');
 INSERT INTO billing.manual_payer (party_id) VALUES ('{_MANUAL_PAYER_ID}');
+INSERT INTO billing.payer_deferral (payer_party_id, until, principal_type, principal_id)
+    VALUES ('{_DEFERRED_PAYER_ID}', '2026-12-24', 'application', 'operator');
 INSERT INTO billing.calendar_alias (id, name_normalized, student_party_id) VALUES
     (gen_random_uuid(), 'student b', '{_ALIAS_STUDENT_ID}');
 """
@@ -443,7 +446,7 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
                 ),
             ]
         ),
-        # RESTRICT: a party keeps its lessons, rates, paid lessons, mark and aliases; an occurrence its lesson.
+        # RESTRICT: a party keeps its lessons, rates, paid lessons, mark, aliases, deferral; an occurrence its lesson.
         pytest.param(f"DELETE FROM core.party WHERE id = '{_PARTY_ID}'", "lesson_student_party_id_fkey", id="student"),
         pytest.param(
             f"DELETE FROM core.party WHERE id = '{_RATE_PARTY_ID}'", "rate_student_party_id_fkey", id="rate party"
@@ -456,6 +459,11 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             f"DELETE FROM core.party WHERE id = '{_ALIAS_STUDENT_ID}'",
             "calendar_alias_student_party_id_fkey",
             id="alias student",
+        ),
+        pytest.param(
+            f"DELETE FROM core.party WHERE id = '{_DEFERRED_PAYER_ID}'",
+            "payer_deferral_payer_party_id_fkey",
+            id="deferred payer",
         ),
         pytest.param(
             f"DELETE FROM billing.calendar_event WHERE id = '{_EVENT_ID}'",
@@ -769,6 +777,15 @@ _ROUND_TRIPS = [
              'Position', 'Mathe-Online', 'application', 'operator', now(), 'failed'),
             (gen_random_uuid(), '{_CHARGED_LESSON_ID}', '{_INVOICE_ID}', '{_PARTY_ID}', 60, 3000, 'student', 3000,
              'Position', 'Mathe-Online', 'application', 'operator', NULL, NULL);
+        """,
+    ),
+    # A payer before the deferrals; then its deferral.
+    _RoundTrip(
+        "0029_billing_payer_deferral",
+        before=f"INSERT INTO core.party (id, type) VALUES ('{_PAYER_ID}', 'COMPANY');",
+        after=f"""
+        INSERT INTO billing.payer_deferral (payer_party_id, until, principal_type, principal_id)
+            VALUES ('{_PAYER_ID}', '2026-12-24', 'application', 'operator');
         """,
     ),
 ]

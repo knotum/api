@@ -197,11 +197,45 @@ async def list_lessons(
     confirmed: bool | None = None,
     now: datetime | None = None,
 ) -> tuple[list[Lesson], int]:
-    """Return one page of lessons by start, plus the size of the filtered set.
+    """Return one page of lessons by start, plus the size of the filtered set (``lesson_filters``).
+
+    Filters never fail: a combination nothing can match (a reversed range, a party without lessons) is an empty page.
+    """
+    filters = lesson_filters(
+        from_day=from_day,
+        to_day=to_day,
+        student_id=student_id,
+        status=status,
+        payer_id=payer_id,
+        billable=billable,
+        ended=ended,
+        confirmed=confirmed,
+        now=now,
+    )
+    total = await session.scalar(select(func.count()).select_from(Lesson).where(*filters))
+    lessons = await session.scalars(
+        select(Lesson).where(*filters).order_by(Lesson.starts_at, Lesson.id).limit(limit).offset(offset)
+    )
+    return list(lessons), total or 0
+
+
+def lesson_filters(
+    *,
+    from_day: date | None = None,
+    to_day: date | None = None,
+    student_id: uuid.UUID | None = None,
+    status: LessonStatus | None = None,
+    payer_id: uuid.UUID | None = None,
+    billable: bool | None = None,
+    ended: bool | None = None,
+    confirmed: bool | None = None,
+    now: datetime | None = None,
+) -> list[ColumnElement[bool]]:
+    """The conditions of ``GET /lessons``' filters; ``None`` filters nothing.
 
     ``from_day`` and ``to_day`` are Berlin days, both included. ``ended`` compares a lesson's end with ``now``, the
-    request's time: a lesson that ends at ``now`` has ended. ``payer_id`` is the stored payer (PD1). Filters never
-    fail: a combination nothing can match (a reversed range, a party without lessons) is an empty page.
+    request's time: a lesson that ends at ``now`` has ended. ``payer_id`` is the stored payer (PD1).
+    ``ended=True, confirmed=False`` is "not confirmed yet" (decision AA).
     """
     filters: list[ColumnElement[bool]] = []
     if from_day is not None:
@@ -222,12 +256,7 @@ async def list_lessons(
         filters.append(lesson_end() <= now if ended else lesson_end() > now)
     if confirmed is not None:
         filters.append(Lesson.confirmed_at.is_not(None) if confirmed else Lesson.confirmed_at.is_(None))
-
-    total = await session.scalar(select(func.count()).select_from(Lesson).where(*filters))
-    lessons = await session.scalars(
-        select(Lesson).where(*filters).order_by(Lesson.starts_at, Lesson.id).limit(limit).offset(offset)
-    )
-    return list(lessons), total or 0
+    return filters
 
 
 async def get_lesson(session: AsyncSession, lesson_id: uuid.UUID) -> Lesson:

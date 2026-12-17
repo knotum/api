@@ -1,27 +1,29 @@
-"""Who pays for a lesson (billing spec, decision I and PD1), where its invoice goes (decision J), and who is billed by
-hand (PD5) - and so the route a lesson takes (``route_lesson``).
+"""Who pays for a lesson (billing spec, decision I and PD1), where its invoice goes (decision J), who is billed by
+hand (PD5) - and so the route a lesson takes (``route_lesson``) - and whose block is deferred (decision AB).
 
 The payer is the CRM's (``resolve_payer``) and is stored on a lesson when it becomes billable, so a later change of
 ``pays_for`` leaves the lesson with the payer it had; ``lessons.py`` decides when, this module what. It is the one
-writer of ``ext.sevdesk_contact`` (architecture test) and of ``billing.manual_payer``. A contact id is stored as
-given: nothing here calls sevDesk, and no message repeats a contact id.
+writer of ``ext.sevdesk_contact`` (architecture test), of ``billing.manual_payer`` and of ``billing.payer_deferral``.
+A contact id is stored as given: nothing here calls sevDesk, and no message repeats a contact id.
 """
 
 import enum
 import uuid
 from collections.abc import Collection, Set
 from dataclasses import dataclass
+from datetime import date, datetime
 
 from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Lesson, ManualPayer, SevdeskContact
+from app.core.db.models import Lesson, ManualPayer, PayerDeferral, SevdeskContact
 from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.payers import PayerResolution, resolve_payer
 
 from . import charges
-from .errors import LessonNotFoundError, SevdeskContactAlreadyLinkedError
+from .berlin import berlin_day
+from .errors import DeferralNotAfterTodayError, LessonNotFoundError, SevdeskContactAlreadyLinkedError
 from .locks import hold_party
 
 
@@ -49,6 +51,13 @@ async def manual_payers(session: AsyncSession, payer_ids: Collection[uuid.UUID |
     if not wanted:
         return set()
     return set(await session.scalars(select(ManualPayer.party_id).where(ManualPayer.party_id.in_(wanted))))
+
+
+async def linked_payers(session: AsyncSession, payer_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+    """The parties among ``payer_ids`` that have a sevDesk contact, in one statement."""
+    if not payer_ids:
+        return set()
+    return set(await session.scalars(select(SevdeskContact.party_id).where(SevdeskContact.party_id.in_(payer_ids))))
 
 
 @dataclass(frozen=True)
@@ -190,6 +199,55 @@ async def delete_manual_payer(session: AsyncSession, party_id: uuid.UUID) -> Non
     """Unmark the party; a party that is not marked is left as it is."""
     await _require_party(session, party_id)
     await session.execute(delete(ManualPayer).where(ManualPayer.party_id == party_id))
+
+
+async def put_deferral(
+    session: AsyncSession,
+    party_id: uuid.UUID,
+    *,
+    until: date,
+    now: datetime,
+    principal_type: str,
+    principal_id: str,
+) -> PayerDeferral:
+    """Defer the payer's block until the Berlin day ``until`` (decision AB), or move its deferral there. ``until``
+    must lie after the Berlin day of ``now``, the request's time (``DeferralNotAfterTodayError``); the party is
+    checked first. The same day again changes nothing - the row keeps who set it; a deferral that ended (``until``
+    reached) is replaced."""
+    await _require_party(session, party_id)
+    if until <= berlin_day(now):
+        raise DeferralNotAfterTodayError(f"{until} is not after the Berlin day of the request")
+
+    deferral = insert(PayerDeferral).values(
+        payer_party_id=party_id, until=until, principal_type=principal_type, principal_id=principal_id
+    )
+    written = (
+        await session.scalars(
+            deferral.on_conflict_do_update(
+                index_elements=[PayerDeferral.payer_party_id],
+                # ON CONFLICT runs no Python-side `onupdate`, so the timestamp is set here.
+                set_={
+                    "until": until,
+                    "principal_type": principal_type,
+                    "principal_id": principal_id,
+                    "updated_at": func.now(),
+                },
+                where=PayerDeferral.until.is_distinct_from(deferral.excluded.until),
+            ).returning(PayerDeferral),
+            execution_options={"populate_existing": True},
+        )
+    ).one_or_none()
+    if written is not None:
+        return written
+
+    # The day did not differ, so nothing was written: the deferral is as the request wants it.
+    return (await session.scalars(select(PayerDeferral).where(PayerDeferral.payer_party_id == party_id))).one()
+
+
+async def delete_deferral(session: AsyncSession, party_id: uuid.UUID) -> None:
+    """Release the payer's block ("bill now"); a party without a deferral is left as it is."""
+    await _require_party(session, party_id)
+    await session.execute(delete(PayerDeferral).where(PayerDeferral.payer_party_id == party_id))
 
 
 async def _require_party(session: AsyncSession, party_id: uuid.UUID) -> None:
