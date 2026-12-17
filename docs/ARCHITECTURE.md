@@ -395,7 +395,11 @@ payment page's client, in no role and never vouched.
   makes it billable. Entering a status sets its default `billable` - only `held` is billable by itself, a
   `cancelled` one only after the maintainer switches it on - and a `billable` sent along wins; `billable` on a
   `planned` or `not_held` lesson is `lesson_not_billable` (`billable_after` in `lessons.py`), so
-  `ck_lesson_billable_status` never answers. A `PATCH` locks the lesson first.
+  `ck_lesson_billable_status` never answers. A `PATCH` locks the lesson first. A lesson is `held` only from
+  `HELD_WINDOW` (30 minutes) before its start (decision AO): `POST` and `PATCH` pass the request's time as `now`,
+  and `require_started` answers a write that would leave a later lesson `held` with `lesson_not_started` before
+  anything is stored or charged; the cancellation route, the import and `seed-demo` pass none. `starts_before` on
+  `GET /billing/lessons` lists the lessons starting at that instant or earlier.
 - **Cancellations.** `PUT /billing/lessons/{lesson_id}/cancellation` records who cancelled, when and through which
   channel, and an optional closed `reason` only on a `cancelled` lesson, with the status and `billable` in one write
   (`record_cancellation` in `lessons.py`); `billable` is only what is sent. `CancellationRequest` checks the table of

@@ -89,6 +89,15 @@ class LessonNotBillableError(DomainValidationError):
     message = "Only a held or cancelled lesson can be billable"
 
 
+class LessonNotStartedError(DomainValidationError):
+    """A person's write would leave a lesson ``held`` while it starts more than 30 minutes (``HELD_WINDOW``) after the
+    request: ``POST /lessons`` with ``held``, a tick, a ``held`` lesson moved ahead, or another change of a ``held``
+    lesson that starts that late (billing spec, decision AO). Nothing was stored or charged. A cancellation is never
+    refused for its time."""
+
+    message = "A lesson can be held only from 30 minutes before its start"
+
+
 class CalendarEventNotAssignableError(DomainValidationError):
     """The calendar occurrence cannot become a lesson by assignment: its start is not on a whole minute, and a lesson
     there would stand beside one at the whole minute (``uq_lesson_student_start``). Nothing rounds a time; such a

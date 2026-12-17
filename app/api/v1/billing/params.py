@@ -6,7 +6,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import Depends, Path, Query
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.api.v1.common import PageParams
 from app.api.v1.common.pagination import MAX_PAGE_LIMIT, MAX_SEARCH_LENGTH
@@ -119,6 +119,13 @@ class LessonListParams(PageParams):
         None,
         description="Only lessons a person decided (`true`) or nobody did (`false`). `ended=true&confirmed=false` is "
         '"not confirmed yet".',
+    )
+    starts_before: AwareDatetime | None = Field(
+        None,
+        description="Only lessons starting at this instant or earlier, the boundary included. Write the offset as `Z` "
+        "or percent-encode the `+`. A lesson can be held from 30 minutes before its start: "
+        "`starts_before=<now + 30 minutes>&confirmed=false` lists the lessons that can be ticked and nobody decided.",
+        examples=["2026-11-02T16:30:00Z"],
     )
 
 

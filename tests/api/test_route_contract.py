@@ -186,6 +186,8 @@ NOT_QUARTER_HOUR: Error = (
     "rate_not_quarter_hour",
     "A rate must be at least 0 cents per hour and divisible by 4",
 )
+NOT_STARTED = "A lesson can be held only from 30 minutes before its start"
+LESSON_NOT_STARTED: Error = (billing.LessonNotStartedError(INTERNAL), 422, "lesson_not_started", NOT_STARTED)
 LESSON_EXISTS: Error = (
     billing.LessonAlreadyExistsError(INTERNAL),
     409,
@@ -474,7 +476,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     # billing: reads need billing:read, writes billing:write, and neither stands in for the other (BIL-1)
     ("GET", "/api/v1/billing/lessons"): Route(Scope.BILLING_READ),
     ("POST", "/api/v1/billing/lessons"): _billing(
-        "lessons.create_lesson", UNKNOWN_STUDENT, NOT_QUARTER_HOUR, LESSON_EXISTS, json=LESSON
+        "lessons.create_lesson", UNKNOWN_STUDENT, NOT_QUARTER_HOUR, LESSON_NOT_STARTED, LESSON_EXISTS, json=LESSON
     ),
     ("GET", "/api/v1/billing/lessons/{lesson_id}"): _billing(
         "lessons.get_lesson", LESSON_NOT_FOUND, scope=Scope.BILLING_READ
@@ -490,6 +492,7 @@ ROUTES: dict[tuple[str, str], Route] = {
             "lesson_not_billable",
             "Only a held or cancelled lesson can be billable",
         ),
+        LESSON_NOT_STARTED,
         LESSON_EXISTS,
         LESSON_CHARGED,
         json={"status": "held"},
@@ -1034,9 +1037,9 @@ BILLING_SPEC_CATALOG = {
     "CalendarEventAlreadyAssignedError", "SevdeskContactAlreadyLinkedError", "PreviewOutdatedError",
     "InvoiceStateError", "PrepaidAccountAlreadyOpenError", "PrepaidAccountNotSettledError",
     "PrepaidAccountStartsBeforeLastCloseError", "PrepaidEntryAlreadyVoidedError",
-    "UnknownStudentError", "RateNotQuarterHourError", "LessonNotBillableError", "CalendarEventNotAssignableError",
+    "UnknownStudentError", "RateNotQuarterHourError", "LessonNotBillableError", "LessonNotStartedError",
+    "CalendarEventNotAssignableError", "DeferralNotAfterTodayError",
     "MixedPayersError", "InvoiceBlockedError", "PrepaidEntryNotVoidableError", "TopupAmountOutOfRangeError",
-    "DeferralNotAfterTodayError",
     "SevdeskUnavailableError", "SevdeskRefusedError", "CalendarUnavailableError", "InvoiceNotPayableError",
 }  # fmt: skip
 
