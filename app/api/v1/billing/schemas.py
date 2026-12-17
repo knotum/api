@@ -17,6 +17,8 @@ from app.core.db.models import (
     CancellationChannel,
     CancellationKind,
     CancellationReason,
+    Invoice,
+    InvoiceState,
     Lesson,
     LessonStatus,
     ManualPayer,
@@ -31,6 +33,7 @@ from app.services.billing.blocks import BlockState, BlockStudent, BlockSummary, 
 from app.services.billing.builder import PlannedInvoice, PlannedPosition
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
+from app.services.billing.invoice_create import PlannedDraft
 from app.services.billing.lessons import CalendarState, LessonRead, Notice, Quote, minutes_before, suggestion
 from app.services.billing.payers import LessonRoute, StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
@@ -1040,6 +1043,101 @@ class InvoicePreviewResponse(ApiModel):
             warnings=[PreviewWarningItem.from_model(finding) for finding in preview.warnings],
             invoice=PlannedInvoiceResponse.from_model(preview.invoice) if preview.invoice is not None else None,
             fingerprint=preview.fingerprint,
+        )
+
+
+class InvoiceCreateRequest(InvoicePreviewRequest):
+    """Body of `POST /invoices`: the selection of a preview without a blocker and that preview's fingerprint."""
+
+    fingerprint: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    """The `fingerprint` of the preview of these lessons: a create whose selection would make another invoice now is
+    `preview_outdated`."""
+
+
+class InvoiceResponse(ApiModel):
+    """An invoice of one payer as the knotum API stored it, with what sevDesk last reported."""
+
+    id: uuid.UUID
+    """ID of the invoice."""
+    state: InvoiceState
+    """`pending` (stored, the sevDesk call has no outcome yet), `created` (the draft exists in sevDesk), `failed`
+    (sevDesk rejected it or it was never sent: its lessons are open again), `unknown` (the draft may exist: its
+    lessons stay charged until a reconcile decides), `issued`, `cancelled` or `discarded`."""
+    payer_id: uuid.UUID
+    """ID of the payer, the invoice's recipient."""
+    sevdesk_invoice_id: str | None
+    """sevDesk's id of the invoice, for the link into sevDesk; `null` until the draft is known to exist."""
+    sevdesk_number: str | None
+    """sevDesk's invoice number; `null` until sevDesk assigns one, final once the invoice is issued."""
+    invoice_date: date
+    """The invoice's date, a Berlin day."""
+    delivery_from: date
+    """The first lesson's Berlin day."""
+    delivery_until: date | None
+    """The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`."""
+    total_cents: int
+    """The sum of the invoice's positions as the knotum API sent them, in cents."""
+    sevdesk_total_cents: int | None
+    """The sum sevDesk last reported (`sumNet`), in cents; `null` until read."""
+    drift: bool
+    """sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the
+    maintainer checks the draft in sevDesk."""
+    created_at: AwareDatetime
+    """When the invoice was stored."""
+
+    @classmethod
+    def from_model(cls, invoice: Invoice) -> Self:
+        return cls(
+            id=invoice.id,
+            state=invoice.state,
+            payer_id=invoice.payer_party_id,
+            sevdesk_invoice_id=invoice.sevdesk_invoice_id,
+            sevdesk_number=invoice.sevdesk_number,
+            invoice_date=invoice.invoice_date,
+            delivery_from=invoice.delivery_from,
+            delivery_until=invoice.delivery_until,
+            total_cents=invoice.total_cents,
+            sevdesk_total_cents=invoice.sevdesk_total_cents,
+            drift=invoice.drift,
+            created_at=invoice.created_at,
+        )
+
+
+class PlannedRequestResponse(ApiModel):
+    """A request to sevDesk that was planned and not sent."""
+
+    method: str
+    """The HTTP method: `POST`."""
+    url: str
+    """The URL it would have gone to: sevDesk's `saveInvoice`."""
+    body: dict[str, object]
+    """The JSON body it would have carried: the invoice with its positions, as sevDesk receives it."""
+
+
+class PlannedDraftResponse(ApiModel):
+    """What a create in `dry_run` answers: the draft it would have created, with nothing stored and nothing sent."""
+
+    lesson_ids: list[uuid.UUID]
+    """IDs of the selection, by start."""
+    payer_id: uuid.UUID
+    """ID of the payer, the invoice's recipient."""
+    invoice: PlannedInvoiceResponse
+    """The planned invoice."""
+    fingerprint: str
+    """The fingerprint the create compared."""
+    request: PlannedRequestResponse
+    """The `saveInvoice` request it would have sent."""
+
+    @classmethod
+    def from_model(cls, draft: PlannedDraft) -> Self:
+        body = draft.request.body
+        assert isinstance(body, dict)
+        return cls(
+            lesson_ids=list(draft.lesson_ids),
+            payer_id=draft.payer_id,
+            invoice=PlannedInvoiceResponse.from_model(draft.invoice),
+            fingerprint=draft.fingerprint,
+            request=PlannedRequestResponse(method=draft.request.method, url=draft.request.url, body=body),
         )
 
 
