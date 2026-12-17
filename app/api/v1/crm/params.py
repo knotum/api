@@ -7,6 +7,7 @@ from fastapi import Depends, Path, Query
 from pydantic import AfterValidator, Field
 
 from app.api.v1.common import PageParams, UpdatedSince
+from app.api.v1.common.pagination import MAX_SEARCH_LENGTH
 from app.core.auth import Access, Scope, require_access
 from app.core.db.models import PartyRelationType, PartyType
 from app.services.crm.errors import PartyNotFoundError
@@ -66,10 +67,6 @@ SubjectId = Annotated[
     int,
     Path(ge=1, le=MAX_SUBJECT_ID, description="ID of the subject.", examples=[1]),
 ]
-
-
-# Every word of `q` becomes four bind parameters, and a statement takes 32767 of them.
-MAX_SEARCH_LENGTH = 200
 
 
 class PartyListParams(PageParams):

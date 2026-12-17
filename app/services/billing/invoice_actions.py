@@ -13,10 +13,10 @@ nothing.
   sevDesk created no earlier than ``CANDIDATE_LEAD`` before the pending row; one whose type or creation sevDesk does not
   report stays a candidate. A candidate matches when its ``sumNet`` is the invoice's total and its positions equal the
   charges in quantity, price and description. Exactly one match: ``created``. No candidate at all: ``failed``, its
-  charges voided. Anything else leaves the invoice as it is. A ``pending`` or ``unknown`` row younger than
-  ``RECONCILE_GRACE`` is refused: its create may still be waiting for sevDesk - an ``unknown`` one too, when the
-  create's timeout was only its own - and a draft saved after a reconcile found none would stand behind a ``failed``
-  row.
+  charges voided. Anything else leaves the invoice as it is and answers the candidates (SF6-4). A ``pending`` or
+  ``unknown`` row younger than ``RECONCILE_GRACE`` is refused: its create may still be waiting for sevDesk - an
+  ``unknown`` one too, when the create's timeout was only its own - and a draft saved after a reconcile found none
+  would stand behind a ``failed`` row.
 - **Refresh** reads a draft's or an issued invoice's status, number, positions and sums, sets ``drift`` when the
   positions or the sum differ from the charges and names the difference, and turns a draft whose status is 200 or more
   ``issued``. It stores the payment state sevDesk reports (``payment_state.py``) - or, when an issued invoice's read
@@ -90,6 +90,24 @@ class InvoiceDifference(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Candidate:
+    """A draft a reconcile considered, as sevDesk lists it: its id, number, ``sumNet`` and creation."""
+
+    sevdesk_invoice_id: str
+    sevdesk_number: str | None
+    sevdesk_total_cents: int | None
+    sevdesk_created_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class Reconciled:
+    """A reconciled invoice and, while it stays undecided, the candidates it found; empty once it is decided."""
+
+    invoice: Invoice
+    candidates: tuple[Candidate, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Refreshed:
     """A refreshed invoice and what differs from what was sent; empty exactly when ``drift`` is off."""
 
@@ -97,10 +115,10 @@ class Refreshed:
     differences: tuple[InvoiceDifference, ...]
 
 
-async def reconcile_invoice(session: AsyncSession, connect: SevdeskConnect, invoice_id: uuid.UUID) -> Invoice:
+async def reconcile_invoice(session: AsyncSession, connect: SevdeskConnect, invoice_id: uuid.UUID) -> Reconciled:
     """Resolve a ``pending`` or ``unknown`` invoice from the frozen contact's complete invoice list, as the module
-    says; return it as stored. ``invoice_state`` for any other state and for a row inside ``RECONCILE_GRACE``; a
-    two-reconcile race for one draft is ``invoice_state`` too."""
+    says; return it as stored, with the candidates when it stays undecided. ``invoice_state`` for any other state and
+    for a row inside ``RECONCILE_GRACE``; a two-reconcile race for one draft is ``invoice_state`` too."""
     invoice = await _locked(session, invoice_id)
     if invoice.state not in {InvoiceState.PENDING, InvoiceState.UNKNOWN}:
         raise InvoiceStateError(f"only a pending or unknown invoice is reconciled, not a {invoice.state} one")
@@ -117,6 +135,7 @@ async def reconcile_invoice(session: AsyncSession, connect: SevdeskConnect, invo
             candidate for candidate in candidates if await _matches(client, candidate, invoice.total_cents, charged)
         ]
 
+    undecided: tuple[Candidate, ...] = ()
     if len(matches) == 1:
         [match] = matches
         try:
@@ -140,8 +159,11 @@ async def reconcile_invoice(session: AsyncSession, connect: SevdeskConnect, invo
         logger.warning(
             "invoice_reconcile_undecided", invoice_id=str(invoice.id), candidates=len(candidates), matches=len(matches)
         )
+        undecided = tuple(
+            Candidate(str(item.id), item.invoice_number, item.sum_net_cents, item.created) for item in candidates
+        )
     logger.info("invoice_reconciled", invoice_id=str(invoice.id), state=invoice.state.value)
-    return await _stored(session, invoice)
+    return Reconciled(await _stored(session, invoice), undecided)
 
 
 async def refresh_invoice(session: AsyncSession, connect: SevdeskConnect, invoice_id: uuid.UUID) -> Refreshed:
