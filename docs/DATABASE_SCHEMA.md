@@ -316,11 +316,12 @@ UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_d
 
 ## Billing Schema
 
-Lessons, the rates they are billed at, who pays for them and whose block is deferred, the names the lesson calendar
-uses for students, its occurrences as the import last saw them, how current the import is, the invoices with the
-charges of their lessons, and the payers' credit accounts with their credits and the lessons charged to them
-([billing spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the database for lessons and rates: cents per hour are divisible by 4 and minutes by 15, so every amount is a whole cent.
-`billing.lesson_charge` copies minutes and rate without a check of its own.
+Lessons, the rates they are billed at, who pays for them and whose block is deferred, the names the lesson calendar uses
+for students, its occurrences as the import last saw them, how current the import is, the invoices with the charges of
+their lessons, and the payers' credit accounts with their credits and the lessons charged to them ([billing
+spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the database for lessons
+and rates: cents per hour are divisible by 4 and minutes by 15, so every amount is a whole cent. `billing.lesson_charge`
+copies minutes and rate without a check of its own.
 
 ```sql
 billing.lesson_status = ('planned', 'held', 'cancelled', 'not_held')

@@ -89,8 +89,7 @@ async def settle_prepaid_account(
     """Charge every lesson in the account's window that is ticked and has no active charge - a `prepaid` block's
     lessons - and list them in `charged_lesson_ids`. A tick charges its lesson itself, and opening the account charges
     the lessons ticked before; this settles any lesson left over, such as one ticked while the account was opened.
-    Idempotent: a second call charges
-    nothing. A closed account charges nothing: its lessons go to the invoice."""
+    Idempotent: a second call charges nothing. A closed account charges nothing: its lessons go to the invoice."""
     settled = await prepaid_service.settle_account(session, account_id, charging=charging)
     read = await prepaid_service.prepaid_account_read(session, settled.account.id)
     return PrepaidSettlementResponse.from_settlement(read, settled.charged_lesson_ids)

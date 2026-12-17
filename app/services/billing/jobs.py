@@ -39,6 +39,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth.principal import PrincipalType
 from app.core.config import Settings
 from app.core.db.models import CalendarEvent, Lesson, LessonStatus, SyncSource
 from app.core.logging import get_logger
@@ -58,8 +59,6 @@ from .prepaid import Charging
 from .sync_state import record_sync
 
 IMPORT_CALENDAR = "billing.import_calendar"
-JOB_PRINCIPAL_TYPE = "job"
-"""The ``principal_type`` a job writes in a row's two principal columns, its ``principal_id`` the job's kind."""
 IMPORT_KEY = "lesson-calendar"
 """The one key of ``IMPORT_CALENDAR``: one pending import at a time."""
 IMPORT_INTERVAL = timedelta(minutes=15)
@@ -124,8 +123,11 @@ async def import_calendar_job(
                 first_day=today - timedelta(days=IMPORT_DAYS_BEFORE),
                 last_day=today + timedelta(days=IMPORT_DAYS_AFTER),
                 now=started,
-                # The job is who a lesson write names as charging; the import makes no lesson billable, so none is.
-                charging=Charging(settings.billing.default_rate_cents_per_hour, JOB_PRINCIPAL_TYPE, IMPORT_CALENDAR),
+                # The job acts as the application, named by its kind. The import makes no lesson billable, so it
+                # never charges one and this principal is never stored today.
+                charging=Charging(
+                    settings.billing.default_rate_cents_per_hour, PrincipalType.APPLICATION, IMPORT_CALENDAR
+                ),
             )
             await record_sync(session, SyncSource.CALENDAR_IMPORT, now=started, counts=asdict(counts))
             await store_import(session, settings, delay=IMPORT_INTERVAL)
