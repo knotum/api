@@ -1797,7 +1797,7 @@
                 "type": "null"
               }
             ],
-            "description": "A top-up's hours from its positions, as an exact decimal string (`2`, `1.25`): `topup_minutes` / 60; `null`\nfor `lessons`. The credit left in hours is the account's `hours_left`.",
+            "description": "A top-up's hours from its positions as the knotum API sent them, as an exact decimal string (`2`, `1.25`):\n`topup_minutes` / 60; `null` for `lessons`. A sum accepted from sevDesk (`accept-sevdesk-amount`) changes the\ncredit, not these hours. The credit left in hours is the account's `hours_left`.",
             "title": "Hours Total"
           },
           "id": {
@@ -2474,7 +2474,7 @@
                 "type": "null"
               }
             ],
-            "description": "A top-up's hours from its positions, as an exact decimal string (`2`, `1.25`): `topup_minutes` / 60; `null`\nfor `lessons`. The credit left in hours is the account's `hours_left`.",
+            "description": "A top-up's hours from its positions as the knotum API sent them, as an exact decimal string (`2`, `1.25`):\n`topup_minutes` / 60; `null` for `lessons`. A sum accepted from sevDesk (`accept-sevdesk-amount`) changes the\ncredit, not these hours. The credit left in hours is the account's `hours_left`.",
             "title": "Hours Total"
           },
           "id": {
@@ -5342,7 +5342,7 @@
                 "type": "null"
               }
             ],
-            "description": "The balance in hours at the rate `low_credit` uses, as an exact decimal string (`2`, `0.75`, `-1.25`): whole\nquarter hours rounded down, so it never shows more than the balance pays, and a negative balance shows the quarter\nhours that cover its minus. Computed at the request, never stored; `balance_cents` stays the account's money.\n`null` when that rate is 0. A closed account shows `0`: it closed at balance 0.",
+            "description": "The balance in hours at the rate `low_credit` uses, as an exact decimal string (`2`, `0.75`, `-1.25`): whole\nquarter hours rounded down, so it never shows more than the balance pays, and a negative balance shows the quarter\nhours that cover its minus. Computed at the request, never stored; `balance_cents` stays the account's money.\n`null` when that rate is 0. A closed account shows `0` (`null` at a rate of 0): it closed at balance 0.\n`low_credit` compares the balance, not these hours, so `1` can come with `low_credit` false.",
             "title": "Hours Left"
           },
           "id": {
@@ -5682,7 +5682,7 @@
                 "type": "null"
               }
             ],
-            "description": "The balance in hours at the rate `low_credit` uses, as an exact decimal string (`2`, `0.75`, `-1.25`): whole\nquarter hours rounded down, so it never shows more than the balance pays, and a negative balance shows the quarter\nhours that cover its minus. Computed at the request, never stored; `balance_cents` stays the account's money.\n`null` when that rate is 0. A closed account shows `0`: it closed at balance 0.",
+            "description": "The balance in hours at the rate `low_credit` uses, as an exact decimal string (`2`, `0.75`, `-1.25`): whole\nquarter hours rounded down, so it never shows more than the balance pays, and a negative balance shows the quarter\nhours that cover its minus. Computed at the request, never stored; `balance_cents` stays the account's money.\n`null` when that rate is 0. A closed account shows `0` (`null` at a rate of 0): it closed at balance 0.\n`low_credit` compares the balance, not these hours, so `1` can come with `low_credit` false.",
             "title": "Hours Left"
           },
           "id": {
