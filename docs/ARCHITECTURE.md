@@ -714,9 +714,9 @@ payment page's client, in no role and never vouched.
   (`_hold_for_topup`: top-up creates of one account run one after the other, while ticks and adjustments run beside
   them and a close waits) and each child (`hold_party`), repeats the preview, commits the `pending` invoice with its
   positions, sends `saveInvoice` once and stores the outcome; it changes no balance. The fingerprint covers the
-  account's newest top-up, so one preview creates one top-up: a second create with it is `preview_outdated` before
-  any call. Reconcile and refresh compare a top-up's sevDesk
-  positions with its `topup_position` rows (`_sent_positions` in `invoice_actions.py`); the list carries `kind`,
+  account's top-ups - their number, in every state, and the newest -, so one preview creates one top-up: a second
+  create with it is `preview_outdated` before any call. Reconcile and refresh compare a top-up's sevDesk positions
+  with its `topup_position` rows (`_sent_positions` in `invoice_actions.py`); the list carries `kind`,
   `prepaid_account_id` and `topup_minutes` and filters by `kind`, the detail answers the rows as positions. A
   position keeps its child from being deleted (`topup_position` in `EXTERNAL_LINKS`).
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in

@@ -2741,9 +2741,10 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
   the golden top-ups' PR, #472, proposed); a blocker (`no_sevdesk_contact`, `subject_without_part`) is reported, not
   raised, as the invoice preview's; the proposal skips a `failed` or `discarded` top-up; a top-up on a closed account
   is `prepaid_account_not_settled`, as an adjustment (asked in the slice's PR). One preview creates one top-up: the
-  fingerprint covers the account's newest top-up, and the create holds the account `FOR NO KEY UPDATE`, so a second
-  create with the same fingerprint is `preview_outdated` before any call (the review of #473). Reconcile and refresh compare a
-  top-up's `topup_position` rows (`_sent_positions` in `invoice_actions.py`).
+  fingerprint covers the number of the account's top-ups and the newest of them, and the create holds the account
+  `FOR NO KEY UPDATE`, so a second create with the same fingerprint is `preview_outdated` before any call (the
+  review of #473). Reconcile and refresh compare a top-up's sevDesk positions with its `topup_position` rows
+  (`_sent_positions` in `invoice_actions.py`).
 - _Tests:_ BIL-32, BIL-46, BIL-50, BIL-51, BIL-52, MIG-3, MIG-4, CRM-10.
 - _Acceptance criteria:_
   - [x] Positions: one per child and subject, the subject's part, quantity N, the child's rate, no date; the

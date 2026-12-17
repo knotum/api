@@ -18,11 +18,11 @@ changes no balance: credit counts once sevDesk issued the invoice (SFP-2b).
   without one reads sevDesk, for the parts' names (PD4), and is planned with its fingerprint (PD2).
 - **The create** is SF6-1's (``invoice_create.py``): it holds the account ``FOR NO KEY UPDATE`` (``_hold_for_topup``),
   repeats the preview, compares the fingerprint, commits the ``pending`` invoice with its positions, sends
-  ``saveInvoice`` once and stores the outcome in a second session. The fingerprint covers the account's newest top-up,
-  so one preview creates one top-up: a second create with it - after the first, or waiting for its lock - finds the
-  first's row and is ``PreviewOutdatedError`` before any call. The lock serializes top-up creates of one account only:
-  a tick, an adjustment and its void (``FOR KEY SHARE``) run beside it, and a close (``FOR UPDATE``) waits for it, or
-  it finds the account closed.
+  ``saveInvoice`` once and stores the outcome in a second session. The fingerprint covers the number of the account's
+  top-ups, in every state, and the newest of them, so one preview creates one top-up: a second create with it - after
+  the first, or waiting for its lock - finds the first's row and is ``PreviewOutdatedError`` before any call. The lock
+  serializes top-up creates of one account only: a tick, an adjustment and its void (``FOR KEY SHARE``) run beside
+  it, and a close (``FOR UPDATE``) waits for it, or it finds the account closed.
 - **A closed account** takes no top-up: ``PrepaidAccountNotSettledError``, as an adjustment (the proposal of #469's
   Decide 1; asked again in the SFP-2a PR).
 
@@ -176,17 +176,15 @@ async def preview_topup(
         parts=parts,
         as_of=now,
     )
-    newest = await session.scalar(
-        select(Invoice.id)
-        .where(Invoice.prepaid_account_id == account.id)
-        .order_by(Invoice.created_at.desc(), Invoice.id.desc())
-        .limit(1)
-    )
+    topups = select(Invoice.id).where(Invoice.prepaid_account_id == account.id)
+    count = await session.scalar(select(func.count()).select_from(topups.subquery()))
+    newest = await session.scalar(topups.order_by(Invoice.created_at.desc(), Invoice.id.desc()).limit(1))
     digest = fingerprint(
         planned,
         payer_id=account.payer_party_id,
         sevdesk_contact_id=contact_id,
         prepaid_account_id=account.id,
+        topup_count=count or 0,
         newest_topup_id=newest,
     )
     return replace(preview, invoice=planned, fingerprint=digest)
@@ -289,7 +287,9 @@ async def _hold_for_topup(session: AsyncSession, account_id: uuid.UUID) -> bool:
     Two top-up creates of the account take it one after the other, so the second reads the first's committed pending
     row and its fingerprint differs. ``FOR KEY SHARE`` - a tick's, an adjustment's (``hold_accounts``), the insert's
     foreign key - does not conflict with it; the close's ``FOR UPDATE`` does and waits. The create locks the account,
-    then each child (``hold_party``); nothing that locks a child or a lesson first then waits for this lock."""
+    then each child ``FOR KEY SHARE`` (``hold_party``). The backfill takes parties first - ``put_relation`` holds payer
+    and child ``FOR NO KEY UPDATE``, then ``open_prepaid_account`` waits for the accounts ``FOR UPDATE`` - but that
+    party lock does not conflict with the create's ``FOR KEY SHARE``, so the two form no cycle."""
     # key_share=True renders FOR NO KEY UPDATE (see `hold_party`).
     held = await session.scalar(
         select(PrepaidAccount.id).where(PrepaidAccount.id == account_id).with_for_update(key_share=True)

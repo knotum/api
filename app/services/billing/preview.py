@@ -177,12 +177,14 @@ def fingerprint(
     payer_id: uuid.UUID,
     sevdesk_contact_id: str,
     prepaid_account_id: uuid.UUID | None = None,
+    topup_count: int = 0,
     newest_topup_id: uuid.UUID | None = None,
 ) -> str:
     """The fingerprint of what a create would send and store (PD2): the payer, its contact, a top-up's credit account
-    and the account's newest top-up (``None`` before the first), and the whole planned invoice - dates, texts and every
-    position with its frozen rate, minutes, amount, description and part name. The newest top-up makes a preview
-    outdated once a create stored a top-up after it: one preview creates one top-up."""
+    with the number of its top-ups and the newest of them (``None`` before the first), and the whole planned invoice -
+    dates, texts and every position with its frozen rate, minutes, amount, description and part name. The top-ups
+    make a preview outdated once a create stored one after it: one preview creates one top-up. The number is what
+    pins it - top-ups are never deleted, so it only grows - whatever their ``created_at`` says."""
     covered: dict[str, object] = {
         "version": FINGERPRINT_VERSION,
         "payer_id": str(payer_id),
@@ -191,6 +193,7 @@ def fingerprint(
     }
     if prepaid_account_id is not None:
         covered["prepaid_account_id"] = str(prepaid_account_id)
+        covered["topup_count"] = topup_count
         covered["newest_topup_id"] = str(newest_topup_id) if newest_topup_id is not None else "none"
     canonical = json.dumps(covered, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=_plain)
     return hashlib.sha256(canonical.encode()).hexdigest()
