@@ -62,7 +62,6 @@ POSITION = {
 
 LISTING = {"limit": "100", "offset": "0", "countAll": "true"}
 USER = {"id": "11", "objectName": "SevUser", "sevClient": {"id": str(ACCOUNT_ID), "objectName": "SevClient"}}
-NOTE = "knotum-api:run-0001"
 
 type Call = Callable[[SevdeskClient], Awaitable[object]]
 
@@ -112,13 +111,14 @@ READS = [
         {"limit": "1000"},
         [601],
     ),
+    # Every status and type, the cancellation included (Q10, `deleted-read-187`).
     _read(
-        "invoices by note, another note's dropped",
-        lambda c: c.find_invoices(NOTE),
+        "a contact's invoices",
+        lambda c: c.contact_invoices(21),
         "/Invoice",
-        page([INVOICE, {**INVOICE, "id": "502", "customerInternalNote": "knotum-api:run-0002"}]),
-        {"customerInternalNote": NOTE, **LISTING},
-        [501],
+        page([INVOICE, {**INVOICE, "id": "502", "invoiceType": "SR", "origin": {"id": "501", "objectName": "x"}}]),
+        {"contact[id]": "21", "contact[objectName]": "Contact", **LISTING},
+        [501, 502],
     ),
     # The documented filter; whether sevDesk matches it exactly is open (Q19), so the caller compares the number.
     _read(
@@ -248,6 +248,15 @@ async def test_an_unknown_id_reads_as_none(settings, fake_sevdesk: FakeSevdesk):
         assert await client.get_contact(22) is None
 
 
+async def test_a_contact_listing_that_holds_another_contacts_invoice_is_refused(settings, fake_sevdesk: FakeSevdesk):
+    """A reconcile's candidates are the frozen contact's alone: another contact's invoice is refused, not matched."""
+    fake_sevdesk.on("GET", "/Invoice", page([{**INVOICE, "contact": {"id": "22", "objectName": "Contact"}}]))
+
+    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
+        with pytest.raises(UnexpectedResponseError, match="an invoice of another contact"):
+            await client.contact_invoices(21)
+
+
 WRONG_OBJECTS = {
     "another object": objects([{"id": "22", "objectName": "Contact"}]),
     "two objects": objects([{"id": "21", "objectName": "Contact"}, {"id": "22", "objectName": "Contact"}]),
@@ -328,6 +337,13 @@ def _endless(request: httpx.Request) -> httpx.Response:
     return page([_part(offset + 1), _part(offset + 2)], total=99)
 
 
+def _shrinking(request: httpx.Request) -> httpx.Response:
+    """A full page of a listing of three, then an empty one that counts two: the two listed match the last total."""
+    if request.url.params["offset"] == "0":
+        return page([_part(1), _part(2)], total=3)
+    return page([], total=2)
+
+
 BROKEN_LISTINGS = {
     "a page longer than the limit": (page([_part(1), _part(2), _part(3)], total=3), "a page longer than 2"),
     "an id twice in a page": (page([_part(1), _part(1)], total=4), "an object appears twice"),
@@ -336,6 +352,7 @@ BROKEN_LISTINGS = {
     "more objects than the total": (page([_part(1), _part(2)], total=1), "2 objects listed of 1"),
     "no total": (objects([_part(1)]), "GET /Part: listing without countAll total"),
     "a negative total": (page([], total=-1), r"unexpected response at \['total'\]"),
+    "a total that shrinks after a full page": (_shrinking, "the total changed between pages"),
     "pages without end": (_endless, "more than 3 pages"),
 }
 

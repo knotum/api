@@ -1,5 +1,6 @@
 """Creating an invoice draft on Postgres (billing spec, SF6-1; BIL-50): the pending row before the call, one call,
-the outcome on proof, the read-back, the concurrency and the dry run. Every name is synthetic.
+the outcome on proof, the read-back, the concurrency and the dry run; and the actions on a stored invoice (SF6-2;
+BIL-51): reconcile, refresh, discard and mark-cancelled, each voiding only on proof. Every name is synthetic.
 
 The create opens its own sessions and commits, so it cannot run on the rolled-back ``session`` fixture: these tests
 commit their data and remove it afterwards. sevDesk is a synthetic one behind ``httpx.MockTransport``
@@ -7,17 +8,19 @@ commit their data and remove it afterwards. sevDesk is a synthetic one behind ``
 """
 
 import asyncio
+import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
 from app.api.v1.billing.params import get_billing_settings, get_part_ids, get_sevdesk
 from app.core.auth import AuthSettings, Scope, create_application_access_token
@@ -36,18 +39,20 @@ from app.core.db.models import (
     PreferredMeetingTool,
     Rate,
 )
+from app.core.logging import LogFormat, LoggingSettings, configure_logging
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.errors import IntegrationRefusedError
 from app.integrations.sevdesk.client import SevdeskClient
 from app.integrations.sevdesk.config import SevdeskSettings
-from app.integrations.sevdesk.invoices import InvoiceDraft
+from app.integrations.sevdesk.invoices import InvoiceDraft, euros, hours
 from app.integrations.sevdesk.models import SavedInvoice
+from app.integrations.transport import DEFAULT_TIMEOUT_SECONDS
 from app.main import app
 from app.services.billing import lessons, payers
 from app.services.billing.sevdesk import sevdesk_connect
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
-from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, page, recorded
+from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, page, recorded, recorded_object
 
 pytestmark = pytest.mark.db
 
@@ -247,33 +252,67 @@ async def test_the_pending_row_and_its_charges_are_committed_before_the_transpor
     assert await _stored(db, family.payer) == [(InvoiceState.CREATED, 2, 2)]
 
 
+@pytest.mark.parametrize(
+    ("state", "sevdesk_id", "active", "logged"),
+    [
+        (InvoiceState.FAILED, None, 0, ("invoice_create_draft_unbound", "error")),
+        (InvoiceState.CREATED, str(SEVDESK_INVOICE), 2, ("invoice_create_outcome_kept", "warning")),
+    ],
+    ids=["failed: the saved draft is bound to no row", "created with the saved draft"],
+)
 async def test_the_outcome_is_stored_only_on_a_row_still_pending(
-    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    state: InvoiceState,
+    sevdesk_id: str | None,
+    active: int,
+    logged: tuple[str, str],
+    restore_logging,
+    capsys,
 ):
-    """A reconcile that resolved the row during the call - here to `failed`, its charges voided - keeps its state."""
+    """A reconcile that resolved the row during the call keeps its state; a draft sevDesk saved that the row does not
+    hold is logged as an error, as nothing else names it."""
+    configure_logging(LoggingSettings(format=LogFormat.JSON))
 
     async def save(request: httpx.Request) -> httpx.Response:
         async with db.session() as reconcile:
             await reconcile.execute(
-                update(Invoice).where(Invoice.payer_party_id == family.payer).values(state=InvoiceState.FAILED)
+                update(Invoice)
+                .where(Invoice.payer_party_id == family.payer)
+                .values(state=state, sevdesk_invoice_id=sevdesk_id)
             )
-            await reconcile.execute(
-                update(LessonCharge)
-                .where(LessonCharge.student_party_id == family.student)
-                .values(voided_at=datetime.now(UTC), void_reason="failed")
-            )
+            if not active:
+                await reconcile.execute(
+                    update(LessonCharge)
+                    .where(LessonCharge.student_party_id == family.student)
+                    .values(voided_at=datetime.now(UTC), void_reason="failed")
+                )
         return _saved()
 
     _answer_save(fake, save)
+    capsys.readouterr()
 
     response = await _create(api, family.lesson_ids)
 
     assert (response.status_code, response.json()["state"], response.json()["sevdesk_invoice_id"]) == (
         201,
-        "failed",
-        None,
+        state.value,
+        sevdesk_id,
     )
-    assert await _stored(db, family.payer) == [(InvoiceState.FAILED, 2, 0)]
+    assert await _stored(db, family.payer) == [(state, 2, active)]
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert [(line["event"], line["level"]) for line in lines if line["event"] in OUTCOME_LOGS] == [logged]
+
+
+OUTCOME_LOGS = {"invoice_create_draft_unbound", "invoice_create_outcome_kept"}
+
+
+@pytest.fixture
+def restore_logging() -> Iterator[None]:
+    yield
+    configure_logging(LoggingSettings())
 
 
 def _error_bodies() -> httpx.Response:
@@ -521,3 +560,369 @@ async def test_the_fake_mode_creates_against_the_fake_client_and_sends_nothing(
 
     assert (created["state"], created["sevdesk_total_cents"], created["drift"]) == ("created", 6000, False)
     assert fake.sent() == []
+
+
+# --- SF6-2: reconcile, refresh, discard, mark-cancelled (BIL-51) ---
+
+CONTACT = "1234567"
+"""The family's sevDesk contact, frozen on its invoices; `_relink` links the payer to another one."""
+type Sent = list[tuple[str, str, str]]
+"""An invoice's positions as sent: quantity, price and description of each active charge."""
+type Setup = Callable[[FakeSevdesk, Sent], None]
+CREATE_WINDOW = timedelta(seconds=4 * DEFAULT_TIMEOUT_SECONDS + 60)
+"""A create's four sevDesk calls - the parts read, `saveInvoice`, the read-back's invoice and positions - each at the
+transport's timeout, plus one minute."""
+AGED = CREATE_WINDOW + timedelta(minutes=1)
+"""How long before a reconcile `_unknown` stores its invoice: past `CREATE_WINDOW`."""
+
+
+def _draft(sevdesk_id: int, sum_net: str = "60", minutes_before: int = 0, **fields: Any) -> dict[str, Any]:
+    """An invoice of the frozen contact as sevDesk lists it (`deleted-read-187`), created ``minutes_before`` the
+    invoice row `_unknown` stores."""
+    created = (datetime.now(UTC) - AGED - timedelta(minutes=minutes_before)).isoformat()
+    contact = {"id": CONTACT, "objectName": "Contact"}
+    listed = recorded_object("deleted-read-187", 139163762)
+    return {**listed, "id": str(sevdesk_id), "contact": contact, "sumNet": sum_net, "create": created, **fields}
+
+
+def _cancellation(sevdesk_id: int, origin: int, sum_net: str) -> dict[str, Any]:
+    return _draft(sevdesk_id, sum_net, invoiceType="SR", status="1000", origin={"id": origin, "objectName": "Invoice"})
+
+
+def _listed(fake: FakeSevdesk, *invoices: dict[str, Any], total: int | None = None) -> None:
+    fake.on("GET", "/Invoice", page(invoices, total))
+
+
+def _positions(fake: FakeSevdesk, sevdesk_id: int, positions: Sent) -> None:
+    """The draft's positions as `read-back-29` shows one, each with its quantity, price, sum and description."""
+    position = recorded("read-back-29")["response"]["body"]["objects"][0]
+    reference = {"id": str(sevdesk_id), "objectName": "Invoice"}
+    listing = [
+        {**position, "id": str(sevdesk_id * 10 + n), "invoice": reference, "quantity": q, "price": p, "text": text}
+        | {"sumNet": str(Decimal(q) * Decimal(p))}
+        for n, (q, p, text) in enumerate(positions)
+    ]
+    fake.on("GET", f"/Invoice/{sevdesk_id}/getPositions", httpx.Response(200, json={"objects": listing}))
+
+
+async def _sent(db: Database, invoice_id: str) -> Sent:
+    async with db.session(write=False) as session:
+        charges = await session.execute(
+            select(LessonCharge.minutes, LessonCharge.rate_cents_per_hour, LessonCharge.description).where(
+                LessonCharge.invoice_id == uuid.UUID(invoice_id)
+            )
+        )
+        return [(str(hours(minutes)), euros(rate), description) for minutes, rate, description in charges]
+
+
+async def _unknown(api: AsyncClient, db: Database, fake: FakeSevdesk, lesson_ids: list[str]) -> str:
+    """An `unknown` invoice, stored `AGED` ago."""
+    fake.on("POST", SAVE, httpx.Response(500, json={"error": {"message": "synthetic"}}))
+    created = (await _create(api, lesson_ids)).json()
+    assert created["state"] == "unknown"
+    await _set(db, created["id"], created_at=func.now() - AGED)
+    return created["id"]
+
+
+async def _set(db: Database, invoice_id: str, **values: Any) -> None:
+    async with db.session() as session:
+        await session.execute(update(Invoice).where(Invoice.id == uuid.UUID(invoice_id)).values(**values))
+
+
+async def _relink(db: Database, family: Family) -> None:
+    """The payer's contact changes after the create: reconcile and mark-cancelled still read the frozen one."""
+    async with db.session() as session:
+        await payers.unlink_sevdesk_contact(session, family.payer)
+        await payers.link_sevdesk_contact(session, family.payer, "7654321")
+
+
+def _listing_contact(fake: FakeSevdesk) -> str:
+    [*_, listing] = [request for request in fake.requests if request.url.path.endswith("/Invoice")]
+    return listing.url.params["contact[id]"]
+
+
+def _edited(sent: Sent) -> Sent:
+    """The first position's description changed: another lesson day."""
+    return [(sent[0][0], sent[0][1], "Montag, 3. November 2025 / 14:00 – 15:00"), *sent[1:]]
+
+
+def _drafts(*drafts: tuple[int, str, int], total: int | None = None, **positions: Callable[[Sent], Sent]) -> Setup:
+    """A listing of drafts - id, sum, minutes before the invoice row sevDesk created it - built when the test runs, and
+    the positions of the ones named (``d901=list``: as sent)."""
+
+    def setup(fake: FakeSevdesk, sent: Sent) -> None:
+        _listed(fake, *(_draft(*draft) for draft in drafts), _cancellation(909, 900, "-60"), total=total)
+        for name, edit in positions.items():
+            _positions(fake, int(name[1:]), edit(sent))
+
+    return setup
+
+
+def _unreadable(fake: FakeSevdesk, sent: Sent) -> None:
+    fake.on("GET", "/Invoice", httpx.ConnectError("synthetic: the read failed"))
+
+
+@pytest.mark.parametrize(
+    ("setup", "status", "state", "active", "sevdesk_id"),
+    [
+        (_drafts((901, "60", 0), d901=list), 200, "created", 2, "901"),
+        (_drafts((901, "60", 0), (902, "60", 0), (903, "45", 0), d901=list, d902=_edited), 200, "created", 2, "901"),
+        (_drafts((901, "60", 4), d901=list), 200, "created", 2, "901"),
+        (_drafts((901, "60", 6), d901=list), 200, "failed", 0, None),
+        (_drafts((901, "60", 0), (902, "60", 0), d901=list, d902=list), 200, "unknown", 2, None),
+        (_drafts((901, "60", 0), d901=_edited), 200, "unknown", 2, None),
+        (_drafts((901, "60", 0), total=3, d901=list), 502, "unknown", 2, None),
+        (_unreadable, 502, "unknown", 2, None),
+    ],
+    ids=[
+        "one match",
+        "one match among candidates that differ",
+        "one match sevDesk created four minutes before the row",
+        "no candidate: a draft six minutes older and a cancellation",
+        "several matches",
+        "a candidate that differs",
+        "an incomplete listing",
+        "a failed read",
+    ],
+)
+async def test_a_reconcile_binds_exactly_one_matching_draft_and_fails_only_on_a_complete_listing_without_one(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    setup: Setup,
+    status: int,
+    state: str,
+    active: int,
+    sevdesk_id: str | None,
+):
+    """S20, money rule 8: a draft matches by its sum and its positions' quantity, price and description; only a whole
+    listing of the contact frozen on the invoice - not the payer's contact now - proves that none exists."""
+    invoice = await _unknown(api, db, fake, family.lesson_ids)
+    setup(fake, await _sent(db, invoice))
+    await _relink(db, family)
+
+    response = await api.post(f"/invoices/{invoice}/reconcile")
+
+    assert response.status_code == status, response.text
+    assert _listing_contact(fake) == CONTACT
+    assert await _stored(db, family.payer) == [(InvoiceState(state), 2, active)]
+    assert (await api.get(f"/invoices/{invoice}")).json()["sevdesk_invoice_id"] == sevdesk_id
+
+
+async def test_two_unknown_invoices_of_one_contact_each_bind_their_own_draft_by_its_descriptions(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family
+):
+    """Equal quantities and prices, different lesson days: a draft one invoice holds is no candidate for the other."""
+    first, second = [await _unknown(api, db, fake, [lesson]) for lesson in family.lesson_ids]
+    _listed(fake, _draft(901, "30"), _draft(902, "30"))
+    _positions(fake, 901, await _sent(db, second))
+    _positions(fake, 902, await _sent(db, first))
+
+    bound = [(await api.post(f"/invoices/{invoice}/reconcile")).json() for invoice in (first, second)]
+
+    assert [(item["state"], item["sevdesk_invoice_id"]) for item in bound] == [("created", "902"), ("created", "901")]
+
+
+async def test_a_draft_another_invoice_holds_is_no_candidate(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family
+):
+    """The only draft that matches is named by another invoice row: none is left, and the invoice fails."""
+    held, invoice = [await _unknown(api, db, fake, [lesson]) for lesson in family.lesson_ids]
+    await _set(db, held, state=InvoiceState.CREATED, sevdesk_invoice_id="901")
+    _listed(fake, _draft(901, "30"))
+    _positions(fake, 901, await _sent(db, invoice))
+
+    response = await api.post(f"/invoices/{invoice}/reconcile")
+
+    assert (response.status_code, response.json()["state"]) == (200, "failed")
+
+
+@pytest.mark.parametrize(
+    ("stored", "age", "status", "state"),
+    [
+        (InvoiceState.PENDING, timedelta(0), 409, InvoiceState.PENDING),
+        (InvoiceState.PENDING, CREATE_WINDOW - timedelta(seconds=10), 409, InvoiceState.PENDING),
+        (InvoiceState.PENDING, CREATE_WINDOW + timedelta(seconds=10), 200, InvoiceState.FAILED),
+        (InvoiceState.UNKNOWN, timedelta(0), 409, InvoiceState.UNKNOWN),
+    ],
+    ids=["pending just stored", "pending inside the create's calls", "pending after them", "unknown just stored"],
+)
+async def test_an_invoice_is_reconciled_only_once_its_create_can_no_longer_wait_for_sevdesk(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    stored: InvoiceState,
+    age: timedelta,
+    status: int,
+    state: InvoiceState,
+):
+    """`CREATE_WINDOW`: inside it a reconcile that finds no draft could fail an invoice whose draft sevDesk is still
+    saving - an `unknown` one too, whose create timed out on its own clock. A refusal reads nothing."""
+    invoice = await _unknown(api, db, fake, family.lesson_ids)
+    await _set(db, invoice, state=stored, created_at=func.now() - age)
+    _listed(fake)
+    asked = len(fake.requests)
+
+    response = await api.post(f"/invoices/{invoice}/reconcile")
+
+    assert (response.status_code, response.json().get("code")) == (status, "invoice_state" if status == 409 else None)
+    assert await _stored(db, family.payer) == [(state, 2, 0 if state is InvoiceState.FAILED else 2)]
+    assert ("GET /Invoice" in fake.sent()[asked:]) == (status == 200)
+
+
+def _reads(status: str = "100", sum_net: str = "60", edit: Callable[[Sent], Sent] = list) -> Setup:
+    """sevDesk's draft read (`read-back-28`) and its positions, as sent unless ``edit`` changes them."""
+
+    def setup(fake: FakeSevdesk, sent: Sent) -> None:
+        invoice = recorded("read-back-28")["response"]["body"]
+        invoice["objects"][0] |= {"status": status, "sumNet": sum_net}
+        fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.Response(200, json=invoice))
+        _positions(fake, SEVDESK_INVOICE, edit(sent))
+
+    return setup
+
+
+def _answer(answer: httpx.Response | Exception) -> Setup:
+    return lambda fake, sent: fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", answer)
+
+
+@pytest.mark.parametrize(
+    ("setup", "status", "state", "differences"),
+    [
+        (_reads(), 200, "created", []),
+        (_reads(status="200"), 200, "issued", []),
+        (_reads(sum_net="60.01"), 200, "created", ["sum"]),
+        (
+            _reads(sum_net="60.25", edit=lambda sent: [*sent, ("0.25", "1.00", "added")]),
+            200,
+            "created",
+            ["sum", "positions"],
+        ),
+        (_reads(edit=_edited), 200, "created", ["positions"]),
+        (_answer(httpx.Response(404, json={"error": {"message": "synthetic"}})), 409, "created", None),
+        (_answer(httpx.Response(401, json={"message": "synthetic"})), 502, "created", None),
+        (_answer(httpx.Response(500, json={"error": {"message": "synthetic"}})), 502, "created", None),
+    ],
+    ids=["as sent", "issued", "the sum differs", "a position added", "a description edited", "404", "401", "5xx"],
+)
+async def test_a_refresh_stores_what_sevdesk_reports_names_each_difference_and_never_changes_a_charge(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    setup: Setup,
+    status: int,
+    state: str,
+    differences: list[str] | None,
+):
+    """S16, PD7: `drift` is set exactly when sevDesk's sum or positions differ from what was sent; a read that fails
+    stores nothing."""
+    invoice = (await _create(api, family.lesson_ids)).json()["id"]
+    setup(fake, await _sent(db, invoice))
+
+    response = await api.post(f"/invoices/{invoice}/refresh")
+
+    assert response.status_code == status, response.text
+    if differences is not None:
+        assert (response.json()["differences"], response.json()["invoice"]["drift"]) == (differences, bool(differences))
+    assert await _stored(db, family.payer) == [(InvoiceState(state), 2, 2)]
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "state", "active"),
+    [
+        (httpx.Response(404, json={"error": {"message": "synthetic"}}), 200, "discarded", 0),
+        (None, 409, "created", 2),
+        (httpx.Response(200, json={"objects": []}), 502, "created", 2),
+        (httpx.ConnectError("synthetic: the read failed"), 502, "created", 2),
+    ],
+    ids=["404", "the draft still exists", "an empty answer", "a failed read"],
+)
+async def test_a_discard_voids_the_charges_only_after_sevdesk_answered_404(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    answer: httpx.Response | Exception | None,
+    status: int,
+    state: str,
+    active: int,
+):
+    """S25, Q17, money rule 13: sevDesk is read first, and only its own "not found" proves the draft gone."""
+    invoice = (await _create(api, family.lesson_ids)).json()["id"]
+    if answer is not None:
+        fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", answer)
+
+    response = await api.post(f"/invoices/{invoice}/discard")
+
+    assert response.status_code == status, response.text
+    assert await _stored(db, family.payer) == [(InvoiceState(state), 2, active)]
+
+
+async def _issued(api: AsyncClient, db: Database, family: Family) -> str:
+    invoice = (await _create(api, family.lesson_ids)).json()["id"]
+    await _set(db, invoice, state=InvoiceState.ISSUED)
+    return invoice
+
+
+async def test_no_action_but_mark_cancelled_changes_an_issued_invoices_charges_or_snapshot(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family
+):
+    """Money rule 4: a discard is `invoice_state` whatever sevDesk says, a reconcile too; a refresh only flags."""
+    invoice = await _issued(api, db, family)
+    before = (await api.get(f"/invoices/{invoice}")).json()
+    fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.Response(404, json={"error": {"message": "synthetic"}}))
+    answers = [(await api.post(f"/invoices/{invoice}/{action}")).status_code for action in ("discard", "reconcile")]
+    _reads(status="1000", sum_net="45", edit=lambda sent: sent[:1])(fake, await _sent(db, invoice))
+
+    refreshed = (await api.post(f"/invoices/{invoice}/refresh")).json()["invoice"]
+
+    assert answers == [409, 409]
+    snapshot = ["state", "total_cents", "invoice_date", "delivery_from", "delivery_until", "payer_id"]
+    assert [refreshed[key] for key in snapshot] == [before[key] for key in snapshot]
+    assert (refreshed["drift"], refreshed["sevdesk_total_cents"]) == (True, 4500)
+    assert await _stored(db, family.payer) == [(InvoiceState.ISSUED, 2, 2)]
+
+
+@pytest.mark.parametrize(
+    ("cancellations", "total", "status", "state", "active"),
+    [
+        ([_cancellation(902, SEVDESK_INVOICE, "-60")], None, 200, "cancelled", 0),
+        ([_cancellation(902, SEVDESK_INVOICE, "-30")], None, 409, "issued", 2),
+        ([], None, 409, "issued", 2),
+        (
+            [_cancellation(902, SEVDESK_INVOICE, "-60"), _cancellation(903, SEVDESK_INVOICE, "-30")],
+            None,
+            409,
+            "issued",
+            2,
+        ),
+        ([_cancellation(902, 999, "-60")], None, 409, "issued", 2),
+        ([_cancellation(902, SEVDESK_INVOICE, "-60")], 3, 502, "issued", 2),
+    ],
+    ids=["one exact SR", "a partial SR", "no SR", "an exact SR beside a partial one", "another's SR", "incomplete"],
+)
+async def test_mark_cancelled_voids_only_on_one_cancellation_that_negates_the_invoice_exactly(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    cancellations: list[dict[str, Any]],
+    total: int | None,
+    status: int,
+    state: str,
+    active: int,
+):
+    """S17, Q12: the frozen contact's whole list, read after relinking the payer; the original's status 1000 proves
+    nothing."""
+    invoice = await _issued(api, db, family)
+    _listed(fake, _draft(SEVDESK_INVOICE, status="1000"), *cancellations, total=total)
+    await _relink(db, family)
+
+    response = await api.post(f"/invoices/{invoice}/mark-cancelled")
+
+    assert response.status_code == status, response.text
+    assert _listing_contact(fake) == CONTACT
+    assert await _stored(db, family.payer) == [(InvoiceState(state), 2, active)]
