@@ -1261,8 +1261,8 @@ billing services translate them; no endpoint catches one.
   A-B27); from SFP-2b also `topup_pending` (a top-up of the account in state `pending`, `created` or
   `unknown`: it carries no credit yet) and `low_credit` (the hint below, `false` on a closed account); from SFP-2c
   `hours_left` (the balance in whole quarter hours rounded down at the rate of the hint, an exact decimal string
-  like a position's `quantity`, `null` at a rate of 0; _proposed in SFP-2c's PR: a negative balance is floored too,
-  so it shows the quarter hours that cover its minus (Decide 1)_). Filters:
+  like a position's `quantity`; _proposed in SFP-2c's PR (#480): `null` at a rate of 0, and a negative balance is
+  floored too, so it shows the quarter hours that cover its minus (Decide 1)_). Filters:
   `payer_id`, and from SFP-2b `low_credit`; the item and the filter select one expression, so they cannot disagree,
   at a fixed number of statements per page. _Added 2026-12-10 (knotum Site's asks A-B21 and A-B27)._
 - **Routing.** A lesson is prepaid when its payer has an account whose window contains the lesson's Berlin day.

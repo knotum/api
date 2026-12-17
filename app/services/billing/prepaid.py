@@ -183,12 +183,12 @@ def low_credit(today: date, default_cents_per_hour: int) -> ColumnElement[bool]:
     )
 
 
-def hours_left(balance_cents: int, cents_per_hour: int) -> str | None:
+def hours_left(balance: int, cents_per_hour: int) -> str | None:
     """The balance at the rate in whole quarter hours, rounded down, as hours in an exact decimal string (M20): 4000
     cents at 4000 an hour are ``"1"``, 3999 are ``"0.75"``, -1 is ``"-0.25"``; ``None`` at a rate of 0."""
     if cents_per_hour == 0:
         return None
-    return hours_text(balance_cents * QUARTER_HOURS_PER_HOUR // cents_per_hour)
+    return hours_text(balance * QUARTER_HOURS_PER_HOUR // cents_per_hour)
 
 
 @dataclass(frozen=True, slots=True)

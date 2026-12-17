@@ -1151,8 +1151,9 @@ class InvoiceResponse(ApiModel):
     topup_minutes: int | None
     """A top-up's positions' minutes summed - the credit bought, in minutes; `null` for `lessons`."""
     hours_total: str | None
-    """A top-up's hours from its positions, as an exact decimal string (`2`, `1.25`): `topup_minutes` / 60; `null`
-    for `lessons`. The credit left in hours is the account's `hours_left`."""
+    """A top-up's hours from its positions as the knotum API sent them, as an exact decimal string (`2`, `1.25`):
+    `topup_minutes` / 60; `null` for `lessons`. A sum accepted from sevDesk (`accept-sevdesk-amount`) changes the
+    credit, not these hours. The credit left in hours is the account's `hours_left`."""
     total_cents: int
     """The sum of the invoice's positions as the knotum API sent them, in cents."""
     sevdesk_total_cents: int | None
@@ -1835,7 +1836,8 @@ class PrepaidAccountResponse(ApiModel):
     """The balance in hours at the rate `low_credit` uses, as an exact decimal string (`2`, `0.75`, `-1.25`): whole
     quarter hours rounded down, so it never shows more than the balance pays, and a negative balance shows the quarter
     hours that cover its minus. Computed at the request, never stored; `balance_cents` stays the account's money.
-    `null` when that rate is 0. A closed account shows `0`: it closed at balance 0."""
+    `null` when that rate is 0. A closed account shows `0` (`null` at a rate of 0): it closed at balance 0.
+    `low_credit` compares the balance, not these hours, so `1` can come with `low_credit` false."""
 
     @classmethod
     def from_model(cls, read: PrepaidAccountRead) -> Self:
