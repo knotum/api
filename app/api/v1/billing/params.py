@@ -14,7 +14,7 @@ from app.core.auth import Principal, Scope, require_scopes
 from app.core.config import BillingSettings, get_settings
 from app.core.db import Database
 from app.core.db.dependencies import get_database
-from app.core.db.models import LessonStatus
+from app.core.db.models import InvoiceKind, LessonStatus
 from app.services.billing.blocks import BlockState
 from app.services.billing.calendar import CalendarReader, graph_calendar
 from app.services.billing.invoices import InvoiceView
@@ -181,6 +181,9 @@ class InvoiceListParams(PageParams):
         "first name, the last name, the company name or a contact value. Students are not searched.",
     )
     payer_id: uuid.UUID | None = Field(None, description="Only the invoices of this payer's party.")
+    kind: InvoiceKind | None = Field(
+        None, description="Only the invoices of this kind: `lessons`, or `topup` - a credit account's top-ups."
+    )
 
 
 type InvoiceListQuery = Annotated[InvoiceListParams, Query()]

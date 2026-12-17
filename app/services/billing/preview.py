@@ -15,7 +15,7 @@ Lessons of more than one stored payer are ``MixedPayersError``; an id that names
 import hashlib
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -150,12 +150,12 @@ async def preview_invoice(
 
     # No blocker: every lesson is open and ended, its payer stored, linked and billed by invoice, its subject mapped.
     assert payer_id is not None and contact_id is not None
-    parts = await _parts(connect, {lesson.subject: part_ids[lesson.subject] for lesson in lessons})
+    parts = await read_parts(connect, {lesson.subject: part_ids[lesson.subject] for lesson in lessons})
     invoice = builder.build_invoice(
         [as_billable(lesson) for lesson in lessons],
         rates=await student_rates(session, students),
         default_cents_per_hour=default_cents_per_hour,
-        first_names=await _first_names(session, students),
+        first_names=await first_names(session, students),
         parts=parts,
         as_of=now,
     )
@@ -171,15 +171,30 @@ async def preview_invoice(
     )
 
 
-def fingerprint(invoice: builder.PlannedInvoice, *, payer_id: uuid.UUID, sevdesk_contact_id: str) -> str:
-    """The fingerprint of what a create would send and store (PD2): the payer, its contact and the whole planned
-    invoice - dates, texts and every position with its frozen rate, minutes, amount, description and part name."""
-    covered = {
+def fingerprint(
+    invoice: builder.PlannedInvoice | builder.PlannedTopup,
+    *,
+    payer_id: uuid.UUID,
+    sevdesk_contact_id: str,
+    prepaid_account_id: uuid.UUID | None = None,
+    topup_count: int = 0,
+    newest_topup_id: uuid.UUID | None = None,
+) -> str:
+    """The fingerprint of what a create would send and store (PD2): the payer, its contact, a top-up's credit account
+    with the number of its top-ups and the newest of them (``None`` before the first), and the whole planned invoice -
+    dates, texts and every position with its frozen rate, minutes, amount, description and part name. The top-ups
+    make a preview outdated once a create stored one after it: one preview creates one top-up. The number is what
+    pins it - top-ups are never deleted, so it only grows - whatever their ``created_at`` says."""
+    covered: dict[str, object] = {
         "version": FINGERPRINT_VERSION,
         "payer_id": str(payer_id),
         "sevdesk_contact_id": sevdesk_contact_id,
         "invoice": asdict(invoice),
     }
+    if prepaid_account_id is not None:
+        covered["prepaid_account_id"] = str(prepaid_account_id)
+        covered["topup_count"] = topup_count
+        covered["newest_topup_id"] = str(newest_topup_id) if newest_topup_id is not None else "none"
     canonical = json.dumps(covered, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=_plain)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -281,18 +296,20 @@ def findings[Code: StrEnum](found: Mapping[Code, list[uuid.UUID]]) -> tuple[Find
     return tuple(Finding(code, tuple(lesson_ids)) for code, lesson_ids in found.items() if lesson_ids)
 
 
-async def _parts(connect: SevdeskConnect, wanted: Mapping[str, int]) -> dict[str, builder.Part]:
+async def read_parts(
+    connect: SevdeskConnect, wanted: Mapping[str, int], *, event: str = "invoice_preview"
+) -> dict[str, builder.Part]:
     """Each subject's part with the name sevDesk holds now (PD4). A configured part sevDesk does not list is
     ``sevdesk_unavailable``: sevDesk answered what the preview cannot use."""
-    async with translated("invoice_preview"), connect() as client:
+    async with translated(event), connect() as client:
         listed = {part.id: part.name for part in await client.parts()}
     if missing := set(wanted.values()) - listed.keys():
-        logger.warning("invoice_preview_part_unknown", count=len(missing))
+        logger.warning(f"{event}_part_unknown", count=len(missing))
         raise SevdeskUnavailableError(f"{len(missing)} configured parts are not in sevDesk")
     return {subject: builder.Part(part_id, listed[part_id]) for subject, part_id in wanted.items()}
 
 
-async def _first_names(session: AsyncSession, students: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+async def first_names(session: AsyncSession, students: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
     """Each student's CRM first name, whole: a description names the child when the invoice holds several."""
     found = await session.execute(select(Person.party_id, Person.firstname).where(Person.party_id.in_(students)))
     return {party_id: firstname for party_id, firstname in found}

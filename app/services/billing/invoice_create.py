@@ -110,7 +110,7 @@ async def create_invoice(
     async with AsyncExitStack() as stack:
         async with translated("invoice_create"):
             client = await stack.enter_async_context(connect())
-        _refuse_unsendable(client, database)
+        refuse_unsendable(client, database)
 
         async with database.session() as session:
             preview = await _ready(
@@ -144,15 +144,17 @@ async def create_invoice(
             )
 
         # Committed: the row and its charges exist before the request leaves (money rule 8).
-        outcome = await _save(client, draft, invoice_id, total_cents=preview.invoice.total_cents)
+        outcome = await save_draft(client, draft, invoice_id, total_cents=preview.invoice.total_cents)
 
     async with database.session() as session:
-        return await _store_outcome(session, invoice_id, outcome)
+        return await store_outcome(session, invoice_id, outcome)
 
 
-def invoice_draft(invoice: builder.PlannedInvoice, *, contact_id: int, hour_unit_id: int) -> InvoiceDraft:
-    """The ``saveInvoice`` draft of a planned invoice: its dates and texts, and per position the subject's part, the
-    part's name frozen at the preview (PD4), the description, the minutes and the frozen rate. No
+def invoice_draft(
+    invoice: builder.PlannedInvoice | builder.PlannedTopup, *, contact_id: int, hour_unit_id: int
+) -> InvoiceDraft:
+    """The ``saveInvoice`` draft of a planned invoice or top-up: its dates and texts, and per position the subject's
+    part, the part's name frozen at the preview (PD4), the description, the minutes and the frozen rate. No
     ``customerInternalNote`` (decision R)."""
     return InvoiceDraft(
         contact_id=contact_id,
@@ -178,7 +180,7 @@ def invoice_draft(invoice: builder.PlannedInvoice, *, contact_id: int, hour_unit
     )
 
 
-def _refuse_unsendable(client: SevdeskApi, database: Database) -> None:
+def refuse_unsendable(client: SevdeskApi, database: Database) -> None:
     """Refuse, before anything is stored, a create whose draft could not be sent - so no click leaves a ``failed``
     row behind - or whose drafts the fake client would keep only in memory while its charges land on a database
     that is not local."""
@@ -277,7 +279,7 @@ async def _store_pending(
     return invoice.id
 
 
-async def _save(
+async def save_draft(
     client: SevdeskApi, draft: InvoiceDraft, invoice_id: uuid.UUID, *, total_cents: int
 ) -> InvoiceState | _Created:
     """Send ``saveInvoice`` once - never repeated, whatever it answers - and read a created draft back.
@@ -322,7 +324,7 @@ async def _read_back(client: SevdeskApi, sevdesk_invoice_id: int, invoice_id: uu
     return _ReadBack(sum_cents=invoice.sum_net_cents, status=invoice.status, number=invoice.invoice_number, drift=drift)
 
 
-async def _store_outcome(session: AsyncSession, invoice_id: uuid.UUID, outcome: InvoiceState | _Created) -> Invoice:
+async def store_outcome(session: AsyncSession, invoice_id: uuid.UUID, outcome: InvoiceState | _Created) -> Invoice:
     """Store the call's outcome on the invoice, if it is still ``pending``; a ``failed`` one's charges are voided.
 
     A reconcile may have resolved the row meanwhile: its state stands, and the call's outcome is only logged - at error
