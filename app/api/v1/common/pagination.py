@@ -19,6 +19,9 @@ MAX_PAGE_LIMIT = 100
 # The largest value Postgres takes as an INTEGER. Beyond int64 the driver cannot even bind the value,
 # which would surface as a 500 instead of the validation 422.
 MAX_PAGE_OFFSET = 2**31 - 1
+# The longest `q` of a list: every word becomes a few bind parameters - four in the CRM's search rule, which billing's
+# invoice search applies too - and a statement takes 32767 of them.
+MAX_SEARCH_LENGTH = 200
 
 
 class PageParams(BaseModel):

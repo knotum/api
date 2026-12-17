@@ -637,8 +637,9 @@ ROUTES: dict[tuple[str, str], Route] = {
         json={"lesson_ids": [ID], "fingerprint": "0" * 64},
     ),
     ("GET", "/api/v1/billing/invoices"): Route(Scope.BILLING_READ),
+    ("GET", "/api/v1/billing/invoices/summary"): Route(Scope.BILLING_READ),
     ("GET", "/api/v1/billing/invoices/{invoice_id}"): _billing(
-        "invoices.get_invoice",
+        "invoices.get_invoice_detail",
         INVOICE_NOT_FOUND,
         scope=Scope.BILLING_READ,
     ),

@@ -1729,6 +1729,195 @@
         "title": "InvoiceCreateRequest",
         "type": "object"
       },
+      "InvoiceDetailResponse": {
+        "description": "An invoice with its positions and its history.",
+        "properties": {
+          "created_at": {
+            "description": "When the invoice was stored.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delivery_from": {
+            "description": "The first lesson's Berlin day.",
+            "format": "date",
+            "title": "Delivery From",
+            "type": "string"
+          },
+          "delivery_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`.",
+            "title": "Delivery Until"
+          },
+          "display_state": {
+            "$ref": "#/components/schemas/DisplayState",
+            "description": "What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as\nits state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something\npaid), `overdue` (status 200 or 750, `due_on` before today in Berlin, something open; it wins over partly paid),\n`partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else: more paid than the gross\nsum on status 200 or 750, or status 1000 with nothing paid (a cancellation not yet marked). `drift` stays a flag of\nits own."
+          },
+          "drift": {
+            "description": "sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the\nmaintainer checks the draft in sevDesk.",
+            "title": "Drift",
+            "type": "boolean"
+          },
+          "due_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day the invoice is due, as of the last refresh: sevDesk's invoice date plus its payment term (`timeToPay`),\nor plus 14 days while sevDesk reports none; `null` until a refresh read it.",
+            "title": "Due On"
+          },
+          "history": {
+            "description": "What its stored columns say, in this order: created, sent, partly paid, paid, overdue, cancelled or\ndiscarded.",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceHistoryEntryResponse"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "id": {
+            "description": "ID of the invoice.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "invoice_date": {
+            "description": "The invoice's date, a Berlin day.",
+            "format": "date",
+            "title": "Invoice Date",
+            "type": "string"
+          },
+          "lesson_count": {
+            "description": "The invoice's lessons: its charges, voided ones included - a cancelled invoice still counts its lessons.",
+            "title": "Lesson Count",
+            "type": "integer"
+          },
+          "open_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is left to pay (`sumGross` minus `paidAmount`), in cents, while the display state is `open`,\n`partly_paid` or `overdue`; 0 when `paid`; `null` otherwise.",
+            "title": "Open Cents"
+          },
+          "paid_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What sevDesk last reported paid (`paidAmount`), in cents, a part payment included; `null` until a refresh read\nit.",
+            "title": "Paid Cents"
+          },
+          "payer_id": {
+            "description": "ID of the payer, the invoice's recipient.",
+            "format": "uuid",
+            "title": "Payer Id",
+            "type": "string"
+          },
+          "payer_name": {
+            "description": "The payer's name as the CRM shows it: first and last name of a person, or the company's name.",
+            "title": "Payer Name",
+            "type": "string"
+          },
+          "positions": {
+            "description": "Every charge of the invoice by the lesson's start, voided ones included.",
+            "items": {
+              "$ref": "#/components/schemas/InvoicePositionResponse"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "sevdesk_invoice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sevDesk's id of the invoice, for the link into sevDesk; `null` until the draft is known to exist.",
+            "title": "Sevdesk Invoice Id"
+          },
+          "sevdesk_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sevDesk's invoice number; `null` until sevDesk assigns one, final once the invoice is issued.",
+            "title": "Sevdesk Number"
+          },
+          "sevdesk_total_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sum sevDesk last reported (`sumNet`), in cents; `null` until read.",
+            "title": "Sevdesk Total Cents"
+          },
+          "state": {
+            "$ref": "#/components/schemas/InvoiceState",
+            "description": "`pending` (stored, the sevDesk call has no outcome yet), `created` (the draft exists in sevDesk), `failed`\n(sevDesk rejected it or it was never sent: its lessons are open again), `unknown` (the draft may exist: its\nlessons stay charged until a reconcile decides), `issued`, `cancelled` or `discarded`."
+          },
+          "total_cents": {
+            "description": "The sum of the invoice's positions as the knotum API sent them, in cents.",
+            "title": "Total Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "payer_id",
+          "payer_name",
+          "sevdesk_invoice_id",
+          "sevdesk_number",
+          "invoice_date",
+          "delivery_from",
+          "delivery_until",
+          "lesson_count",
+          "total_cents",
+          "sevdesk_total_cents",
+          "drift",
+          "display_state",
+          "paid_cents",
+          "open_cents",
+          "due_on",
+          "created_at",
+          "positions",
+          "history"
+        ],
+        "title": "InvoiceDetailResponse",
+        "type": "object"
+      },
       "InvoiceDifference": {
         "description": "What a refresh found to differ from the invoice as the knotum API sent it (``drift``).",
         "enum": [
@@ -1737,6 +1926,155 @@
         ],
         "title": "InvoiceDifference",
         "type": "string"
+      },
+      "InvoiceEvent": {
+        "description": "An entry of an invoice's history, each derived from stored columns.",
+        "enum": [
+          "created",
+          "sent",
+          "partly_paid",
+          "paid",
+          "overdue",
+          "cancelled",
+          "discarded"
+        ],
+        "title": "InvoiceEvent",
+        "type": "string"
+      },
+      "InvoiceHistoryEntryResponse": {
+        "description": "What happened to the invoice, as far as its stored columns say; no event log is kept.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The instant of `created`, `sent`, `cancelled` and `discarded`; `null` for the others.",
+            "title": "At"
+          },
+          "event": {
+            "$ref": "#/components/schemas/InvoiceEvent",
+            "description": "`created` (stored, `at`), `sent` (sevDesk's send time, `at`), `partly_paid` (`paid_cents`; sevDesk reports no\nday for a part payment), `paid` (sevDesk's payment day, `on`, and `paid_cents`), `overdue` (due on `on` and not\npaid since), `cancelled` or `discarded` (when its charges were voided, `at`)."
+          },
+          "on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Berlin day of `paid` (`null` when sevDesk reports none) and the due day of `overdue`; `null` for the\nothers.",
+            "title": "On"
+          },
+          "paid_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What sevDesk reports paid, in cents, on `partly_paid` and `paid`; `null` for the others.",
+            "title": "Paid Cents"
+          }
+        },
+        "required": [
+          "event",
+          "at",
+          "on",
+          "paid_cents"
+        ],
+        "title": "InvoiceHistoryEntryResponse",
+        "type": "object"
+      },
+      "InvoicePositionResponse": {
+        "description": "A lesson of the invoice as its charge froze it at the create; a voided charge stays, with `voided_at`.",
+        "properties": {
+          "amount_cents": {
+            "description": "The position's amount as frozen, in cents.",
+            "title": "Amount Cents",
+            "type": "integer"
+          },
+          "description": {
+            "description": "The position's description as sent: the lesson's day and time.",
+            "title": "Description",
+            "type": "string"
+          },
+          "lesson_id": {
+            "description": "ID of the lesson.",
+            "format": "uuid",
+            "title": "Lesson Id",
+            "type": "string"
+          },
+          "minutes": {
+            "description": "The lesson's minutes as charged.",
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "part_name": {
+            "description": "The position's name as sent: the sevDesk part's name.",
+            "title": "Part Name",
+            "type": "string"
+          },
+          "starts_at": {
+            "description": "When the lesson starts.",
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "student_id": {
+            "description": "ID of the lesson's student when it was charged.",
+            "format": "uuid",
+            "title": "Student Id",
+            "type": "string"
+          },
+          "student_name": {
+            "description": "The student's name as the CRM shows it.",
+            "title": "Student Name",
+            "type": "string"
+          },
+          "subject": {
+            "description": "The lesson's subject label (`Mathe`).",
+            "title": "Subject",
+            "type": "string"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the charge stopped counting - the invoice failed, was discarded or cancelled; `null` while it counts.",
+            "title": "Voided At"
+          }
+        },
+        "required": [
+          "lesson_id",
+          "student_id",
+          "student_name",
+          "starts_at",
+          "minutes",
+          "subject",
+          "part_name",
+          "description",
+          "amount_cents",
+          "voided_at"
+        ],
+        "title": "InvoicePositionResponse",
+        "type": "object"
       },
       "InvoicePreviewRequest": {
         "description": "Body of `POST /invoices/preview`: the lessons of one payer for one invoice - a block's `lesson_ids`, or some\nof them.",
@@ -1846,6 +2184,29 @@
           "fingerprint"
         ],
         "title": "InvoicePreviewResponse",
+        "type": "object"
+      },
+      "InvoiceReconcileResponse": {
+        "description": "An invoice as a reconcile left it, and the drafts it could not decide between.",
+        "properties": {
+          "candidates": {
+            "description": "While the invoice stays `pending` or `unknown`: every draft that may be its own - several that match, or ones\nthat differ - for the maintainer to compare in sevDesk. Empty once it is `created` or `failed`.",
+            "items": {
+              "$ref": "#/components/schemas/ReconcileCandidateResponse"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "invoice": {
+            "$ref": "#/components/schemas/InvoiceResponse",
+            "description": "The invoice as stored after the reconcile: `created` with its draft, `failed`, or as it was."
+          }
+        },
+        "required": [
+          "invoice",
+          "candidates"
+        ],
+        "title": "InvoiceReconcileResponse",
         "type": "object"
       },
       "InvoiceRefreshResponse": {
@@ -2005,6 +2366,11 @@
             "title": "Invoice Date",
             "type": "string"
           },
+          "lesson_count": {
+            "description": "The invoice's lessons: its charges, voided ones included - a cancelled invoice still counts its lessons.",
+            "title": "Lesson Count",
+            "type": "integer"
+          },
           "open_cents": {
             "anyOf": [
               {
@@ -2033,6 +2399,11 @@
             "description": "ID of the payer, the invoice's recipient.",
             "format": "uuid",
             "title": "Payer Id",
+            "type": "string"
+          },
+          "payer_name": {
+            "description": "The payer's name as the CRM shows it: first and last name of a person, or the company's name.",
+            "title": "Payer Name",
             "type": "string"
           },
           "sevdesk_invoice_id": {
@@ -2085,11 +2456,13 @@
           "id",
           "state",
           "payer_id",
+          "payer_name",
           "sevdesk_invoice_id",
           "sevdesk_number",
           "invoice_date",
           "delivery_from",
           "delivery_until",
+          "lesson_count",
           "total_cents",
           "sevdesk_total_cents",
           "drift",
@@ -2115,6 +2488,111 @@
         ],
         "title": "InvoiceState",
         "type": "string"
+      },
+      "InvoiceSummaryResponse": {
+        "description": "The invoice list at a glance.",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/InvoiceViewCounts",
+            "description": "The number of invoices in each view."
+          },
+          "open_cents": {
+            "description": "The sum of `open_cents` over the view `open` - the display states `open`, `partly_paid` and `overdue` - so a\npart payment counts by what is left to pay; in cents.",
+            "title": "Open Cents",
+            "type": "integer"
+          },
+          "refresh_succeeded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the invoice refresh last succeeded (`GET /sync-status`'s `invoice_refresh`); `null` before the first.",
+            "title": "Refresh Succeeded At"
+          },
+          "sending_enabled": {
+            "description": "Whether the knotum API sends invoices (`BILLING__SEND_INVOICES`): `false` while it only creates drafts, so the\nadmin labels its button \"create\", not \"create and send\".",
+            "title": "Sending Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "counts",
+          "open_cents",
+          "refresh_succeeded_at",
+          "sending_enabled"
+        ],
+        "title": "InvoiceSummaryResponse",
+        "type": "object"
+      },
+      "InvoiceView": {
+        "description": "A view of the invoice list (billing spec, \"The invoice list\"): which display states and flags it holds.",
+        "enum": [
+          "all",
+          "draft",
+          "open",
+          "overdue",
+          "paid",
+          "cancelled",
+          "attention"
+        ],
+        "title": "InvoiceView",
+        "type": "string"
+      },
+      "InvoiceViewCounts": {
+        "description": "The number of invoices in each view of `GET /invoices`: each equals that view's `total`.",
+        "properties": {
+          "all": {
+            "description": "Every invoice.",
+            "title": "All",
+            "type": "integer"
+          },
+          "attention": {
+            "description": "What waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with\n`drift`.",
+            "title": "Attention",
+            "type": "integer"
+          },
+          "cancelled": {
+            "description": "The display states `cancelled` and `discarded`.",
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "draft": {
+            "description": "The drafts (`created`).",
+            "title": "Draft",
+            "type": "integer"
+          },
+          "open": {
+            "description": "The display states `open`, `partly_paid` and `overdue`.",
+            "title": "Open",
+            "type": "integer"
+          },
+          "overdue": {
+            "description": "The display state `overdue`.",
+            "title": "Overdue",
+            "type": "integer"
+          },
+          "paid": {
+            "description": "The display state `paid`.",
+            "title": "Paid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all",
+          "draft",
+          "open",
+          "overdue",
+          "paid",
+          "cancelled",
+          "attention"
+        ],
+        "title": "InvoiceViewCounts",
+        "type": "object"
       },
       "LessonCancellation": {
         "description": "A recorded cancellation: who cancelled, when and how it reached the maintainer.",
@@ -4893,6 +5371,61 @@
         ],
         "title": "RateSource",
         "type": "string"
+      },
+      "ReconcileCandidateResponse": {
+        "description": "A sevDesk draft a reconcile considered, as sevDesk lists it.",
+        "properties": {
+          "sevdesk_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When sevDesk created it; `null` when sevDesk reports no time.",
+            "title": "Sevdesk Created At"
+          },
+          "sevdesk_invoice_id": {
+            "description": "sevDesk's id of the draft, for the link into sevDesk.",
+            "title": "Sevdesk Invoice Id",
+            "type": "string"
+          },
+          "sevdesk_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sevDesk's invoice number; `null` when it has none.",
+            "title": "Sevdesk Number"
+          },
+          "sevdesk_total_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its sum (`sumNet`), in cents; `null` when sevDesk reports none.",
+            "title": "Sevdesk Total Cents"
+          }
+        },
+        "required": [
+          "sevdesk_invoice_id",
+          "sevdesk_number",
+          "sevdesk_total_cents",
+          "sevdesk_created_at"
+        ],
+        "title": "ReconcileCandidateResponse",
+        "type": "object"
       },
       "RefreshTokenRevokeRequest": {
         "description": "Body of `POST /revoke`: the refresh token of the session to end.",
@@ -10593,7 +11126,7 @@
     },
     "/api/v1/billing/invoices": {
       "get": {
-        "description": "List the invoices, newest first: by invoice date, then by when they were stored, each with its display state\nand open amount as of today in Berlin. Calls no sevDesk.",
+        "description": "List the invoices of one view, newest first: by invoice date, then by when they were stored, then by id, so\npaging is stable. Each carries its payer's name, its lesson count, and its display state and open amount as of\ntoday in Berlin; the view selects by that same display state, so a view, its count in `GET /invoices/summary` and\nits items agree. Only the invoices the knotum API created are listed. Calls no sevDesk.",
         "operationId": "billing_list_invoices",
         "parameters": [
           {
@@ -10622,6 +11155,56 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only the invoices of this view: `all`; `draft`; `open` (display states `open`, `partly_paid` and `overdue`); `overdue`; `paid`; `cancelled` (`cancelled` and `discarded`); `attention` - what waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with `drift`. A `failed`, `cancelled` or `discarded` invoice is never in `attention`, whatever its flags.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/InvoiceView",
+              "default": "all",
+              "description": "Only the invoices of this view: `all`; `draft`; `open` (display states `open`, `partly_paid` and `overdue`); `overdue`; `paid`; `cancelled` (`cancelled` and `discarded`); `attention` - what waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with `drift`. A `failed`, `cancelled` or `discarded` invoice is never in `attention`, whatever its flags."
+            }
+          },
+          {
+            "description": "Search text, split on whitespace: an invoice matches when every word appears, ignoring case, in its sevDesk number, or when every word matches its payer as `GET /crm/parties?q=` matches a party - the first name, the last name, the company name or a contact value. Students are not searched.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 2,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search text, split on whitespace: an invoice matches when every word appears, ignoring case, in its sevDesk number, or when every word matches its payer as `GET /crm/parties?q=` matches a party - the first name, the last name, the company name or a contact value. Students are not searched.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Only the invoices of this payer's party.",
+            "in": "query",
+            "name": "payer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the invoices of this payer's party.",
+              "title": "Payer Id"
             }
           }
         ],
@@ -11068,9 +11651,80 @@
         ]
       }
     },
+    "/api/v1/billing/invoices/summary": {
+      "get": {
+        "description": "The invoice list at a glance: the number of invoices in each view - each the `total` of `GET /invoices` with\nthat `view` -, the open sum over the view `open` with a part payment counted by what is left, when the invoice\nrefresh last succeeded, and whether the knotum API sends invoices. As of today in Berlin; calls no sevDesk.",
+        "operationId": "billing_get_invoice_summary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "Get Invoice Summary",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/invoices/{invoice_id}": {
       "get": {
-        "description": "One invoice with its state, number, sums and drift, as stored, and its display state and open amount as of\ntoday in Berlin. Calls no sevDesk.",
+        "description": "One invoice as listed, with its positions - every charge by the lesson's start, voided ones included, each\nnaming its student - and a history derived from stored columns only: created, sent, partly paid, paid, overdue,\ncancelled or discarded. Calls no sevDesk.",
         "operationId": "billing_get_invoice",
         "parameters": [
           {
@@ -11094,7 +11748,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvoiceResponse"
+                  "$ref": "#/components/schemas/InvoiceDetailResponse"
                 }
               }
             },
@@ -11544,7 +12198,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}/reconcile": {
       "post": {
-        "description": "Resolve a `pending` or `unknown` invoice: is its draft in sevDesk?\n\nReads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for\ninvoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice\nnames. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;\nnone at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is.\nA `pending` invoice stored less than three minutes ago (its create may still be running) and an `unknown` one stored\nless than 15 minutes ago (sevDesk may still be saving its draft) are `invoice_reconcile_too_early`: try later. Any\nother state is `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`\nand changes nothing.",
+        "description": "Resolve a `pending` or `unknown` invoice: is its draft in sevDesk?\n\nReads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for\ninvoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice\nnames. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;\nnone at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is,\nand the answer lists them as `candidates` to compare in sevDesk.\nA `pending` invoice stored less than three minutes ago (its create may still be running) and an `unknown` one stored\nless than 15 minutes ago (sevDesk may still be saving its draft) are `invoice_reconcile_too_early`: try later. Any\nother state is `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`\nand changes nothing.",
         "operationId": "billing_reconcile_invoice",
         "parameters": [
           {
@@ -11568,7 +12222,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/InvoiceResponse"
+                  "$ref": "#/components/schemas/InvoiceReconcileResponse"
                 }
               }
             },
