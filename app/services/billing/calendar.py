@@ -85,6 +85,7 @@ from .errors import (
     LessonAlreadyExistsError,
     UnknownStudentError,
 )
+from .prepaid import Charging
 
 type CalendarReader = Callable[[datetime, datetime], Awaitable[list[GraphEvent]]]
 """Every occurrence of the lesson calendar from one instant to another; raises an ``IntegrationError``."""
@@ -153,10 +154,17 @@ def graph_calendar(
 
 
 async def import_calendar(
-    session: AsyncSession, read: CalendarReader, *, first_day: date, last_day: date, now: datetime
+    session: AsyncSession,
+    read: CalendarReader,
+    *,
+    first_day: date,
+    last_day: date,
+    now: datetime,
+    charging: Charging,
 ) -> ImportCounts:
     """Import the occurrences of the Berlin days ``first_day`` to ``last_day``, both included; ``now`` stamps
-    ``last_seen_at``, decides PD13's retention and whether a lesson whose appointment vanished has started."""
+    ``last_seen_at``, decides PD13's retention and whether a lesson whose appointment vanished has started.
+    ``charging`` is what the lesson writes take; an import never makes a lesson billable, so it charges nothing."""
     start, end = berlin_midnight(first_day), berlin_midnight(last_day + timedelta(days=1))
     read_events = await _read(read, start, end)
     await _lock_calendar(session)
@@ -194,7 +202,15 @@ async def import_calendar(
             )
             session.add(event)
         await _take(
-            session, event, linked.get(event.id), _occurrence(graph_event), roster, counts, charged=charged, now=now
+            session,
+            event,
+            linked.get(event.id),
+            _occurrence(graph_event),
+            roster,
+            counts,
+            charged=charged,
+            now=now,
+            charging=charging,
         )
         counts.occurrences += 1
 
@@ -260,6 +276,7 @@ async def assign_event(
     subject: str,
     minutes: int,
     alias: str | None = None,
+    charging: Charging,
 ) -> Lesson:
     """Give an occurrence without a lesson its lesson, through the lesson services: a ``cancelled`` one for a cancelled
     occurrence. ``alias`` is stored for the student first, as ``POST /calendar/aliases`` would.
@@ -282,9 +299,10 @@ async def assign_event(
         starts_at=event.starts_at,
         minutes=minutes,
         calendar_event_id=event.id,
+        charging=charging,
     )
     if event.cancelled:
-        lesson = await lessons.update_lesson(session, lesson.id, status=LessonStatus.CANCELLED)
+        lesson = await lessons.update_lesson(session, lesson.id, status=LessonStatus.CANCELLED, charging=charging)
     # The assignment acknowledges the occurrence as it is - its reason included, which the rules give again at the
     # next import (``_check``); a title naming another student or subject is never acknowledged.
     event.title_name, event.changed, event.dismissed = None, False, True
@@ -323,6 +341,7 @@ async def _take(
     *,
     charged: Set[uuid.UUID],
     now: datetime,
+    charging: Charging,
 ) -> None:
     """Store a returned occurrence as seen, then judge it: against its lesson, or - waiting - by the rules."""
     untouched = lesson is not None and _untouched(lesson, event, charged)
@@ -338,7 +357,7 @@ async def _take(
             # again could add a second lesson once it moves away from the one that blocked it.
             event.title_name = None
         else:
-            await _propose(session, event, occurrence, roster, counts)
+            await _propose(session, event, occurrence, roster, counts, charging=charging)
         return
 
     # The rules' answer is part of what was seen: a "no lesson" answer by its reason, never by the name (PD13). A new
@@ -359,6 +378,7 @@ async def _take(
         counts,
         differs=differs,
         untouched=untouched,
+        charging=charging,
     )
 
 
@@ -372,6 +392,7 @@ async def _check(
     *,
     differs: bool,
     untouched: bool,
+    charging: Charging,
 ) -> None:
     """Judge an occurrence that has a lesson; the lesson itself changes only by following.
 
@@ -413,7 +434,7 @@ async def _check(
         return
     try:
         await lessons.update_lesson(
-            session, lesson.id, starts_at=event.starts_at, minutes=proposal.minutes, status=status
+            session, lesson.id, starts_at=event.starts_at, minutes=proposal.minutes, status=status, charging=charging
         )
     except LessonAlreadyExistsError:
         event.changed = True
@@ -422,7 +443,13 @@ async def _check(
 
 
 async def _propose(
-    session: AsyncSession, event: CalendarEvent, occurrence: Occurrence, roster: Roster, counts: ImportCounts
+    session: AsyncSession,
+    event: CalendarEvent,
+    occurrence: Occurrence,
+    roster: Roster,
+    counts: ImportCounts,
+    *,
+    charging: Charging,
 ) -> None:
     """Run the rules for an occurrence without a lesson; a lesson they propose is created through the lesson services.
 
@@ -446,6 +473,7 @@ async def _propose(
                     starts_at=occurrence.starts_at,
                     minutes=proposal.minutes,
                     calendar_event_id=event.id,
+                    charging=charging,
                 )
             except LessonAlreadyExistsError:
                 event.changed = True
@@ -456,7 +484,7 @@ async def _propose(
                 event.title_name = title.name if title is not None else None
                 return
             if proposal.status is ProposedStatus.CANCELLED:
-                await lessons.update_lesson(session, lesson.id, status=LessonStatus.CANCELLED)
+                await lessons.update_lesson(session, lesson.id, status=LessonStatus.CANCELLED, charging=charging)
             counts.lessons_created += 1
 
 

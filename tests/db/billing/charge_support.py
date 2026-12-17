@@ -1,6 +1,5 @@
-"""Charges for the billing tests: an invoice row and a lesson's charge on it, as an invoice create would store them.
-
-No create exists before SF6-1, so the rows are written directly; every value is synthetic.
+"""Charges for the billing tests: an invoice row and a lesson's charge on it, as an invoice create would store them,
+and the ``Charging`` the lesson writes take. The rows are written directly; every value is synthetic.
 """
 
 import datetime as dt
@@ -9,6 +8,10 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import Invoice, InvoiceState, Lesson, LessonCharge, RateSource
+from app.services.billing.prepaid import Charging
+
+CHARGING = Charging(3000, "application", "operator")
+"""What a lesson write charges with in a test: the default rate of 3000 cents per hour, as the ``client`` fixture's."""
 
 
 async def charge(

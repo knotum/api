@@ -5,6 +5,7 @@ sentinel, as the CRM's do: an unset field is absent from ``model_dump()``, so th
 """
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal, Self
 
@@ -229,9 +230,10 @@ class LessonResponse(ApiModel):
     invoice_id: uuid.UUID | None
     """ID of the invoice the lesson's active charge is on; `null` while it has no active charge."""
     prepaid_account_id: uuid.UUID | None
-    """ID of the credit account the lesson's active charge settles to; `null` without one. Always `null` until
-    prepaid charges exist (the lessons of a `prepaid` route are not charged yet): the account a lesson belongs to is its
-    block's `prepaid_account_id`."""
+    """ID of the credit account the lesson's active charge is settled to; `null` without one. A charge is on an
+    invoice or on a credit account, never both: at most one of `invoice_id` and `prepaid_account_id` is set. A
+    `prepaid` lesson without one waits for `POST /prepaid-accounts/{account_id}/settle`, with its block's
+    `prepaid_account_id`."""
     note: str | None
     """Free-text note."""
     created_at: datetime
@@ -267,8 +269,7 @@ class LessonResponse(ApiModel):
             own_rate_cents_per_hour=lesson.rate_cents_per_hour,
             route=read.route,
             invoice_id=read.invoice_id,
-            # The active charge's account: every charge is on an invoice until the prepaid charge exists (SFP-1b).
-            prepaid_account_id=None,
+            prepaid_account_id=read.prepaid_account_id,
             note=lesson.note,
             created_at=lesson.created_at,
             updated_at=lesson.updated_at,
@@ -1301,7 +1302,7 @@ class PrepaidAccountStudent(ApiModel):
 
 class PrepaidAccountResponse(ApiModel):
     """A payer's credit account: credit is money, not hours. Its window is `[opened_on, closed_on)`; while it is open,
-    a lesson of the payer on or after `opened_on` that has no active charge yet is settled to it, not invoiced."""
+    a ticked lesson of the payer on or after `opened_on` is charged to it, not invoiced."""
 
     id: uuid.UUID
     """ID of the credit account."""
@@ -1318,8 +1319,9 @@ class PrepaidAccountResponse(ApiModel):
     note: str | None
     """Free-text note."""
     balance_cents: int
-    """The balance in cents, computed at the request and never stored: the sum of the account's credits that count
-    (top-ups and adjustments not voided). It may be negative."""
+    """The balance in cents, computed at the request and never stored: the account's credits that count (top-ups and
+    adjustments not voided) minus its lessons' active charges. It may be negative: a tick is never refused for lack of
+    credit."""
     students: list[PrepaidAccountStudent]
     """Every student whose payer the CRM resolves to the account's payer now, by name, then id: the children a
     top-up of the account accepts. A student with a second payer is not listed."""
@@ -1338,3 +1340,16 @@ class PrepaidAccountResponse(ApiModel):
             balance_cents=read.balance_cents,
             students=[PrepaidAccountStudent.from_model(student) for student in read.students],
         )
+
+
+class PrepaidSettlementResponse(PrepaidAccountResponse):
+    """A credit account after a write that charges lessons to it - opening it, or settling it - with the lessons that
+    write charged."""
+
+    charged_lesson_ids: list[uuid.UUID]
+    """IDs of the lessons this request charged to the account, by start: lessons in its window that were ticked and
+    had no active charge. Empty when there were none; a second request charges none."""
+
+    @classmethod
+    def from_settlement(cls, read: PrepaidAccountRead, charged_lesson_ids: Sequence[uuid.UUID]) -> Self:
+        return cls(**dict(PrepaidAccountResponse.from_model(read)), charged_lesson_ids=list(charged_lesson_ids))

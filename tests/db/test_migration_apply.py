@@ -381,6 +381,12 @@ _CHARGE_INSERT = (
     f"'{{lesson_id}}', '{_INVOICE_ID}', '{_CHARGE_STUDENT_ID}', 60, 0, 'default', {{amount_cents}}, '', '', "
     "'application', 'operator')"
 )
+_PREPAID_CHARGE_INSERT = (
+    "INSERT INTO billing.lesson_charge (id, lesson_id, invoice_id, prepaid_account_id, student_party_id, minutes, "
+    "rate_cents_per_hour, rate_source, amount_cents, description, part_name, principal_type, principal_id) VALUES "
+    f"(gen_random_uuid(), '{{lesson_id}}', {{invoice_id}}, {{account_id}}, '{_CHARGE_STUDENT_ID}', 60, 0, 'default', "
+    "0, '', '', 'application', 'operator')"
+)
 _MAILBOX_INSERT = "INSERT INTO calendar.mailbox (id, address, subscription_id) VALUES (gen_random_uuid(), {})"
 _ENTRY_INSERT = (
     "INSERT INTO billing.prepaid_entry (id, prepaid_account_id, kind, amount_cents, effective_on, invoice_id, note, "
@@ -492,6 +498,26 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             _CHARGE_INSERT.format(lesson_id=_CHARGED_LESSON_ID, amount_cents=0),
             "uq_lesson_charge_active",
             id="second active charge",
+        ),
+        pytest.param(
+            _PREPAID_CHARGE_INSERT.format(
+                lesson_id=_CHARGED_LESSON_ID, invoice_id="NULL", account_id=f"'{_PREPAID_ACCOUNT_ID}'"
+            ),
+            "uq_lesson_charge_active",
+            id="second active charge on the other path",
+        ),
+        # A charge is on exactly one path: an invoice or a credit account (SFP-1b).
+        pytest.param(
+            _PREPAID_CHARGE_INSERT.format(
+                lesson_id=_VOIDED_LESSON_ID, invoice_id=f"'{_INVOICE_ID}'", account_id=f"'{_PREPAID_ACCOUNT_ID}'"
+            ),
+            "ck_lesson_charge_target",
+            id="charge on both paths",
+        ),
+        pytest.param(
+            _PREPAID_CHARGE_INSERT.format(lesson_id=_VOIDED_LESSON_ID, invoice_id="NULL", account_id="NULL"),
+            "ck_lesson_charge_target",
+            id="charge on no path",
         ),
         pytest.param(
             f"DELETE FROM billing.lesson WHERE id = '{_VOIDED_LESSON_ID}'",
@@ -860,6 +886,28 @@ _ROUND_TRIPS = [
                     'application', 'operator');
         """,
     ),
+    # A lesson charged on an invoice and a credit account before the prepaid charge. A charge on the account makes the
+    # downgrade refuse (`test_a_failing_migration_changes_nothing`), so none is written here.
+    _RoundTrip(
+        "0031_billing_prepaid_charge",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable) VALUES
+            ('{_CHARGED_LESSON_ID}', '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'held', true),
+            ('{_VOIDED_LESSON_ID}', '{_PARTY_ID}', 'Mathe', '2026-11-03 15:00+00', 60, 'held', true);
+        INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from,
+                                     head_text, foot_text, total_cents, principal_type, principal_id)
+            VALUES ('{_INVOICE_ID}', '{_PARTY_ID}', 'created', '1', '2026-11-03', '2026-11-02', 'Head', 'Foot', 3000,
+                    'application', 'operator');
+        INSERT INTO billing.lesson_charge (id, lesson_id, invoice_id, student_party_id, minutes, rate_cents_per_hour,
+                                           rate_source, amount_cents, description, part_name, principal_type,
+                                           principal_id)
+            VALUES (gen_random_uuid(), '{_CHARGED_LESSON_ID}', '{_INVOICE_ID}', '{_PARTY_ID}', 60, 3000, 'student',
+                    3000, 'Position', 'Mathe-Online', 'application', 'operator');
+        INSERT INTO billing.prepaid_account (id, payer_party_id, opened_on)
+            VALUES ('{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', '2026-11-01');
+        """,
+    ),
 ]
 
 
@@ -1116,17 +1164,38 @@ _STRAY_TABLE = "CREATE TABLE {}.stray (id integer PRIMARY KEY)"
             "application_client_client_id_key",
             id="knotum-bot next to skillbot",
         ),
+        # A charge on a credit account, voided or not, is never deleted (money rule 5): the downgrade refuses.
+        pytest.param(
+            "0031_billing_prepaid_charge",
+            f"""
+            INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+            INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable)
+                VALUES ('{_CHARGED_LESSON_ID}', '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'held', true);
+            INSERT INTO billing.prepaid_account (id, payer_party_id, opened_on)
+                VALUES ('{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', '2026-11-01');
+            INSERT INTO billing.lesson_charge (id, lesson_id, prepaid_account_id, student_party_id, minutes,
+                                               rate_cents_per_hour, rate_source, amount_cents, description, part_name,
+                                               principal_type, principal_id, voided_at, void_reason)
+                VALUES (gen_random_uuid(), '{_CHARGED_LESSON_ID}', '{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', 60, 3000,
+                        'default', 3000, '', '', 'application', 'operator', now(), 'removed');
+            """,
+            "0030_billing_prepaid",
+            "Downgrade refused: 1 lesson charges on credit accounts",
+            id="downgrade past a charge on a credit account",
+        ),
     ],
 )
-def test_a_failing_upgrade_changes_nothing(
+def test_a_failing_migration_changes_nothing(
     migration_db_url: str, start: str, seed: str, target: str, error: str
 ) -> None:
+    """A target right before ``start`` is a downgrade, any other an upgrade."""
     _alembic(migration_db_url, "upgrade", start)
     _execute(migration_db_url, seed)
     schema_before = _catalog(migration_db_url)
     data_before = _data(migration_db_url)
 
-    refused = _alembic_result(migration_db_url, "upgrade", target)
+    command = "downgrade" if target == _previous(start) else "upgrade"
+    refused = _alembic_result(migration_db_url, command, target)
 
     assert refused.returncode != 0
     assert error in refused.stderr

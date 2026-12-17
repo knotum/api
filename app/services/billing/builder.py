@@ -135,8 +135,13 @@ def resolve_rate(lesson: BillableLesson, rates: Iterable[StudentRate], default_c
 def price(lesson: BillableLesson, rates: Iterable[StudentRate], default_cents_per_hour: int) -> Price:
     """The lesson's price: ``amount_cents`` over ``resolve_rate``, the one way to a price - for a position, a lesson
     read and a quote alike."""
-    rate = resolve_rate(lesson, rates, default_cents_per_hour)
-    return Price(rate, amount_cents(lesson.minutes, rate.cents_per_hour))
+    return price_at(resolve_rate(lesson, rates, default_cents_per_hour), lesson.minutes)
+
+
+def price_at(rate: ResolvedRate, minutes: int) -> Price:
+    """The price of ``minutes`` at a rate ``resolve_rate`` gave: now (``price``), or before - the rate frozen on a
+    charge that a correction books anew (money rule 2)."""
+    return Price(rate, amount_cents(minutes, rate.cents_per_hour))
 
 
 def position_description(lesson: BillableLesson, first_name: str | None = None) -> str:

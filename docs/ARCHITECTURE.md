@@ -78,10 +78,10 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `invoices.py` (`is_open`, the open lessons, the invoice reads), `preview.py` (the invoice preview and
   `lesson_findings`), `invoice_create.py` (the create of a draft), `invoice_actions.py` (reconcile, refresh, discard and
   mark-cancelled), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
-  `prepaid_windows` and `open_prepaid_account`), `sevdesk.py` (sevDesk for billing), `texts.py` (every family-visible
-  German text), `money.py`, `berlin.py` and `builder.py` (the planned invoice; pure), `errors.py` (the error catalog).
-  Imports only `app.core`, `app.integrations`, the CRM services, `app/services/jobs/` and itself; `AGENTS.md` beside
-  them holds the money rules.
+  `open_prepaid_account`, and the charges on them: `settle_prepaid`, `settle_account`), `sevdesk.py` (sevDesk for
+  billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned
+  invoice; pure), `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
+  `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
@@ -495,19 +495,21 @@ payment page's client, in no role and never vouched.
   database error raises and the queue retries it; the worker's next start stores the import again. Without
   `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` the start stores none and a stored one ends without a successor.
 - **Charges and open lessons.** A charge (`billing.lesson_charge`) is the frozen price of one lesson on an invoice
-  position (`billing.invoice`, decision O): minutes, rate, amount, description and part name as sent. "Billed" is
-  derived and never stored: a lesson is billed while it has an active charge (`voided_at` NULL), and
-  `uq_lesson_charge_active` allows one at most. A correction voids and books anew, a voided charge frees the lesson, and
-  no charge is ever deleted. `lesson_charge.lesson_id` is `RESTRICT`, so a lesson with charge history stays, and the
-  import treats such a lesson as touched (`with_charge_history`). A lesson with an active charge on an invoice cannot be
+  position (`billing.invoice`, decision O) - minutes, rate, amount, description and part name as sent - or on a credit
+  account (`prepaid_account_id`, SFP-1b); `ck_lesson_charge_target` holds exactly one of the two. "Billed" is derived
+  and never stored: a lesson is billed while it has an active charge (`voided_at` NULL), and `uq_lesson_charge_active`
+  allows one at most, on whatever path. A correction voids and books anew, a voided charge frees the lesson, and no
+  charge is ever deleted. `lesson_charge.lesson_id` is `RESTRICT`, so a lesson with charge history stays, and the import
+  treats such a lesson as touched (`with_charge_history`). A lesson with an active charge on an invoice cannot be
   edited: `update_lesson` (behind `PATCH /billing/lessons/{lesson_id}` and the cancellation route) and
-  `resolve_lesson_payer` check it after locking the lesson `FOR UPDATE` (`require_not_charged`) and answer
-  `lesson_charged`. A charge's insert takes `FOR KEY SHARE` on its lesson, so none appears between the check and the
-  write. `GET /billing/billable-lessons` (`list_billable_lessons` in `invoices.py`) pages the open lessons by start:
-  billable, ended and without an active charge (`is_open`), filtered by the stored `payer_id` and by a repeatable
+  `resolve_lesson_payer` (both in `lessons.py`) check it after locking the lesson `FOR UPDATE` (`require_not_charged`)
+  and answer `lesson_charged`. A charge's insert takes `FOR KEY SHARE` on its lesson, so none appears between the check
+  and the write. `GET /billing/billable-lessons` (`list_billable_lessons` in `invoices.py`) pages the open lessons by
+  start: billable, ended and without an active charge (`is_open`), filtered by the stored `payer_id` and by a repeatable
   `lesson_id` (at most `MAX_PAGE_LIMIT` ids, a block's rows - one without a payer too). Each comes as its lesson read:
   `route_lesson` in `payers.py` answers `prepaid` when the window of the stored payer's open credit account holds the
-  lesson's Berlin day (decision S), else `manual` when the stored payer is billed by hand (PD5), else `invoice`.
+  lesson's Berlin day (decision S), else `manual` when the stored payer is billed by hand (PD5), else `invoice`; the
+  marks it reads come from `route_marks` beside it (`manual_payers`, `prepaid_windows`).
 - **Prices on the reads.** Every `LessonResponse` - the lesson routes, the calendar assignment and the open lessons - is
   built by `lesson_reads` in `lessons.py` at a fixed number of statements per page: occurrences, the names of the
   students and stored payers (`display_names`), the students' rates (`student_rates` in `rates.py`), the payers' route
@@ -518,11 +520,11 @@ payment page's client, in no role and never vouched.
   AL). The read carries `rate_cents_per_hour` with its `rate_source` and `amount_cents`, the lesson's own rate apart as
   `own_rate_cents_per_hour` - what the writes' `rate_cents_per_hour` sets -, the route - the path the lesson takes while
   it has no active charge; a charged lesson's `invoice_id` or `prepaid_account_id` says where it was billed - and the
-  active charge's `invoice_id` (`prepaid_account_id` is the active charge's account, `null` until SFP-1b brings the
-  prepaid charge). `POST /billing/lessons/quote` (`quote_lesson`, `billing:read`) prices a lesson not yet added the same
-  way, with the payer the CRM resolves now and its route; the cancellation preview takes the lesson read's amount. None
-  of them stores anything or calls sevDesk. `GET /billing/subjects` pages the labels of `part_ids` - the configuration
-  the preview checks `subject_without_part` against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
+  active charge's `invoice_id` or `prepaid_account_id`. `POST /billing/lessons/quote` (`quote_lesson`, `billing:read`)
+  prices a lesson not yet added the same way, with the payer the CRM resolves now and its route; the cancellation
+  preview takes the lesson read's amount. None of them stores anything or calls sevDesk. `GET /billing/subjects` pages
+  the labels of `part_ids` - the configuration the preview checks `subject_without_part` against, so in the fake mode
+  without `SEVDESK__PART_IDS` the fake's.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's error class and the last success's counts (decision AJ); `record_sync` is its one
   writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
@@ -610,10 +612,27 @@ payment page's client, in no role and never vouched.
   (`prepaid_account_starts_before_last_close`); `uq_prepaid_account_payer_open` decides a second open account
   (`prepaid_account_already_open`, translated from the index in a SAVEPOINT). `GET` lists them newest `opened_on`
   first (filter `payer_id`) and reads one, `PATCH` changes the default top-up and the note; each read carries the
-  balance (`balance_cents`: the active entries, summed in SQL) and the students `students_paid_by` answers for the
-  payer, at a fixed number of statements per page. `prepaid_windows` is what `route_lesson` reads: an open account's
-  window from `opened_on` on; a closed account routes nothing. The account keeps the party from being deleted
-  (`prepaid_account` in `EXTERNAL_LINKS`).
+  balance (`balance_cents`: the active entries minus the active charges, summed in SQL) and the students
+  `students_paid_by` answers for the payer, at a fixed number of statements per page. `prepaid_windows` in `payers.py`
+  is what `route_lesson` reads: an open account's window from `opened_on` on; a closed account routes nothing. The
+  account keeps the party from being deleted (`prepaid_account` in `EXTERNAL_LINKS`).
+- **Charging at the tick.** Every public write of `lessons.py` - `create_lesson`, `update_lesson`,
+  `record_cancellation`, `resolve_lesson_payer` - ends with `settle_prepaid` in `prepaid.py`, pinned by the `WRITES`
+  registry of `tests/db/billing/test_billing_write_services.py`; each takes a `Charging` (the default rate and the
+  principal stored on the charge; `Charger` in the routes' `params.py`, the application named `billing.import_calendar`
+  for the calendar import). A billable lesson that `route_lesson` routes to `prepaid` is charged to the account whose
+  window routed it, at the rate `resolve_rate` gives - never refused for lack of credit. A correction voids and books
+  anew: the minutes alone or another account keep the frozen rate, a new student, Berlin day or own rate (`_reprices`)
+  prices afresh, and a lesson no longer due a charge has it voided; a charge on an invoice is never touched. A charge on
+  a closed account is frozen like an invoice's: a write that would void, rebook or re-rate it is `lesson_charged`, since
+  an account closes only at balance 0 (decision S). Every account a write would charge, or whose charge it would void or
+  rebook, is read `FOR KEY SHARE` and checked again before anything is written (`_hold`), so a write racing a close
+  (SFP-1c, `FOR UPDATE`) either commits before the close reads the balance or finds the account closed - a tick then
+  charges nothing, a correction is refused; the insert is `ON CONFLICT DO NOTHING` on `uq_lesson_charge_active`. `POST
+  /billing/prepaid-accounts` and `POST /billing/prepaid-accounts/{account_id}/settle` (`settle_account`) charge the
+  lessons in the window that have none - billable, the account's payer, from `opened_on` on, locked `FOR UPDATE` in id
+  order - and answer them as `charged_lesson_ids`; a closed account charges nothing. A lesson charged to an account is
+  not open: no list, block, preview or create takes it.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no

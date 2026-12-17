@@ -18,6 +18,7 @@ from app.core.db.models import LessonStatus
 from app.services.billing.blocks import BlockState
 from app.services.billing.calendar import CalendarReader, graph_calendar
 from app.services.billing.payment_requests import INVOICE_NUMBER_PATTERN
+from app.services.billing.prepaid import Charging
 from app.services.billing.sevdesk import SevdeskConnect, part_ids, sevdesk_connect
 
 LessonId = Annotated[
@@ -200,3 +201,12 @@ def get_billing_settings() -> BillingSettings:
 
 
 type BillingConfig = Annotated[BillingSettings, Depends(get_billing_settings)]
+
+
+def get_charging(principal: BillingWriter, settings: BillingConfig) -> Charging:
+    """Who charges, and the default rate, for a write that may charge a lesson to a credit account."""
+    return Charging(settings.default_rate_cents_per_hour, principal.principal_type, str(principal.principal_id))
+
+
+# A billing write that may charge a lesson to a credit account (`settle_prepaid`): the guard, and what a charge stores.
+type Charger = Annotated[Charging, Depends(get_charging)]

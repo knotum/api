@@ -32,9 +32,9 @@ from . import builder
 from .berlin import berlin_day
 from .charges import active_charge
 from .errors import LessonNotFoundError, MixedPayersError, SevdeskUnavailableError
-from .lessons import as_billable, lesson_end
+from .lessons import lesson_end
 from .payers import LessonRoute, RouteMarks, route_lesson, route_marks
-from .rates import student_rates
+from .rates import as_billable, student_rates
 from .sevdesk import SevdeskConnect, translated
 
 FINGERPRINT_VERSION = 1

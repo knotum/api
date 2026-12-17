@@ -195,7 +195,7 @@ LESSON_CHARGED: Error = (
     billing.LessonChargedError(INTERNAL),
     409,
     "lesson_charged",
-    "The lesson is charged on an invoice",
+    "The lesson has an active charge",
 )
 SEVDESK_UNAVAILABLE: Error = (
     billing.SevdeskUnavailableError(INTERNAL),
@@ -513,7 +513,7 @@ ROUTES: dict[tuple[str, str], Route] = {
         "payers.get_student_payer", PARTY_NOT_FOUND, scope=Scope.BILLING_READ
     ),
     ("POST", "/api/v1/billing/lessons/{lesson_id}/resolve-payer"): _billing(
-        "payers.resolve_lesson_payer", LESSON_NOT_FOUND, LESSON_CHARGED
+        "lessons.resolve_lesson_payer", LESSON_NOT_FOUND, LESSON_CHARGED
     ),
     ("PUT", "/api/v1/billing/parties/{party_id}/sevdesk-contact"): _billing(
         "payers.link_sevdesk_contact",
@@ -658,6 +658,9 @@ ROUTES: dict[tuple[str, str], Route] = {
     ),
     ("PATCH", "/api/v1/billing/prepaid-accounts/{account_id}"): _billing(
         "prepaid.update_prepaid_account", PREPAID_ACCOUNT_NOT_FOUND, json={"note": "Synthetic note"}
+    ),
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/settle"): _billing(
+        "prepaid.settle_account", PREPAID_ACCOUNT_NOT_FOUND
     ),
     ("POST", "/api/v1/billing/calendar/aliases"): _billing(
         "calendar_aliases.create_alias",

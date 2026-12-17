@@ -39,6 +39,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth.principal import PrincipalType
 from app.core.config import Settings
 from app.core.db.models import CalendarEvent, Lesson, LessonStatus, SyncSource
 from app.core.logging import get_logger
@@ -54,6 +55,7 @@ from .calendar import graph_calendar, import_calendar
 from .calendar_rules import LATE_CANCELLATION_CATEGORY, carries_category
 from .errors import CalendarUnavailableError
 from .lessons import MARK_CANCELLED_CATEGORY
+from .prepaid import Charging
 from .sync_state import record_sync
 
 IMPORT_CALENDAR = "billing.import_calendar"
@@ -121,6 +123,11 @@ async def import_calendar_job(
                 first_day=today - timedelta(days=IMPORT_DAYS_BEFORE),
                 last_day=today + timedelta(days=IMPORT_DAYS_AFTER),
                 now=started,
+                # The job acts as the application, named by its kind. The import makes no lesson billable, so it
+                # never charges one and this principal is never stored today.
+                charging=Charging(
+                    settings.billing.default_rate_cents_per_hour, PrincipalType.APPLICATION, IMPORT_CALENDAR
+                ),
             )
             await record_sync(session, SyncSource.CALENDAR_IMPORT, now=started, counts=asdict(counts))
             await store_import(session, settings, delay=IMPORT_INTERVAL)

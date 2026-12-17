@@ -922,8 +922,10 @@ was "Pending Q10 (the rate's first day)"; Q10 is decided._
 
 **RG-7 - Take-over: credit account.** _Needs RG-6 and billing SFP-1a._
 - _Technique:_ `prepaid` reads the payer's open credit account and, when there is none, calls
-  `open_prepaid_account(session, payer_party_id, opened_on=<the take-over's Berlin day>)` of `billing.md`'s SFP-1a,
-  with the column's default top-up; an open account of the payer is kept.
+  `open_prepaid_account(session, payer_party_id, opened_on=<the take-over's Berlin day>, charging=<the request's
+  Charging>)` of `billing.md`'s SFP-1a, with the column's default top-up; an open account of the payer is kept.
+  _Amended with SFP-1b: `charging` - the default rate and the principal - joined the signature, since opening an
+  account charges the lessons in its window._
 - _Tests that change:_ the `billing_mode_unavailable` test of RG-6.
 - _Tests:_ REG-7.
 - _Acceptance criteria:_

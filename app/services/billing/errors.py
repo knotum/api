@@ -22,10 +22,12 @@ class LessonAlreadyExistsError(ConflictError):
 
 class LessonChargedError(ConflictError):
     """The lesson has an active charge on an invoice, so it cannot be edited: the invoice is discarded or cancelled
-    first, which voids the charge (billing spec, "A lesson's life"). A create naming such a lesson - charged before it
-    or by another create meanwhile - answers it too, before anything is stored or sent."""
+    first, which voids the charge (billing spec, "A lesson's life"). An edit that would void, rebook or re-rate a
+    charge on a closed credit account answers it too: that charge is frozen like an invoice's. A create naming a
+    lesson with any active charge - on an invoice, charged before it or by another create meanwhile, or on a credit
+    account - answers it as well, before anything is stored or sent."""
 
-    message = "The lesson is charged on an invoice"
+    message = "The lesson has an active charge"
 
 
 class RateNotFoundError(NotFoundError):
