@@ -12,6 +12,7 @@ from sqlalchemy import ColumnElement, Interval, func, select, type_coerce, updat
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.integrity import violated_constraint
 from app.core.db.models import (
     CalendarEvent,
     CancellationChannel,
@@ -55,7 +56,7 @@ class CalendarState(enum.StrEnum):
 @dataclass(frozen=True)
 class LessonRead:
     """A lesson with what its read shows beside it: its occurrence as last seen, its student's and its stored payer's
-    names, its price, its route and the invoice of its active charge."""
+    names, its price, its route with the account that routed it, and the invoice of its active charge."""
 
     lesson: Lesson
     occurrence: CalendarEvent | None
@@ -66,6 +67,11 @@ class LessonRead:
     """The price frozen on the lesson's active charge (decisions F and O, money rule 2); without one, what the preview
     would freeze now: ``amount_cents`` over ``resolve_rate`` (``builder.price``, decision AL)."""
     route: LessonRoute
+    """The path the lesson takes while it has no active charge; a charged lesson's ``invoice_id`` says where it was
+    billed."""
+    routed_account_id: uuid.UUID | None
+    """The open credit account whose window routed the lesson to ``prepaid``; ``None`` on every other route. Not the
+    account of an active charge (SFP-1b): a block takes it, so it names the account the same marks routed by."""
     invoice_id: uuid.UUID | None
     """The invoice of the lesson's active charge; ``None`` without one."""
 
@@ -114,13 +120,17 @@ async def lesson_reads(
 
     def read(lesson: Lesson) -> LessonRead:
         charge = charged.get(lesson.id)
+        payer_id = lesson.payer_party_id
+        route = payers.route_lesson(payer_id, berlin_day(lesson.starts_at), marks)
+        window = marks.prepaid.get(payer_id) if route is LessonRoute.PREPAID and payer_id is not None else None
         return LessonRead(
             lesson,
             events[lesson.calendar_event_id] if lesson.calendar_event_id is not None else None,
             names[lesson.student_party_id],
             names[lesson.payer_party_id] if lesson.payer_party_id is not None else None,
             charge.price if charge is not None else builder.price(as_billable(lesson), rates, default_cents_per_hour),
-            payers.route_lesson(lesson.payer_party_id, berlin_day(lesson.starts_at), marks),
+            route,
+            window.account_id if window is not None else None,
             charge.invoice_id if charge is not None else None,
         )
 
@@ -563,11 +573,6 @@ async def _unique_start(session: AsyncSession) -> AsyncGenerator[None]:
             yield
             await session.flush()
     except IntegrityError as exc:
-        if _violated_constraint(exc) != _UNIQUE_START:
+        if violated_constraint(exc) != _UNIQUE_START:
             raise
         raise LessonAlreadyExistsError(f"{_UNIQUE_START} violated") from exc
-
-
-def _violated_constraint(exc: IntegrityError) -> str | None:
-    """The name of the constraint ``exc`` violated; asyncpg's own error, the cause of the DBAPI one, has it."""
-    return getattr(exc.orig.__cause__, "constraint_name", None) if exc.orig is not None else None

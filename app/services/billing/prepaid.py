@@ -21,6 +21,7 @@ from sqlalchemy import ScalarSelect, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.integrity import violated_constraint
 from app.core.db.models import PrepaidAccount, PrepaidEntry
 from app.core.db.models.billing.prepaid_account import UQ_PREPAID_ACCOUNT_PAYER_OPEN
 from app.core.unset import UNSET, Unset
@@ -201,11 +202,6 @@ async def _one_open_account(session: AsyncSession) -> AsyncGenerator[None]:
             yield
             await session.flush()
     except IntegrityError as exc:
-        if _violated_constraint(exc) != UQ_PREPAID_ACCOUNT_PAYER_OPEN:
+        if violated_constraint(exc) != UQ_PREPAID_ACCOUNT_PAYER_OPEN:
             raise
         raise PrepaidAccountAlreadyOpenError(f"{UQ_PREPAID_ACCOUNT_PAYER_OPEN} violated") from exc
-
-
-def _violated_constraint(exc: IntegrityError) -> str | None:
-    """The name of the constraint ``exc`` violated; asyncpg's own error, the cause of the DBAPI one, has it."""
-    return getattr(exc.orig.__cause__, "constraint_name", None) if exc.orig is not None else None

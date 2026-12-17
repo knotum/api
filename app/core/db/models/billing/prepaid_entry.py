@@ -37,9 +37,7 @@ class PrepaidEntry(TimestampMixin, BillingBase):
             name="ck_prepaid_entry_amount",
         ),
         CheckConstraint("(kind = 'topup') = (invoice_id IS NOT NULL)", name="ck_prepaid_entry_source"),
-        CheckConstraint(
-            "kind <> 'adjustment' OR (note IS NOT NULL AND btrim(note) <> '')", name="ck_prepaid_entry_note"
-        ),
+        CheckConstraint(r"kind <> 'adjustment' OR (note IS NOT NULL AND note ~ '\S')", name="ck_prepaid_entry_note"),
         Index("uq_prepaid_entry_invoice_active", "invoice_id", unique=True, postgresql_where=text("voided_at IS NULL")),
         # A balance sums an account's entries.
         Index("ix_prepaid_entry_prepaid_account_id", "prepaid_account_id"),

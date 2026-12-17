@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.auth.inputs import normalize_email
+from app.core.db.integrity import violated_constraint
 from app.core.db.models import Party, PartyType, UserAccount, UserAccountRole, UserAccountRoleName, UserAccountStatus
 from app.core.unset import UNSET, Unset
 
@@ -225,14 +226,9 @@ async def _unique_email(session: AsyncSession) -> AsyncGenerator[None]:
             yield
             await session.flush()
     except IntegrityError as exc:
-        if _violated_constraint(exc) != EMAIL_CONSTRAINT:
+        if violated_constraint(exc) != EMAIL_CONSTRAINT:
             raise
         raise UserEmailAlreadyInUseError("The e-mail address is in use") from exc
-
-
-def _violated_constraint(exc: IntegrityError) -> str | None:
-    """The name of the constraint ``exc`` violated; asyncpg's own error, the cause of the DBAPI one, has it."""
-    return getattr(exc.orig.__cause__, "constraint_name", None) if exc.orig is not None else None
 
 
 def _status_event(status: UserAccountStatus) -> AuditEventType:

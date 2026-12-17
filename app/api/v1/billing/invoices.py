@@ -24,8 +24,9 @@ async def list_billable_lessons(
     params: BillableLessonListQuery, session: DBSession, settings: BillingConfig
 ) -> Page[LessonResponse]:
     """List the open lessons by start - billable, ended and not charged yet - each once, with its stored payer and
-    its name, its route (`invoice`, or `manual` for a payer billed by hand) and its price as the invoice preview
-    would freeze it now. A lesson leaves the list when it is charged. Calls no sevDesk.
+    its name, its route (`invoice`, `manual` for a payer billed by hand, or `prepaid` inside the window of the payer's
+    open credit account) and its price as the invoice preview would freeze it now. A lesson leaves the list when it is
+    charged. Calls no sevDesk.
 
     `lesson_id`, repeated, reads the rows of a block: the open lessons among the ids, also of a block without a
     payer; more than 100 ids are a `422`."""

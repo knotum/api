@@ -30,14 +30,14 @@ from .prepaid import PrepaidWindow, prepaid_windows
 
 
 class LessonRoute(enum.StrEnum):
-    """How a lesson is billed."""
+    """The path a lesson without an active charge takes; a charged lesson's charge says where it was billed."""
 
     INVOICE = "invoice"
     """On an invoice the knotum API creates in sevDesk."""
     MANUAL = "manual"
     """By hand: its payer is billed by hand (PD5), so it never reaches a draft."""
     PREPAID = "prepaid"
-    """From its payer's credit account (decision S): settled to the account, never on an invoice."""
+    """From its payer's credit account (decision S): settled to the account, not invoiced."""
 
 
 @dataclass(frozen=True, slots=True)

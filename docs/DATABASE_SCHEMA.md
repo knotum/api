@@ -471,7 +471,7 @@ kind prepaid_entry_kind NOT NULL
 amount_cents INTEGER NOT NULL             -- ck_prepaid_entry_amount: topup > 0, adjustment <> 0
 effective_on DATE NOT NULL
 invoice_id UUID NULL REFERENCES billing.invoice(id)  -- ck_prepaid_entry_source: set exactly for a topup
-note TEXT NULL                            -- ck_prepaid_entry_note: NOT NULL and not blank for an adjustment
+note TEXT NULL                            -- ck_prepaid_entry_note: an adjustment's holds a non-whitespace character
 principal_type TEXT NOT NULL              -- who wrote it, as in auth.auth_audit_log
 principal_id TEXT NOT NULL
 voided_at TIMESTAMPTZ NULL                -- NULL while the entry counts

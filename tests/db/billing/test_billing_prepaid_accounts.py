@@ -100,6 +100,7 @@ async def test_one_open_account_per_payer_and_a_new_one_starts_on_or_after_the_l
 async def test_patch_changes_only_what_is_sent_and_an_unknown_account_is_not_found(
     client: AsyncClient, session: AsyncSession
 ):
+    """BIL-42: an account `PATCH` changes only what is sent - a top-up leaves the note, a cleared note the top-up."""
     account = await _open(client, await _parent(session, "A"), "2026-11-01", note="Synthetic note")
     unknown = uuid.uuid4()
 
@@ -248,8 +249,10 @@ async def test_a_lesson_routes_to_prepaid_from_the_berlin_day_its_payers_open_ac
     closed: bool,
     route: str,
 ):
-    """The lesson read, the open lessons and the quote answer the same route, from one rule (`route_lesson`); a
-    lesson's active charge is the only source of its `prepaid_account_id`, so it stays `null` before SFP-1b."""
+    """The lesson read, the open lessons, the quote and the invoice preview answer the same route, from one rule
+    (`route_lesson`) on the lesson's Berlin day: the preview blocks the lesson as `prepaid_payer` exactly when the
+    route is `prepaid`, so no draft plans a lesson the reads settle to the account (money rule 9). A lesson's active
+    charge is the only source of its `prepaid_account_id`, so it stays `null` before SFP-1b."""
     student = await new_student()
     if manual:
         assert (await client.put(f"/parties/{student}/manual-billing", json={})).status_code == 200
@@ -261,8 +264,12 @@ async def test_a_lesson_routes_to_prepaid_from_the_berlin_day_its_payers_open_ac
 
     listed = (await client.get("/billable-lessons", params={"payer_id": str(student)})).json()["items"]
     quote = await client.post("/lessons/quote", json=body)
+    preview = await client.post("/invoices/preview", json={"lesson_ids": [lesson.json()["id"]]})
 
     assert lesson.status_code == 201, lesson.text
     assert (lesson.json()["route"], lesson.json()["prepaid_account_id"]) == (route, None)
     assert [item["route"] for item in listed] == [route]
     assert quote.json()["route"] == route
+    assert preview.status_code == 200, preview.text
+    blocked = {blocker["code"] for blocker in preview.json()["blockers"]}
+    assert ("prepaid_payer" in blocked) == (route == "prepaid")
