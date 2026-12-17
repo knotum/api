@@ -35,7 +35,7 @@ from contextlib import AsyncExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import Database
@@ -47,7 +47,7 @@ from app.integrations.sevdesk.invoices import InvoiceDraft, PositionDraft
 from app.integrations.transport import PlannedRequest
 
 from . import builder
-from .charges import active_charge
+from .charges import active_charge, void_invoice_charges
 from .errors import InvoiceBlockedError, LessonChargedError, PreviewOutdatedError, SevdeskRefusedError
 from .preview import InvoicePreview, preview_invoice
 from .sevdesk import SevdeskApi, SevdeskConnect, translated
@@ -341,11 +341,7 @@ async def _store_outcome(session: AsyncSession, invoice_id: uuid.UUID, outcome: 
                 invoice.refreshed_at = datetime.now(UTC)
         case InvoiceState.FAILED:
             invoice.state = InvoiceState.FAILED
-            await session.execute(
-                update(LessonCharge)
-                .where(LessonCharge.invoice_id == invoice_id, LessonCharge.voided_at.is_(None))
-                .values(voided_at=func.now(), void_reason=FAILED_VOID_REASON)
-            )
+            await void_invoice_charges(session, invoice_id, FAILED_VOID_REASON)
         case _:
             invoice.state = InvoiceState.UNKNOWN
     await session.flush()

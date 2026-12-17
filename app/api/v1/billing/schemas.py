@@ -32,6 +32,7 @@ from app.services.billing.blocks import BlockState, BlockStudent, BlockSummary, 
 from app.services.billing.builder import PlannedInvoice, PlannedPosition
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
+from app.services.billing.invoice_actions import InvoiceDifference, Refreshed
 from app.services.billing.invoice_create import PlannedDraft
 from app.services.billing.lessons import CalendarState, LessonRead, Notice, Quote, minutes_before, suggestion
 from app.services.billing.payers import LessonRoute, StudentPayer
@@ -1101,6 +1102,22 @@ class InvoiceResponse(ApiModel):
             drift=invoice.drift,
             created_at=invoice.created_at,
         )
+
+
+class InvoiceRefreshResponse(ApiModel):
+    """An invoice as a refresh read it from sevDesk, and what differs from what the knotum API sent."""
+
+    invoice: InvoiceResponse
+    """The invoice as stored after the refresh: `issued` once sevDesk reports it so, `drift` set exactly when
+    `differences` is not empty."""
+    differences: list[InvoiceDifference]
+    """What differs: `sum` - sevDesk's `sumNet` is not `total_cents`, or its positions' sums do not add up to it -
+    and `positions` - the positions differ from the lessons charged in number, quantity, price or description. Empty
+    when the draft is as it was sent."""
+
+    @classmethod
+    def from_model(cls, refreshed: Refreshed) -> Self:
+        return cls(invoice=InvoiceResponse.from_model(refreshed.invoice), differences=list(refreshed.differences))
 
 
 class PlannedRequestResponse(ApiModel):
