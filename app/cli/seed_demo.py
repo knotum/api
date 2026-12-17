@@ -22,6 +22,7 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth.principal import PrincipalType
 from app.core.config import get_settings
 from app.core.db import Database
 from app.core.db.local_host import NotLocalError, local_host_class
@@ -103,6 +104,10 @@ DEFERRED = "D"
 """The payer whose block is deferred until the first day of the next Berlin month (decision AB): the same day all
 month, so a rerun changes nothing, and always after today."""
 
+DEMO_PRINCIPAL_ID = str(uuid.UUID(int=0))
+"""Who wrote the demo deferral, in the form of ``auth.auth_audit_log``: an ``application`` and its client id - here
+the nil id, since the command acts without a client or a token."""
+
 RATES = (
     DemoRate("B", date(2026, 1, 1), 3200),
     DemoRate("C", date(2026, 1, 1), 2800),
@@ -179,8 +184,8 @@ async def seed(session: AsyncSession, *, today: date) -> SeedReport:
         party_ids[DEFERRED],
         until=next_month,
         now=berlin_midnight(today),
-        principal_type="cli",
-        principal_id="seed-demo",
+        principal_type=PrincipalType.APPLICATION,
+        principal_id=DEMO_PRINCIPAL_ID,
     )
 
     return SeedReport(

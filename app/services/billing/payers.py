@@ -211,11 +211,12 @@ async def put_deferral(
     principal_id: str,
 ) -> PayerDeferral:
     """Defer the payer's block until the Berlin day ``until`` (decision AB), or move its deferral there. ``until``
-    must lie after the Berlin day of ``now``, the request's time (``DeferralNotAfterTodayError``). The same day again
-    changes nothing - the row keeps who set it; a deferral that ended (``until`` reached) is replaced."""
+    must lie after the Berlin day of ``now``, the request's time (``DeferralNotAfterTodayError``); the party is
+    checked first. The same day again changes nothing - the row keeps who set it; a deferral that ended (``until``
+    reached) is replaced."""
+    await _require_party(session, party_id)
     if until <= berlin_day(now):
         raise DeferralNotAfterTodayError(f"{until} is not after the Berlin day of the request")
-    await _require_party(session, party_id)
 
     deferral = insert(PayerDeferral).values(
         payer_party_id=party_id, until=until, principal_type=principal_type, principal_id=principal_id

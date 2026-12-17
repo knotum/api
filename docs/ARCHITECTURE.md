@@ -49,12 +49,11 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
     `companies.py` (typed create and update), `roles.py`, `contact_infos.py`, `relations.py`,
     `subjects.py`. `params.py` holds the path and query vocabulary, `schemas.py` the read and write
     models with their `from_model` mappers (see [CRM](#crm)).
-  - `billing/` - `lessons.py` (the lesson routes), `rates.py` (a student's rates), `payers.py` (payers, sevDesk
-    contact links, manual billing, deferrals), `calendar.py` (the calendar import, its occurrences and the aliases),
-    `invoices.py` (the open lessons and the preview), `blocks.py` (the payer blocks and their summary), `subjects.py` (the subject labels with a sevDesk part),
-    `sync_status.py` (how current billing's copies are), `params.py`, `schemas.py`
-    (see
-    [Billing](#billing)).
+  - `billing/` - `lessons.py` (the lesson routes), `rates.py` (a student's rates), `payers.py` (payers, sevDesk contact
+    links, manual billing, deferrals), `calendar.py` (the calendar import, its occurrences and the aliases),
+    `invoices.py` (the open lessons and the preview), `blocks.py` (the payer blocks and their summary), `subjects.py`
+    (the subject labels with a sevDesk part), `sync_status.py` (how current billing's copies are), `params.py`,
+    `schemas.py` (see [Billing](#billing)).
   - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
 - **`app/services/auth/`** - the auth services, same shape as the CRM's: `clients.py`, `scopes.py` (grants
   per mode, `resolve_token_scopes`), `secrets.py` (client secrets), `tokens.py` (the four grants),
@@ -62,22 +61,23 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `discord_links.py` (the one writer of `ext.discord_account`), `discord_link_codes.py` (redeeming a link code),
   `housekeeping.py` (deletes expired sessions and one-time tokens), `roles.py` (`derive_roles`), `bootstrap.py`,
   `audit.py`, `results.py`, `errors.py`. Imports only `app.core` and itself: never the API or another domain.
-- **`app/services/crm/`** - the CRM services (function modules, `session` first, no commits, no
-  `app.api` imports): `parties.py` (`PARTY_GRAPH`, `load_party`, `saved`, list, delete), `persons.py`,
-  `companies.py`, `roles.py`, `contact_infos.py`, `relations.py`, `subjects.py`, `payers.py` (`resolve_payer` and
-  its batch `resolve_payers`, reads for billing), `names.py` (`display_name`, the one naming rule, and `display_names`, billing's batch read),
-  `inputs.py` (enums, input dataclasses and `normalize_contact_value`, shared with the API),
-  `errors.py` (the error catalog). Imports no other domain.
+- **`app/services/crm/`** - the CRM services (function modules, `session` first, no commits, no `app.api` imports):
+  `parties.py` (`PARTY_GRAPH`, `load_party`, `saved`, list, delete), `persons.py`, `companies.py`, `roles.py`,
+  `contact_infos.py`, `relations.py`, `subjects.py`, `payers.py` (`resolve_payer` and its batch `resolve_payers`, reads
+  for billing), `names.py` (`display_name`, the one naming rule, and `display_names`, billing's batch read), `inputs.py`
+  (enums, input dataclasses and `normalize_contact_value`, shared with the API), `errors.py` (the error catalog).
+  Imports no other domain.
 - **`app/services/billing/`** - the billing services, in the CRM's shape: `lessons.py` (with the lesson read and the
   quote), `rates.py`, `payers.py` (the payer of a lesson, the one writer of `ext.sevdesk_contact`, of
-  `billing.manual_payer` and of `billing.payer_deferral`, and `route_lesson`), `students.py` (the student check), `locks.py` (`hold_party`, the party
-  lock every write takes before a row names a party), `calendar_rules.py` (what a calendar occurrence is; pure),
-  `calendar.py` (the import), `calendar_aliases.py`, `jobs.py` (billing's job handlers: `billing.import_calendar`,
-  `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of `billing.sync_state`, and
-  `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`, `require_not_charged`,
-  `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the open lessons), `preview.py` (the invoice
-  preview and `lesson_findings`), `blocks.py` (the payer blocks, their state and summary), `sevdesk.py` (sevDesk for billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py`
-  and `builder.py` (the planned invoice; pure), `errors.py` (the error catalog). Imports only `app.core`,
+  `billing.manual_payer` and of `billing.payer_deferral`, and `route_lesson`), `students.py` (the student check),
+  `locks.py` (`hold_party`, the party lock every write takes before a row names a party), `calendar_rules.py` (what a
+  calendar occurrence is; pure), `calendar.py` (the import), `calendar_aliases.py`, `jobs.py` (billing's job handlers:
+  `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of
+  `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`,
+  `require_not_charged`, `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the open lessons),
+  `preview.py` (the invoice preview and `lesson_findings`), `blocks.py` (the payer blocks, their state and summary),
+  `sevdesk.py` (sevDesk for billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and
+  `builder.py` (the planned invoice; pure), `errors.py` (the error catalog). Imports only `app.core`,
   `app.integrations`, the CRM services, `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
@@ -552,19 +552,19 @@ payment page's client, in no role and never vouched.
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so
   `builder.price`), its blockers and warnings the preview's that need no sevDesk read (`lesson_findings` in
-  `preview.py`, which the preview calls too), with `SEVDESK__PART_IDS` for `subject_without_part`; the students'
-  payers now come from the CRM's batch `resolve_payers`. `next_lesson_on` is the Berlin day of the earliest `planned`
-  lesson not started of the block's students, `until_next_lesson` that day, at the earliest tomorrow, and `null`
-  without a payer. The state follows decision AN: `deferred` while the payer's deferral is active (`is_active`: the
-  Berlin day before `until`), else `blocked` with a blocker or a route other than `invoice`, else `ready`.
-  `prepaid_account_id` stays `null` until SFP-1a. Every block is built before a page is cut - the filter `state`
-  needs them all - at a fixed number of statements. `GET /billing/billable-payers/summary` (`block_summary`) sums the
-  blocks by state and counts the lessons not confirmed yet (`lesson_filters` in `lessons.py`, as `GET /lessons`
-  has them). `PUT`/`DELETE /billing/parties/{party_id}/deferral` (`put_deferral`, `delete_deferral` in `payers.py`)
-  set, move or release a payer's deferral: `until` after the Berlin day of the request, else
-  `deferral_not_after_today`; one upsert that writes nothing for the same day; the `DELETE` is idempotent. The row
-  keeps the party from being deleted (`payer_deferral` in `EXTERNAL_LINKS`). The preview and the create never read
-  it.
+  `preview.py`, which the preview calls too), with `SEVDESK__PART_IDS` for `subject_without_part`; the students' payers
+  now come from the CRM's batch `resolve_payers`. `next_lesson_on` is the Berlin day of the earliest `planned` lesson
+  not started of the block's students, `until_next_lesson` that day, at the earliest tomorrow, and `null` without a
+  payer. The state follows decision AN, in this order: a route other than `invoice` is `blocked`, deferred or not; an
+  active deferral (`is_active`: up to the Berlin day before `until`) makes the block `deferred`, its blockers still
+  listed; a blocker makes it `blocked`; else it is `ready`. `prepaid_account_id` stays `null` until SFP-1a. Every block
+  is built before a page is cut - the filter `state` needs them all - at a fixed number of statements. `GET
+  /billing/billable-payers/summary` (`block_summary`) sums the blocks by state and counts the lessons not confirmed yet
+  (`lesson_filters` in `lessons.py`, as `GET /lessons` has them). `PUT`/`DELETE /billing/parties/{party_id}/deferral`
+  (`put_deferral`, `delete_deferral` in `payers.py`) set, move or release a payer's deferral: `until` after the Berlin
+  day of the request, else `deferral_not_after_today`; one upsert that writes nothing for the same day; the `DELETE` is
+  idempotent. The row keeps the party from being deleted (`payer_deferral` in `EXTERNAL_LINKS`). The preview and the
+  create never read it.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no
@@ -578,16 +578,16 @@ payment page's client, in no role and never vouched.
   which stays out of `repr` and every log line, as do names, contact ids and customer numbers. With
   `SEVDESK__MODE=fake` the lookup gets the fake client too, which lists no invoice: every number is
   `invoice_not_payable`.
-- **Demo data.** `just seed-demo` ([`app/cli/seed_demo.py`](../app/cli/seed_demo.py)) writes a synthetic family
-  with two siblings at different rates, a student who pays for themselves, and lessons in every status, through the
-  CRM and billing services; it links both payers to contacts of the fake sevDesk client, so a local API with
-  `SEVDESK__MODE=fake` previews their invoices against the fake, and defers the self-paying student's block until
-  the first day of the next Berlin month. The lessons fall in the current Berlin month and the one before: a second run in the
-  same month changes no row, a run in a later month adds that month's lessons. It checks the configured database URL
+- **Demo data.** `just seed-demo` ([`app/cli/seed_demo.py`](../app/cli/seed_demo.py)) writes a synthetic family with two
+  siblings at different rates, a student who pays for themselves, and lessons in every status, through the CRM and
+  billing services; it links both payers to contacts of the fake sevDesk client, so a local API with
+  `SEVDESK__MODE=fake` previews their invoices against the fake, and defers the self-paying student's block until the
+  first day of the next Berlin month. The lessons fall in the current Berlin month and the one before: a second run in
+  the same month changes no row, a run in a later month adds that month's lessons. It checks the configured database URL
   before it connects (`local_host_class` in [`app/core/db/local_host.py`](../app/core/db/local_host.py)): only
-  `postgresql+asyncpg` without query parameters, and only `localhost` or a loopback address pass. In an agent
-  session (`CLAUDECODE=1`, `app/core/agent_session.py`) `Database.from_url` and the online migrations apply the same
-  check to every connection.
+  `postgresql+asyncpg` without query parameters, and only `localhost` or a loopback address pass. In an agent session
+  (`CLAUDECODE=1`, `app/core/agent_session.py`) `Database.from_url` and the online migrations apply the same check to
+  every connection.
 - **Backfill.** `just billing-backfill <file> [--apply]`
   ([`app/cli/billing_backfill.py`](../app/cli/billing_backfill.py)) is the maintainer's data step: it applies a mapping
   CSV - `student_party_id`, `payer_party_id`, `sevdesk_contact_id`, `manual_billing`, `rate_cents_per_hour`,

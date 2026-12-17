@@ -38,9 +38,10 @@ class BlockState(enum.StrEnum):
     READY = "ready"
     """Route ``invoice``, no blocker, no active deferral: "Create all" creates it."""
     DEFERRED = "deferred"
-    """Its payer's deferral is active; its blockers are still listed."""
+    """Route ``invoice`` and its payer's deferral is active; its blockers are still listed."""
     BLOCKED = "blocked"
-    """Any blocker of the closed list, or a route other than ``invoice``, and no active deferral."""
+    """A route other than ``invoice`` - deferred or not, ``deferred_until`` still shown - or any blocker of the closed
+    list without an active deferral."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,9 +217,13 @@ def _block(reads: Sequence[LessonRead], context: _Context) -> PayerBlock:
     deferred_until = until if until is not None and is_active(until, context.today) else None
 
     found = findings(blockers)
-    if deferred_until is not None:
+    # A route other than `invoice` never becomes an invoice, so no deferral holds it; a deferral holds an `invoice`
+    # block with blockers, which stay listed (decision AN; the order is open in the PR, Decide 1).
+    if first.route is not LessonRoute.INVOICE:
+        state = BlockState.BLOCKED
+    elif deferred_until is not None:
         state = BlockState.DEFERRED
-    elif found or first.route is not LessonRoute.INVOICE:
+    elif found:
         state = BlockState.BLOCKED
     else:
         state = BlockState.READY

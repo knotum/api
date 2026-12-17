@@ -3001,8 +3001,12 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
 - _Acceptance criteria:_
   - [x] Every open lesson is in exactly one block; `total_cents` equals the sum of its lessons' amounts, and
         `lesson_ids` lists them.
-  - [x] A block with any blocker, or on route `manual` or `prepaid`, is `blocked`; the summary's ready numbers
-        exclude it and count blocks; the summary equals the blocks' sums and counts.
+  - [ ] A block with any blocker, or on route `manual` or `prepaid`, is `blocked`; the summary's ready numbers
+        exclude it and count blocks; the summary equals the blocks' sums and counts. _Open in #461 (Decide): this
+        criterion, decision AN and "Prepaid and by hand" disagree on a deferred block with a blocker. Built: route
+        `manual` or `prepaid` is `blocked`, deferred or not; on route `invoice` an active deferral is `deferred`,
+        its blockers still listed; else a blocker is `blocked`. Proposed amendment: "... is `blocked`, unless its
+        payer's deferral is active, for route `invoice`"._
   - [x] `next_lesson_on` is the next `planned` lesson of the block's students, also when none of them has a stored
         payer (a test with a planned future lesson), and `null` without one; `until_next_lesson` is `next_lesson_on`,
         or tomorrow when that is today in Berlin, `null` without a next lesson or a payer, and a `PUT` with it on the
@@ -3019,7 +3023,7 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
   - [x] A party with a deferral cannot be deleted (`409 party_in_use`, naming `payer_deferral`); after its `DELETE`
         it can.
   - [x] Mutation probe: with `until` compared by `<=`, a named test fails
-        (`test_a_deferral_holds_its_block_until_the_day_before_until_and_lets_it_go_on_that_day[until]`).
+        (`test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_lets_it_go_on_that_day[until]`).
 
 **SF6-3 - Payment state.** _Needs SF6-2 and SF-PAY (the invoice's type and `paidAmount` on `Invoice`)._
 
@@ -3263,7 +3267,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers | SF4-4, SF6-5 |
 | BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision; a flagged vanishing clears only by a dismiss; a lesson that outlived its appointment is not removed. | DB | SF4-5 |
 | BIL-29 $ | Amounts on lesson reads, lists and the quote equal the preview's to the cent, and a lesson with an active charge shows the price its charge froze; none of them stores anything or calls sevDesk. | DB | SF5-5 |
-| BIL-30 $ | Every open lesson is in one block; the sums and the summary agree with the lessons, and the ready numbers hold no blocked block; a deferral groups, never blocks a create, and ends on its day; a block without a payer is never deferred, and a `PUT` with `until_next_lesson` on the Berlin day it was read is never refused; a deferred party cannot be deleted. | DB | SF5-6 |
+| BIL-30 $ | Every open lesson is in one block; the sums and the summary agree with the lessons, and the ready numbers hold no blocked block; a deferral groups, never blocks a create, and ends on its day; a block without a payer is never deferred, and a `PUT` with `until_next_lesson` on the Berlin day it was read is never refused; a deferred party cannot be deleted; _proposed in #461:_ the blocks at a fixed number of statements per page. | DB | SF5-6 |
 | BIL-31 $ | A refresh stores the payment state sevDesk reported, through `Money`; the display state follows its table; a failed or unparsable read stores nothing. | Integrations, DB | SF6-3 |
 | BIL-32 | Each view of the invoice list returns exactly its display states and flags, newest first, and `attention` no final invoice and no accepted top-up; the summary equals the views, and its open sum counts a part payment's rest. | DB | SF6-4, SF6-5, SF6-8, SFP-2b |
 | BIL-33 $ | The scheduled refresh never reconciles, discards, marks cancelled or voids - a `404` only flags; it posts a top-up's credit only as any refresh does (M23). | DB | SF6-5, SFP-2b |
