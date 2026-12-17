@@ -75,7 +75,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `jobs.py` (billing's job handlers: `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py`
   (`record_sync`, the one writer of `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges
   allow: `active_charge`, `require_not_charged`, `with_charge_history`, `active_charges`, `void_invoice_charges`),
-  `invoices.py` (`is_open`, the open lessons, the invoice reads), `preview.py` (the invoice preview and
+  `invoices.py` (`is_open`, the open lessons, the invoice reads), `payment_state.py` (what a refresh stores of the
+  payment and the display state: `payment_read`, `display_state_expression`, `open_cents_expression`), `preview.py` (the invoice preview and
   `lesson_findings`), `invoice_create.py` (the create of a draft), `invoice_actions.py` (reconcile, refresh, discard and
   mark-cancelled), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
   `open_prepaid_account`, and the charges on them: `settle_prepaid`, `settle_account`), `sevdesk.py` (sevDesk for
@@ -571,6 +572,8 @@ payment page's client, in no role and never vouched.
   too. In `dry_run` the create answers `200` with the `PlannedDraft` - the planned invoice and the request - and stores
   and sends nothing (PD10); a `201` carries the invoice's `Location`. `GET /billing/invoices` and `GET
   /billing/invoices/{invoice_id}` (`invoices.py`, `billing:read`) read the stored invoices, newest invoice date first.
+  Every invoice response selects `display_state_expression` and `open_cents_expression` (`payment_state.py`) with the
+  Berlin day as a bound parameter, so the display state is derived in one SQL `case` and never stored.
 - **Invoice actions.** `POST /billing/invoices/{invoice_id}/reconcile`, `.../refresh`, `.../discard` and
   `.../mark-cancelled` (`invoice_actions.py`, `billing:write`) take the request's session: each locks the invoice row
   `FOR UPDATE` - so two actions, and the create's outcome, run one after the other - reads sevDesk under the lock and
@@ -581,12 +584,15 @@ payment page's client, in no role and never vouched.
   positions (quantity, price, description) equal the charges binds it `created`, none at all makes it `failed` and voids
   its charges, anything else leaves it. A `pending` or `unknown` row younger than `RECONCILE_GRACE` - the transport's
   timeout for each of the create's `CREATE_CALLS` sevDesk calls, plus one minute, from the row's insert on the
-  database clock - is refused. Refresh (`created` or `issued`) stores
-  status, number and `sumNet`, turns a draft with status 200 or more `issued`, sets `drift` when the sum or the
-  positions differ and answers the differences (`InvoiceDifference`); it never touches a charge, and a `404` is
-  `invoice_state`. Discard (`created`) voids only after sevDesk's `404`; mark-cancelled (`issued`) only when the frozen
-  contact's whole list holds exactly one `SR` whose `origin` is the invoice and whose `sumNet` negates the original's -
-  the one action that changes an issued invoice's charges (money rule 4).
+  database clock - is refused. Refresh (`created` or `issued`) stores status, number and `sumNet` and the payment
+  state (`payment_read`: `paidAmount`, `sumGross`, `payDate`, `due_on` as `invoiceDate` plus `timeToPay` Berlin days,
+  plus 14 while it reads `null`, and `sendDate`; an issued invoice's read without date, gross sum or paid amount is
+  `sevdesk_unavailable` and stores nothing, a draft's stores no payment state), turns a draft with status 200 or more
+  `issued`, sets `drift` when the sum or the positions differ and answers the differences (`InvoiceDifference`); it
+  never touches a charge, and a `404` is `invoice_state`. Discard (`created`) voids only after sevDesk's `404`;
+  mark-cancelled (`issued`) only when the frozen contact's whole list holds exactly one `SR` whose `origin` is the
+  invoice and whose `sumNet` negates the original's - the one action that changes an issued invoice's charges (money
+  rule 4).
 - **Payer blocks and deferrals.** `GET /billing/billable-payers` (`list_payer_blocks` in `blocks.py`) groups the open
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so

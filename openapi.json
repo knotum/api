@@ -1582,6 +1582,24 @@
         "title": "DiscordLinkRequest",
         "type": "object"
       },
+      "DisplayState": {
+        "description": "What an invoice shows: its state, or - once issued - its payment state as sevDesk last reported it.",
+        "enum": [
+          "pending",
+          "unknown",
+          "failed",
+          "draft",
+          "cancelled",
+          "discarded",
+          "paid",
+          "overdue",
+          "partly_paid",
+          "open",
+          "needs_check"
+        ],
+        "title": "DisplayState",
+        "type": "string"
+      },
       "ErrorResponse": {
         "description": "Body of every non-2xx response (ADR 0006).",
         "properties": {
@@ -1844,7 +1862,7 @@
           },
           "invoice": {
             "$ref": "#/components/schemas/InvoiceResponse",
-            "description": "The invoice as stored after the refresh: `issued` once sevDesk reports it so, `drift` set exactly when\n`differences` is not empty."
+            "description": "The invoice as stored after the refresh: `issued` once sevDesk reports it so, with the payment state sevDesk\nreports, `drift` set exactly when `differences` is not empty."
           }
         },
         "required": [
@@ -1955,10 +1973,27 @@
             "description": "The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`.",
             "title": "Delivery Until"
           },
+          "display_state": {
+            "$ref": "#/components/schemas/DisplayState",
+            "description": "What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as\nits state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something\npaid), `overdue` (status 200 or 750, `due_on` before today in Berlin, something open; it wins over partly paid),\n`partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else, such as status 1000 with\nnothing paid (a cancellation not yet marked). `drift` stays a flag of its own."
+          },
           "drift": {
             "description": "sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the\nmaintainer checks the draft in sevDesk.",
             "title": "Drift",
             "type": "boolean"
+          },
+          "due_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day the invoice is due, as of the last refresh: sevDesk's invoice date plus its payment term (`timeToPay`),\nor plus 14 days while sevDesk reports none; `null` until a refresh read it.",
+            "title": "Due On"
           },
           "id": {
             "description": "ID of the invoice.",
@@ -1971,6 +2006,30 @@
             "format": "date",
             "title": "Invoice Date",
             "type": "string"
+          },
+          "open_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is left to pay (`sumGross` minus `paidAmount`), in cents, while the display state is `open`,\n`partly_paid` or `overdue`; 0 when `paid`; `null` otherwise.",
+            "title": "Open Cents"
+          },
+          "paid_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What sevDesk last reported paid (`paidAmount`), in cents, a part payment included; `null` until a refresh read\nit.",
+            "title": "Paid Cents"
           },
           "payer_id": {
             "description": "ID of the payer, the invoice's recipient.",
@@ -2036,6 +2095,10 @@
           "total_cents",
           "sevdesk_total_cents",
           "drift",
+          "display_state",
+          "paid_cents",
+          "open_cents",
+          "due_on",
           "created_at"
         ],
         "title": "InvoiceResponse",
@@ -10511,7 +10574,7 @@
     },
     "/api/v1/billing/invoices": {
       "get": {
-        "description": "List the invoices, newest first: by invoice date, then by when they were stored. Calls no sevDesk.",
+        "description": "List the invoices, newest first: by invoice date, then by when they were stored, each with its display state\nand open amount as of today in Berlin. Calls no sevDesk.",
         "operationId": "billing_list_invoices",
         "parameters": [
           {
@@ -10988,7 +11051,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}": {
       "get": {
-        "description": "One invoice with its state, number, sums and drift, as stored. Calls no sevDesk.",
+        "description": "One invoice with its state, number, sums and drift, as stored, and its display state and open amount as of\ntoday in Berlin. Calls no sevDesk.",
         "operationId": "billing_get_invoice",
         "parameters": [
           {
@@ -11634,7 +11697,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}/refresh": {
       "post": {
-        "description": "Read a draft or an issued invoice from sevDesk: its status, number, positions and sums.\n\nA draft sevDesk reports issued (status 200 or more) becomes `issued`. `drift` is set when the sum or the positions\ndiffer from what was sent, and `differences` names which; it is cleared when they agree again. A refresh never\nchanges a lesson's charge. An invoice without a sevDesk draft, and one sevDesk does not know - a draft deleted\nthere, which `discard` then records - are `invoice_state`; a sevDesk read that fails is `sevdesk_unavailable` and\nstores nothing.",
+        "description": "Read a draft or an issued invoice from sevDesk: its status, number, positions, sums and payment state.\n\nA draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,\nthe day it was paid, the due day and when it was sent are stored, and the display state follows from them.\n`drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is\ncleared when they agree again. A refresh never changes a lesson's charge. An invoice without a sevDesk draft, and\none sevDesk does not know - a draft deleted there, which `discard` then records - are `invoice_state`; a sevDesk\nread that fails is `sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the\ninvoice date, the gross sum or the paid amount, or reports a paid amount below 0 or a payment term that is no\nwhole number of days; a draft's such read stores no payment state and answers as usual.",
         "operationId": "billing_refresh_invoice",
         "parameters": [
           {

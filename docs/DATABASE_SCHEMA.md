@@ -428,7 +428,14 @@ drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's sum differs from total_ce
 refreshed_at TIMESTAMPTZ NULL
 principal_type TEXT NOT NULL              -- who created it, as in auth.auth_audit_log
 principal_id TEXT NOT NULL
+sevdesk_paid_cents INTEGER NULL CHECK (sevdesk_paid_cents >= 0)  -- ck_invoice_sevdesk_paid_cents; paidAmount as last read
+sevdesk_gross_cents INTEGER NULL          -- sumGross as last read: the open amount counts from it
+sevdesk_pay_date DATE NULL                -- payDate as last read, a Berlin day
+due_on DATE NULL                          -- invoiceDate + timeToPay Berlin days as last read; + 14 while it reads null
+sevdesk_sent_at TIMESTAMPTZ NULL          -- sendDate as last read
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+CHECK (num_nonnulls(sevdesk_paid_cents, sevdesk_gross_cents, due_on) IN (0, 3))  -- ck_invoice_payment_read: a
+                                          --   refresh stores the payment state whole or not at all (PD7)
 UNIQUE (sevdesk_invoice_id)               -- uq_invoice_sevdesk_invoice_id
 INDEX (payer_party_id)                    -- ix_invoice_payer_party_id
 

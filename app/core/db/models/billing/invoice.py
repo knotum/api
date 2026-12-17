@@ -44,6 +44,11 @@ class Invoice(TimestampMixin, BillingBase):
     __table_args__ = BillingBase.extend_table_args(
         UniqueConstraint("sevdesk_invoice_id", name="uq_invoice_sevdesk_invoice_id"),
         CheckConstraint("total_cents >= 0", name="ck_invoice_total_cents"),
+        # A refresh stores sevDesk's payment state whole or not at all (PD7); a paid amount is never below 0.
+        CheckConstraint(
+            "num_nonnulls(sevdesk_paid_cents, sevdesk_gross_cents, due_on) IN (0, 3)", name="ck_invoice_payment_read"
+        ),
+        CheckConstraint("sevdesk_paid_cents >= 0", name="ck_invoice_sevdesk_paid_cents"),
         # The delete guard asks for a party's invoices.
         Index("ix_invoice_payer_party_id", "payer_party_id"),
     )
@@ -74,6 +79,16 @@ class Invoice(TimestampMixin, BillingBase):
     drift: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=false())
     """sevDesk's sum differs from ``total_cents``; nothing is corrected silently."""
     refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sevdesk_paid_cents: Mapped[int | None] = mapped_column(nullable=True)
+    """``paidAmount`` as last read: what sevDesk reports paid, a part payment included (SF6-3)."""
+    sevdesk_gross_cents: Mapped[int | None] = mapped_column(nullable=True)
+    """``sumGross`` as last read: what the open amount is counted from (SF6-3)."""
+    sevdesk_pay_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    """``payDate`` as last read, a Berlin day; ``NULL`` until sevDesk records the invoice paid."""
+    due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    """``invoiceDate`` plus ``timeToPay`` days as last read, plus 14 days while ``timeToPay`` reads ``null``."""
+    sevdesk_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    """``sendDate`` as last read."""
     principal_type: Mapped[str] = mapped_column(Text, nullable=False)
     """Who created the invoice, as in ``auth.auth_audit_log``."""
     principal_id: Mapped[str] = mapped_column(Text, nullable=False)
