@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) and SF6-3 (the payment state: `payment_state.py`, the invoice columns of revision `0032_billing_invoice_payment`, `display_state`, `paid_cents`, `open_cents` and `due_on` on every invoice response) and SF6-4 (the invoice list: `view`, `q` and `payer_id` on `GET /invoices`, `GET /invoices/summary`, the detail's positions and history, reconcile's candidates; `words_match` and `party_ids_matching` in `app/services/crm/names.py`; no migration) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -490,6 +490,8 @@ principal_id TEXT NOT NULL
 kind invoice_kind NOT NULL DEFAULT 'lessons'             -- SFP-2a
 prepaid_account_id UUID NULL REFERENCES billing.prepaid_account(id)  -- SFP-2a; set exactly for a top-up
 sevdesk_paid_cents INTEGER NULL                          -- SF6-3; paidAmount as last read
+sevdesk_gross_cents INTEGER NULL                         -- SF6-3; sumGross as last read, which open_cents counts
+                                                         --   from (proposed in SF6-3's PR)
 sevdesk_pay_date DATE NULL                               -- SF6-3; payDate as last read
 due_on DATE NULL                                         -- SF6-3; invoiceDate + timeToPay as last read, + 14 days
                                                          --   (decision L) while timeToPay reads null (Q31)
@@ -2628,7 +2630,8 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
   2026-12-10_); `TopupPosition.student_party_id` joins `EXTERNAL_LINKS`;
   the top-up preview and create on the path of SF5-4 and SF6-1, with the request of
   [Credit accounts](#credit-accounts) (_amended 2026-12-10_); the top-up texts. The top-up scenarios land in their
-  own PR first.
+  own PR first. The invoice list's `kind`, `prepaid_account_id` and `topup_minutes` and its filter `kind`, which
+  SF6-4 left for the column this slice adds (SF6-4's _Built_ note).
 - _Tests that change:_ `BILLING_ROWS` in `tests/db/crm/test_crm_party_delete_api.py` gains `topup_position`;
   `test_the_billing_party_references_are_lesson_and_rate_and_restrict` in `tests/db/models/test_billing_models.py`
   gains `topup_position.student_party_id`. No scenario or golden file.
@@ -3047,16 +3050,28 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
   `sevdesk_pay_date`, `due_on`, `sevdesk_sent_at` with their revision; the refresh of SF6-2 stores them, `due_on`
   with the 14-day fallback of [Payment state](#payment-state); `display_state_expression`, `open_cents` and
   `paid_cents` in `app/services/billing/payment_state.py`, one SQL expression the invoice responses select.
+  _Built (2026-12-17): `payment_read`, `due_on`, `DisplayState`, `display_state_expression` and
+  `open_cents_expression` in `payment_state.py`; the invoice reads (`InvoiceRead` in `invoices.py`) select both
+  expressions, and every invoice response carries `display_state`, `paid_cents`, `open_cents` and `due_on`. The
+  revision `0032_billing_invoice_payment` also stores `sumGross` (`sevdesk_gross_cents`, proposed in this slice's PR:
+  `open_cents` counts from it, and no other column holds it) and adds `ck_invoice_payment_read` (paid amount, gross sum
+  and due day stored together) and `ck_invoice_sevdesk_paid_cents`; its downgrade refuses while an invoice holds a
+  payment state. An issued invoice's read without an invoice date, a gross sum or a paid amount, with a paid amount
+  below 0 or a `timeToPay` that is no whole number of days, is `sevdesk_unavailable` and stores nothing; a draft's
+  such read stores no payment state. `timeToPay`, `payDate` and `sendDate` stay raw on `Invoice` and are parsed only
+  by the refresh (`payment_read`), so a listing never fails on them._
 - _Tests that change:_ the refresh tests of SF6-2 gain the stored fields.
 - _Tests:_ BIL-16, BIL-31, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] One test per row of the display-state table, on SP-SD's recorded invoices (`read-back-28`, `-158`, `-195`,
+  - [x] One test per row of the display-state table, on SP-SD's recorded invoices (`read-back-28`, `-158`, `-195`,
         `-163`, `-168`) and a derived overdue case; no recorded fixture changed.
-  - [ ] `due_on` is `invoiceDate` plus `timeToPay` in Berlin days; on `read-back-158`, whose `timeToPay` is `null`,
+        _`test_a_refresh_stores_the_payment_state_and_the_display_state_follows_its_table`, one row per table row._
+  - [x] `due_on` is `invoiceDate` plus `timeToPay` in Berlin days; on `read-back-158`, whose `timeToPay` is `null`,
         it is `invoiceDate` plus 14 days.
-  - [ ] A failed or unparsable read stores nothing (PD7); amounts pass through `Money`, no `float` (architecture
+  - [x] A failed or unparsable read stores nothing (PD7); amounts pass through `Money`, no `float` (architecture
         test).
-  - [ ] Mutation probe: with `<=` for the overdue comparison, a named test fails.
+  - [x] Mutation probe: with `<=` for the overdue comparison, a named test fails
+        (`test_a_refresh_stores_the_payment_state_and_the_display_state_follows_its_table[open on its due day]`).
 
 **SF6-4 - The invoice list for the screens.** _Needs SF6-3 and SF5-5._
 
@@ -3069,17 +3084,27 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
 - _Tests that change:_ `NOT_AGGREGATE_WRITES` in `tests/db/crm/test_crm_write_services.py` gains
   `names.party_ids_matching`; the reconcile tests of SF6-2 see the candidates; the registries of the billing route
   tests gain the summary route.
+  _Built (2026-12-17): `InvoiceView`, `in_view`, `invoice_summary`, `get_invoice_detail` and `history` in
+  `invoices.py`; `InvoiceRead` gains `payer_name` and `lesson_count`, so every invoice response carries them, and the
+  detail answers `positions` and `history`. The word rule is `words_match` in `names.py`, which `_filters` and
+  `party_ids_matching` both apply. `q` matches when every word is in the sevDesk number, or every word matches the
+  payer by that rule. Reconcile answers `{invoice, candidates}` (`Reconciled`, `Candidate` in `invoice_actions.py`),
+  as refresh answers `{invoice, differences}`. `MAX_SEARCH_LENGTH` moved to `app/api/v1/common/pagination.py` (from
+  `app/api/v1/crm/params.py`), shared by both searches. Without `billing.invoice.kind` (SFP-2a), the item's `kind`,
+  `prepaid_account_id` and `topup_minutes` and the filter `kind` join with SFP-2a._
 - _Tests:_ BIL-32, CRM-12.
 - _Acceptance criteria:_
-  - [ ] Each `view` returns exactly its display states and flags; the summary's counts equal each view's `total`.
-  - [ ] `attention` holds no `failed`, `cancelled` or `discarded` invoice, whatever its flags, and a `created`
+  - [x] Each `view` returns exactly its display states and flags; the summary's counts equal each view's `total`.
+        _`test_each_view_holds_exactly_its_display_states_and_flags_and_the_summary_counts_its_total`, one row per
+        view._
+  - [x] `attention` holds no `failed`, `cancelled` or `discarded` invoice, whatever its flags, and a `created`
         or `issued` one with `drift` (_added 2026-12-10_).
-  - [ ] The open sum is the sum of `open_cents` over the `open` view - `open`, `partly_paid` and `overdue` - with a
+  - [x] The open sum is the sum of `open_cents` over the `open` view - `open`, `partly_paid` and `overdue` - with a
         partly paid invoice counted by its rest (test).
-  - [ ] `lesson_count` counts a cancelled invoice's voided charges; a position names its student.
-  - [ ] The order is newest first with a stable tie-break; a page of 50 costs a fixed number of statements.
-  - [ ] The history holds only what stored columns say.
-  - [ ] `GET /crm/parties?q=` answers as before.
+  - [x] `lesson_count` counts a cancelled invoice's voided charges; a position names its student.
+  - [x] The order is newest first with a stable tie-break; a page of 50 costs a fixed number of statements.
+  - [x] The history holds only what stored columns say.
+  - [x] `GET /crm/parties?q=` answers as before. _The CRM's list tests, unchanged._
 
 **SF6-5 - The scheduled refresh.** _Needs SF6-3 and SF4-4. M17 is approved (2026-12-13), with one run a day: the new ADR
 on scheduled sevDesk reads is written in this slice's PR as `Proposed`, with its row in the decisions index, and

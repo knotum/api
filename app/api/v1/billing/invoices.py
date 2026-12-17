@@ -1,8 +1,10 @@
+import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.common import DBSession, Page, PageQuery, error_responses
+from app.api.v1.common import DBSession, Page, error_responses
 from app.core.auth import Scope, require_scopes
 from app.services.billing import invoice_actions as actions_service
 from app.services.billing import invoice_create as create_service
@@ -27,15 +29,19 @@ from .params import (
     BillingDatabase,
     BillingWriter,
     InvoiceId,
+    InvoiceListQuery,
     PartIds,
     Sevdesk,
 )
 from .schemas import (
     InvoiceCreateRequest,
+    InvoiceDetailResponse,
     InvoicePreviewRequest,
     InvoicePreviewResponse,
+    InvoiceReconcileResponse,
     InvoiceRefreshResponse,
     InvoiceResponse,
+    InvoiceSummaryResponse,
     LessonResponse,
     PlannedDraftResponse,
 )
@@ -162,14 +168,36 @@ async def create_invoice(
         response.status_code = status.HTTP_200_OK
         return PlannedDraftResponse.from_model(created)
     response.headers["Location"] = INVOICE_LOCATION.format(invoice_id=created.id)
-    return InvoiceResponse.from_model(created)
+    async with database.session(write=False) as session:
+        return InvoiceResponse.from_model(
+            await invoices_service.get_invoice(session, created.id, now=datetime.now(UTC))
+        )
 
 
 @router.get("/invoices", dependencies=[require_scopes(Scope.BILLING_READ)])
-async def list_invoices(params: PageQuery, session: DBSession) -> Page[InvoiceResponse]:
-    """List the invoices, newest first: by invoice date, then by when they were stored. Calls no sevDesk."""
-    invoices, total = await invoices_service.list_invoices(session, limit=params.limit, offset=params.offset)
-    return Page.of([InvoiceResponse.from_model(invoice) for invoice in invoices], total=total, params=params)
+async def list_invoices(params: InvoiceListQuery, session: DBSession) -> Page[InvoiceResponse]:
+    """List the invoices of one view, newest first: by invoice date, then by when they were stored, then by id, so
+    paging is stable. Each carries its payer's name, its lesson count, and its display state and open amount as of
+    today in Berlin; the view selects by that same display state, so a view, its count in `GET /invoices/summary` and
+    its items agree. Only the invoices the knotum API created are listed. Calls no sevDesk."""
+    reads, total = await invoices_service.list_invoices(
+        session,
+        limit=params.limit,
+        offset=params.offset,
+        now=datetime.now(UTC),
+        view=params.view,
+        q=params.q,
+        payer_id=params.payer_id,
+    )
+    return Page.of([InvoiceResponse.from_model(read) for read in reads], total=total, params=params)
+
+
+@router.get("/invoices/summary", dependencies=[require_scopes(Scope.BILLING_READ)])
+async def get_invoice_summary(session: DBSession) -> InvoiceSummaryResponse:
+    """The invoice list at a glance: the number of invoices in each view - each the `total` of `GET /invoices` with
+    that `view` -, the open sum over the view `open` with a part payment counted by what is left, when the invoice
+    refresh last succeeded, and whether the knotum API sends invoices. As of today in Berlin; calls no sevDesk."""
+    return InvoiceSummaryResponse.from_model(await invoices_service.invoice_summary(session, now=datetime.now(UTC)))
 
 
 @router.get(
@@ -177,9 +205,13 @@ async def list_invoices(params: PageQuery, session: DBSession) -> Page[InvoiceRe
     dependencies=[require_scopes(Scope.BILLING_READ)],
     responses=error_responses(InvoiceNotFoundError),
 )
-async def get_invoice(invoice_id: InvoiceId, session: DBSession) -> InvoiceResponse:
-    """One invoice with its state, number, sums and drift, as stored. Calls no sevDesk."""
-    return InvoiceResponse.from_model(await invoices_service.get_invoice(session, invoice_id))
+async def get_invoice(invoice_id: InvoiceId, session: DBSession) -> InvoiceDetailResponse:
+    """One invoice as listed, with its positions - every charge by the lesson's start, voided ones included, each
+    naming its student - and a history derived from stored columns only: created, sent, partly paid, paid, overdue,
+    cancelled or discarded. Calls no sevDesk."""
+    return InvoiceDetailResponse.from_detail(
+        await invoices_service.get_invoice_detail(session, invoice_id, now=datetime.now(UTC))
+    )
 
 
 # The four actions on a stored invoice (billing spec, "Invoice states"): each reads sevDesk before it changes anything,
@@ -190,31 +222,37 @@ _ACTION_ERRORS = error_responses(InvoiceNotFoundError, InvoiceStateError, Sevdes
 @router.post(
     "/invoices/{invoice_id}/reconcile", dependencies=[require_scopes(Scope.BILLING_WRITE)], responses=_ACTION_ERRORS
 )
-async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceResponse:
+async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceReconcileResponse:
     """Resolve a `pending` or `unknown` invoice: is its draft in sevDesk?
 
     Reads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for
     invoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice
     names. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;
-    none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is.
+    none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is,
+    and the answer lists them as `candidates` to compare in sevDesk.
     A `pending` or `unknown` invoice whose create may still be running - stored less than three minutes ago - and any
     other state are `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`
     and changes nothing."""
-    return InvoiceResponse.from_model(await actions_service.reconcile_invoice(session, sevdesk, invoice_id))
+    reconciled = await actions_service.reconcile_invoice(session, sevdesk, invoice_id)
+    return InvoiceReconcileResponse.from_model(await _read(session, invoice_id), reconciled)
 
 
 @router.post(
     "/invoices/{invoice_id}/refresh", dependencies=[require_scopes(Scope.BILLING_WRITE)], responses=_ACTION_ERRORS
 )
 async def refresh_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceRefreshResponse:
-    """Read a draft or an issued invoice from sevDesk: its status, number, positions and sums.
+    """Read a draft or an issued invoice from sevDesk: its status, number, positions, sums and payment state.
 
-    A draft sevDesk reports issued (status 200 or more) becomes `issued`. `drift` is set when the sum or the positions
-    differ from what was sent, and `differences` names which; it is cleared when they agree again. A refresh never
-    changes a lesson's charge. An invoice without a sevDesk draft, and one sevDesk does not know - a draft deleted
-    there, which `discard` then records - are `invoice_state`; a sevDesk read that fails is `sevdesk_unavailable` and
-    stores nothing."""
-    return InvoiceRefreshResponse.from_model(await actions_service.refresh_invoice(session, sevdesk, invoice_id))
+    A draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,
+    the day it was paid, the due day and when it was sent are stored, and the display state follows from them.
+    `drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is
+    cleared when they agree again. A refresh never changes a lesson's charge. An invoice without a sevDesk draft, and
+    one sevDesk does not know - a draft deleted there, which `discard` then records - are `invoice_state`; a sevDesk
+    read that fails is `sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the
+    invoice date, the gross sum or the paid amount, or reports a paid amount below 0 or a payment term that is no
+    whole number of days; a draft's such read stores no payment state and answers as usual."""
+    refreshed = await actions_service.refresh_invoice(session, sevdesk, invoice_id)
+    return InvoiceRefreshResponse.from_model(await _read(session, invoice_id), refreshed.differences)
 
 
 @router.post(
@@ -226,7 +264,8 @@ async def discard_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Se
     Only after sevDesk answers that the draft does not exist. A draft that still exists, and any invoice that is no
     draft - an issued one, whatever sevDesk says - are `invoice_state`; a sevDesk read that fails is
     `sevdesk_unavailable`. Neither changes a charge."""
-    return InvoiceResponse.from_model(await actions_service.discard_invoice(session, sevdesk, invoice_id))
+    await actions_service.discard_invoice(session, sevdesk, invoice_id)
+    return InvoiceResponse.from_model(await _read(session, invoice_id))
 
 
 @router.post(
@@ -242,4 +281,10 @@ async def mark_invoice_cancelled(invoice_id: InvoiceId, session: DBSession, sevd
     cancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less
     than it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges
     change."""
-    return InvoiceResponse.from_model(await actions_service.mark_invoice_cancelled(session, sevdesk, invoice_id))
+    await actions_service.mark_invoice_cancelled(session, sevdesk, invoice_id)
+    return InvoiceResponse.from_model(await _read(session, invoice_id))
+
+
+async def _read(session: AsyncSession, invoice_id: uuid.UUID) -> invoices_service.InvoiceRead:
+    """The invoice as a response shows it: with its display state as of now."""
+    return await invoices_service.get_invoice(session, invoice_id, now=datetime.now(UTC))

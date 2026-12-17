@@ -57,6 +57,7 @@ NOT_AGGREGATE_WRITES = {
     payers.resolve_payers,  # the batch read of the payer blocks (billing spec, SF5-6)
     payers.students_paid_by,  # a read for billing: a credit account's students (billing spec, SFP-1a)
     names.display_names,  # a read for billing (billing spec, SF2-4)
+    names.party_ids_matching,  # a read for billing: the invoice list's search (billing spec, SF6-4)
     # Subjects are reference data outside the aggregate: no party, no updated_at.
     subjects.list_subjects,
     subjects.get_subject,

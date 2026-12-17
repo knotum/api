@@ -18,7 +18,6 @@ from app.core.db.models import (
     CancellationChannel,
     CancellationKind,
     CancellationReason,
-    Invoice,
     InvoiceState,
     Lesson,
     LessonStatus,
@@ -33,11 +32,20 @@ from app.services.billing.blocks import BlockState, BlockStudent, BlockSummary, 
 from app.services.billing.builder import PlannedInvoice, PlannedPosition
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
-from app.services.billing.invoice_actions import InvoiceDifference, Refreshed
+from app.services.billing.invoice_actions import Candidate, InvoiceDifference, Reconciled
 from app.services.billing.invoice_create import PlannedDraft
+from app.services.billing.invoices import (
+    HistoryEntry,
+    InvoiceDetail,
+    InvoiceEvent,
+    InvoicePosition,
+    InvoiceRead,
+    InvoiceSummary,
+)
 from app.services.billing.lessons import CalendarState, LessonRead, Notice, Quote, minutes_before, suggestion
 from app.services.billing.payers import LessonRoute, StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
+from app.services.billing.payment_state import DisplayState
 from app.services.billing.prepaid import AccountStudent, PrepaidAccountRead
 from app.services.billing.preview import Finding, InvoicePreview, PreviewBlocker, PreviewWarning
 from app.services.billing.sync_state import SyncStatus
@@ -1067,6 +1075,8 @@ class InvoiceResponse(ApiModel):
     lessons stay charged until a reconcile decides), `issued`, `cancelled` or `discarded`."""
     payer_id: uuid.UUID
     """ID of the payer, the invoice's recipient."""
+    payer_name: str
+    """The payer's name as the CRM shows it: first and last name of a person, or the company's name."""
     sevdesk_invoice_id: str | None
     """sevDesk's id of the invoice, for the link into sevDesk; `null` until the draft is known to exist."""
     sevdesk_number: str | None
@@ -1077,6 +1087,8 @@ class InvoiceResponse(ApiModel):
     """The first lesson's Berlin day."""
     delivery_until: date | None
     """The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`."""
+    lesson_count: int
+    """The invoice's lessons: its charges, voided ones included - a cancelled invoice still counts its lessons."""
     total_cents: int
     """The sum of the invoice's positions as the knotum API sent them, in cents."""
     sevdesk_total_cents: int | None
@@ -1084,24 +1096,210 @@ class InvoiceResponse(ApiModel):
     drift: bool
     """sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the
     maintainer checks the draft in sevDesk."""
+    display_state: DisplayState
+    """What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as
+    its state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something
+    paid), `overdue` (status 200 or 750, `due_on` before today in Berlin, something open; it wins over partly paid),
+    `partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else, such as status 1000 with
+    nothing paid (a cancellation not yet marked). `drift` stays a flag of its own."""
+    paid_cents: int | None
+    """What sevDesk last reported paid (`paidAmount`), in cents, a part payment included; `null` until a refresh read
+    it."""
+    open_cents: int | None
+    """What is left to pay (`sumGross` minus `paidAmount`), in cents, while the display state is `open`,
+    `partly_paid` or `overdue`; 0 when `paid`; `null` otherwise."""
+    due_on: date | None
+    """The day the invoice is due, as of the last refresh: sevDesk's invoice date plus its payment term (`timeToPay`),
+    or plus 14 days while sevDesk reports none; `null` until a refresh read it."""
     created_at: AwareDatetime
     """When the invoice was stored."""
 
     @classmethod
-    def from_model(cls, invoice: Invoice) -> Self:
+    def from_model(cls, read: InvoiceRead) -> Self:
+        invoice = read.invoice
         return cls(
             id=invoice.id,
             state=invoice.state,
             payer_id=invoice.payer_party_id,
+            payer_name=read.payer_name,
             sevdesk_invoice_id=invoice.sevdesk_invoice_id,
             sevdesk_number=invoice.sevdesk_number,
             invoice_date=invoice.invoice_date,
             delivery_from=invoice.delivery_from,
             delivery_until=invoice.delivery_until,
+            lesson_count=read.lesson_count,
             total_cents=invoice.total_cents,
             sevdesk_total_cents=invoice.sevdesk_total_cents,
             drift=invoice.drift,
+            display_state=read.display_state,
+            paid_cents=invoice.sevdesk_paid_cents,
+            open_cents=read.open_cents,
+            due_on=invoice.due_on,
             created_at=invoice.created_at,
+        )
+
+
+class InvoicePositionResponse(ApiModel):
+    """A lesson of the invoice as its charge froze it at the create; a voided charge stays, with `voided_at`."""
+
+    lesson_id: uuid.UUID
+    """ID of the lesson."""
+    student_id: uuid.UUID
+    """ID of the lesson's student when it was charged."""
+    student_name: str
+    """The student's name as the CRM shows it."""
+    starts_at: AwareDatetime
+    """When the lesson starts now: a charge stores no start. While the charge counts, the lesson cannot be edited;
+    once it is voided - the invoice cancelled, discarded or failed - the lesson may move, and this shows the new start
+    while `description` keeps the text that was sent."""
+    minutes: int
+    """The lesson's minutes as charged."""
+    subject: str
+    """The lesson's subject label (`Mathe`) now: a charge stores no subject, so after a void it may differ from what
+    was sent, as `starts_at` may."""
+    part_name: str
+    """The position's name as sent: the sevDesk part's name."""
+    description: str
+    """The position's description as sent: the lesson's day and time."""
+    amount_cents: int
+    """The position's amount as frozen, in cents."""
+    voided_at: AwareDatetime | None
+    """When the charge stopped counting - the invoice failed, was discarded or cancelled; `null` while it counts."""
+
+    @classmethod
+    def from_model(cls, position: InvoicePosition) -> Self:
+        return cls(
+            lesson_id=position.lesson_id,
+            student_id=position.student_id,
+            student_name=position.student_name,
+            starts_at=position.starts_at,
+            minutes=position.minutes,
+            subject=position.subject,
+            part_name=position.part_name,
+            description=position.description,
+            amount_cents=position.amount_cents,
+            voided_at=position.voided_at,
+        )
+
+
+class InvoiceHistoryEntryResponse(ApiModel):
+    """What happened to the invoice, as far as its stored columns say; no event log is kept."""
+
+    event: InvoiceEvent
+    """`created` (stored, `at`), `sent` (sevDesk's send time, `at`), `partly_paid` (`paid_cents`; sevDesk reports no
+    day for a part payment), `paid` (sevDesk's payment day, `on`, and `paid_cents`), `overdue` (due on `on` and not
+    paid since), `cancelled` or `discarded` (when its charges were voided, `at`)."""
+    at: AwareDatetime | None
+    """The instant of `created`, `sent`, `cancelled` and `discarded`; `null` for the others."""
+    on: date | None
+    """The Berlin day of `paid` (`null` when sevDesk reports none) and the due day of `overdue`; `null` for the
+    others."""
+    paid_cents: int | None
+    """What sevDesk reports paid, in cents, on `partly_paid` and `paid`; `null` for the others."""
+
+    @classmethod
+    def from_model(cls, entry: HistoryEntry) -> Self:
+        return cls(event=entry.event, at=entry.at, on=entry.on, paid_cents=entry.paid_cents)
+
+
+class InvoiceDetailResponse(InvoiceResponse):
+    """An invoice with its positions and its history."""
+
+    positions: list[InvoicePositionResponse]
+    """Every charge of the invoice by the lesson's start, voided ones included."""
+    history: list[InvoiceHistoryEntryResponse]
+    """What its stored columns say, in this order: created, sent, partly paid, paid, overdue, cancelled or
+    discarded."""
+
+    @classmethod
+    def from_detail(cls, detail: InvoiceDetail) -> Self:
+        return cls(
+            **InvoiceResponse.from_model(detail.read).model_dump(),
+            positions=[InvoicePositionResponse.from_model(position) for position in detail.positions],
+            history=[InvoiceHistoryEntryResponse.from_model(entry) for entry in detail.history],
+        )
+
+
+class InvoiceViewCounts(ApiModel):
+    """The number of invoices in each view of `GET /invoices`: each equals that view's `total`."""
+
+    all: int
+    """Every invoice."""
+    draft: int
+    """The drafts (`created`)."""
+    open: int
+    """The display states `open`, `partly_paid` and `overdue`."""
+    overdue: int
+    """The display state `overdue`."""
+    paid: int
+    """The display state `paid`."""
+    cancelled: int
+    """The display states `cancelled` and `discarded`."""
+    attention: int
+    """What waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with
+    `drift`."""
+
+
+class InvoiceSummaryResponse(ApiModel):
+    """The invoice list at a glance."""
+
+    counts: InvoiceViewCounts
+    """The number of invoices in each view."""
+    open_cents: int
+    """The sum of `open_cents` over the view `open` - the display states `open`, `partly_paid` and `overdue` - so a
+    part payment counts by what is left to pay; in cents."""
+    refresh_succeeded_at: AwareDatetime | None
+    """When the invoice refresh last succeeded (`GET /sync-status`'s `invoice_refresh`); `null` before the first."""
+    sending_enabled: bool
+    """Whether the knotum API sends invoices (`BILLING__SEND_INVOICES`): `false` while it only creates drafts, so the
+    admin labels its button "create", not "create and send"."""
+
+    @classmethod
+    def from_model(cls, summary: InvoiceSummary) -> Self:
+        return cls(
+            counts=InvoiceViewCounts(**{view.value: count for view, count in summary.counts.items()}),
+            open_cents=summary.open_cents,
+            refresh_succeeded_at=summary.refresh_succeeded_at,
+            sending_enabled=summary.sending_enabled,
+        )
+
+
+class ReconcileCandidateResponse(ApiModel):
+    """A sevDesk draft a reconcile considered, as sevDesk lists it."""
+
+    sevdesk_invoice_id: str
+    """sevDesk's id of the draft, for the link into sevDesk."""
+    sevdesk_number: str | None
+    """sevDesk's invoice number; `null` when it has none."""
+    sevdesk_total_cents: int | None
+    """Its sum (`sumNet`), in cents; `null` when sevDesk reports none."""
+    sevdesk_created_at: AwareDatetime | None
+    """When sevDesk created it; `null` when sevDesk reports no time."""
+
+    @classmethod
+    def from_model(cls, candidate: Candidate) -> Self:
+        return cls(
+            sevdesk_invoice_id=candidate.sevdesk_invoice_id,
+            sevdesk_number=candidate.sevdesk_number,
+            sevdesk_total_cents=candidate.sevdesk_total_cents,
+            sevdesk_created_at=candidate.sevdesk_created_at,
+        )
+
+
+class InvoiceReconcileResponse(ApiModel):
+    """An invoice as a reconcile left it, and the drafts it could not decide between."""
+
+    invoice: InvoiceResponse
+    """The invoice as stored after the reconcile: `created` with its draft, `failed`, or as it was."""
+    candidates: list[ReconcileCandidateResponse]
+    """While the invoice stays `pending` or `unknown`: every draft that may be its own - several that match, or ones
+    that differ - for the maintainer to compare in sevDesk. Empty once it is `created` or `failed`."""
+
+    @classmethod
+    def from_model(cls, read: InvoiceRead, reconciled: Reconciled) -> Self:
+        return cls(
+            invoice=InvoiceResponse.from_model(read),
+            candidates=[ReconcileCandidateResponse.from_model(candidate) for candidate in reconciled.candidates],
         )
 
 
@@ -1109,16 +1307,16 @@ class InvoiceRefreshResponse(ApiModel):
     """An invoice as a refresh read it from sevDesk, and what differs from what the knotum API sent."""
 
     invoice: InvoiceResponse
-    """The invoice as stored after the refresh: `issued` once sevDesk reports it so, `drift` set exactly when
-    `differences` is not empty."""
+    """The invoice as stored after the refresh: `issued` once sevDesk reports it so, with the payment state sevDesk
+    reports, `drift` set exactly when `differences` is not empty."""
     differences: list[InvoiceDifference]
     """What differs: `sum` - sevDesk's `sumNet` is not `total_cents`, or its positions' sums do not add up to it -
     and `positions` - the positions differ from the lessons charged in number, quantity, price or description. Empty
     when the draft is as it was sent."""
 
     @classmethod
-    def from_model(cls, refreshed: Refreshed) -> Self:
-        return cls(invoice=InvoiceResponse.from_model(refreshed.invoice), differences=list(refreshed.differences))
+    def from_model(cls, read: InvoiceRead, differences: Sequence[InvoiceDifference]) -> Self:
+        return cls(invoice=InvoiceResponse.from_model(read), differences=list(differences))
 
 
 class PlannedRequestResponse(ApiModel):

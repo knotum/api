@@ -12,7 +12,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -48,7 +48,8 @@ from app.integrations.sevdesk.invoices import InvoiceDraft, euros, hours
 from app.integrations.sevdesk.models import SavedInvoice
 from app.integrations.transport import DEFAULT_TIMEOUT_SECONDS
 from app.main import app
-from app.services.billing import lessons, payers
+from app.services.billing import invoices, lessons, payers
+from app.services.billing.berlin import berlin_midnight
 from app.services.billing.sevdesk import sevdesk_connect
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
@@ -249,7 +250,7 @@ async def test_the_pending_row_and_its_charges_are_committed_before_the_transpor
     assert (created["state"], created["sevdesk_invoice_id"], created["total_cents"]) == ("created", "139163120", 6000)
     assert (created["sevdesk_total_cents"], created["drift"]) == (6000, False)
     assert response.headers["location"] == f"/api/v1/billing/invoices/{created['id']}"
-    assert (await api.get(f"/invoices/{created['id']}")).json() == created
+    assert (await api.get(f"/invoices/{created['id']}")).json().items() >= created.items()
     assert created in (await api.get("/invoices")).json()["items"]
     assert await _stored(db, family.payer) == [(InvoiceState.CREATED, 2, 2)]
 
@@ -665,16 +666,23 @@ def _unreadable(fake: FakeSevdesk, sent: Sent) -> None:
 
 
 @pytest.mark.parametrize(
-    ("setup", "status", "state", "active", "sevdesk_id"),
+    ("setup", "status", "state", "active", "sevdesk_id", "candidates"),
     [
-        (_drafts((901, "60", 0), d901=list), 200, "created", 2, "901"),
-        (_drafts((901, "60", 0), (902, "60", 0), (903, "45", 0), d901=list, d902=_edited), 200, "created", 2, "901"),
-        (_drafts((901, "60", 4), d901=list), 200, "created", 2, "901"),
-        (_drafts((901, "60", 6), d901=list), 200, "failed", 0, None),
-        (_drafts((901, "60", 0), (902, "60", 0), d901=list, d902=list), 200, "unknown", 2, None),
-        (_drafts((901, "60", 0), d901=_edited), 200, "unknown", 2, None),
-        (_drafts((901, "60", 0), total=3, d901=list), 502, "unknown", 2, None),
-        (_unreadable, 502, "unknown", 2, None),
+        (_drafts((901, "60", 0), d901=list), 200, "created", 2, "901", []),
+        (
+            _drafts((901, "60", 0), (902, "60", 0), (903, "45", 0), d901=list, d902=_edited),
+            200,
+            "created",
+            2,
+            "901",
+            [],
+        ),
+        (_drafts((901, "60", 4), d901=list), 200, "created", 2, "901", []),
+        (_drafts((901, "60", 6), d901=list), 200, "failed", 0, None, []),
+        (_drafts((901, "60", 0), (902, "60", 0), d901=list, d902=list), 200, "unknown", 2, None, ["901", "902"]),
+        (_drafts((901, "60", 0), d901=_edited), 200, "unknown", 2, None, ["901"]),
+        (_drafts((901, "60", 0), total=3, d901=list), 502, "unknown", 2, None, None),
+        (_unreadable, 502, "unknown", 2, None, None),
     ],
     ids=[
         "one match",
@@ -697,9 +705,11 @@ async def test_a_reconcile_binds_exactly_one_matching_draft_and_fails_only_on_a_
     state: str,
     active: int,
     sevdesk_id: str | None,
+    candidates: list[str] | None,
 ):
     """S20, money rule 8: a draft matches by its sum and its positions' quantity, price and description; only a whole
-    listing of the contact frozen on the invoice - not the payer's contact now - proves that none exists."""
+    listing of the contact frozen on the invoice - not the payer's contact now - proves that none exists. An invoice
+    left undecided answers every candidate (SF6-4)."""
     invoice = await _unknown(api, db, fake, family.lesson_ids)
     setup(fake, await _sent(db, invoice))
     await _relink(db, family)
@@ -710,6 +720,8 @@ async def test_a_reconcile_binds_exactly_one_matching_draft_and_fails_only_on_a_
     assert _listing_contact(fake) == CONTACT
     assert await _stored(db, family.payer) == [(InvoiceState(state), 2, active)]
     assert (await api.get(f"/invoices/{invoice}")).json()["sevdesk_invoice_id"] == sevdesk_id
+    answered = response.json().get("candidates")
+    assert (None if answered is None else [candidate["sevdesk_invoice_id"] for candidate in answered]) == candidates
 
 
 async def test_two_unknown_invoices_of_one_contact_each_bind_their_own_draft_by_its_descriptions(
@@ -723,7 +735,10 @@ async def test_two_unknown_invoices_of_one_contact_each_bind_their_own_draft_by_
 
     bound = [(await api.post(f"/invoices/{invoice}/reconcile")).json() for invoice in (first, second)]
 
-    assert [(item["state"], item["sevdesk_invoice_id"]) for item in bound] == [("created", "902"), ("created", "901")]
+    assert [(item["invoice"]["state"], item["invoice"]["sevdesk_invoice_id"]) for item in bound] == [
+        ("created", "902"),
+        ("created", "901"),
+    ]
 
 
 async def test_a_draft_another_invoice_holds_is_no_candidate(
@@ -737,7 +752,7 @@ async def test_a_draft_another_invoice_holds_is_no_candidate(
 
     response = await api.post(f"/invoices/{invoice}/reconcile")
 
-    assert (response.status_code, response.json()["state"]) == (200, "failed")
+    assert (response.status_code, response.json()["invoice"]["state"]) == (200, "failed")
 
 
 @pytest.mark.parametrize(
@@ -774,12 +789,12 @@ async def test_an_invoice_is_reconciled_only_once_its_create_can_no_longer_wait_
     assert ("GET /Invoice" in fake.sent()[asked:]) == (status == 200)
 
 
-def _reads(status: str = "100", sum_net: str = "60", edit: Callable[[Sent], Sent] = list) -> Setup:
+def _reads(status: str = "100", sum_net: str = "60", edit: Callable[[Sent], Sent] = list, **fields: Any) -> Setup:
     """sevDesk's draft read (`read-back-28`) and its positions, as sent unless ``edit`` changes them."""
 
     def setup(fake: FakeSevdesk, sent: Sent) -> None:
         invoice = recorded("read-back-28")["response"]["body"]
-        invoice["objects"][0] |= {"status": status, "sumNet": sum_net}
+        invoice["objects"][0] |= {"status": status, "sumNet": sum_net, **fields}
         fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.Response(200, json=invoice))
         _positions(fake, SEVDESK_INVOICE, edit(sent))
 
@@ -806,8 +821,21 @@ def _answer(answer: httpx.Response | Exception) -> Setup:
         (_answer(httpx.Response(404, json={"error": {"message": "synthetic"}})), 409, "created", None),
         (_answer(httpx.Response(401, json={"message": "synthetic"})), 502, "created", None),
         (_answer(httpx.Response(500, json={"error": {"message": "synthetic"}})), 502, "created", None),
+        (_reads(status="200", sumGross=None), 502, "created", None),
+        (_reads(status="200", timeToPay="vierzehn"), 502, "created", None),
     ],
-    ids=["as sent", "issued", "the sum differs", "a position added", "a description edited", "404", "401", "5xx"],
+    ids=[
+        "as sent",
+        "issued",
+        "the sum differs",
+        "a position added",
+        "a description edited",
+        "404",
+        "401",
+        "5xx",
+        "no gross sum",
+        "a payment term that is no number",
+    ],
 )
 async def test_a_refresh_stores_what_sevdesk_reports_names_each_difference_and_never_changes_a_charge(
     api: AsyncClient,
@@ -820,7 +848,7 @@ async def test_a_refresh_stores_what_sevdesk_reports_names_each_difference_and_n
     differences: list[str] | None,
 ):
     """S16, PD7: `drift` is set exactly when sevDesk's sum or positions differ from what was sent; a read that fails
-    stores nothing."""
+    or does not parse - its payment state included - stores nothing."""
     invoice = (await _create(api, family.lesson_ids)).json()["id"]
     setup(fake, await _sent(db, invoice))
 
@@ -830,6 +858,120 @@ async def test_a_refresh_stores_what_sevdesk_reports_names_each_difference_and_n
     if differences is not None:
         assert (response.json()["differences"], response.json()["invoice"]["drift"]) == (differences, bool(differences))
     assert await _stored(db, family.payer) == [(InvoiceState(state), 2, 2)]
+    read = (await _read(db, invoice, date(2026, 11, 20))).invoice
+    paid = (0, date(2026, 11, 25)) if status == 200 else (None, None)
+    assert (read.sevdesk_paid_cents, read.due_on) == paid
+
+
+async def _read(db: Database, invoice_id: str, day: date) -> invoices.InvoiceRead:
+    """The invoice as its responses show it at noon of the Berlin ``day``."""
+    async with db.session(write=False) as session:
+        return await invoices.get_invoice(
+            session, uuid.UUID(invoice_id), now=berlin_midnight(day) + timedelta(hours=12)
+        )
+
+
+def _recorded(name: str, **fields: Any) -> dict[str, Any]:
+    """An invoice SP-SD recorded, as a copy under the created draft's id; ``fields`` derive another case from it."""
+    return recorded_object(name) | {"id": str(SEVDESK_INVOICE), **fields}
+
+
+_158_IN_UTC = "2026-11-10T23:00:00+00:00"
+"""``read-back-158``'s invoice date, the Berlin midnight of 11 November, written in UTC: still the 11th in Berlin."""
+
+
+@pytest.mark.parametrize(
+    ("read", "state", "day", "shown", "paid", "open_cents", "due"),
+    [
+        (_recorded("read-back-28"), None, date(2026, 11, 20), "draft", 0, None, date(2026, 11, 25)),
+        (_recorded("read-back-28", paidAmount=None), None, date(2026, 11, 20), "draft", None, None, None),
+        (_recorded("read-back-158"), None, date(2026, 11, 25), "open", 0, 4500, date(2026, 11, 25)),
+        (_recorded("read-back-158"), None, date(2026, 11, 26), "overdue", 0, 4500, date(2026, 11, 25)),
+        (_recorded("read-back-158", timeToPay="7"), None, date(2026, 11, 20), "overdue", 0, 4500, date(2026, 11, 18)),
+        (
+            _recorded("read-back-158", invoiceDate=_158_IN_UTC),
+            None,
+            date(2026, 11, 25),
+            "open",
+            0,
+            4500,
+            date(2026, 11, 25),
+        ),
+        (_recorded("read-back-195"), None, date(2026, 11, 25), "partly_paid", 2000, 2500, date(2026, 11, 25)),
+        (_recorded("read-back-195"), None, date(2026, 11, 26), "overdue", 2000, 2500, date(2026, 11, 25)),
+        (_recorded("read-back-158", paidAmount=45), None, date(2026, 11, 26), "open", 4500, 0, date(2026, 11, 25)),
+        (_recorded("read-back-163"), None, date(2026, 11, 26), "paid", 9750, 0, date(2026, 11, 25)),
+        (_recorded("read-back-163", paidAmount=90), None, date(2026, 11, 26), "paid", 9000, 0, date(2026, 11, 25)),
+        (_recorded("read-back-168"), None, date(2026, 11, 26), "needs_check", 0, None, date(2026, 11, 25)),
+        (
+            _recorded("read-back-158", status="500"),
+            None,
+            date(2026, 11, 20),
+            "needs_check",
+            0,
+            None,
+            date(2026, 11, 25),
+        ),
+        *(
+            (_recorded("read-back-158"), stored, date(2026, 11, 26), stored.value, 0, None, date(2026, 11, 25))
+            for stored in (
+                InvoiceState.PENDING,
+                InvoiceState.UNKNOWN,
+                InvoiceState.FAILED,
+                InvoiceState.CANCELLED,
+                InvoiceState.DISCARDED,
+            )
+        ),
+    ],
+    ids=[
+        "draft",
+        "a draft without a paid amount",
+        "open on its due day",
+        "overdue the day after",
+        "a payment term of 7 days",
+        "an invoice date in UTC",
+        "partly paid",
+        "overdue wins over partly paid",
+        "past its due day with nothing owed",
+        "paid",
+        "paid with less than the gross sum",
+        "a cancelled original: 1000 with nothing paid",
+        "a status the table does not name",
+        "pending",
+        "unknown",
+        "failed",
+        "cancelled",
+        "discarded",
+    ],
+)
+async def test_a_refresh_stores_the_payment_state_and_the_display_state_follows_its_table(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    read: dict[str, Any],
+    state: InvoiceState | None,
+    day: date,
+    shown: str,
+    paid: int | None,
+    open_cents: int | None,
+    due: date | None,
+):
+    """BIL-31, "Payment state": SP-SD's recorded invoices, each a row of the table; `due_on` is the Berlin invoice day
+    plus `timeToPay`, plus 14 days while it reads `null` (every recorded issued invoice); overdue means a due day before
+    the Berlin day and something owed; a draft without a paid amount stores no payment state."""
+    invoice = (await _create(api, family.lesson_ids)).json()["id"]
+    fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.Response(200, json={"objects": [read]}))
+    _positions(fake, SEVDESK_INVOICE, await _sent(db, invoice))
+
+    response = await api.post(f"/invoices/{invoice}/refresh")
+    if state is not None:
+        await _set(db, invoice, state=state)
+
+    assert (response.status_code, response.json()["invoice"]["paid_cents"]) == (200, paid), response.text
+    stored = await _read(db, invoice, day)
+    assert (stored.display_state, stored.open_cents, stored.invoice.due_on) == (shown, open_cents, due)
+    assert await _stored(db, family.payer) == [(state or InvoiceState(response.json()["invoice"]["state"]), 2, 2)]
 
 
 @pytest.mark.parametrize(

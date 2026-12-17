@@ -1,5 +1,6 @@
 """BIL-46: the golden scenarios of billing (SF5-1) load, validate against their schema and cover SF5-1's set; the
-builders plan each scenario's invoice exactly (SF5-2)."""
+builders plan each scenario's invoice exactly (SF5-2). The golden credit statements (SFP-1c) load, validate against
+theirs and cover SFP-1c's set; the statement equals each on Postgres (``tests/db/billing``)."""
 
 import uuid
 from pathlib import Path
@@ -8,8 +9,10 @@ import pytest
 
 from app.services.billing.builder import BillableLesson, Part, PlannedInvoice, StudentRate, build_invoice
 from tests.billing.scenarios.schema import CASES, Scenario
+from tests.billing.scenarios.statement_schema import STATEMENT_CASES, StatementScenario
 
 SCENARIOS = sorted(Path(__file__).resolve().parent.glob("*.json"))
+STATEMENTS = sorted((Path(__file__).resolve().parent / "statements").glob("*.json"))
 
 
 @pytest.mark.parametrize("path", SCENARIOS, ids=[path.stem for path in SCENARIOS])
@@ -23,6 +26,19 @@ def test_the_golden_scenarios_cover_every_case_sf5_1_names():
     covered = {case for path in SCENARIOS for case in Scenario.model_validate_json(path.read_bytes()).covers}
 
     assert covered == CASES
+
+
+@pytest.mark.parametrize("path", STATEMENTS, ids=[path.stem for path in STATEMENTS])
+def test_a_golden_statement_validates_against_its_schema(path: Path):
+    scenario = StatementScenario.model_validate_json(path.read_bytes())
+
+    assert scenario.id == path.stem
+
+
+def test_the_golden_statements_cover_every_case_sfp_1c_names():
+    covered = {case for path in STATEMENTS for case in StatementScenario.model_validate_json(path.read_bytes()).covers}
+
+    assert covered == STATEMENT_CASES
 
 
 @pytest.mark.parametrize("path", SCENARIOS, ids=[path.stem for path in SCENARIOS])
