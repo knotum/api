@@ -31,6 +31,7 @@ from app.core.db import Database
 from app.core.db.dependencies import get_database, get_db_session
 from app.core.db.models import (
     Invoice,
+    InvoiceKind,
     InvoiceState,
     Lesson,
     LessonCharge,
@@ -1172,13 +1173,78 @@ async def test_a_topup_draft_commits_its_positions_before_the_call_and_changes_n
     assert await _topups(db, account) == [(InvoiceState.CREATED, 1)]
 
 
-@pytest.mark.parametrize("at_once", [False, True], ids=["one after the other", "at once"])
+async def _earlier_topups(
+    db: Database, family: Family, account: uuid.UUID, *, ahead: bool
+) -> list[tuple[InvoiceState, int]]:
+    """A created top-up of the account and a discarded one after it - ``ahead`` of the database's clock, as after a
+    clock step back -; return them as `_topups` reads them."""
+    async with db.session() as setup:
+        for state, day in [(InvoiceState.CREATED, 1), (InvoiceState.DISCARDED, 2)]:
+            created_at = datetime(2026, 10, day, tzinfo=UTC)
+            if ahead and state is InvoiceState.DISCARDED:
+                created_at = datetime.now(UTC) + timedelta(days=1)
+            invoice = Invoice(
+                payer_party_id=family.payer,
+                kind=InvoiceKind.TOPUP,
+                prepaid_account_id=account,
+                state=state,
+                sevdesk_contact_id="21",
+                invoice_date=date(2026, 10, day),
+                delivery_from=date(2026, 10, day),
+                head_text="Synthetic head",
+                foot_text="Synthetic foot",
+                total_cents=6000,
+                principal_type="application",
+                principal_id="operator",
+                created_at=created_at,
+            )
+            setup.add(invoice)
+            await setup.flush()
+            setup.add(
+                TopupPosition(
+                    invoice_id=invoice.id,
+                    student_party_id=family.student,
+                    subject="Mathe",
+                    part_name="Synthetic part",
+                    minutes=120,
+                    rate_cents_per_hour=3000,
+                    amount_cents=6000,
+                    description="Synthetic",
+                )
+            )
+    return [(InvoiceState.CREATED, 1), (InvoiceState.DISCARDED, 1)]
+
+
+@pytest.mark.parametrize(
+    ("at_once", "earlier"),
+    [(False, None), (True, None), (False, "past"), (False, "ahead"), (False, "rejected")],
+    ids=[
+        "one after the other",
+        "at once",
+        "after a created and a discarded top-up",
+        "after a top-up dated ahead of the clock",
+        "after sevDesk rejected the first create",
+    ],
+)
 async def test_one_topup_preview_creates_one_draft_and_a_second_create_is_preview_outdated_before_any_call(
-    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family, account: uuid.UUID, at_once: bool
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    account: uuid.UUID,
+    at_once: bool,
+    earlier: str | None,
 ):
     """Money rule 8, as `uq_lesson_charge_active` keeps it for lessons (BIL-50): a double click or a retry with one
-    fingerprint bills once. At once, both creates wait for the account a holder keeps locked; once it is free, one
-    stores its top-up first and the other reads it."""
+    fingerprint bills once - the account's first top-up or a later one, whatever the earlier ones' state. At once,
+    both creates wait for the account a holder keeps locked; once it is free, one stores its top-up first and the
+    other reads it. A top-up dated ahead stays the newest by `created_at`; the number of top-ups still grows. A failed
+    top-up counts as any other: the preview it came from is spent."""
+    before = (
+        await _earlier_topups(db, family, account, ahead=earlier == "ahead") if earlier in {"past", "ahead"} else []
+    )
+    if earlier == "rejected":
+        fake.on("POST", SAVE, _error_bodies())
     body = {"positions": [{"student_id": str(family.student), "subject": "Mathe", "minutes": 120}]}
     preview = (await api.post(f"/prepaid-accounts/{account}/topups/preview", json=body)).json()
 
@@ -1202,7 +1268,8 @@ async def test_one_topup_preview_creates_one_draft_and_a_second_create_is_previe
         (409, "preview_outdated"),
     ]
     assert fake.sent("POST") == [f"POST {SAVE}"]
-    assert await _topups(db, account) == [(InvoiceState.CREATED, 1)]
+    first = InvoiceState.FAILED if earlier == "rejected" else InvoiceState.CREATED
+    assert sorted(await _topups(db, account)) == sorted([*before, (first, 1)])
 
 
 async def test_a_topup_dry_run_answers_the_planned_draft_and_stores_and_sends_nothing(
