@@ -582,6 +582,11 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             "ck_prepaid_account_default_topup_cents",
             id="no default top-up",
         ),
+        pytest.param(
+            f"UPDATE billing.prepaid_account SET closed_on = '2026-10-31' WHERE id = '{_PREPAID_ACCOUNT_ID}'",
+            "ck_prepaid_account_window",
+            id="closed before it opened",
+        ),
         # PD12: a top-up's credit names its invoice and is positive; an adjustment has a note - NULL and blank alike.
         pytest.param(
             _ENTRY_INSERT.format("'topup', 3000, '2026-11-11', NULL, NULL"),
@@ -932,6 +937,16 @@ _ROUND_TRIPS = [
                                      sevdesk_total_cents, refreshed_at, principal_type, principal_id)
             VALUES ('{_INVOICE_ID}', '{_PARTY_ID}', 'issued', '1', '2026-11-11', '2026-11-02', 'Head', 'Foot', 4500,
                     '139163750', 200, 4500, now(), 'application', 'operator');
+        """,
+    ),
+    # An open account and one closed on the day it opened; the CHECK holds on both and leaves with the downgrade.
+    _RoundTrip(
+        "0033_billing_prepaid_close",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PAYER_ID}', 'COMPANY');
+        INSERT INTO billing.prepaid_account (id, payer_party_id, opened_on, closed_on) VALUES
+            ('{_PREPAID_ACCOUNT_ID}', '{_PAYER_ID}', '2026-11-01', '2026-11-01'),
+            (gen_random_uuid(), '{_PAYER_ID}', '2026-11-01', NULL);
         """,
     ),
 ]

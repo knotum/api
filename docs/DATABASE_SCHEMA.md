@@ -474,6 +474,7 @@ default_topup_cents INTEGER NOT NULL DEFAULT 10000
 note TEXT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE (payer_party_id) WHERE closed_on IS NULL  -- uq_prepaid_account_payer_open: one open account per payer
+CHECK (closed_on IS NULL OR closed_on >= opened_on)  -- ck_prepaid_account_window: the same day is an empty window
 INDEX (payer_party_id)                    -- ix_prepaid_account_payer_party_id: every account, closed ones included
 
 -- billing.prepaid_entry  (a credit on a credit account; never deleted, voided instead - debits are charges)

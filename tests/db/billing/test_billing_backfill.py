@@ -31,17 +31,19 @@ from app.core.db.models import (
     PartyRelation,
     PartyRelationType,
     PreferredMeetingTool,
+    PrepaidAccount,
     Rate,
     SevdeskContact,
     Student,
 )
 from app.core.db.models.base import Base
 from app.core.db.models.schemata import get_schemata
-from app.services.billing import payers, rates
+from app.services.billing import payers, prepaid, rates
 from app.services.billing.errors import SevdeskContactAlreadyLinkedError
 from app.services.crm import companies, parties, persons, relations, roles
 from app.services.crm.errors import PartyInUseError
 from app.services.crm.inputs import StudentRoleData
+from tests.db.billing.charge_support import CHARGING
 from tests.db.billing.test_seed_demo import _snapshot
 
 pytestmark = pytest.mark.db
@@ -53,6 +55,8 @@ OTHER_CONTACT = "4242424202"
 THIRD_CONTACT = "4242424203"
 CENTS = 3132
 DAY = date(2031, 7, 19)
+OPENED_ON = date(2031, 7, 1)
+TOPUP = 5000
 DATA_CHANGED = "billing-backfill failed, nothing written: the data changed during the run; run it again"
 DRY_RUN = "dry run: nothing written; pass --apply to write"
 REFUSED = re.compile(r"^billing-backfill refused: \d+ problems; nothing written$")
@@ -63,6 +67,11 @@ OUTPUT_LINE = re.compile(
     r"|[a-z_]+: \d+ (to add|added), \d+ unchanged|line \d+: [a-z_]+( \([a-z_]+\))?"
     r"|dry run: nothing written; pass --apply to write|written in one transaction"
 )
+
+
+def _settings(url: str) -> SimpleNamespace:
+    """What the command reads of the settings: the database URL and the default rate a charge falls back to."""
+    return SimpleNamespace(db=SimpleNamespace(url=url), billing=SimpleNamespace(default_rate_cents_per_hour=3000))
 
 
 @dataclass(frozen=True)
@@ -128,7 +137,7 @@ def backfill(
         async def dispose(self) -> None:
             pass
 
-    monkeypatch.setattr(billing_backfill, "get_settings", lambda: SimpleNamespace(db=SimpleNamespace(url=URL)))
+    monkeypatch.setattr(billing_backfill, "get_settings", lambda: _settings(URL))
     monkeypatch.setattr(billing_backfill, "Database", TestDatabase)
 
     async def run(*rows: dict[str, Any], apply: bool) -> Run:
@@ -157,8 +166,8 @@ def _row(student: uuid.UUID, payer: uuid.UUID | None = None, **cells: object) ->
 
 @dataclass(frozen=True)
 class Family:
-    """Parent A pays for student B, whose rate starts on ``DAY``; student C pays for themselves and is billed by
-    hand."""
+    """Parent A pays for student B, whose rate starts on ``DAY``, from a credit account opened on ``OPENED_ON``;
+    student C pays for themselves and is billed by hand."""
 
     parent: uuid.UUID
     student: uuid.UUID
@@ -167,7 +176,15 @@ class Family:
     @property
     def rows(self) -> list[dict[str, Any]]:
         return [
-            _row(self.student, self.parent, sevdesk_contact_id=CONTACT, rate_cents_per_hour=CENTS, rate_valid_from=DAY),
+            _row(
+                self.student,
+                self.parent,
+                sevdesk_contact_id=CONTACT,
+                rate_cents_per_hour=CENTS,
+                rate_valid_from=DAY,
+                prepaid_opened_on=OPENED_ON,
+                default_topup_cents=TOPUP,
+            ),
             _row(self.self_payer, self.self_payer, manual_billing="true"),
         ]
 
@@ -189,6 +206,16 @@ async def _written(session: AsyncSession, family: Family) -> dict[str, list[Any]
         "contacts": list(await session.execute(select(SevdeskContact.party_id, SevdeskContact.sevdesk_id))),
         "manual": list(await session.scalars(select(ManualPayer.party_id))),
         "rates": list(await session.execute(select(Rate.student_party_id, Rate.valid_from, Rate.cents_per_hour))),
+        "accounts": list(
+            await session.execute(
+                select(
+                    PrepaidAccount.payer_party_id,
+                    PrepaidAccount.opened_on,
+                    PrepaidAccount.closed_on,
+                    PrepaidAccount.default_topup_cents,
+                )
+            )
+        ),
     }
 
 
@@ -210,6 +237,7 @@ async def test_a_dry_run_prints_what_it_would_do_and_writes_and_commits_nothing(
         "sevdesk_contact: 1 to add, 0 unchanged",
         "manual_billing: 1 to add, 0 unchanged",
         "rate: 1 to add, 0 unchanged",
+        "prepaid_account: 1 to add, 0 unchanged",
         DRY_RUN,
     ]
     assert await _snapshot(session) == before
@@ -231,6 +259,7 @@ async def test_apply_writes_the_file_and_a_second_run_changes_no_row(
         "sevdesk_contact: 1 added, 0 unchanged",
         "manual_billing: 1 added, 0 unchanged",
         "rate: 1 added, 0 unchanged",
+        "prepaid_account: 1 added, 0 unchanged",
         "written in one transaction",
     ]
     # Student C pays for themselves: no relation, the contact and the mark go to the student.
@@ -239,15 +268,17 @@ async def test_apply_writes_the_file_and_a_second_run_changes_no_row(
         "contacts": [(family.parent, CONTACT)],
         "manual": [family.self_payer],
         "rates": [(family.student, DAY, CENTS)],
+        "accounts": [(family.parent, OPENED_ON, None, TOPUP)],
     }
     assert await _snapshot(session) == after_first
     assert opened == [(True, "SERIALIZABLE")] * 2
     assert second.code is None
-    assert second.lines[2:6] == [
+    assert second.lines[2:7] == [
         "pays_for: 0 added, 2 unchanged",
         "sevdesk_contact: 0 added, 1 unchanged",
         "manual_billing: 0 added, 1 unchanged",
         "rate: 0 added, 1 unchanged",
+        "prepaid_account: 0 added, 1 unchanged",
     ]
 
 
@@ -366,6 +397,31 @@ async def _two_marks_in_the_file(session: AsyncSession, family: Family):
     ]
 
 
+async def _topup_without_its_account(session: AsyncSession, family: Family):
+    return [_row(family.self_payer, family.self_payer, default_topup_cents=TOPUP)], ["line 4: incomplete_prepaid"]
+
+
+async def _two_accounts_in_the_file(session: AsyncSession, family: Family):
+    return [_row(family.student, family.parent, prepaid_opened_on=DAY)], [
+        "line 2: prepaid_conflict",
+        "line 4: prepaid_conflict",
+    ]
+
+
+async def _another_open_account(session: AsyncSession, family: Family):
+    await prepaid.open_prepaid_account(session, family.self_payer, opened_on=DAY, charging=CHARGING)
+    return [_row(family.self_payer, family.self_payer, prepaid_opened_on=OPENED_ON)], ["line 4: prepaid_conflict"]
+
+
+async def _an_account_before_the_last_close(session: AsyncSession, family: Family):
+    closed = await prepaid.open_prepaid_account(
+        session, family.self_payer, opened_on=date(2031, 6, 1), charging=CHARGING
+    )
+    closed.account.closed_on = DAY
+    await session.flush()
+    return [_row(family.self_payer, family.self_payer, prepaid_opened_on=OPENED_ON)], ["line 4: prepaid_conflict"]
+
+
 async def _malformed_cell(session: AsyncSession, family: Family):
     return [_row(family.student, family.parent, rate_cents_per_hour="30.00", rate_valid_from=DAY)], [
         "line 4: malformed_cell (rate_cents_per_hour)"
@@ -390,6 +446,10 @@ async def _malformed_cell(session: AsyncSession, family: Family):
         _one_contact_for_two_payers,
         _unmarked_in_the_file_marked_in_the_database,
         _two_marks_in_the_file,
+        _topup_without_its_account,
+        _two_accounts_in_the_file,
+        _another_open_account,
+        _an_account_before_the_last_close,
         _malformed_cell,
     ],
 )
@@ -445,7 +505,8 @@ async def test_a_failure_midway_writes_nothing(session: AsyncSession, family: Fa
     )
 
     assert run.code == "billing-backfill failed, nothing written: sevdesk_contact_already_linked"
-    assert [len(rows) for rows in written_before_the_failure[0].values()] == [1, 1, 1, 1]
+    # The credit accounts come last, after the rates.
+    assert [len(rows) for rows in written_before_the_failure[0].values()] == [1, 1, 1, 1, 0]
     assert await _snapshot(session) == before
 
 
@@ -592,15 +653,15 @@ async def _race(
     write_plan = billing_backfill.write_plan
     after_the_other: list[dict[str, list[tuple[Any, ...]]]] = []
 
-    async def write_after_a_concurrent_commit(session: AsyncSession, plan: Any) -> None:
+    async def write_after_a_concurrent_commit(session: AsyncSession, plan: Any, **charging: Any) -> None:
         async with database.session() as elsewhere:
             await between(elsewhere, world)
         async with database.session(write=False) as look:
             after_the_other.append(await _snapshot(look))
-        await write_plan(session, plan)
+        await write_plan(session, plan, **charging)
 
     url = database.engine.url.render_as_string(hide_password=False)
-    monkeypatch.setattr(billing_backfill, "get_settings", lambda: SimpleNamespace(db=SimpleNamespace(url=url)))
+    monkeypatch.setattr(billing_backfill, "get_settings", lambda: _settings(url))
     monkeypatch.setattr(billing_backfill, "write_plan", write_after_a_concurrent_commit)
     try:
         await billing_backfill.billing_backfill(str(path), apply=True)
@@ -769,14 +830,14 @@ async def test_a_delete_of_a_checked_student_waits_for_the_apply(own_database: D
         async with own_database.session() as elsewhere:
             await parties.delete_party(elsewhere, student)
 
-    async def write_while_a_delete_waits(session: AsyncSession, plan: Any) -> None:
+    async def write_while_a_delete_waits(session: AsyncSession, plan: Any, **charging: Any) -> None:
         deletes.append(asyncio.create_task(delete_student()))
         await asyncio.sleep(0.5)
         assert not deletes[0].done(), "the delete waits for the check's lock"
-        await write_plan(session, plan)
+        await write_plan(session, plan, **charging)
 
     url = own_database.engine.url.render_as_string(hide_password=False)
-    monkeypatch.setattr(billing_backfill, "get_settings", lambda: SimpleNamespace(db=SimpleNamespace(url=url)))
+    monkeypatch.setattr(billing_backfill, "get_settings", lambda: _settings(url))
     monkeypatch.setattr(billing_backfill, "write_plan", write_while_a_delete_waits)
 
     await billing_backfill.billing_backfill(str(path), apply=True)

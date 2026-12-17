@@ -1,7 +1,8 @@
 """Credit accounts on Postgres (billing spec, SFP-1a, SFP-1b; BIL-42): opening one, its read with balance and
 students, the route `prepaid` of a lesson in its window, and the lessons charged to it. Every name is synthetic.
 
-No route writes an entry or closes an account before SFP-1c, so entries and a closed account are written directly.
+Entries and a closed account are written directly here: the close takes the Berlin day of the request, and these tests
+close on a day of their own. SFP-1c's routes are tested in `test_billing_prepaid_statement.py`.
 """
 
 import uuid
@@ -63,7 +64,7 @@ async def _open(client: AsyncClient, payer: uuid.UUID, opened_on: str, **fields:
 
 
 async def _close(session: AsyncSession, account_id: str, closed_on: date) -> None:
-    """A close as SFP-1c will write it: no route closes an account yet."""
+    """A close on a given day, written directly: `close_prepaid_account` takes the day of the request."""
     await session.execute(
         update(PrepaidAccount).where(PrepaidAccount.id == uuid.UUID(account_id)).values(closed_on=closed_on)
     )
