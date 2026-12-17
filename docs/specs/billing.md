@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`) and SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`) and SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -1643,7 +1643,8 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 | `UpstreamError` (502; PD6) | `SevdeskUnavailableError`, `SevdeskRefusedError`, `CalendarUnavailableError` |
 
 - A preview never raises for a blocker: it lists them. `InvoiceBlockedError` answers a create whose preview has
-  one - a lesson that is not open included.
+  one - a lesson that is not open included, but a lesson with an active charge, also one charged meanwhile, answers
+  `LessonChargedError`.
 - `LessonNotBillableError` answers `billable` set on a `planned` or `not_held` lesson.
 - `InvoiceStateError` answers an action that does not fit the invoice's state, in the knotum API or in sevDesk - a
   discard of a draft that still exists, for instance.
@@ -2329,21 +2330,32 @@ write (`invoices.py`)._
   message from both recorded shapes (`{"error": {"message"}}` and the `401`'s `{"message"}`, S21). The create
   service takes the `Database`, not the request's `DBSession`, and opens two short sessions; the billing architecture test names
   this route as the one that may.
-- _Tests that change:_ none - and no scenario or golden file.
+- _Tests that change:_ none - and no scenario or golden file. _Built (2026-12-17): the client's row "invoice
+  positions" in `tests/integrations/sevdesk/test_sevdesk_client.py` expects Q18's one read with `limit=1000`, and the
+  stubbed app of the route tests stubs the `Database` as it stubs the session; the create's row and its
+  `REFUSED_BODIES` entry join `tests/api/test_route_contract.py`, and `test_architecture.py` names the create as the
+  one billing endpoint that takes the `Database` (`OWN_SESSIONS`). After the review (2026-12-17) the create refuses,
+  before anything is stored, a missing `SEVDESK__HOUR_UNIT_ID` or `SEVDESK__CONTACT_PERSON_ID` and the fake client on
+  a database that is not local (`sevdesk_refused`), and a `201` carries a `Location` header._
+- _Tests:_ BIL-50, and BIL-46's request. _Added with the slice: the create had no contract row._
 - _Acceptance criteria:_
-  - [ ] The pending row and its charges are committed before the transport sees the request (a second session
+  - [x] The pending row and its charges are committed before the transport sees the request (a second session
         reads them inside the mocked call).
-  - [ ] The outcome is stored only on a row that is still `pending`: a row a reconcile already resolved keeps its
+  - [x] The outcome is stored only on a row that is still `pending`: a row a reconcile already resolved keeps its
         state.
-  - [ ] `saveInvoice` is sent exactly once per create: on success, on an error and on a lost connection.
-  - [ ] `failed` only on proof: a `4xx` or a refusal before sending. A lost connection, a `5xx` and an unreadable
+  - [x] `saveInvoice` is sent exactly once per create: on success, on an error and on a lost connection.
+  - [x] `failed` only on proof: a `4xx` or a refusal before sending. A lost connection, a `5xx` and an unreadable
         `2xx` give `unknown` and keep the charges (one test each).
-  - [ ] Two creates for one lesson at the same time: one wins, the other is `lesson_charged` before any call.
-  - [ ] An outdated fingerprint is `preview_outdated`: nothing stored, nothing sent.
-  - [ ] The request equals each scenario's planned request (SF5-1).
-  - [ ] The read-back sum equals the local total to the cent; a difference sets `drift` (S19).
-  - [ ] In `dry_run` the answer is `200` with a `PlannedDraft`; nothing is stored and nothing is sent (PD10).
-  - [ ] Mutation probes: without the commit before the call, with a retry, and with every non-`2xx` treated as
+  - [x] Two creates for one lesson at the same time: one wins, the other is `lesson_charged` before any call.
+        _The create locks its lessons before it repeats the preview, so a lesson charged before the create is
+        `lesson_charged` too; `invoice_blocked` answers the other blockers._
+  - [x] An outdated fingerprint is `preview_outdated`: nothing stored, nothing sent.
+  - [x] The request equals each scenario's planned request (SF5-1). _Against the scenarios as proposed: #450's
+        Decide 1 to 3 are open._
+  - [x] The read-back sum equals the local total to the cent; a difference sets `drift` (S19). _A read-back that
+        fails sets `drift` as well: the sum is not proven (money rule 10)._
+  - [x] In `dry_run` the answer is `200` with a `PlannedDraft`; nothing is stored and nothing is sent (PD10).
+  - [x] Mutation probes: without the commit before the call, with a retry, and with every non-`2xx` treated as
         `failed`, a named test fails.
 
 **SF6-2 - Reconcile, refresh, cancel.**
@@ -3224,7 +3236,7 @@ _Added 2026-12-09._ The billing rows live in `docs/testing.md` (from the test-bu
 what is built, and that file's rule holds - a slice adds its rows before its first test. The amendment of
 2026-12-09 adds the rows below, each with the slice that adds it, and changes two; that of 2026-12-10 adds BIL-42,
 BIL-43 and BIL-44 and widens BIL-30, BIL-32 and BIL-37; that of 2026-12-12 adds BIL-45; that of 2026-12-13 widens
-BIL-35 (M22) and settles BIL-33 (M23); SF5-1 adds BIL-46 (2026-12-16); SF5-3, whose slice had no row, adds BIL-47, and SF5-4, likewise, BIL-48; SF4-6, likewise, BIL-49 (2026-12-16). `$`
+BIL-35 (M22) and settles BIL-33 (M23); SF5-1 adds BIL-46 (2026-12-16); SF5-3, whose slice had no row, adds BIL-47, and SF5-4, likewise, BIL-48; SF4-6, likewise, BIL-49 (2026-12-16); SF6-1, likewise, BIL-50 (2026-12-17). `$`
 marks a row that costs money, rights or data when it is wrong: its tests get a mutation probe.
 
 | Id | Contract | Layer | Slice |
@@ -3252,8 +3264,9 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB | SF2-5b |
 | BIL-46 $ | Every golden scenario (`tests/billing/scenarios/`) loads and validates against its schema, and together they cover every case SF5-1 names; from SF5-2 the builders plan each scenario's invoice exactly - positions, descriptions, quantities, prices, amounts, texts, dates and total - and from SF6-1 the `saveInvoice` request equals its planned request. | Unit | SF5-1, SF5-2, SF6-1 |
 | BIL-47 $ | A lesson has at most one active charge (`uq_lesson_charge_active`), and a voided charge frees it (money rule 5). A lesson is open while it is billable, has ended and has no active charge; `GET /billable-lessons` lists every open lesson once, with its route (`invoice`, or `manual` for a payer billed by hand); a lesson with an active charge on an invoice cannot be edited (`lesson_charged`); the import never changes or deletes a lesson with a charge, a voided one included; a rate change touches no charge. | DB | SF5-3 |
-| BIL-48 $ | The invoice preview changes no row and reads sevDesk only for a selection without a blocker; the same state gives the same fingerprint, and a changed rate, duration, payer, sevDesk contact or part name another (money rule 2); every blocker of the closed list is reported at once with its lessons, `payer_changed` warns and blocks nothing, lessons of two payers are `mixed_payers`; a failed sevDesk read is `502 sevdesk_unavailable`, a refusal - no token, another account - `502 sevdesk_refused`, and neither stores anything; `SEVDESK__MODE=fake` answers from the fake client and sends nothing, and is refused with `SEVDESK__ACCOUNT=live`. | DB, Unit (integrations) | SF5-4 |
+| BIL-48 $ | The invoice preview changes no row and reads sevDesk only for a selection without a blocker; the same state gives the same fingerprint, and a changed rate, duration, payer, sevDesk contact or part name another (money rule 2); every blocker of the closed list is reported at once with its lessons, `payer_changed` warns and blocks nothing, lessons of two payers are `mixed_payers`; a failed sevDesk read is `502 sevdesk_unavailable`, a refusal - no token, another account - `502 sevdesk_refused`, and neither stores anything; `SEVDESK__MODE=fake` answers from the fake client and sends nothing, and is refused with `SEVDESK__ACCOUNT=live`; the fake mode previews, creates and reads back in-process and sends nothing, and creates only on a local database (_proposed in SF6-1's PR_). | DB, Unit (integrations) | SF5-4 |
 | BIL-49 | An item of the calendar list carries the appointment's length as a lesson's minutes - `null` for an all-day entry and a length no lesson can have - and its lesson's student's name, `null` without a lesson, at a fixed number of statements per page. | DB | SF4-6 |
+| BIL-50 $ | Creating a draft commits its pending row and charges before `saveInvoice` leaves, sends it once and never again, and stores its outcome only on a row still `pending`: `failed` - charges voided - only for a `4xx` or a refusal before sending, `unknown` - charges kept - for anything else; two creates of one lesson charge it once, the other is `lesson_charged` before any call; a blocker or an outdated fingerprint - also one a change committed while the create waits for its lessons makes - stores and sends nothing, and so does a create that could not send its draft (no hour unit, no contact person), which is `sevdesk_refused`; the sum read back equals the local total to the cent, else `drift`; `dry_run` answers the planned draft and stores and sends nothing; only the create takes the `Database`. | DB, Unit | SF6-1 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
 - **BIL-20 changes with SF6-8:** the client's writes are `saveInvoice` and the one send call; nothing cancels,

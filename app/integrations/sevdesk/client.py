@@ -1,9 +1,10 @@
 """The sevDesk client: sevDesk's API as the knotum API uses it, nothing more.
 
-sevDesk wraps a result in ``{"objects": ...}``, types numbers as strings, answers some validation errors with a
-500 and ``{"error": {"message": ...}}``, and pages with ``limit`` (1 to 1000), ``offset`` and ``countAll``. A
-client comes from ``SevdeskClient.connect``, which confirms the account; until then a client sends nothing but
-the identity read.
+sevDesk wraps a result in ``{"objects": ...}``, types numbers as strings and pages with ``limit`` (1 to 1000),
+``offset`` and ``countAll``. It refuses a request with a ``4xx`` - a missing column with ``400``, a validation error
+with ``422``, both as ``{"error": {"message": ...}}``, a wrong token with ``401`` and ``{"status", "message"}``; no
+``5xx`` was met, so none is proven to be a rejection (billing spec, Q14 and S21). A client comes from
+``SevdeskClient.connect``, which confirms the account; until then a client sends nothing but the identity read.
 """
 
 from collections.abc import AsyncGenerator, Callable
@@ -13,6 +14,7 @@ from typing import Self
 
 from pydantic import NonNegativeInt, ValidationError
 
+from app.integrations.config import IntegrationMode
 from app.integrations.errors import (
     IdentityCheckError,
     IntegrationRefusedError,
@@ -57,6 +59,9 @@ PAGE_LIMIT = 100
 """Page size for listing reads; sevDesk accepts 1 to 1000."""
 MAX_PAGES = 100
 """A listing longer than this many pages is refused rather than read without end."""
+POSITIONS_LIMIT = 1000
+"""What one ``getPositions`` read asks for: sevDesk's largest page. That listing answers no ``total`` (Q18), so a
+read that fills the page may have left positions out and is refused."""
 
 
 def _sevdesk_http(
@@ -123,6 +128,26 @@ class SevdeskClient:
         )
 
     @property
+    def plans_writes(self) -> bool:
+        """Whether a write only returns the request it would have sent (``dry_run``): known before anything is
+        written, so a caller stores nothing for a write that will not leave."""
+        return self._settings.mode is IntegrationMode.DRY_RUN
+
+    @property
+    def hour_unit_id(self) -> int | None:
+        """The ``Unity`` of a position counted in hours (``SEVDESK__HOUR_UNIT_ID``); ``None`` while unset."""
+        return self._settings.hour_unit_id
+
+    @property
+    def contact_person_id(self) -> int | None:
+        """The user a draft names as its contact person (``SEVDESK__CONTACT_PERSON_ID``); ``None`` while unset, and
+        ``save_invoice`` refuses."""
+        return self._settings.contact_person_id
+
+    writes_in_process = False
+    """A saved draft exists in sevDesk, not in this process (the fake's is ``True``)."""
+
+    @property
     def http(self) -> IntegrationHttp:
         """The guarded HTTP client of the confirmed account, for the calls this client does not model (the spike's)."""
         self._ensure_confirmed()
@@ -165,7 +190,19 @@ class SevdeskClient:
         return await self._get_by_id(Invoice, "/Invoice", invoice_id)
 
     async def invoice_positions(self, invoice_id: int) -> list[InvoicePosition]:
-        return await self._get_all(InvoicePosition, f"/Invoice/{invoice_id}/getPositions")
+        """Every position of the invoice, read in one page of ``POSITIONS_LIMIT``: ``getPositions`` ignores
+        ``countAll`` and answers no ``total`` (Q18), so a page as long as the limit is refused - it may be cut - and
+        so is a position seen twice or one of another invoice."""
+        path = f"/Invoice/{invoice_id}/getPositions"
+        where = _get(path)
+        positions = _many(InvoicePosition, await self._read(path, {"limit": POSITIONS_LIMIT}), where)
+        if len(positions) >= POSITIONS_LIMIT:
+            raise UnexpectedResponseError(f"sevdesk {where}: as many positions as the limit, the listing may be cut")
+        if len({position.id for position in positions}) < len(positions):
+            raise UnexpectedResponseError(f"sevdesk {where}: an object appears twice")
+        if any(position.invoice.id != invoice_id for position in positions):
+            raise UnexpectedResponseError(f"sevdesk {where}: a position of another invoice")
+        return positions
 
     async def find_invoices(self, customer_internal_note: str) -> list[Invoice]:
         """The invoices whose ``customerInternalNote`` equals the given one: the reconcile's lookup.
@@ -278,13 +315,14 @@ def _get(path: str) -> str:
 
 
 def error_message(reply: Reply) -> str | None:
-    """sevDesk's error text: ``{"error": {"message": ...}}``."""
+    """sevDesk's error text, in either recorded shape (S21): ``{"error": {"message": ...}}`` - a ``400`` or ``422`` -
+    and the ``401``'s ``{"status": ..., "message": ...}``."""
     try:
         body = reply.json()
     except ValueError:
         return None
     match body:
-        case {"error": {"message": str(message)}}:
+        case {"error": {"message": str(message)}} | {"message": str(message)}:
             return message
     return None
 

@@ -1684,6 +1684,34 @@
         "title": "HealthStatus",
         "type": "string"
       },
+      "InvoiceCreateRequest": {
+        "description": "Body of `POST /invoices`: the selection of a preview without a blocker and that preview's fingerprint.",
+        "properties": {
+          "fingerprint": {
+            "description": "The `fingerprint` of the preview of these lessons: a create whose selection would make another invoice now is\n`preview_outdated`.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "lesson_ids": {
+            "description": "IDs of the lessons, each once, at most 100.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Lesson Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lesson_ids",
+          "fingerprint"
+        ],
+        "title": "InvoiceCreateRequest",
+        "type": "object"
+      },
       "InvoicePreviewRequest": {
         "description": "Body of `POST /invoices/preview`: the lessons of one payer for one invoice - a block's `lesson_ids`, or some\nof them.",
         "properties": {
@@ -1866,6 +1894,134 @@
         ],
         "title": "InvoiceRefreshStatus",
         "type": "object"
+      },
+      "InvoiceResponse": {
+        "description": "An invoice of one payer as the knotum API stored it, with what sevDesk last reported.",
+        "properties": {
+          "created_at": {
+            "description": "When the invoice was stored.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delivery_from": {
+            "description": "The first lesson's Berlin day.",
+            "format": "date",
+            "title": "Delivery From",
+            "type": "string"
+          },
+          "delivery_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`.",
+            "title": "Delivery Until"
+          },
+          "drift": {
+            "description": "sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the\nmaintainer checks the draft in sevDesk.",
+            "title": "Drift",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "ID of the invoice.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "invoice_date": {
+            "description": "The invoice's date, a Berlin day.",
+            "format": "date",
+            "title": "Invoice Date",
+            "type": "string"
+          },
+          "payer_id": {
+            "description": "ID of the payer, the invoice's recipient.",
+            "format": "uuid",
+            "title": "Payer Id",
+            "type": "string"
+          },
+          "sevdesk_invoice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sevDesk's id of the invoice, for the link into sevDesk; `null` until the draft is known to exist.",
+            "title": "Sevdesk Invoice Id"
+          },
+          "sevdesk_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sevDesk's invoice number; `null` until sevDesk assigns one, final once the invoice is issued.",
+            "title": "Sevdesk Number"
+          },
+          "sevdesk_total_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sum sevDesk last reported (`sumNet`), in cents; `null` until read.",
+            "title": "Sevdesk Total Cents"
+          },
+          "state": {
+            "$ref": "#/components/schemas/InvoiceState",
+            "description": "`pending` (stored, the sevDesk call has no outcome yet), `created` (the draft exists in sevDesk), `failed`\n(sevDesk rejected it or it was never sent: its lessons are open again), `unknown` (the draft may exist: its\nlessons stay charged until a reconcile decides), `issued`, `cancelled` or `discarded`."
+          },
+          "total_cents": {
+            "description": "The sum of the invoice's positions as the knotum API sent them, in cents.",
+            "title": "Total Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "payer_id",
+          "sevdesk_invoice_id",
+          "sevdesk_number",
+          "invoice_date",
+          "delivery_from",
+          "delivery_until",
+          "total_cents",
+          "sevdesk_total_cents",
+          "drift",
+          "created_at"
+        ],
+        "title": "InvoiceResponse",
+        "type": "object"
+      },
+      "InvoiceState": {
+        "description": "Where an invoice stands (billing spec, \"Invoice states\").",
+        "enum": [
+          "pending",
+          "created",
+          "failed",
+          "unknown",
+          "issued",
+          "cancelled",
+          "discarded"
+        ],
+        "title": "InvoiceState",
+        "type": "string"
       },
       "LessonCancellation": {
         "description": "A recorded cancellation: who cancelled, when and how it reached the maintainer.",
@@ -3030,6 +3186,41 @@
         "title": "Page[DiscordLink]",
         "type": "object"
       },
+      "Page_InvoiceResponse_": {
+        "properties": {
+          "items": {
+            "description": "The items of this page, in the order of the list.",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "The page size that was applied.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of items skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of items matching the request across all pages.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[InvoiceResponse]",
+        "type": "object"
+      },
       "Page_LessonResponse_": {
         "properties": {
           "items": {
@@ -3915,6 +4106,48 @@
         "title": "PersonUpdateRequest",
         "type": "object"
       },
+      "PlannedDraftResponse": {
+        "description": "What a create in `dry_run` answers: the draft it would have created, with nothing stored and nothing sent.",
+        "properties": {
+          "fingerprint": {
+            "description": "The fingerprint the create compared.",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "invoice": {
+            "$ref": "#/components/schemas/PlannedInvoiceResponse",
+            "description": "The planned invoice."
+          },
+          "lesson_ids": {
+            "description": "IDs of the selection, by start.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Lesson Ids",
+            "type": "array"
+          },
+          "payer_id": {
+            "description": "ID of the payer, the invoice's recipient.",
+            "format": "uuid",
+            "title": "Payer Id",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/PlannedRequestResponse",
+            "description": "The `saveInvoice` request it would have sent."
+          }
+        },
+        "required": [
+          "lesson_ids",
+          "payer_id",
+          "invoice",
+          "fingerprint",
+          "request"
+        ],
+        "title": "PlannedDraftResponse",
+        "type": "object"
+      },
       "PlannedInvoiceResponse": {
         "description": "The invoice a create would send, texts as sevDesk receives them: sevDesk fills its `[%...%]` placeholders\nwhen it renders.",
         "properties": {
@@ -4059,6 +4292,34 @@
           "amount_cents"
         ],
         "title": "PlannedPositionResponse",
+        "type": "object"
+      },
+      "PlannedRequestResponse": {
+        "description": "A request to sevDesk that was planned and not sent.",
+        "properties": {
+          "body": {
+            "additionalProperties": true,
+            "description": "The JSON body it would have carried: the invoice with its positions, as sevDesk receives it.",
+            "title": "Body",
+            "type": "object"
+          },
+          "method": {
+            "description": "The HTTP method: `POST`.",
+            "title": "Method",
+            "type": "string"
+          },
+          "url": {
+            "description": "The URL it would have gone to: sevDesk's `saveInvoice`.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "url",
+          "body"
+        ],
+        "title": "PlannedRequestResponse",
         "type": "object"
       },
       "PreferredMeetingTool": {
@@ -10122,6 +10383,326 @@
         ]
       }
     },
+    "/api/v1/billing/invoices": {
+      "get": {
+        "description": "List the invoices, newest first: by invoice date, then by when they were stored. Calls no sevDesk.",
+        "operationId": "billing_list_invoices",
+        "parameters": [
+          {
+            "description": "Maximum number of items to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items to skip before the first returned item.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of items to skip before the first returned item.",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_InvoiceResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "List Invoices",
+        "tags": [
+          "billing"
+        ]
+      },
+      "post": {
+        "description": "Create the sevDesk draft for the lessons of a preview, with that preview's fingerprint.\n\nThe preview is repeated: a blocker is `invoice_blocked`, a lesson charged meanwhile - by another create, say -\n`lesson_charged`, and a selection that would make another invoice now - a changed rate, duration, payer, part\nname or day - `preview_outdated`; none of them stores or sends anything. Then the invoice and one charge per lesson\nare stored as `pending` before `saveInvoice` is sent, exactly once. The answer is `201` with the invoice in the\nstate the call proved: `created` - read back, `drift` set when sevDesk's sum differs from the one sent or could\nnot be read -, `failed` when sevDesk rejected the draft or it was never sent (the lessons are open again), or\n`unknown` when the outcome is not proven (the lessons stay charged until a reconcile decides). In `dry_run` it\nanswers `200` with the planned draft and the request it would have sent, and stores nothing. The `Location` header\nof a `201` points to the invoice.\n\nA sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a configuration that is refused -\nno token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a database that is not\nlocal - `sevdesk_refused`.",
+        "operationId": "billing_create_invoice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlannedDraftResponse"
+                }
+              }
+            },
+            "description": "In `dry_run`: the draft it would have created; nothing stored, nothing sent."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceResponse"
+                }
+              }
+            },
+            "description": "The invoice as stored: `created`, `failed` or `unknown`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "lesson_not_found": {
+                    "value": {
+                      "code": "lesson_not_found",
+                      "detail": "Lesson not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Lesson not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "lesson_charged": {
+                    "value": {
+                      "code": "lesson_charged",
+                      "detail": "The lesson is charged on an invoice"
+                    }
+                  },
+                  "preview_outdated": {
+                    "value": {
+                      "code": "preview_outdated",
+                      "detail": "The invoice would differ from its preview: preview it again"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The lesson is charged on an invoice / The invoice would differ from its preview: preview it again"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_blocked": {
+                    "value": {
+                      "code": "invoice_blocked",
+                      "detail": "The lessons cannot be invoiced: their preview reports a blocker"
+                    }
+                  },
+                  "mixed_payers": {
+                    "value": {
+                      "code": "mixed_payers",
+                      "detail": "The lessons belong to more than one payer"
+                    }
+                  },
+                  "validation_error": {
+                    "value": {
+                      "code": "validation_error",
+                      "detail": "Request validation failed",
+                      "errors": [
+                        {
+                          "loc": [
+                            "query",
+                            "limit"
+                          ],
+                          "message": "Input should be less than or equal to 100",
+                          "type": "less_than_equal"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The lessons belong to more than one payer / The lessons cannot be invoiced: their preview reports a blocker"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Create Invoice",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/invoices/preview": {
       "post": {
         "description": "Preview the invoice for lessons of one payer: the positions with their frozen rates, the texts, the dates, the\ntotal and a fingerprint - or every blocker at once, with no invoice. Warnings block nothing. Stores nothing.\n\nOnly a selection without a blocker reads sevDesk, for the parts' names. Lessons of more than one stored payer are\n`mixed_payers`; an id without a lesson `lesson_not_found`. A sevDesk read that fails, or answers what the preview\ncannot use - a configured part sevDesk does not list - is `sevdesk_unavailable`; a configuration that is refused\n- no token, the account not confirmed - is `sevdesk_refused`.",
@@ -10274,6 +10855,136 @@
           }
         ],
         "summary": "Preview Invoice",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices/{invoice_id}": {
+      "get": {
+        "description": "One invoice with its state, number, sums and drift, as stored. Calls no sevDesk.",
+        "operationId": "billing_get_invoice",
+        "parameters": [
+          {
+            "description": "ID of the invoice.",
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the invoice.",
+              "examples": [
+                "6f0b2d4c-8e1a-4c3b-9d5f-1a3c5e7f9b2d"
+              ],
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_not_found": {
+                    "value": {
+                      "code": "invoice_not_found",
+                      "detail": "Invoice not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invoice not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "Get Invoice",
         "tags": [
           "billing"
         ]
