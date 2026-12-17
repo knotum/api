@@ -2,9 +2,9 @@
 
 A refresh stores what sevDesk reports - ``paidAmount``, ``sumGross``, ``payDate``, the due date and ``sendDate`` - and
 nothing is booked. ``payment_read`` is what a read must carry to be stored: an invoice date, a gross sum and a paid
-amount of 0 or more; a read without them stores nothing (PD7). ``due_on`` is sevDesk's ``invoiceDate`` plus
-``timeToPay`` days in Berlin days, and plus 14 days (decision L) while ``timeToPay`` reads ``null``, as every issued
-invoice of SP-SD's run does (``read-back-158``; Q31).
+amount of 0 or more; an issued invoice's read without them stores nothing (PD7), and a draft's stores no payment
+state. ``due_on`` is sevDesk's ``invoiceDate`` plus ``timeToPay`` days in Berlin days, and plus 14 days (decision L)
+while ``timeToPay`` reads ``null``, as every issued invoice of SP-SD's run does (``read-back-158``; Q31).
 
 The display state is derived on every read and never stored: ``display_state_expression`` is the table of
 "Payment state" as one SQL ``case`` with the Berlin day as a bound parameter, and ``open_cents_expression`` the open
@@ -19,10 +19,13 @@ from enum import StrEnum
 from sqlalchemy import ColumnElement, Integer, String, case, cast, literal, null
 
 from app.core.db.models import Invoice, InvoiceState
+from app.core.logging import get_logger
 from app.integrations.sevdesk.models import Invoice as SevdeskInvoice
 
 from .berlin import berlin_day
 from .errors import SevdeskUnavailableError
+
+logger = get_logger(__name__)
 
 OPEN_STATUS = 200
 """sevDesk's status of an issued invoice nothing has been paid on."""
@@ -72,25 +75,68 @@ class PaymentRead:
     sent_at: datetime | None
 
 
-def payment_read(read: SevdeskInvoice) -> PaymentRead:
-    """The payment state of a read; ``SevdeskUnavailableError`` - nothing stored - for one without an invoice date, a
-    gross sum or a paid amount, and for a paid amount below 0."""
-    if read.invoice_date is None or read.sum_gross_cents is None or read.paid_amount_cents is None:
-        raise SevdeskUnavailableError("sevDesk's invoice lacks its date, its gross sum or its paid amount")
+class _Unparsable(Exception):
+    """A payment state that cannot be stored; ``case`` names the field, never its value."""
+
+    def __init__(self, case: str) -> None:
+        super().__init__(case)
+        self.case = case
+
+
+def payment_read(read: SevdeskInvoice) -> PaymentRead | None:
+    """The payment state of a read. One without an invoice date, a gross sum or a paid amount, with a paid amount below
+    0, a payment term that is no whole number of days or a time without its offset is ``SevdeskUnavailableError`` -
+    nothing stored - for an issued invoice; for a draft it is ``None``, and the draft stores no payment state, since
+    only an issued invoice owes anything. Either way the case is logged by its field, never its value."""
+    try:
+        return _parsed(read)
+    except _Unparsable as unparsable:
+        if read.status < OPEN_STATUS:
+            logger.info("invoice_refresh_draft_without_payment", case=unparsable.case)
+            return None
+        logger.warning("invoice_refresh_unparsable", case=unparsable.case)
+        raise SevdeskUnavailableError(f"sevDesk's invoice cannot be read: {unparsable.case}") from None
+
+
+def _parsed(read: SevdeskInvoice) -> PaymentRead:
+    if read.invoice_date is None:
+        raise _Unparsable("invoiceDate missing")
+    if read.sum_gross_cents is None:
+        raise _Unparsable("sumGross missing")
+    if read.paid_amount_cents is None:
+        raise _Unparsable("paidAmount missing")
     if read.paid_amount_cents < 0:
-        raise SevdeskUnavailableError("sevDesk's invoice has a paid amount below 0")
+        raise _Unparsable("paidAmount below 0")
     return PaymentRead(
         paid_cents=read.paid_amount_cents,
         gross_cents=read.sum_gross_cents,
-        paid_on=berlin_day(read.pay_date) if read.pay_date is not None else None,
-        due_on=due_on(read.invoice_date, read.time_to_pay),
-        sent_at=read.send_date,
+        paid_on=None if read.pay_date is None else _day(read.pay_date, "payDate"),
+        due_on=due_on(_day(read.invoice_date, "invoiceDate"), _days(read.time_to_pay)),
+        sent_at=None if read.send_date is None else _aware(read.send_date, "sendDate"),
     )
 
 
-def due_on(invoice_date: datetime, time_to_pay: int | None) -> date:
+def _aware(instant: datetime, field: str) -> datetime:
+    if instant.tzinfo is None:
+        raise _Unparsable(f"{field} without offset")
+    return instant
+
+
+def _day(instant: datetime, field: str) -> date:
+    return berlin_day(_aware(instant, field))
+
+
+def _days(time_to_pay: str | None) -> int | None:
+    if time_to_pay is None:
+        return None
+    if not (time_to_pay.isascii() and time_to_pay.isdigit()):
+        raise _Unparsable("timeToPay not a whole number of days")
+    return int(time_to_pay)
+
+
+def due_on(invoice_day: date, time_to_pay: int | None) -> date:
     """The invoice's Berlin day plus ``time_to_pay`` days, or plus ``PAYMENT_TERM_DAYS`` without one."""
-    return berlin_day(invoice_date) + timedelta(days=PAYMENT_TERM_DAYS if time_to_pay is None else time_to_pay)
+    return invoice_day + timedelta(days=PAYMENT_TERM_DAYS if time_to_pay is None else time_to_pay)
 
 
 def display_state_expression(today: date) -> ColumnElement[str]:

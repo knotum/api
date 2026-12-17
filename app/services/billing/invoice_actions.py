@@ -19,8 +19,8 @@ nothing.
   saved after a reconcile found none would stand behind a ``failed`` row.
 - **Refresh** reads a draft's or an issued invoice's status, number, positions and sums, sets ``drift`` when the
   positions or the sum differ from the charges and names the difference, and turns a draft whose status is 200 or more
-  ``issued``. It stores the payment state sevDesk reports (``payment_state.py``) - or, when the read lacks it, nothing
-  at all. It never changes a charge (PD7).
+  ``issued``. It stores the payment state sevDesk reports (``payment_state.py``) - or, when an issued invoice's read
+  lacks it, nothing at all; a draft without one stores none. It never changes a charge (PD7).
 - **Discard** voids a draft's charges only after sevDesk answered ``404`` for it (Q17).
 - **Mark-cancelled** voids an issued invoice's charges only when the frozen contact's complete invoice list holds one
   cancellation (``SR``) whose ``origin`` is the invoice and whose ``sumNet`` is the original's, as listed, negated
@@ -169,11 +169,11 @@ async def refresh_invoice(session: AsyncSession, connect: SevdeskConnect, invoic
     invoice.sevdesk_number = read.invoice_number
     invoice.sevdesk_total_cents = read.sum_net_cents
     invoice.drift = bool(differences)
-    invoice.sevdesk_paid_cents = payment.paid_cents
-    invoice.sevdesk_gross_cents = payment.gross_cents
-    invoice.sevdesk_pay_date = payment.paid_on
-    invoice.due_on = payment.due_on
-    invoice.sevdesk_sent_at = payment.sent_at
+    invoice.sevdesk_paid_cents = None if payment is None else payment.paid_cents
+    invoice.sevdesk_gross_cents = None if payment is None else payment.gross_cents
+    invoice.sevdesk_pay_date = None if payment is None else payment.paid_on
+    invoice.due_on = None if payment is None else payment.due_on
+    invoice.sevdesk_sent_at = None if payment is None else payment.sent_at
     invoice.refreshed_at = datetime.now(UTC)
     if invoice.state is InvoiceState.CREATED and read.status >= ISSUED_STATUS:
         invoice.state = InvoiceState.ISSUED
