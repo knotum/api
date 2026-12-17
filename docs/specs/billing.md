@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule. SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`) and SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -2337,7 +2337,8 @@ write (`invoices.py`)._
   - [x] Every blocker of the closed list is reported, several at once (one test per code); `payer_changed` is
         reported as a warning and blocks nothing; a kept payer and a re-resolved one give different fingerprints.
         _`prepaid_payer` is in the list and the schema, but nothing raises it before SFP-1a brings the credit
-        accounts; its test is SFP-1a's ("A prepaid lesson is never in an invoice preview")._
+        accounts; its test is SFP-1a's ("A prepaid lesson is never in an invoice preview"), a row of the blocker
+        table since 2026-12-17._
   - [x] Lessons of two payers are `mixed_payers`.
   - [x] A failed read is `502 sevdesk_unavailable`, a refusal `502 sevdesk_refused`; neither stores anything, and
         no endpoint catches an integration error (architecture test).
@@ -2549,19 +2550,23 @@ for `payer_name` (knotum Site's ask A-B21)._
 - _Tests that change:_ the preview and `GET /billable-lessons` tests of SF5-3 and SF5-4 gain the route `prepaid`;
   `NOT_AGGREGATE_WRITES` in `tests/db/crm/test_crm_write_services.py` gains `students_paid_by`, a read for billing
   like `resolve_payer`; `LINKS` in `tests/db/crm/test_crm_party_delete_api.py` gains `prepaid_account`; if SF5-6
-  landed first, its block tests gain `prepaid_account_id`.
+  landed first, its block tests gain `prepaid_account_id`. _Built (2026-12-17) on the files of B2 and B6: besides,
+  the four routes' rows, the three errors and two refused bodies in `tests/api/test_route_contract.py`,
+  `prepaid_account.payer_party_id` in `tests/db/models/test_billing_models.py`, the migration tests' seed, refusals
+  and round trip, and `prepaid.py` in the money-module row of `tests/test_architecture.py`._
 - _Tests:_ BIL-42.
 - _Acceptance criteria:_
-  - [ ] One open account per payer; a new one starts on or after the last close.
-  - [ ] The account read carries exactly the SFP-1a fields of [Credit accounts](#credit-accounts); `balance_cents`
+  - [x] One open account per payer; a new one starts on or after the last close.
+  - [x] The account read carries exactly the SFP-1a fields of [Credit accounts](#credit-accounts); `balance_cents`
         equals a recomputation over its active entries; a page of 50 costs a fixed number of statements.
-  - [ ] `students` lists exactly the students `resolve_payer` answers the account's payer for: a child with a
+  - [x] `students` lists exactly the students `resolve_payer` answers the account's payer for: a child with a
         second `pays_for`, and a child of another payer, are absent; the payer itself is listed when it is a student
         no party pays for; `students_paid_by` agrees with `resolve_payer` on every synthetic case.
-  - [ ] A lesson whose Berlin day lies in the window of its payer's account routes to `prepaid`; outside it, to
-        the invoice.
-  - [ ] A prepaid lesson is never in an invoice preview (`prepaid_payer`).
-  - [ ] A topup entry without an invoice, and an adjustment without a note, are refused by the database.
+  - [x] A lesson whose Berlin day lies in the window of its payer's account routes to `prepaid`; outside it, to
+        the invoice. _Built (2026-12-17): the window of the payer's open account; a manual payer with an open
+        account routes `prepaid` (open in the PR, Decide 1)._
+  - [x] A prepaid lesson is never in an invoice preview (`prepaid_payer`).
+  - [x] A topup entry without an invoice, and an adjustment without a note, are refused by the database.
 
 **SFP-1b - Charging at the tick.**
 
@@ -3011,9 +3016,8 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
         or tomorrow when that is today in Berlin, `null` without a next lesson or a payer, and a `PUT` with it on the
         Berlin day it was read is never `deferral_not_after_today`.
   - [x] A block without a payer is never `deferred`.
-  - [ ] A `prepaid` block names its payer's open account, every other block `null` (with SFP-1a). _Half built: every
-        block answers `null`, since neither the route `prepaid` nor the accounts exist before SFP-1a, which lands
-        second and ticks this box._
+  - [x] A `prepaid` block names its payer's open account, every other block `null` (with SFP-1a). _Built with
+        SFP-1a, which landed second (2026-12-17)._
   - [x] A deferral makes its block `deferred` until the day before `until` and lets it go on that day, in Berlin
         time; a new open lesson joins the deferred block.
   - [x] A deferral changes no preview and no create (test: the same fingerprint with and without it). _The create is

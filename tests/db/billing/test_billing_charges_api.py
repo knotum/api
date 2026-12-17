@@ -56,9 +56,13 @@ async def test_every_open_lesson_is_listed_once_with_its_route(
     client: AsyncClient, session: AsyncSession, student: uuid.UUID, new_student
 ):
     """Open: billable, ended and without an active charge - a voided charge frees the lesson. A payer billed by hand
-    routes `manual` - a student paying for itself or a parent paying for one - every other payer `invoice`. Each
-    open lesson appears once, across pages too, as its lesson read with its route."""
+    routes `manual` - a student paying for itself or a parent paying for one -, a payer's lesson in the window of its
+    open credit account `prepaid`, every other payer `invoice`. Each open lesson appears once, across pages too, as
+    its lesson read with its route."""
     by_hand = await new_student()
+    prepaid = await new_student()
+    opened_on = (_TODAY - timedelta(days=5)).date().isoformat()
+    assert (await client.post("/prepaid-accounts", json={"payer_id": str(prepaid), "opened_on": opened_on})).is_success
     child = await new_student()
     parent = (await persons.create_person(session, firstname="Parent", lastname="A")).id
     await relations.put_relation(session, parent, PartyRelationType.PAYS_FOR, child)
@@ -67,6 +71,7 @@ async def test_every_open_lesson_is_listed_once_with_its_route(
     parents = await _lesson(client, child, _days_ago(8), status="held")
     held = await _lesson(client, student, _days_ago(6), status="held")
     manual = await _lesson(client, by_hand, _days_ago(5), status="held")
+    in_credit = await _lesson(client, prepaid, (_TODAY - timedelta(days=4, hours=12)).isoformat(), status="held")
     late = await _lesson(client, student, _days_ago(4))
     await client.put(
         f"/lessons/{late['id']}/cancellation", json={"kind": "no_show", "status": "cancelled", "billable": True}
@@ -93,10 +98,11 @@ async def test_every_open_lesson_is_listed_once_with_its_route(
         (parents["id"], "manual"),
         (held["id"], "invoice"),
         (manual["id"], "manual"),
+        (in_credit["id"], "prepaid"),
         (late["id"], "invoice"),
         (voided["id"], "invoice"),
     ]
-    assert listed["total"] == 5
+    assert listed["total"] == 6
     assert [item["id"] for page in pages for item in page["items"]] == [item["id"] for item in listed["items"]]
     for item in listed["items"]:
         assert {**item, "route": None} == {**(await client.get(f"/lessons/{item['id']}")).json(), "route": None}

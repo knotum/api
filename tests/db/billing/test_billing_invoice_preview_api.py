@@ -287,6 +287,14 @@ async def _by_hand(client: AsyncClient, session: AsyncSession, student: uuid.UUI
     return await _held(client, student, _NOW - timedelta(days=3))
 
 
+async def _prepaid(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    payer = await _payer(client, session, student)
+    opened_on = (_NOW - timedelta(days=30)).date().isoformat()
+    response = await client.post("/prepaid-accounts", json={"payer_id": str(payer), "opened_on": opened_on})
+    assert response.status_code == 201, response.text
+    return await _held(client, student, _NOW - timedelta(days=3))
+
+
 async def _unmapped(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
     await _payer(client, session, student)
     return await _held(client, student, _NOW - timedelta(days=3), subject="Physik")
@@ -309,6 +317,7 @@ async def _no_part_ids_configured(client: AsyncClient, session: AsyncSession, st
         (_two_payers_at_the_tick, "payer_missing"),
         (_unlinked, "no_sevdesk_contact"),
         (_by_hand, "manual_payer"),
+        (_prepaid, "prepaid_payer"),
         (_unmapped, "subject_without_part"),
         (_no_part_ids_configured, "subject_without_part"),
     ],
@@ -320,6 +329,7 @@ async def _no_part_ids_configured(client: AsyncClient, session: AsyncSession, st
         "payer missing",
         "no contact",
         "manual payer",
+        "prepaid payer",
         "subject without part",
         "no part ids outside fake",
     ],
