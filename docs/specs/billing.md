@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) and SF6-3 (the payment state: `payment_state.py`, the invoice columns of revision `0032_billing_invoice_payment`, `display_state`, `paid_cents`, `open_cents` and `due_on` on every invoice response) and SF6-4 (the invoice list: `view`, `q` and `payer_id` on `GET /invoices`, `GET /invoices/summary`, the detail's positions and history, reconcile's candidates; `words_match` and `party_ids_matching` in `app/services/crm/names.py`; no migration) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2 and the acceptance of ADR 0012), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) and SF6-3 (the payment state: `payment_state.py`, the invoice columns of revision `0032_billing_invoice_payment`, `display_state`, `paid_cents`, `open_cents` and `due_on` on every invoice response) and SF6-4 (the invoice list: `view`, `q` and `payer_id` on `GET /invoices`, `GET /invoices/summary`, the detail's positions and history, reconcile's candidates; `words_match` and `party_ids_matching` in `app/services/crm/names.py`; no migration) and SFP-1c (the statement in `statement.py`, adjustments and their void, the close in `prepaid.py`; `ck_prepaid_account_window`, revision `0033_billing_prepaid_close`; `just billing-backfill` opens credit accounts) built, in review: the scenarios await the maintainer's sign-off and the answers of #450's _Decide_ block, whose proposals the builders follow. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -530,6 +530,7 @@ closed_on DATE NULL                                      -- exclusive
 default_topup_cents INTEGER NOT NULL DEFAULT 10000 CHECK (default_topup_cents BETWEEN 1 AND 500000)
 note TEXT NULL
 UNIQUE (payer_party_id) WHERE closed_on IS NULL          -- uq_prepaid_account_payer_open
+CHECK (closed_on IS NULL OR closed_on >= opened_on)      -- ck_prepaid_account_window (SFP-1c)
 
 -- billing.prepaid_entry  (SFP-1a) - credits; lesson debits are lesson_charge rows (PD12)
 prepaid_account_id UUID NOT NULL REFERENCES billing.prepaid_account(id)
@@ -1248,6 +1249,12 @@ billing services translate them; no endpoint catches one.
 - **Statement.** Rows ordered by day - credits before lessons on the same day - then `created_at`, then `id`, with
   a running balance. Each top-up starts a section: carry-over, top-up (number, date, payment badge), lessons per
   child, remainder. A negative remainder is the next section's carry-over. Voided rows show only on request.
+  _Proposed in the SFP-1c PRs (the golden statements' Decide): an entry is a credit whatever its sign; only an active
+  top-up starts a section, and rows before the first one form a section without one, carried over from 0, if one of
+  them is active - voided rows alone lead the first section's rows, so both views have the same sections; "lessons
+  per child" is one sum per child and section beside the rows; a voided row sorts like an active one, counts nothing
+  and shows the balance before it - a voided lesson row takes its lesson's current day, start and subject, since a
+  charge stores none. The payment badge joins with SF6-3's payment state._
 - **Top-up.** Positions "N x subject" per child, at the child's rate: the subject's part, quantity N (an N is 60
   minutes), no date. The preview proposes the composition of the last top-up and shows the family's
   `default_topup_cents` beside the sum; the maintainer changes it freely. The draft is created on the invoice path
@@ -1283,7 +1290,10 @@ billing services translate them; no endpoint catches one.
   `mark-cancelled` voids the credit. Paid and partly paid (status 1000, 750) are a
   badge; a top-up unpaid for more than 14 days is flagged.
 - **Adjustment.** A manual entry with a sign and a mandatory note - the one way to correct a balance by hand
-  (PD12).
+  (PD12). _Built with SFP-1c: only an adjustment is voided - a top-up's credit or a lesson's charge, by the id the
+  statement shows, is `prepaid_entry_not_voidable`. Proposed in #469: `effective_on` defaults to the Berlin day of
+  the request and a void takes a reason; an adjustment or its void on a closed account is
+  `prepaid_account_not_settled` (Decide 1)._
 - **Hint.** A balance of one hour or less at the highest rate valid today among the account's children
   (decision E) is flagged (`low_credit`), unless a top-up is pending (`topup_pending`) ([M11](#for-the-maintainer)).
   No threshold is stored.
@@ -1291,7 +1301,9 @@ billing services translate them; no endpoint catches one.
   ([M6](#for-the-maintainer)): positions in quarter hours at each child's rate. If no such positions add up to the
   minus exactly, the close is refused and its answer shows it instead of rounding, and the maintainer settles the
   minus with an `adjustment` (_amended 2026-12-09: was "the helper blocks"_). After closing, lessons on or after
-  `closed_on` - and lessons found later inside a closed window - go to the normal invoice.
+  `closed_on` - and lessons found later inside a closed window - go to the normal invoice. _Proposed in #469:
+  `closed_on` is the Berlin day of the close, or the day the account opened, or the day after its last charged
+  lesson, whichever is latest (a lesson ticked ahead: Decide 2); a close of a closed account answers it as it is._
 - **A lesson the maintainer cancels** is not charged and nothing is paid back: the credit stays (decision M).
   Refunds, reopening an account and closing with credit left are v1.1.
 
@@ -2612,13 +2624,18 @@ for `payer_name` (knotum Site's ask A-B21)._
   deadlock. Run `test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_closed` against the real
   close, its void rows included._
 - _Tests that change:_ none. The statement scenarios land in their own PR first.
+- _Tests:_ BIL-42, BIL-46, MIG-1 to MIG-4. _Built (2026-12-17): the statement in `statement.py`
+  (`prepaid_statement`), the adjustment, its void and the close in `prepaid.py` (`add_adjustment`, `void_adjustment`,
+  `close_prepaid_account`); `ck_prepaid_account_window` in revision `0033_billing_prepaid_close`; the backfill's
+  columns `prepaid_opened_on` and `default_topup_cents`, with the count of the charges an opening books
+  (`prepaid_charges`). The race test runs against the real close, an adjustment and a void of one included._
 - _Acceptance criteria:_
-  - [ ] The balance equals a recomputation in Python over synthetic entries and charges; no column stores it.
-  - [ ] The statement's order and sections match the golden statements, a negative carry-over included.
-  - [ ] Voided rows appear only on request.
-  - [ ] Close succeeds at balance 0 and is `prepaid_account_not_settled` otherwise.
-  - [ ] After a close, later lessons and lessons found inside the closed window go to the invoice.
-  - [ ] Only an adjustment can be voided through the entry routes; a lesson's charge and a top-up's credit are
+  - [x] The balance equals a recomputation in Python over synthetic entries and charges; no column stores it.
+  - [x] The statement's order and sections match the golden statements, a negative carry-over included.
+  - [x] Voided rows appear only on request.
+  - [x] Close succeeds at balance 0 and is `prepaid_account_not_settled` otherwise.
+  - [x] After a close, later lessons and lessons found inside the closed window go to the invoice.
+  - [x] Only an adjustment can be voided through the entry routes; a lesson's charge and a top-up's credit are
         `prepaid_entry_not_voidable`.
 
 **SFP-2a - Top-up invoices.** _Needs SFP-1c and SF6-1 (re-timed 2026-12-09, roadmap deviation 9). A top-up's

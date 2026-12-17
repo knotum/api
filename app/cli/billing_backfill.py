@@ -3,8 +3,8 @@
 The maintainer's data step against the real database: an agent never runs it. Without `--apply` it checks the
 file against itself and the database and prints what it would do; with `--apply` it writes the whole file in one
 transaction through the services - `pays_for` through the CRM's relation service, the sevDesk contact link, the
-manual-billing mark and the rate - or nothing. It only adds: a row that contradicts the database is a problem, never
-an update, so a second run changes nothing.
+manual-billing mark, the rate and the credit account (SFP-1c) - or nothing. It only adds: a row that contradicts the
+database is a problem, never an update, so a second run changes nothing.
 
 The file: CSV, UTF-8 (a leading byte order mark is ignored), comma-separated, a header that names each column once,
 in any order, and a row per student - or several: a fact given in more than one row is given the same way in each.
@@ -16,11 +16,18 @@ in any order, and a row per student - or several: a fact given in more than one 
   manual_billing       `true` or `false`: the payer is billed by hand; `false` for a marked payer is a problem
   rate_cents_per_hour  the student's own rate, rule G: divisible by 4
   rate_valid_from      its day, `YYYY-MM-DD`; a rate and its day come together. A day that has a rate keeps it.
+  prepaid_opened_on    the first day, `YYYY-MM-DD`, of the payer's credit account: the payer is prepaid from then on.
+                       The account starts at balance 0 - there is no opening balance (decision U) - and opening it
+                       charges the payer's ticked lessons in its window, as `POST /prepaid-accounts` does. A payer
+                       whose open account starts on that day keeps it; another open account, or a day before the
+                       payer's last close, is a problem.
+  default_topup_cents  the account's usual top-up in cents, 1 to 500000; it needs `prepaid_opened_on` in its row.
+                       Left out, a new account takes 10000 and an open one keeps its own.
 
-An empty cell is "not given"; a contact or `manual_billing` needs a payer in its row. A party id is a hyphenated
-UUID. The file is named by an absolute path to a regular file outside this repository and every other git work
-tree, symlinks resolved, and refused before it is read and before anything connects. The output holds counts, line
-numbers (the header is line 1) and reason codes - never a cell, an id or the database URL. One exception: before
+An empty cell is "not given"; a contact, `manual_billing` and the credit account need a payer in its row. A party id
+is a hyphenated UUID. The file is named by an absolute path to a regular file outside this repository and every other
+git work tree, symlinks resolved, and refused before it is read and before anything connects. The output holds counts,
+line numbers (the header is line 1) and reason codes - never a cell, an id or the database URL. One exception: before
 anything connects, every run prints the smallest and the largest rate of the file's well-formed rows in euros per
 hour, so euros typed as cents (`32` for 32 euros) show; rule G cannot catch them.
 """
@@ -45,13 +52,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.billing.schemas import SevdeskContactId
+from app.core.auth.principal import PrincipalType
 from app.core.config import get_settings
 from app.core.db import Database
-from app.core.db.models import ManualPayer, PartyRelationType, Rate, SevdeskContact
+from app.core.db.models import ManualPayer, PartyRelationType, PrepaidAccount, Rate, SevdeskContact
 from app.core.errors import DomainError
 from app.integrations.sevdesk.invoices import euros
-from app.services.billing import payers, rates
+from app.services.billing import payers, prepaid, rates
 from app.services.billing.errors import RateNotQuarterHourError, UnknownStudentError
+from app.services.billing.prepaid import Charging
 from app.services.billing.students import require_student
 from app.services.crm import relations
 from app.services.crm.errors import PartyNotFoundError
@@ -66,7 +75,12 @@ COLUMNS = (
     "manual_billing",
     "rate_cents_per_hour",
     "rate_valid_from",
+    "prepaid_opened_on",
+    "default_topup_cents",
 )
+PRINCIPAL_ID = "billing.backfill"
+"""Who a charge the backfill books names: the application, as the calendar import does."""
+_MAX_TOPUP_CENTS = 500000
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE | re.ASCII)
 _CONTACT_ID: TypeAdapter[str] = TypeAdapter(SevdeskContactId)  # the API's rule: canonical, no leading zero
 _CENTS = re.compile(r"[0-9]{1,10}", re.ASCII)
@@ -92,6 +106,8 @@ class Reason(StrEnum):
     MANUAL_BILLING_CONFLICT = "manual_billing_conflict"
     RATE_NOT_QUARTER_HOUR = "rate_not_quarter_hour"
     RATE_CONFLICT = "rate_conflict"
+    INCOMPLETE_PREPAID = "incomplete_prepaid"
+    PREPAID_CONFLICT = "prepaid_conflict"
 
 
 class Kind(StrEnum):
@@ -99,6 +115,7 @@ class Kind(StrEnum):
     SEVDESK_CONTACT = "sevdesk_contact"
     MANUAL_BILLING = "manual_billing"
     RATE = "rate"
+    PREPAID_ACCOUNT = "prepaid_account"
 
 
 @dataclass(frozen=True, order=True)
@@ -120,6 +137,8 @@ class Row:
     manual_billing: bool | None
     rate: tuple[date, int] | None
     """The day and the cents per hour of the student's own rate."""
+    prepaid: tuple[date, int | None] | None = None
+    """The first day of the payer's credit account and its default top-up, if given."""
 
 
 @dataclass(frozen=True)
@@ -145,12 +164,17 @@ class Plan:
     contacts: dict[uuid.UUID, str] = field(default_factory=dict)  # payer -> contact id
     manual: dict[uuid.UUID, None] = field(default_factory=dict)  # payers to mark, in file order
     rates: dict[tuple[uuid.UUID, date], int] = field(default_factory=dict)
+    accounts: dict[uuid.UUID, tuple[date, int | None]] = field(default_factory=dict)  # payer -> day, top-up
     unchanged: dict[Kind, set[Hashable]] = field(default_factory=lambda: defaultdict(set))
+    charges: int = 0
+    """The lessons the new accounts charge on opening: to book in a dry run, booked once applied."""
 
     def lines(self, *, applied: bool) -> list[str]:
-        adds = dict(zip(Kind, map(len, (self.pays_for, self.contacts, self.manual, self.rates)), strict=True))
+        added = (self.pays_for, self.contacts, self.manual, self.rates, self.accounts)
+        adds = dict(zip(Kind, map(len, added), strict=True))
         verb = "added" if applied else "to add"
-        return [f"{kind}: {adds[kind]} {verb}, {len(self.unchanged[kind])} unchanged" for kind in Kind]
+        kinds = [f"{kind}: {adds[kind]} {verb}, {len(self.unchanged[kind])} unchanged" for kind in Kind]
+        return [*kinds, f"prepaid_charges: {self.charges} {'booked' if applied else 'to book'}"]
 
 
 # --- The file ---------------------------------------------------------------------------------------------------
@@ -230,16 +254,22 @@ def _parse_row(line: int, header: list[str], cells: list[str]) -> Row | list[Pro
     manual = parse("manual_billing", {"true": True, "false": False}.get)
     cents = parse("rate_cents_per_hour", _cents)
     day = parse("rate_valid_from", _day)
+    opened_on = parse("prepaid_opened_on", _day)
+    topup = parse("default_topup_cents", _topup_cents)
     if "student_party_id" not in given:
         problems.append(Problem(line, Reason.MALFORMED_CELL, "student_party_id"))
     if ("rate_cents_per_hour" in given) != ("rate_valid_from" in given):
         problems.append(Problem(line, Reason.INCOMPLETE_RATE))
-    if "payer_party_id" not in given and ({"sevdesk_contact_id", "manual_billing"} & given.keys()):
+    if "default_topup_cents" in given and "prepaid_opened_on" not in given:
+        problems.append(Problem(line, Reason.INCOMPLETE_PREPAID))
+    payer_facts = {"sevdesk_contact_id", "manual_billing", "prepaid_opened_on", "default_topup_cents"}
+    if "payer_party_id" not in given and (payer_facts & given.keys()):
         problems.append(Problem(line, Reason.NEEDS_PAYER))
     if problems or student_id is None:
         return problems
     rate = (day, cents) if day is not None and cents is not None else None
-    return Row(line, student_id, payer_id, contact_id, manual, rate)
+    account = (opened_on, topup) if opened_on is not None else None
+    return Row(line, student_id, payer_id, contact_id, manual, rate, account)
 
 
 def _contact_id(cell: str) -> str | None:
@@ -258,6 +288,11 @@ def _cents(cell: str) -> int | None:
     return int(cell) if _CENTS.fullmatch(cell) and int(cell) <= _MAX_CENTS else None
 
 
+def _topup_cents(cell: str) -> int | None:
+    cents = _cents(cell)
+    return cents if cents is not None and 1 <= cents <= _MAX_TOPUP_CENTS else None
+
+
 def _day(cell: str) -> date | None:
     try:
         return date.fromisoformat(cell) if _DAY.fullmatch(cell) else None
@@ -274,6 +309,7 @@ _AGREEMENTS: tuple[tuple[Callable[[Row], Hashable], Callable[[Row], Hashable], R
     (lambda row: row.contact_id, lambda row: row.payer_id, Reason.CONTACT_CONFLICT),
     (lambda row: row.payer_id, lambda row: row.manual_billing, Reason.MANUAL_BILLING_CONFLICT),
     (lambda row: row.rate and (row.student_id, row.rate[0]), lambda row: row.rate, Reason.RATE_CONFLICT),
+    (lambda row: row.payer_id, lambda row: row.prepaid, Reason.PREPAID_CONFLICT),
 )
 
 
@@ -285,6 +321,9 @@ class _Stored:
     party_of: dict[str, uuid.UUID]
     marked: set[uuid.UUID]
     rates: dict[tuple[uuid.UUID, date], int]
+    open_accounts: dict[uuid.UUID, tuple[date, int]]
+    """A payer's open credit account: its first day and its default top-up."""
+    last_close: dict[uuid.UUID, date]
 
     @classmethod
     async def read(cls, session: AsyncSession, rows: list[Row]) -> _Stored:
@@ -298,11 +337,28 @@ class _Stored:
                 Rate.student_party_id.in_({row.student_id for row in rows})
             )
         )
+        accounts = await session.execute(
+            select(
+                PrepaidAccount.payer_party_id,
+                PrepaidAccount.opened_on,
+                PrepaidAccount.closed_on,
+                PrepaidAccount.default_topup_cents,
+            ).where(PrepaidAccount.payer_party_id.in_(payer_ids))
+        )
+        open_accounts: dict[uuid.UUID, tuple[date, int]] = {}
+        last_close: dict[uuid.UUID, date] = {}
+        for payer_id, opened_on, closed_on, topup in accounts:
+            if closed_on is None:
+                open_accounts[payer_id] = (opened_on, topup)
+            else:
+                last_close[payer_id] = max(closed_on, last_close.get(payer_id, closed_on))
         return cls(
             contact_of=contact_of,
             party_of={contact_id: party_id for party_id, contact_id in contact_of.items()},
             marked=set(marked),
             rates={(student_id, day): cents for student_id, day, cents in stored_rates},
+            open_accounts=open_accounts,
+            last_close=last_close,
         )
 
 
@@ -325,6 +381,8 @@ async def plan_mapping(session: AsyncSession, mapping: Mapping) -> Plan:
         else:
             _collect(plan, row, students[row.student_id], stored)
     plan.problems = sorted(set(plan.problems), key=lambda problem: (problem.line, problem.reason, problem.column or ""))
+    for payer_id, (opened_on, _) in plan.accounts.items():
+        plan.charges += await prepaid.count_unsettled(session, payer_id, opened_on=opened_on)
     return plan
 
 
@@ -377,6 +435,8 @@ def _check(
             problems.append(Problem(row.line, Reason.CONTACT_CONFLICT))
         if row.manual_billing is False and payer in stored.marked:
             problems.append(Problem(row.line, Reason.MANUAL_BILLING_CONFLICT))
+        if row.prepaid is not None and not _account_fits(row.prepaid, payer, stored):
+            problems.append(Problem(row.line, Reason.PREPAID_CONFLICT))
     if row.rate is not None:
         day, cents = row.rate
         try:
@@ -386,6 +446,17 @@ def _check(
         if stored.rates.get((row.student_id, day), cents) != cents:
             problems.append(Problem(row.line, Reason.RATE_CONFLICT))
     return problems
+
+
+def _account_fits(account: tuple[date, int | None], payer: uuid.UUID, stored: _Stored) -> bool:
+    """Whether the payer's open account is the one the row gives - its day, and its top-up if given -, or the payer
+    has none and the day is not before its last close."""
+    opened_on, topup = account
+    held = stored.open_accounts.get(payer)
+    if held is not None:
+        return held[0] == opened_on and topup in (None, held[1])
+    last_close = stored.last_close.get(payer)
+    return last_close is None or opened_on >= last_close
 
 
 def _collect(plan: Plan, row: Row, crm_payer: Reason | uuid.UUID | None, stored: _Stored) -> None:
@@ -403,6 +474,10 @@ def _collect(plan: Plan, row: Row, crm_payer: Reason | uuid.UUID | None, stored:
             plan.unchanged[Kind.MANUAL_BILLING].add(payer)
         elif row.manual_billing:
             plan.manual[payer] = None
+        if row.prepaid is not None and payer in stored.open_accounts:
+            plan.unchanged[Kind.PREPAID_ACCOUNT].add(payer)
+        elif row.prepaid is not None:
+            plan.accounts[payer] = row.prepaid
     if row.rate is not None:
         day, cents = row.rate
         if stored.rates.get((row.student_id, day)) == cents:
@@ -411,8 +486,9 @@ def _collect(plan: Plan, row: Row, crm_payer: Reason | uuid.UUID | None, stored:
             plan.rates[(row.student_id, day)] = cents
 
 
-async def write_plan(session: AsyncSession, plan: Plan) -> None:
-    """Add what the plan holds, through the services."""
+async def write_plan(session: AsyncSession, plan: Plan, *, charging: Charging) -> None:
+    """Add what the plan holds, through the services; the credit accounts last, so that the charges their opening
+    books see the rates and payers of the file. ``plan.charges`` becomes the count of the charges booked."""
     for student_id, payer_id in plan.pays_for.items():
         await relations.put_relation(session, payer_id, PartyRelationType.PAYS_FOR, student_id)
     for payer_id, contact_id in plan.contacts.items():
@@ -421,6 +497,12 @@ async def write_plan(session: AsyncSession, plan: Plan) -> None:
         await payers.put_manual_payer(session, payer_id)
     for (student_id, day), cents in plan.rates.items():
         await rates.put_rate(session, student_id, day, cents_per_hour=cents)
+    plan.charges = 0
+    for payer_id, (opened_on, topup) in plan.accounts.items():
+        opened = await prepaid.open_prepaid_account(
+            session, payer_id, opened_on=opened_on, charging=charging, default_topup_cents=topup
+        )
+        plan.charges += len(opened.charged_lesson_ids)
 
 
 # --- The command ------------------------------------------------------------------------------------------------
@@ -444,14 +526,18 @@ async def billing_backfill(file: str, *, apply: bool) -> None:
         print(line)
 
     try:
-        db = Database.from_url(str(get_settings().db.url))
+        settings = get_settings()
+        db = Database.from_url(str(settings.db.url))
     except ValueError, SQLAlchemyError:  # a settings or URL error repeats the URL
         raise SystemExit("billing-backfill refused: the database settings cannot be read") from None
     try:
         async with db.session(write=apply, isolation_level="SERIALIZABLE" if apply else "REPEATABLE READ") as session:
             plan = await plan_mapping(session, mapping)
             if apply and not plan.problems:
-                await write_plan(session, plan)
+                charging = Charging(
+                    settings.billing.default_rate_cents_per_hour, PrincipalType.APPLICATION, PRINCIPAL_ID
+                )
+                await write_plan(session, plan, charging=charging)
     except DomainError as exc:
         raise SystemExit(f"{_FAILED}: {exc.code}") from None
     except SQLAlchemyError as exc:

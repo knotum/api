@@ -27,6 +27,8 @@ class PrepaidAccount(TimestampMixin, BillingBase):
     __table_args__ = BillingBase.extend_table_args(
         Index(UQ_PREPAID_ACCOUNT_PAYER_OPEN, "payer_party_id", unique=True, postgresql_where=text("closed_on IS NULL")),
         CheckConstraint("default_topup_cents BETWEEN 1 AND 500000", name="ck_prepaid_account_default_topup_cents"),
+        # A window ends on or after its first day; closed on the day it opened, it holds no day.
+        CheckConstraint("closed_on IS NULL OR closed_on >= opened_on", name="ck_prepaid_account_window"),
         # The delete guard and the last close ask for every account of a party, closed ones included.
         Index("ix_prepaid_account_payer_party_id", "payer_party_id"),
     )

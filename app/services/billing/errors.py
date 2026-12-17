@@ -163,6 +163,33 @@ class PrepaidAccountStartsBeforeLastCloseError(ConflictError):
     message = "A new credit account must start on or after the day the last one closed"
 
 
+class PrepaidAccountNotSettledError(ConflictError):
+    """A credit account closes only at balance 0, and a closed account stays there (decision S): a close whose balance,
+    read under the account's ``FOR UPDATE``, is not 0 answers it, and so does an adjustment posted to or voided on a
+    closed account. Its message never names the balance."""
+
+    message = "A credit account closes, and stays closed, only at balance 0"
+
+
+class PrepaidEntryNotFoundError(NotFoundError):
+    """No credit entry exists for the requested entry_id on the requested account."""
+
+    message = "Credit entry not found"
+
+
+class PrepaidEntryAlreadyVoidedError(ConflictError):
+    """The adjustment is voided already: a void happens once, and the row stays (PD12)."""
+
+    message = "The credit entry is voided already"
+
+
+class PrepaidEntryNotVoidableError(DomainValidationError):
+    """Only an adjustment is voided through the entry routes: a top-up's credit follows its invoice
+    (``mark-cancelled``), a lesson's charge follows its lesson (billing spec, "Credit accounts")."""
+
+    message = "Only an adjustment can be voided here"
+
+
 class InvoiceNotFoundError(NotFoundError):
     """No invoice exists for the requested invoice_id."""
 

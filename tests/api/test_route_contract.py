@@ -54,6 +54,7 @@ PATH_VALUES = {
     "contact_info_id": ID,
     "dependency_name": "database",
     "discord_user_id": SNOWFLAKE,
+    "entry_id": OTHER_ID,
     "event_id": ID,
     "invoice_id": ID,
     "invoice_number": "RE-1000",
@@ -165,6 +166,12 @@ PREPAID_ACCOUNT_NOT_FOUND: Error = (
     404,
     "prepaid_account_not_found",
     "Credit account not found",
+)
+PREPAID_ACCOUNT_NOT_SETTLED: Error = (
+    billing.PrepaidAccountNotSettledError(INTERNAL),
+    409,
+    "prepaid_account_not_settled",
+    "A credit account closes, and stays closed, only at balance 0",
 )
 UNKNOWN_STUDENT: Error = (billing.UnknownStudentError(INTERNAL), 422, "unknown_student", "Unknown student")
 NOT_QUARTER_HOUR: Error = (
@@ -663,6 +670,37 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/settle"): _billing(
         "prepaid.settle_account", PREPAID_ACCOUNT_NOT_FOUND
     ),
+    ("GET", "/api/v1/billing/prepaid-accounts/{account_id}/statement"): _billing(
+        "statement.prepaid_statement", PREPAID_ACCOUNT_NOT_FOUND, scope=Scope.BILLING_READ
+    ),
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/entries"): _billing(
+        "prepaid.add_adjustment",
+        PREPAID_ACCOUNT_NOT_FOUND,
+        PREPAID_ACCOUNT_NOT_SETTLED,
+        json={"amount_cents": -500, "note": "Synthetic correction"},
+    ),
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/entries/{entry_id}/void"): _billing(
+        "prepaid.void_adjustment",
+        PREPAID_ACCOUNT_NOT_FOUND,
+        (billing.PrepaidEntryNotFoundError(INTERNAL), 404, "prepaid_entry_not_found", "Credit entry not found"),
+        (
+            billing.PrepaidEntryNotVoidableError(INTERNAL),
+            422,
+            "prepaid_entry_not_voidable",
+            "Only an adjustment can be voided here",
+        ),
+        (
+            billing.PrepaidEntryAlreadyVoidedError(INTERNAL),
+            409,
+            "prepaid_entry_already_voided",
+            "The credit entry is voided already",
+        ),
+        PREPAID_ACCOUNT_NOT_SETTLED,
+        json={"reason": "Synthetic: entered twice"},
+    ),
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/close"): _billing(
+        "prepaid.close_prepaid_account", PREPAID_ACCOUNT_NOT_FOUND, PREPAID_ACCOUNT_NOT_SETTLED
+    ),
     ("POST", "/api/v1/billing/calendar/aliases"): _billing(
         "calendar_aliases.create_alias",
         UNKNOWN_STUDENT,
@@ -803,6 +841,8 @@ REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("POST", "/api/v1/billing/invoices/preview"): {"lesson_ids": [ID, ID]},
     ("POST", "/api/v1/billing/prepaid-accounts"): {"payer_id": ID, "opened_on": "2026-12-01", "default_topup_cents": 0},
     ("PATCH", "/api/v1/billing/prepaid-accounts/{account_id}"): {"default_topup_cents": None},
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/entries"): {"amount_cents": 0, "note": "Synthetic"},
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/entries/{entry_id}/void"): {"reason": "  "},
     ("POST", "/api/v1/billing/invoices"): {"lesson_ids": [ID], "fingerprint": "0" * 63},
     ("POST", "/api/v1/billing/lessons/quote"): {
         "student_id": ID,

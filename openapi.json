@@ -5096,6 +5096,175 @@
         "title": "PrepaidAccountUpdateRequest",
         "type": "object"
       },
+      "PrepaidAdjustmentRequest": {
+        "description": "Body of `POST /prepaid-accounts/{account_id}/entries`: an adjustment, the one way to correct a balance by hand.\nA top-up invoice written by hand in sevDesk is entered as an adjustment that names it in the note.",
+        "properties": {
+          "amount_cents": {
+            "description": "The correction in cents, with its sign: positive credits the account, negative debits it; never 0.",
+            "examples": [
+              -1500
+            ],
+            "maximum": 2147483647,
+            "minimum": -2147483647,
+            "title": "Amount Cents",
+            "type": "integer"
+          },
+          "effective_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day in `Europe/Berlin` the adjustment counts from, which places it in the statement; leaving it out takes\ntoday.",
+            "title": "Effective On"
+          },
+          "note": {
+            "description": "Why the balance is corrected; mandatory.",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_cents",
+          "note"
+        ],
+        "title": "PrepaidAdjustmentRequest",
+        "type": "object"
+      },
+      "PrepaidEntryKind": {
+        "description": "What a credit entry is (billing spec, PD12).",
+        "enum": [
+          "topup",
+          "adjustment"
+        ],
+        "title": "PrepaidEntryKind",
+        "type": "string"
+      },
+      "PrepaidEntryResponse": {
+        "description": "A credit entry of an account: a top-up's credit or an adjustment. It is never deleted; a void stops it\ncounting and the row stays.",
+        "properties": {
+          "account_id": {
+            "description": "ID of its credit account.",
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount_cents": {
+            "description": "The credit in cents: above 0 for a top-up, either sign for an adjustment.",
+            "title": "Amount Cents",
+            "type": "integer"
+          },
+          "created_at": {
+            "description": "When the entry was posted.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "effective_on": {
+            "description": "The day in `Europe/Berlin` the entry counts from.",
+            "format": "date",
+            "title": "Effective On",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID of the credit entry.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The top-up invoice; `null` for an adjustment.",
+            "title": "Invoice Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PrepaidEntryKind",
+            "description": "`topup`: the credit of a top-up invoice; `adjustment`: a correction by hand with its note."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An adjustment's note.",
+            "title": "Note"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was voided.",
+            "title": "Void Reason"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the entry stopped counting; `null` while it counts.",
+            "title": "Voided At"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "kind",
+          "amount_cents",
+          "effective_on",
+          "invoice_id",
+          "note",
+          "created_at",
+          "voided_at",
+          "void_reason"
+        ],
+        "title": "PrepaidEntryResponse",
+        "type": "object"
+      },
+      "PrepaidEntryVoidRequest": {
+        "description": "Body of `POST /prepaid-accounts/{account_id}/entries/{entry_id}/void`.",
+        "properties": {
+          "reason": {
+            "description": "Why the adjustment is voided; stored on it and shown with the voided rows of the statement.",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "PrepaidEntryVoidRequest",
+        "type": "object"
+      },
       "PrepaidSettlementResponse": {
         "description": "A credit account after a write that charges lessons to it - opening it, or settling it - with the lessons that\nwrite charged.",
         "properties": {
@@ -5188,6 +5357,336 @@
           "charged_lesson_ids"
         ],
         "title": "PrepaidSettlementResponse",
+        "type": "object"
+      },
+      "PrepaidStatementChild": {
+        "description": "One child's lessons in a section: the active charges only.",
+        "properties": {
+          "amount_cents": {
+            "description": "What they cost, in cents (positive).",
+            "title": "Amount Cents",
+            "type": "integer"
+          },
+          "lesson_count": {
+            "description": "How many lessons were charged.",
+            "title": "Lesson Count",
+            "type": "integer"
+          },
+          "minutes": {
+            "description": "Their minutes.",
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "student_id": {
+            "description": "ID of the student's party.",
+            "format": "uuid",
+            "title": "Student Id",
+            "type": "string"
+          },
+          "student_name": {
+            "description": "The student's display name, as the CRM shows it.",
+            "title": "Student Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "student_id",
+          "student_name",
+          "lesson_count",
+          "minutes",
+          "amount_cents"
+        ],
+        "title": "PrepaidStatementChild",
+        "type": "object"
+      },
+      "PrepaidStatementResponse": {
+        "description": "A credit account's statement: its rows with a running balance, in sections started by each top-up. Computed at\nthe request; nothing of it is stored.",
+        "properties": {
+          "account_id": {
+            "description": "ID of the credit account.",
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "balance_cents": {
+            "description": "The balance after the last row: the account's balance, as its read shows it.",
+            "title": "Balance Cents",
+            "type": "integer"
+          },
+          "sections": {
+            "description": "Oldest first; empty for an account without rows.",
+            "items": {
+              "$ref": "#/components/schemas/PrepaidStatementSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "balance_cents",
+          "sections"
+        ],
+        "title": "PrepaidStatementResponse",
+        "type": "object"
+      },
+      "PrepaidStatementRow": {
+        "description": "One row of a statement: a credit entry or a lesson's charge, with the balance after it.",
+        "properties": {
+          "amount_cents": {
+            "description": "Signed: a credit entry's amount as posted, a lesson's charge negated.",
+            "title": "Amount Cents",
+            "type": "integer"
+          },
+          "balance_cents": {
+            "description": "The running balance after the row. A voided row counts nothing: its balance is the one before it.",
+            "title": "Balance Cents",
+            "type": "integer"
+          },
+          "created_at": {
+            "description": "When the row was posted; it orders the rows of one day after their kind.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "day": {
+            "description": "The day in `Europe/Berlin` that places the row: an entry's `effective_on`, a lesson's day. A voided lesson\nrow takes its lesson's current day, start and subject: a charge stores none; it counts nothing.",
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID of the credit entry, or of the lesson's charge. An adjustment's is the `entry_id` its void takes.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A top-up's invoice.",
+            "title": "Invoice Id"
+          },
+          "invoice_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A top-up's sevDesk invoice number, once sevDesk gave it one.",
+            "title": "Invoice Number"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StatementRowKind",
+            "description": "`topup`, `adjustment` or `lesson`."
+          },
+          "lesson_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A lesson row's lesson.",
+            "title": "Lesson Id"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The minutes charged.",
+            "title": "Minutes"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An adjustment's note.",
+            "title": "Note"
+          },
+          "rate_cents_per_hour": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rate charged, frozen at the charge.",
+            "title": "Rate Cents Per Hour"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the lesson starts.",
+            "title": "Starts At"
+          },
+          "student_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A lesson row's student, as charged.",
+            "title": "Student Id"
+          },
+          "student_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The student's display name, as the CRM shows it.",
+            "title": "Student Name"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A lesson row's subject label.",
+            "title": "Subject"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was voided.",
+            "title": "Void Reason"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the row stopped counting; `null` while it counts. Voided rows show only with `include_voided`.",
+            "title": "Voided At"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "day",
+          "amount_cents",
+          "balance_cents",
+          "created_at",
+          "voided_at",
+          "void_reason",
+          "note",
+          "invoice_id",
+          "invoice_number",
+          "lesson_id",
+          "student_id",
+          "student_name",
+          "subject",
+          "starts_at",
+          "minutes",
+          "rate_cents_per_hour"
+        ],
+        "title": "PrepaidStatementRow",
+        "type": "object"
+      },
+      "PrepaidStatementSection": {
+        "description": "A section of a statement: started by a top-up, or the rows before the first one.",
+        "properties": {
+          "carry_over_cents": {
+            "description": "The balance before the section: the remainder of the one before, negative included; 0 for the first.",
+            "title": "Carry Over Cents",
+            "type": "integer"
+          },
+          "children": {
+            "description": "The lessons per child in this section, by name: the same with and without voided rows.",
+            "items": {
+              "$ref": "#/components/schemas/PrepaidStatementChild"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "remainder_cents": {
+            "description": "The balance after the section's last row: the next section's carry-over.",
+            "title": "Remainder Cents",
+            "type": "integer"
+          },
+          "rows": {
+            "description": "The section's other rows: by day, credits before lessons on the same day, then by when they were posted. The\nfirst section's may begin with voided rows that come before its top-up.",
+            "items": {
+              "$ref": "#/components/schemas/PrepaidStatementRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "topup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrepaidStatementRow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The top-up that starts the section; `null` for the rows before the first top-up when one of them is active. A\nvoided top-up starts no section."
+          }
+        },
+        "required": [
+          "carry_over_cents",
+          "topup",
+          "rows",
+          "children",
+          "remainder_cents"
+        ],
+        "title": "PrepaidStatementSection",
         "type": "object"
       },
       "PreviewBlocker": {
@@ -5534,6 +6033,15 @@
         ],
         "title": "SevdeskContactResponse",
         "type": "object"
+      },
+      "StatementRowKind": {
+        "enum": [
+          "topup",
+          "adjustment",
+          "lesson"
+        ],
+        "title": "StatementRowKind",
+        "type": "string"
       },
       "StudentPayerResponse": {
         "description": "Who pays for a student's lessons: what a lesson that becomes billable now stores (PD1).",
@@ -15334,6 +15842,507 @@
         ]
       }
     },
+    "/api/v1/billing/prepaid-accounts/{account_id}/close": {
+      "post": {
+        "description": "Close a credit account at balance 0; any other balance is `prepaid_account_not_settled` - settle a minus with a\ntop-up or an adjustment first. `closed_on` becomes the latest of today in `Europe/Berlin`, the day the account\nopened, and the day after the account's last charged lesson. From then on the payer's lessons go to the invoice,\nthose found later inside the closed window included, and a new account may open on or after `closed_on`. A closed\naccount is answered as it is.",
+        "operationId": "billing_close_prepaid_account",
+        "parameters": [
+          {
+            "description": "ID of the credit account.",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit account.",
+              "examples": [
+                "6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepaidAccountResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_found": {
+                    "value": {
+                      "code": "prepaid_account_not_found",
+                      "detail": "Credit account not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Credit account not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_settled": {
+                    "value": {
+                      "code": "prepaid_account_not_settled",
+                      "detail": "A credit account closes, and stays closed, only at balance 0"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A credit account closes, and stays closed, only at balance 0"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Close Prepaid Account",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/prepaid-accounts/{account_id}/entries": {
+      "post": {
+        "description": "Post an adjustment to an open credit account: a correction by hand with its sign and a mandatory note, the one\nway to correct a balance. A top-up invoice written by hand in sevDesk is entered this way, named in the note. A\nclosed account stays at balance 0: an adjustment to it is `prepaid_account_not_settled`.",
+        "operationId": "billing_add_prepaid_adjustment",
+        "parameters": [
+          {
+            "description": "ID of the credit account.",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit account.",
+              "examples": [
+                "6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepaidAdjustmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepaidEntryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_found": {
+                    "value": {
+                      "code": "prepaid_account_not_found",
+                      "detail": "Credit account not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Credit account not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_settled": {
+                    "value": {
+                      "code": "prepaid_account_not_settled",
+                      "detail": "A credit account closes, and stays closed, only at balance 0"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A credit account closes, and stays closed, only at balance 0"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Add Prepaid Adjustment",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/prepaid-accounts/{account_id}/entries/{entry_id}/void": {
+      "post": {
+        "description": "Void an adjustment of an open credit account: it stops counting, and the row stays with its reason. Only an\nadjustment is voided here: a top-up's credit or a lesson's charge - by the `id` the statement shows - is\n`prepaid_entry_not_voidable`; it follows its invoice or its lesson. On a closed account it is\n`prepaid_account_not_settled`.",
+        "operationId": "billing_void_prepaid_entry",
+        "parameters": [
+          {
+            "description": "ID of the credit account.",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit account.",
+              "examples": [
+                "6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "ID of the credit entry, as the statement shows it.",
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit entry, as the statement shows it.",
+              "examples": [
+                "0c6d1e7a-3b5f-4d2e-8a9c-7e1f3b5d9a2c"
+              ],
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepaidEntryVoidRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepaidEntryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_found": {
+                    "value": {
+                      "code": "prepaid_account_not_found",
+                      "detail": "Credit account not found"
+                    }
+                  },
+                  "prepaid_entry_not_found": {
+                    "value": {
+                      "code": "prepaid_entry_not_found",
+                      "detail": "Credit entry not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Credit account not found / Credit entry not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_settled": {
+                    "value": {
+                      "code": "prepaid_account_not_settled",
+                      "detail": "A credit account closes, and stays closed, only at balance 0"
+                    }
+                  },
+                  "prepaid_entry_already_voided": {
+                    "value": {
+                      "code": "prepaid_entry_already_voided",
+                      "detail": "The credit entry is voided already"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The credit entry is voided already / A credit account closes, and stays closed, only at balance 0"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_entry_not_voidable": {
+                    "value": {
+                      "code": "prepaid_entry_not_voidable",
+                      "detail": "Only an adjustment can be voided here"
+                    }
+                  },
+                  "validation_error": {
+                    "value": {
+                      "code": "validation_error",
+                      "detail": "Request validation failed",
+                      "errors": [
+                        {
+                          "loc": [
+                            "query",
+                            "limit"
+                          ],
+                          "message": "Input should be less than or equal to 100",
+                          "type": "less_than_equal"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Only an adjustment can be voided here"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Void Prepaid Entry",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/prepaid-accounts/{account_id}/settle": {
       "post": {
         "description": "Charge every lesson in the account's window that is ticked and has no active charge - a `prepaid` block's\nlessons - and list them in `charged_lesson_ids`. A tick charges its lesson itself, and opening the account charges\nthe lessons ticked before; this settles any lesson left over, such as one ticked while the account was opened.\nIdempotent: a second call charges nothing. A closed account charges nothing: its lessons go to the invoice.",
@@ -15459,6 +16468,148 @@
           }
         ],
         "summary": "Settle Prepaid Account",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/prepaid-accounts/{account_id}/statement": {
+      "get": {
+        "description": "Read a credit account's statement: its top-ups, adjustments and lessons by day - credits before lessons on the\nsame day, then by when they were posted - with a running balance, in sections. Each top-up starts a section with\nthe carry-over from the one before (negative included), the lessons per child and the remainder; rows before the\nfirst top-up form a section without one if one of them is active. Computed at the request; voided rows only with\n`include_voided`, and the sections are the same with them and without.",
+        "operationId": "billing_get_prepaid_statement",
+        "parameters": [
+          {
+            "description": "ID of the credit account.",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit account.",
+              "examples": [
+                "6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also show the voided rows, each with the balance before it; they change no sum.",
+            "in": "query",
+            "name": "include_voided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also show the voided rows, each with the balance before it; they change no sum.",
+              "title": "Include Voided",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepaidStatementResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_found": {
+                    "value": {
+                      "code": "prepaid_account_not_found",
+                      "detail": "Credit account not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Credit account not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "Get Prepaid Statement",
         "tags": [
           "billing"
         ]
