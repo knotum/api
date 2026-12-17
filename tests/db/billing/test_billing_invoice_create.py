@@ -37,7 +37,11 @@ from app.core.db.models import (
     Rate,
 )
 from app.integrations.config import IntegrationAccount, IntegrationMode
+from app.integrations.errors import IntegrationRefusedError
+from app.integrations.sevdesk.client import SevdeskClient
 from app.integrations.sevdesk.config import SevdeskSettings
+from app.integrations.sevdesk.invoices import InvoiceDraft
+from app.integrations.sevdesk.models import SavedInvoice
 from app.main import app
 from app.services.billing import lessons, payers
 from app.services.billing.sevdesk import sevdesk_connect
@@ -237,6 +241,7 @@ async def test_the_pending_row_and_its_charges_are_committed_before_the_transpor
     created = response.json()
     assert (created["state"], created["sevdesk_invoice_id"], created["total_cents"]) == ("created", "139163120", 6000)
     assert (created["sevdesk_total_cents"], created["drift"]) == (6000, False)
+    assert response.headers["location"] == f"/api/v1/billing/invoices/{created['id']}"
     assert (await api.get(f"/invoices/{created['id']}")).json() == created
     assert created in (await api.get("/invoices")).json()["items"]
     assert await _stored(db, family.payer) == [(InvoiceState.CREATED, 2, 2)]
@@ -281,7 +286,7 @@ def _error_bodies() -> httpx.Response:
     [
         (_saved(), {}, "created", 1, 2),
         (_error_bodies(), {}, "failed", 1, 0),
-        (None, {"contact_person_id": None}, "failed", 0, 0),
+        (IntegrationRefusedError("synthetic: refused before sending"), {}, "failed", 0, 0),
         (httpx.ConnectError("synthetic: the connection was cut"), {}, "unknown", 1, 2),
         (httpx.Response(500, json={"error": {"message": "synthetic"}}), {}, "unknown", 1, 2),
         (httpx.Response(201, content=b"<html>synthetic</html>"), {}, "unknown", 1, 2),
@@ -293,15 +298,23 @@ async def test_save_invoice_is_sent_once_and_only_a_rejection_or_a_refusal_fails
     db: Database,
     fake: FakeSevdesk,
     family: Family,
-    answer: httpx.Response | Exception | None,
+    answer: httpx.Response | Exception,
     settings: dict[str, Any],
     state: str,
     sent: int,
     active: int,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     """Money rule 8: never repeated; `failed` voids the charges and opens the lessons again, everything unproven is
-    `unknown` and keeps them."""
-    if answer is not None:
+    `unknown` and keeps them. A refusal before sending is the client's - a guard of the transport, say -, raised
+    where the request would leave."""
+    if isinstance(answer, IntegrationRefusedError):
+
+        async def refuse(client: SevdeskClient, draft: InvoiceDraft) -> SavedInvoice:
+            raise answer
+
+        monkeypatch.setattr(SevdeskClient, "save_invoice", refuse)
+    else:
         fake.on("POST", SAVE, answer)
     _use(fake, _settings(**settings))
 
@@ -337,6 +350,27 @@ async def test_two_creates_for_one_lesson_charge_it_once_and_the_other_is_lesson
     ]
     assert fake.sent("POST") == [f"POST {SAVE}"]
     assert await _stored(db, family.payer) == [(InvoiceState.CREATED, 1, 1)]
+
+
+async def test_a_create_waiting_for_a_lesson_changed_meanwhile_is_preview_outdated_and_sends_nothing(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family
+):
+    """The preview is repeated under the lessons' locks: a change committed while the create waits is seen."""
+    lesson_ids = family.lesson_ids[:1]
+    fingerprint = (await api.post("/invoices/preview", json={"lesson_ids": lesson_ids})).json()["fingerprint"]
+
+    async with db.session() as holder:
+        lesson = Lesson.id == uuid.UUID(lesson_ids[0])
+        await holder.execute(select(Lesson.id).where(lesson).with_for_update())
+        create = asyncio.create_task(_create(api, lesson_ids, fingerprint))
+        await asyncio.sleep(0.5)
+        assert not create.done(), "the create waits for the lesson"
+        await holder.execute(update(Lesson).where(lesson).values(minutes=90))
+    answer = await asyncio.wait_for(create, timeout=10)
+
+    assert (answer.status_code, answer.json()["code"]) == (409, "preview_outdated")
+    assert fake.sent("POST") == []
+    assert await _stored(db, family.payer) == []
 
 
 async def _outdated(api: AsyncClient, family: Family) -> str:
@@ -379,8 +413,20 @@ async def test_an_outdated_or_blocked_preview_stores_nothing_and_sends_nothing(
 
 @pytest.mark.parametrize(
     ("sum_net", "positions", "drift"),
-    [("60", ["30", "30"], False), ("60.01", ["30", "30.01"], True), ("60", ["30", "29.99"], True), (None, [], True)],
-    ids=["equal", "both sums differ", "positions differ from sumNet", "read fails"],
+    [
+        ("60", ["30", "30"], False),
+        ("60.01", ["30", "30.01"], True),
+        ("60", ["30", "29.99"], True),
+        ("60.01", ["30", "30"], True),
+        (None, [], True),
+    ],
+    ids=[
+        "equal",
+        "sumNet and positions differ from the total",
+        "positions differ from the total and sumNet",
+        "sumNet differs from the positions and the total",
+        "read fails",
+    ],
 )
 async def test_the_read_back_sum_equals_the_local_total_to_the_cent_or_sets_drift(
     api: AsyncClient,
@@ -417,6 +463,49 @@ async def test_a_dry_run_answers_the_planned_draft_and_stores_and_sends_nothing(
     body = planned["request"]["body"]
     assert "customerInternalNote" not in body["invoice"]
     assert [(item["name"], item["price"]) for item in body["invoicePosSave"]] == [("Mathe-Online", "30.00")] * 2
+    assert fake.sent("POST") == []
+    assert await _stored(db, family.payer) == []
+
+
+def _remote() -> Database:
+    """A database whose host is not local; the refusal comes before it would connect."""
+    return Database.from_url("postgresql+asyncpg://synthetic@db.invalid/knotum")
+
+
+@pytest.mark.parametrize(
+    ("settings", "database"),
+    [
+        (_settings(hour_unit_id=None), None),
+        (_settings(contact_person_id=None), None),
+        (SevdeskSettings(_env_file=None, mode=IntegrationMode.FAKE), _remote),
+    ],
+    ids=["no hour unit", "no contact person", "the fake on a database not local"],
+)
+async def test_a_create_that_could_not_send_its_draft_or_must_not_store_it_is_refused_before_storing(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    settings: SevdeskSettings,
+    database: Callable[[], Database] | None,
+):
+    """`sevdesk_refused`, no row and no request: a missing setting would leave a `failed` row on every click, and the
+    fake's drafts exist only in memory - on a database not local its charges would bill real lessons."""
+    _use(fake, settings)
+    if settings.mode is IntegrationMode.FAKE:
+        app.dependency_overrides[get_part_ids] = lambda: {"Mathe": 9001}
+    fingerprint = (await api.post("/invoices/preview", json={"lesson_ids": family.lesson_ids})).json()["fingerprint"]
+    remote = database() if database is not None else None
+    if remote is not None:
+        app.dependency_overrides[get_database] = lambda: remote
+
+    try:
+        response = await _create(api, family.lesson_ids, fingerprint)
+    finally:
+        if remote is not None:
+            await remote.dispose()
+
+    assert (response.status_code, response.json()["code"]) == (502, "sevdesk_refused")
     assert fake.sent("POST") == []
     assert await _stored(db, family.payer) == []
 

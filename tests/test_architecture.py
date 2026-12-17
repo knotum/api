@@ -392,6 +392,7 @@ def test_a_money_module_holds_no_float(path: str):
 OWN_SESSIONS = {"app/api/v1/billing/invoices.py": {"create_invoice"}}
 """The billing endpoints whose service opens its own sessions: the create commits its pending row before the sevDesk
 call and stores the outcome after it (billing spec, SF6-1)."""
+DATABASE_NAMES = {"BillingDatabase", "Database", "get_database"}
 
 
 def test_only_the_invoice_create_takes_the_database_every_other_billing_endpoint_the_request_session():
@@ -399,13 +400,23 @@ def test_only_the_invoice_create_takes_the_database_every_other_billing_endpoint
     so an endpoint that calls sevDesk on it would send before its pending row is committed."""
     found: dict[str, set[str]] = {}
     for path in _sources("app/api/v1/billing"):
-        for endpoint in _endpoints(ast.parse(path.read_text())):
-            annotations = {
-                argument.annotation.id
-                for argument in [*endpoint.args.args, *endpoint.args.kwonlyargs]
-                if isinstance(argument.annotation, ast.Name)
+        tree = ast.parse(path.read_text())
+        imported = {
+            alias.asname or alias.name: alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+        }
+        for endpoint in _endpoints(tree):
+            # Every name in the parameters' annotations and defaults, under the name it was imported as: the alias,
+            # or the type or its dependency spelled out (`Annotated[Database, Depends(get_database)]`).
+            named = {
+                imported.get(name, name)
+                for node in ast.walk(endpoint.args)
+                if isinstance(node, ast.Name | ast.Attribute)
+                for name in [node.id if isinstance(node, ast.Name) else node.attr]
             }
-            if "BillingDatabase" in annotations:
+            if named & DATABASE_NAMES:
                 found.setdefault(_relative(path), set()).add(endpoint.name)
 
     assert found == OWN_SESSIONS

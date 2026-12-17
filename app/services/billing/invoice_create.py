@@ -6,6 +6,9 @@ state ``pending`` and one charge per lesson are committed, ``saveInvoice`` is se
 outcome is stored in a second transaction. The request-wide session is one transaction, so ``create_invoice`` takes
 the ``Database`` and opens two short sessions of its own: one before the call, one after.
 
+- **Before anything is stored** the client must be able to send: a missing ``SEVDESK__HOUR_UNIT_ID`` or
+  ``SEVDESK__CONTACT_PERSON_ID`` is ``sevdesk_refused``, and so is the fake client of ``SEVDESK__MODE=fake`` on a
+  database that is not local (``local_host_class``): its drafts exist nowhere, so its charges belong on demo data only.
 - **Before the call.** The lessons are locked ``FOR UPDATE`` first: of two creates naming one lesson, the second waits
   for the first to commit, finds its charge and is ``lesson_charged`` before it sends anything. Then the preview runs
   on the locked lessons - its blockers, its prices (``builder.price``), its routes (``route_lesson``), its findings
@@ -36,6 +39,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import Database
+from app.core.db.local_host import NotLocalError, local_host_class
 from app.core.db.models import Invoice, InvoiceState, Lesson, LessonCharge, RateSource
 from app.core.logging import get_logger
 from app.integrations.errors import IntegrationRefusedError, IntegrationRejectedError
@@ -99,12 +103,14 @@ async def create_invoice(
 
     Before anything is stored a refusal of the connection is ``sevdesk_refused`` and a failed read
     ``sevdesk_unavailable``; then ``lesson_not_found``, ``mixed_payers``, ``lesson_charged``, ``invoice_blocked`` and
-    ``preview_outdated`` answer as the module says. Once the pending row is committed nothing is raised: the outcome
-    is the invoice's state.
+    ``preview_outdated`` answer as the module says. Once the pending row is committed sevDesk's answer is not raised
+    but stored as the invoice's state; a failure of the database in the second session, or a cancellation, can still
+    raise, and leaves the row ``pending`` - charged, as a reconcile finds it.
     """
     async with AsyncExitStack() as stack:
         async with translated("invoice_create"):
             client = await stack.enter_async_context(connect())
+        _refuse_unsendable(client, database)
 
         async with database.session() as session:
             preview = await _ready(
@@ -118,8 +124,7 @@ async def create_invoice(
             )
             assert preview.invoice is not None and preview.payer_id is not None
             assert preview.sevdesk_contact_id is not None and preview.fingerprint is not None
-            if client.hour_unit_id is None:
-                raise SevdeskRefusedError("SEVDESK__HOUR_UNIT_ID is not set")
+            assert client.hour_unit_id is not None
             draft = invoice_draft(
                 preview.invoice, contact_id=int(preview.sevdesk_contact_id), hour_unit_id=client.hour_unit_id
             )
@@ -171,6 +176,24 @@ def invoice_draft(invoice: builder.PlannedInvoice, *, contact_id: int, hour_unit
             for position in invoice.positions
         ),
     )
+
+
+def _refuse_unsendable(client: SevdeskApi, database: Database) -> None:
+    """Refuse, before anything is stored, a create whose draft could not be sent - so no click leaves a ``failed``
+    row behind - or whose drafts the fake client would keep only in memory while its charges land on a database
+    that is not local."""
+    for name, value in [("HOUR_UNIT_ID", client.hour_unit_id), ("CONTACT_PERSON_ID", client.contact_person_id)]:
+        if value is None:
+            logger.warning("invoice_create_refused", setting=name)
+            raise SevdeskRefusedError(f"SEVDESK__{name} is not set")
+    if client.writes_in_process:
+        # The engine's URL carries the cache size `Database.from_url` adds; any other parameter still refuses.
+        url = database.engine.url.difference_update_query(["prepared_statement_cache_size"])
+        try:
+            local_host_class(url.render_as_string(hide_password=False))
+        except NotLocalError:
+            logger.warning("invoice_create_refused", setting="MODE")
+            raise SevdeskRefusedError("The fake sevDesk creates invoices only on a local database") from None
 
 
 async def _ready(

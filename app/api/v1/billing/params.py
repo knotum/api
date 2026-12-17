@@ -74,6 +74,8 @@ AccountId = Annotated[
 LESSON_LOCATION = "/api/v1/billing/lessons/{lesson_id}"
 # Where an opened credit account can be read: the target of the `Location` header of `POST /prepaid-accounts`.
 PREPAID_ACCOUNT_LOCATION = "/api/v1/billing/prepaid-accounts/{account_id}"
+# Where a created invoice can be read: the target of the `Location` header of `POST /invoices`.
+INVOICE_LOCATION = "/api/v1/billing/invoices/{invoice_id}"
 
 
 class LessonListParams(PageParams):
