@@ -45,6 +45,7 @@ from app.services.billing.invoices import (
     InvoiceRead,
     InvoiceSummary,
 )
+from app.services.billing.jobs import RefreshCounts
 from app.services.billing.lessons import CalendarState, LessonRead, Notice, Quote, minutes_before, suggestion
 from app.services.billing.payers import LessonRoute, StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
@@ -880,12 +881,32 @@ class CalendarImportStatus(SyncSourceStatus):
     """What the last successful run did; `null` before the first."""
 
 
+class InvoiceRefreshCountsResponse(ApiModel):
+    """What a run of the scheduled refresh did, in counts only."""
+
+    refreshed: int
+    """Invoices read and stored."""
+    missing: int
+    """Invoices sevDesk answered `404` for: flagged `sevdesk_missing`, nothing voided."""
+    failed: int
+    """Invoices whose read failed or could not be stored: nothing stored for them."""
+
+    @classmethod
+    def from_model(cls, counts: RefreshCounts) -> Self:
+        return cls(refreshed=counts.refreshed, missing=counts.missing, failed=counts.failed)
+
+
 class InvoiceRefreshStatus(SyncSourceStatus):
-    """The invoice refresh's state: `null` times until the scheduled refresh runs."""
+    """The scheduled invoice refresh's state: once a day at 09:00 Berlin, at most 50 invoices a run, the rest in the
+    runs that follow at once. A run fails only when sevDesk's account cannot be confirmed or every read it tried
+    failed. `null` times until it first runs; `POST /invoices/{invoice_id}/refresh` changes nothing here."""
 
     source: Literal[SyncSource.INVOICE_REFRESH]
     """The copy: `invoice_refresh`, billing's read of the invoices' state in sevDesk."""
-    counts: dict[str, int] | None
+    failure: str | None
+    """The failing run's error class, such as `SevdeskRefusedError` or `SevdeskUnavailableError`; `null` after a
+    success."""
+    counts: InvoiceRefreshCountsResponse | None
     """What the last successful run did; `null` before the first."""
 
 
@@ -916,7 +937,9 @@ class SyncStatusResponse(ApiModel):
                 succeeded_at=invoices.succeeded_at,
                 attempted_at=invoices.attempted_at,
                 failure=invoices.failure,
-                counts=None if invoices.counts is None else dict(invoices.counts),
+                counts=None
+                if invoices.counts is None
+                else InvoiceRefreshCountsResponse.from_model(RefreshCounts(**invoices.counts)),
             ),
         )
 
@@ -1117,6 +1140,9 @@ class InvoiceResponse(ApiModel):
     drift: bool
     """sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the
     maintainer checks the draft in sevDesk."""
+    sevdesk_missing: bool
+    """sevDesk's last read answered that it does not know the invoice: a draft deleted there waits for `discard`, an
+    issued one for the maintainer. Nothing is voided by it; the next successful refresh clears it."""
     display_state: DisplayState
     """What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as
     its state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something
@@ -1153,6 +1179,7 @@ class InvoiceResponse(ApiModel):
             total_cents=invoice.total_cents,
             sevdesk_total_cents=invoice.sevdesk_total_cents,
             drift=invoice.drift,
+            sevdesk_missing=invoice.sevdesk_missing,
             display_state=read.display_state,
             paid_cents=invoice.sevdesk_paid_cents,
             open_cents=read.open_cents,
@@ -1259,7 +1286,7 @@ class InvoiceViewCounts(ApiModel):
     """The display states `cancelled` and `discarded`."""
     attention: int
     """What waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with
-    `drift`."""
+    `drift` or `sevdesk_missing`."""
 
 
 class InvoiceSummaryResponse(ApiModel):
@@ -1272,7 +1299,8 @@ class InvoiceSummaryResponse(ApiModel):
     part payment counts by what is left to pay; in cents. An overpaid invoice is `needs_check`, in the view `attention`,
     and never lowers the sum."""
     refresh_succeeded_at: AwareDatetime | None
-    """When the invoice refresh last succeeded (`GET /sync-status`'s `invoice_refresh`); `null` before the first."""
+    """When the scheduled invoice refresh last succeeded (`GET /sync-status`'s `invoice_refresh`): how old the payment
+    states are, at most. It runs once a day at 09:00 Berlin; `null` before the first run."""
     sending_enabled: bool
     """Whether the knotum API sends invoices (`BILLING__SEND_INVOICES`): `false` while it only creates drafts, so the
     admin labels its button "create", not "create and send"."""
@@ -1331,7 +1359,8 @@ class InvoiceRefreshResponse(ApiModel):
 
     invoice: InvoiceResponse
     """The invoice as stored after the refresh: `issued` once sevDesk reports it so, with the payment state sevDesk
-    reports, `drift` set exactly when `differences` is not empty."""
+    reports, `drift` set exactly when `differences` is not empty - or, when sevDesk does not know it, flagged
+    `sevdesk_missing` with everything else as the last read left it."""
     differences: list[InvoiceDifference]
     """What differs: `sum` - sevDesk's `sumNet` is not `total_cents`, or its positions' sums do not add up to it -
     and `positions` - the positions differ from the lessons charged in number, quantity, price or description. Empty

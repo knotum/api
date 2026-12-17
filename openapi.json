@@ -1859,6 +1859,11 @@
             "description": "sevDesk's id of the invoice, for the link into sevDesk; `null` until the draft is known to exist.",
             "title": "Sevdesk Invoice Id"
           },
+          "sevdesk_missing": {
+            "description": "sevDesk's last read answered that it does not know the invoice: a draft deleted there waits for `discard`, an\nissued one for the maintainer. Nothing is voided by it; the next successful refresh clears it.",
+            "title": "Sevdesk Missing",
+            "type": "boolean"
+          },
           "sevdesk_number": {
             "anyOf": [
               {
@@ -1907,6 +1912,7 @@
           "total_cents",
           "sevdesk_total_cents",
           "drift",
+          "sevdesk_missing",
           "display_state",
           "paid_cents",
           "open_cents",
@@ -2209,6 +2215,33 @@
         "title": "InvoiceReconcileResponse",
         "type": "object"
       },
+      "InvoiceRefreshCountsResponse": {
+        "description": "What a run of the scheduled refresh did, in counts only.",
+        "properties": {
+          "failed": {
+            "description": "Invoices whose read failed or could not be stored: nothing stored for them.",
+            "title": "Failed",
+            "type": "integer"
+          },
+          "missing": {
+            "description": "Invoices sevDesk answered `404` for: flagged `sevdesk_missing`, nothing voided.",
+            "title": "Missing",
+            "type": "integer"
+          },
+          "refreshed": {
+            "description": "Invoices read and stored.",
+            "title": "Refreshed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "refreshed",
+          "missing",
+          "failed"
+        ],
+        "title": "InvoiceRefreshCountsResponse",
+        "type": "object"
+      },
       "InvoiceRefreshResponse": {
         "description": "An invoice as a refresh read it from sevDesk, and what differs from what the knotum API sent.",
         "properties": {
@@ -2222,7 +2255,7 @@
           },
           "invoice": {
             "$ref": "#/components/schemas/InvoiceResponse",
-            "description": "The invoice as stored after the refresh: `issued` once sevDesk reports it so, with the payment state sevDesk\nreports, `drift` set exactly when `differences` is not empty."
+            "description": "The invoice as stored after the refresh: `issued` once sevDesk reports it so, with the payment state sevDesk\nreports, `drift` set exactly when `differences` is not empty - or, when sevDesk does not know it, flagged\n`sevdesk_missing` with everything else as the last read left it."
           }
         },
         "required": [
@@ -2233,7 +2266,7 @@
         "type": "object"
       },
       "InvoiceRefreshStatus": {
-        "description": "The invoice refresh's state: `null` times until the scheduled refresh runs.",
+        "description": "The scheduled invoice refresh's state: once a day at 09:00 Berlin, at most 50 invoices a run, the rest in the\nruns that follow at once. A run fails only when sevDesk's account cannot be confirmed or every read it tried\nfailed. `null` times until it first runs; `POST /invoices/{invoice_id}/refresh` changes nothing here.",
         "properties": {
           "attempted_at": {
             "anyOf": [
@@ -2251,28 +2284,25 @@
           "counts": {
             "anyOf": [
               {
-                "additionalProperties": {
-                  "type": "integer"
-                },
-                "type": "object"
+                "$ref": "#/components/schemas/InvoiceRefreshCountsResponse"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "What the last successful run did; `null` before the first.",
-            "title": "Counts"
+            "description": "What the last successful run did; `null` before the first."
           },
           "failure": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/SyncFailure"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Why the last run failed, as a stable code such as `calendar_unavailable`; `null` after a success."
+            "description": "The failing run's error class, such as `SevdeskRefusedError` or `SevdeskUnavailableError`; `null` after a\nsuccess.",
+            "title": "Failure"
           },
           "source": {
             "const": "invoice_refresh",
@@ -2418,6 +2448,11 @@
             "description": "sevDesk's id of the invoice, for the link into sevDesk; `null` until the draft is known to exist.",
             "title": "Sevdesk Invoice Id"
           },
+          "sevdesk_missing": {
+            "description": "sevDesk's last read answered that it does not know the invoice: a draft deleted there waits for `discard`, an\nissued one for the maintainer. Nothing is voided by it; the next successful refresh clears it.",
+            "title": "Sevdesk Missing",
+            "type": "boolean"
+          },
           "sevdesk_number": {
             "anyOf": [
               {
@@ -2466,6 +2501,7 @@
           "total_cents",
           "sevdesk_total_cents",
           "drift",
+          "sevdesk_missing",
           "display_state",
           "paid_cents",
           "open_cents",
@@ -2511,7 +2547,7 @@
                 "type": "null"
               }
             ],
-            "description": "When the invoice refresh last succeeded (`GET /sync-status`'s `invoice_refresh`); `null` before the first.",
+            "description": "When the scheduled invoice refresh last succeeded (`GET /sync-status`'s `invoice_refresh`): how old the payment\nstates are, at most. It runs once a day at 09:00 Berlin; `null` before the first run.",
             "title": "Refresh Succeeded At"
           },
           "sending_enabled": {
@@ -2552,7 +2588,7 @@
             "type": "integer"
           },
           "attention": {
-            "description": "What waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with\n`drift`.",
+            "description": "What waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with\n`drift` or `sevdesk_missing`.",
             "title": "Attention",
             "type": "integer"
           },
@@ -12884,7 +12920,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}/refresh": {
       "post": {
-        "description": "Read a draft or an issued invoice from sevDesk: its status, number, positions, sums and payment state.\n\nA draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,\nthe day it was paid, the due day and when it was sent are stored, and the display state follows from them.\n`drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is\ncleared when they agree again. A refresh never changes a lesson's charge. An invoice without a sevDesk draft, and\none sevDesk does not know - a draft deleted there, which `discard` then records - are `invoice_state`; a sevDesk\nread that fails is `sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the\ninvoice date, the gross sum or the paid amount, or reports a paid amount below 0 or a payment term that is no\nwhole number of days; a draft's such read stores no payment state and answers as usual.",
+        "description": "Read a draft or an issued invoice from sevDesk: its status, number, positions, sums and payment state.\n\nA draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,\nthe day it was paid, the due day and when it was sent are stored, and the display state follows from them.\n`drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is\ncleared when they agree again. An invoice sevDesk does not know - a draft deleted there, which `discard` then\nrecords - is flagged `sevdesk_missing` and keeps everything else as last read, with empty `differences`; the next\nsuccessful read clears the flag. A refresh never changes a lesson's charge, and the scheduled refresh does exactly\nthe same once a day. An invoice without a sevDesk draft is `invoice_state`; a sevDesk read that fails is\n`sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the invoice date, the gross\nsum or the paid amount, or reports a paid amount below 0 or a payment term that is no whole number of days; a\ndraft's such read stores no payment state and answers as usual.",
         "operationId": "billing_refresh_invoice",
         "parameters": [
           {
@@ -17458,7 +17494,7 @@
     },
     "/api/v1/billing/sync-status": {
       "get": {
-        "description": "How current billing's copies are: when the calendar import and the invoice refresh last succeeded and last\nran, the failing run's code and the last success's counts. A source that never ran answers `null` times.\n\nThe calendar import runs by itself every 15 minutes; a successful `POST /calendar/import` counts too, a failing\none changes nothing here.",
+        "description": "How current billing's copies are: when the calendar import and the invoice refresh last succeeded and last\nran, the failing run's code and the last success's counts. A source that never ran answers `null` times.\n\nThe calendar import runs by itself every 15 minutes; a successful `POST /calendar/import` counts too, a failing\none changes nothing here. The invoice refresh runs by itself once a day at 09:00 Berlin; the refresh route\nchanges nothing here.",
         "operationId": "billing_get_sync_status",
         "responses": {
           "200": {

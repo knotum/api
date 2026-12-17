@@ -959,6 +959,19 @@ _ROUND_TRIPS = [
             (gen_random_uuid(), '{_PAYER_ID}', '2026-11-01', NULL);
         """,
     ),
+    # An invoice before the refresh's columns; then flagged and attempted. Neither is money: the downgrade drops both.
+    _RoundTrip(
+        "0034_billing_invoice_refresh",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from,
+                                     head_text, foot_text, total_cents, sevdesk_invoice_id, principal_type,
+                                     principal_id)
+            VALUES ('{_INVOICE_ID}', '{_PARTY_ID}', 'created', '1', '2026-11-11', '2026-11-02', 'Head', 'Foot', 4500,
+                    '139163750', 'application', 'operator');
+        """,
+        after="UPDATE billing.invoice SET sevdesk_missing = true, refresh_attempted_at = now();",
+    ),
 ]
 
 

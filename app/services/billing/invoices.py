@@ -82,7 +82,8 @@ class InvoiceView(StrEnum):
     """``cancelled`` and ``discarded``."""
     ATTENTION = "attention"
     """What waits for a person: ``pending``, ``unknown`` and ``needs_check``, and a ``created`` or ``issued`` invoice
-    with ``drift``. A final invoice - ``failed``, ``cancelled``, ``discarded`` - never, whatever its flags."""
+    with ``drift`` or ``sevdesk_missing``. A final invoice - ``failed``, ``cancelled``, ``discarded`` - never, whatever
+    its flags."""
 
 
 _VIEW_STATES: dict[InvoiceView, tuple[DisplayState, ...]] = {
@@ -106,7 +107,8 @@ def in_view(view: InvoiceView, display_state: ColumnElement[str]) -> ColumnEleme
         case InvoiceView.ALL:
             return true()
         case InvoiceView.ATTENTION:
-            return or_(display_state.in_(_WAITING), and_(Invoice.state.in_(_FLAGGABLE), Invoice.drift))
+            flagged = or_(Invoice.drift, Invoice.sevdesk_missing)
+            return or_(display_state.in_(_WAITING), and_(Invoice.state.in_(_FLAGGABLE), flagged))
         case _:
             return display_state.in_(_VIEW_STATES[view])
 
@@ -198,7 +200,8 @@ class InvoiceSummary:
     """The sum of ``open_cents`` over the ``open`` view, no amount of it below 0: a part payment counts by what is left
     to pay, and an overpaid invoice - ``needs_check`` - lowers nobody else's debt."""
     refresh_succeeded_at: datetime | None
-    """When the invoice refresh last read every invoice it was due to (``billing.sync_state``)."""
+    """When the scheduled invoice refresh last succeeded (``billing.sync_state``): how old the payment states are, at
+    most."""
     sending_enabled: bool
 
 

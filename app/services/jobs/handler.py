@@ -3,10 +3,17 @@ one, and a domain that brings a kind brings its handler."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Protocol
 
 from app.core.config import Settings
 from app.core.db import Database
+
+from .queue import JOB_LEASE
+
+HANDLER_TIMEOUT = JOB_LEASE - timedelta(minutes=2)
+"""How long the worker lets a handler run (``app/workers/jobs.py``): below the lease, with room for recording the
+outcome, so a handler never outlives its claim. Here, so a handler that must stop in time can count on it."""
 
 
 @dataclass(frozen=True, slots=True)

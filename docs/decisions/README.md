@@ -21,6 +21,7 @@ do it this way?" doesn't get lost in commit messages and memory. They complement
 | [0010](0010-outbound-integrations.md) | The knotum API calls third-party systems itself, through one guarded transport | Accepted, amended by 0011, 0012 |
 | [0011](0011-integration-jobs-and-graph-notifications.md) | Integration work may run as jobs, and Microsoft Graph may notify the knotum API | Accepted |
 | [0012](0012-lesson-mailbox-writes-use-the-group-grant.md) | Category writes to the lesson calendar of `GRAPH__MAILBOX` use ADR 0011's group grant | Accepted |
+| [0013](0013-scheduled-sevdesk-reads.md) | The knotum API may read sevDesk on a schedule, as a job; the PDF route reads within ADR 0010 point 1 | Proposed |
 
 ## When to write an ADR?
 

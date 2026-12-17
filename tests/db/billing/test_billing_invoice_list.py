@@ -42,6 +42,7 @@ CASES: dict[str, dict[str, Any]] = {
     "failed with drift": {"state": InvoiceState.FAILED, "drift": True},
     "draft": {"state": InvoiceState.CREATED},
     "draft with drift": {"state": InvoiceState.CREATED, "drift": True},
+    "draft missing in sevDesk": {"state": InvoiceState.CREATED, "sevdesk_missing": True},
     "open on its due day": _issued(200, 6000, 0, TODAY),
     "partly paid": _issued(750, 6000, 2000, TODAY + timedelta(days=7)),
     "overdue": _issued(200, 3000, 0, TODAY - timedelta(days=1)),
@@ -56,12 +57,14 @@ CASES: dict[str, dict[str, Any]] = {
     "paid": _issued(1000, 3000, 3000, TODAY - timedelta(days=30)),
     "paid with drift": _issued(1000, 3000, 3000, TODAY - timedelta(days=30), drift=True),
     "needs check": _issued(1000, 3000, 0, TODAY - timedelta(days=30)),
+    "open and missing in sevDesk": _issued(200, 3000, 0, TODAY, sevdesk_missing=True),
     "cancelled with drift": {"state": InvoiceState.CANCELLED, "drift": True},
     "discarded with drift": {"state": InvoiceState.DISCARDED, "drift": True},
+    "discarded and missing in sevDesk": {"state": InvoiceState.DISCARDED, "sevdesk_missing": True},
 }
 VIEWS = {
     InvoiceView.ALL: set(CASES),
-    InvoiceView.DRAFT: {"draft", "draft with drift"},
+    InvoiceView.DRAFT: {"draft", "draft with drift", "draft missing in sevDesk"},
     InvoiceView.OPEN: {
         "open on its due day",
         "partly paid",
@@ -69,20 +72,23 @@ VIEWS = {
         "overdue and partly paid",
         "issued, not read yet",
         "all of it paid, status 750",
+        "open and missing in sevDesk",
     },
     InvoiceView.OVERDUE: {"overdue", "overdue and partly paid"},
     InvoiceView.PAID: {"paid", "paid with drift", "overpaid, status 1000"},
-    InvoiceView.CANCELLED: {"cancelled with drift", "discarded with drift"},
+    InvoiceView.CANCELLED: {"cancelled with drift", "discarded with drift", "discarded and missing in sevDesk"},
     InvoiceView.ATTENTION: {
         "pending",
         "unknown",
         "draft with drift",
+        "draft missing in sevDesk",
         "paid with drift",
         "needs check",
         "overpaid",
         "overpaid, status 750, past its due day",
         "issued, back to status 100",
         "issued, status 50",
+        "open and missing in sevDesk",
     },
 }
 
@@ -123,7 +129,7 @@ async def test_each_view_holds_exactly_its_display_states_and_flags_and_the_summ
     session: AsyncSession, invoices: dict[uuid.UUID, str], view: InvoiceView
 ):
     """`attention` holds no final invoice - `failed`, `cancelled`, `discarded` - whatever its flags, and a `created` or
-    `issued` one with `drift`."""
+    `issued` one with `drift` or `sevdesk_missing`."""
     reads, total = await list_invoices(session, limit=50, offset=0, now=NOW, view=view)
     summary = await invoice_summary(session, now=NOW)
 
@@ -139,7 +145,7 @@ async def test_the_open_sum_is_the_open_views_open_amounts_with_a_part_payment_c
 
     summary = await invoice_summary(session, now=NOW)
 
-    assert summary.open_cents == sum(read.open_cents or 0 for read in reads) == 6000 + 4000 + 3000 + 5000
+    assert summary.open_cents == sum(read.open_cents or 0 for read in reads) == 6000 + 4000 + 3000 + 5000 + 3000
 
 
 async def test_a_page_is_newest_first_with_a_stable_tie_break_and_costs_a_fixed_number_of_statements(
