@@ -1,0 +1,94 @@
+{
+  "id": "statement-summer-and-voided-start",
+  "title": "A voided top-up and a voided charge before the first top-up, and a lesson after midnight in summer time",
+  "notes": "The account's first top-up T0 was cancelled, and the first lesson L0 was charged and then voided; both come before the first active top-up T1. They start no section of their own: with only voided rows before it, there is no section without a top-up, and the voided rows lead the first section's rows, showing the carry-over 0. L2 starts at 22:15Z on 09.06., which is 00:15 on 10.06. in Berlin summer time (CEST, UTC+2), the day of T2: a credit before a lesson on the same day, so C2 is in T2's section. A statement that took Berlin as UTC+1 all year would put L2 on 09.06., before T2 and in T1's section.",
+  "covers": [
+    "only voided rows before the first top-up",
+    "a voided top-up",
+    "a lesson's Berlin day after midnight in summer time"
+  ],
+  "input": {
+    "account": {"opened_on": "2027-06-01"},
+    "students": [
+      {"key": "F", "firstname": "Student F", "lastname": "Example"}
+    ],
+    "entries": [
+      {"key": "T0", "kind": "topup", "amount_cents": 10000, "effective_on": "2027-06-02", "invoice_number": "RE-9031", "created_at": "2027-06-02T08:00:00Z", "voided": {"voided_at": "2027-06-03T09:00:00Z", "void_reason": "invoice cancelled"}},
+      {"key": "T1", "kind": "topup", "amount_cents": 8000, "effective_on": "2027-06-04", "invoice_number": "RE-9032", "created_at": "2027-06-04T08:00:00Z"},
+      {"key": "T2", "kind": "topup", "amount_cents": 6000, "effective_on": "2027-06-10", "invoice_number": "RE-9033", "created_at": "2027-06-10T07:00:00Z"}
+    ],
+    "lessons": [
+      {"key": "L0", "student": "F", "subject": "Mathe", "starts_at": "2027-06-03T14:00:00Z", "minutes": 60, "notes": "CEST (UTC+2) in June: 14:00Z = 16:00 Berlin on Thu, 03.06.2027."},
+      {"key": "L1", "student": "F", "subject": "Mathe", "starts_at": "2027-06-07T14:00:00Z", "minutes": 90, "notes": "14:00Z = 16:00 Berlin on Mon, 07.06.2027."},
+      {"key": "L2", "student": "F", "subject": "Mathe", "starts_at": "2027-06-09T22:15:00Z", "minutes": 45, "notes": "22:15Z on 09.06. + 2 h = 00:15 Berlin on Thu, 10.06.2027: the Berlin day is the 10th, the day of T2."}
+    ],
+    "charges": [
+      {"key": "C0", "lesson": "L0", "student": "F", "minutes": 60, "rate_cents_per_hour": 3000, "amount_cents": 3000, "created_at": "2027-06-03T15:05:00Z", "voided": {"voided_at": "2027-06-03T18:00:00Z", "void_reason": "lesson cancelled"}, "notes": "4 quarter hours; 3000 / 4 = 750; 4 x 750 = 3000. Voided the same day; the lesson was cancelled and not rebooked."},
+      {"key": "C1", "lesson": "L1", "student": "F", "minutes": 90, "rate_cents_per_hour": 3000, "amount_cents": 4500, "created_at": "2027-06-07T15:35:00Z", "notes": "6 quarter hours; 6 x 750 = 4500."},
+      {"key": "C2", "lesson": "L2", "student": "F", "minutes": 45, "rate_cents_per_hour": 3000, "amount_cents": 2250, "created_at": "2027-06-10T06:00:00Z", "notes": "3 quarter hours; 3 x 750 = 2250."}
+    ]
+  },
+  "expected": {
+    "balance_cents": 7250,
+    "sections": [
+      {
+        "carry_over_cents": 0,
+        "topup": {"row": "T1", "day": "2027-06-04", "amount_cents": 8000, "balance_cents": 8000, "voided": false},
+        "rows": [
+          {"row": "C1", "day": "2027-06-07", "amount_cents": -4500, "balance_cents": 3500, "voided": false}
+        ],
+        "children": [
+          {"student": "F", "lesson_count": 1, "minutes": 90, "amount_cents": 4500}
+        ],
+        "remainder_cents": 3500,
+        "notes": "0 + 8000 = 8000; - 4500 = 3500. F: C1, 90 min, 4500."
+      },
+      {
+        "carry_over_cents": 3500,
+        "topup": {"row": "T2", "day": "2027-06-10", "amount_cents": 6000, "balance_cents": 9500, "voided": false},
+        "rows": [
+          {"row": "C2", "day": "2027-06-10", "amount_cents": -2250, "balance_cents": 7250, "voided": false}
+        ],
+        "children": [
+          {"student": "F", "lesson_count": 1, "minutes": 45, "amount_cents": 2250}
+        ],
+        "remainder_cents": 7250,
+        "notes": "3500 + 6000 = 9500; - 2250 = 7250. T2 before C2 on 10.06.: a credit before a lesson on the same day. F: C2, 45 min, 2250."
+      }
+    ]
+  },
+  "expected_with_voided": {
+    "balance_cents": 7250,
+    "sections": [
+      {
+        "carry_over_cents": 0,
+        "topup": {"row": "T1", "day": "2027-06-04", "amount_cents": 8000, "balance_cents": 8000, "voided": false},
+        "rows": [
+          {"row": "T0", "day": "2027-06-02", "amount_cents": 10000, "balance_cents": 0, "voided": true},
+          {"row": "C0", "day": "2027-06-03", "amount_cents": -3000, "balance_cents": 0, "voided": true},
+          {"row": "C1", "day": "2027-06-07", "amount_cents": -4500, "balance_cents": 3500, "voided": false}
+        ],
+        "children": [
+          {"student": "F", "lesson_count": 1, "minutes": 90, "amount_cents": 4500}
+        ],
+        "remainder_cents": 3500,
+        "notes": "T0 (02.06.) and C0 (03.06.) come before T1 (04.06.) and count nothing: each shows the balance before it, 0. They lead the first section's rows instead of forming a section without a top-up. Then 0 + 8000 = 8000; - 4500 = 3500. F: C1 only, C0 is voided."
+      },
+      {
+        "carry_over_cents": 3500,
+        "topup": {"row": "T2", "day": "2027-06-10", "amount_cents": 6000, "balance_cents": 9500, "voided": false},
+        "rows": [
+          {"row": "C2", "day": "2027-06-10", "amount_cents": -2250, "balance_cents": 7250, "voided": false}
+        ],
+        "children": [
+          {"student": "F", "lesson_count": 1, "minutes": 45, "amount_cents": 2250}
+        ],
+        "remainder_cents": 7250,
+        "notes": "No voided row: the same as the default statement."
+      }
+    ]
+  },
+  "pending": [
+    {"field": "expected_with_voided.sections.*.rows", "question": "Decide 1 of the PR: voided rows before the first active top-up start no section; they lead the first section's rows with the carry-over as their balance, so both views have the same sections."}
+  ]
+}
