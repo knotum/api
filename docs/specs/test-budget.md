@@ -6,11 +6,14 @@
 > idiom (`pytest.mark.parametrize` here, `test.each` there).
 > **Amended 2026-12-05:** since #303 pull requests use the organization's template (`knotum/.github`), which
 > already carries `Tests: +N / −M` and a collapsed _Deleted tests_ block: E-05 changes no file here, and what this
-> spec puts under _For the maintainer_ goes into the chat handoff (`AGENTS.md`, _Briefs and handoffs_).
+> spec puts under _For the maintainer_ goes directly to the maintainer in the session.
 > **Amended 2026-12-12:** the guard hook and its test are gone, so E-08 leaves nothing to copy; deny and ask rules
 > in `.claude/settings.json` and code checks under `CLAUDECODE=1` replace them.
+> **Amended 2026-12-18.** The rules below record the original rollout. The current [test budget](../../AGENTS.md#test-budget)
+> requires deleted test titles and reasons in the PR details. A [handoff](https://github.com/knotum/.github/blob/main/docs/agent-work.md#handoff)
+> is needed only when unfinished work changes hands and the next contributor lacks context.
 > Builds on [`AGENTS.md`](../../AGENTS.md) (_How we work_, _Definition of done_), the [spec guide](README.md) and
-> the [agent work guide](../agent-work.md).
+> the [agent work guide](https://github.com/knotum/.github/blob/main/docs/agent-work.md).
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
 >
 > **Result (C1, 2026-12-08):** before is A2's branch, after is B6's, measured on the same machine; the times
