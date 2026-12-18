@@ -10,7 +10,7 @@
 > **Amended 2026-12-12:** the guard hook and its test are gone, so E-08 leaves nothing to copy; deny and ask rules
 > in `.claude/settings.json` and code checks under `CLAUDECODE=1` replace them.
 > **Amended 2026-12-18.** The rules below record the original rollout. The current [test budget](../../AGENTS.md#test-budget)
-> requires deleted test titles and reasons in the PR details. A [handoff](https://github.com/knotum/.github/blob/main/docs/agent-work.md#handoff)
+> requires deleted test titles and reasons under _Testing_. A [handoff](https://github.com/knotum/.github/blob/main/docs/agent-work.md#handoff)
 > is needed only when unfinished work changes hands and the next contributor lacks context.
 > Builds on [`AGENTS.md`](../../AGENTS.md) (_How we work_, _Definition of done_), the [spec guide](README.md) and
 > the [agent work guide](https://github.com/knotum/.github/blob/main/docs/agent-work.md).
