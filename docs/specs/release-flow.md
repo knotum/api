@@ -16,9 +16,9 @@
 > when the maintainer asks for it in the session and confirms the agent guard's dialog (decision C, *Merging*).
 > **Amended 2026-12-12:** that dialog comes from the `ask` rule in `.claude/settings.json`; the guard hook is gone.
 > This spec is also the decision record (no separate ADR: *Decided defaults*, *Verified behavior* and
-> *Trade-offs accepted* carry the why). Written here because the knotum API is the first adopter; the **platform
-> contract** below is what the other repos copy. Every GitHub behavior this spec relies on was verified in a
+> *Trade-offs accepted* carry the why). Every GitHub behavior this spec relies on was verified in a
 > throwaway repo (see *Verified behavior*); nothing here assumes a feature GitHub does not have.
+> **Amended 2026-12-18** — The [shared platform contract](https://github.com/knotum/workflows/blob/main/docs/specs/release-flow.md) moved beside its workflow.
 
 ## Problem statement
 
@@ -133,11 +133,10 @@ release cycles shipped with the real `git ship` alias.
   does for you.
 - **The platform depends on one GitHub App and its private key.** If the App is unavailable, the fallback is
   to close and reopen the release PR as a user so CI runs on it.
-- **Every repo's deploy follows a moving tag in another repo.** `@v1` is what makes one fix reach three repos
-  without three PRs, and it means a bad `v1` breaks the deploy everywhere at once. Accepted: nothing deploys
-  without a release, a broken deploy is a red run and not a broken prod, and the way back is moving `v1` onto
-  the earlier release. The shared repo has the same gate on `main` (`check`: actionlint, shellcheck, the script
-  against a fake Dokploy), and its `vX.Y.Z` tags cannot be moved.
+- **The original rollout used a moving tag.** With `@v1`, one fix or regression reached all callers
+  on their next deploy. Moving the tag back restored the earlier workflow for those callers.
+  As of 2026-12-18, API and Site pin commit SHAs. See [version selection](https://github.com/knotum/workflows#versions)
+  for how callers adopt fixes.
 - **For about two minutes per release `main` names an image that does not exist yet** - from the release commit
   until the image job has pushed `:vX.Y.Z` (longer if that job fails). Only a deploy started by hand in that
   window is affected: its pull fails and the deployment ends in `error` - compose pulls before it replaces a
@@ -162,39 +161,14 @@ feature branch -> PR (CI: job "check" green) -> gh pr merge -sd --auto -> main
 
 ## Platform contract
 
-What is identical in every repo; everything else is repo-specific detail behind these names.
+See [the current contract in knotum/workflows](https://github.com/knotum/workflows/blob/main/docs/specs/release-flow.md).
 
-- **Workflows:** `ci.yml` (PRs and pushes to `main`; contains the job **`check`**), `release.yml` (push to
-  `main`: release-please, then build / publish / deploy when `release_created`), `deploy.yml` (`workflow_call`
-  + `workflow_dispatch`; the repo's entry point for a deploy). Outside the release flow, `triage.yml` puts
-  issues and PRs on the project board - its contract lives in [`project-intake.md`](project-intake.md) - and
-  `pr-check.yml` checks every PR's title, issue line and `Review:` line ([workflow](../process/workflow.md)).
-- **Shared workflows:** `deploy.yml`, `triage.yml` and `pr-check.yml` are callers of the workflows of the same name
-  in the public repo [`knotum/workflows`][workflows], referenced as `...@v1`, the first two with
-  `secrets: inherit` (`pr-check.yml` needs none). Its `deploy.yml` and
-  the script next to it are the only code that talks to Dokploy; it declares the `production` environment and the
-  concurrency group `deploy-production` itself, so a caller declares neither. Moving the tag `v1` rolls a change
-  out to every repo; a change callers have to follow is a `v2`. The README there has the callers to copy.
-- **Config:** `release-please-config.json` and `.release-please-manifest.json` in the repo root; tags `vX.Y.Z`.
-  `compose.yml` pins the deployed image to that tag (`x-release-please-version` on every `image:` line, a
-  `generic` `extra-files` entry). Every deploy stores it in Dokploy: an edit in Dokploy's UI lasts only until
-  the next deploy.
-- **`just` entry points:** `just check` (everything that must be green before a push). CI's `check` job runs at
-  least `just check` - unless the diff touches only docs (`docs/**`, Markdown): then it is skipped, and a skipped
-  job satisfies the required check.
-- **Org-level:** variable `RELEASE_APP_CLIENT_ID`, secret `RELEASE_APP_PRIVATE_KEY` (the names knotum Site already
-  uses), variable `DOKPLOY_BASE_URL`.
-- **Environment `production` (per repo):** secret `DOKPLOY_API_KEY`, variables `DOKPLOY_COMPOSE_ID` and
-  `HEALTH_URL` (empty for services without HTTP). Deployment branches restricted to `main`. No required
-  reviewer - shipping the release PR already is the approval.
-- **Merging:** the maintainer merges - `gh pr merge <n> --squash --delete-branch --auto`, a GitHub stack with
-  `gh stack merge <n> --squash`; agents push branches and open PRs, and every PR lands only by squash. An agent
-  merges only when the maintainer asks for it in the session and confirms the dialog the `ask` rule for
-  `gh pr merge` and `gh stack merge` in `.claude/settings.json` opens, never on its own. The repo settings
-  *Allow auto-merge* and *Automatically delete head branches* are on.
-- **Rulesets:** `main` - no deletion, no force-push, linear history, signatures, required check `check`.
-  Tags `v*` - no deletion, no update.
-- **Conventions:** conventional commits; all actions pinned by SHA and kept current by Dependabot (grouped).
+The API keeps its release-please configuration, version manifest and compose file here. The API release
+also publishes the Python client. See [Releasing](../../README.md#releasing) for recovery, including
+database compatibility, and decisions C, D and F above for merge and signature policy.
+
+The API requires a linear, signed history on `main` and the `check` job. Protected release tags must
+not be moved or deleted. See [the agent guide](../../AGENTS.md#branches-prs-and-merging) for local controls.
 
 ## Requirements
 

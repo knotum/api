@@ -727,8 +727,9 @@ declaration. The full rules, with the *why*, are in the
 
 ## Release and deploy
 
-One flow for the whole platform ([spec](specs/release-flow.md)): release-please maintains a release PR;
-shipping it creates the tag and GitHub release, and the `Release` workflow builds the image, publishes
+The API follows the [shared release contract](https://github.com/knotum/workflows/blob/main/docs/specs/release-flow.md).
+Release-please maintains a release PR.
+Shipping it creates the tag and GitHub release, and the `Release` workflow builds the image, publishes
 the Python client and calls `deploy.yml`, which hands over to the platform's shared deploy workflow
 ([`knotum/workflows`](https://github.com/knotum/workflows), the same
 for every repo). Its script triggers `compose.deploy` over the Dokploy API, waits for the deployment to
