@@ -83,7 +83,8 @@ async def test_every_open_lesson_is_listed_once_with_its_route(
     goodwill = await _lesson(client, student, _days_ago(1), status="held")
     await client.patch(f"/lessons/{goodwill['id']}", json={"billable": False})
     await _lesson(client, student, _days_ago(7))  # planned
-    await _lesson(client, student, (_TODAY + timedelta(days=1)).isoformat(), status="held")  # not ended
+    ticked_ahead = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(minutes=30)
+    await _lesson(client, student, ticked_ahead.isoformat(), status="held")  # not started (SF2-8: at most 30 min)
     running = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=30)
     await _lesson(client, student, running.isoformat(), status="held")  # started, not ended
 

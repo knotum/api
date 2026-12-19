@@ -14045,6 +14045,28 @@
               "description": "Only lessons a person decided (`true`) or nobody did (`false`). `ended=true&confirmed=false` is \"not confirmed yet\".",
               "title": "Confirmed"
             }
+          },
+          {
+            "description": "Only lessons starting at this instant or earlier, the boundary included. Write the offset as `Z` or percent-encode the `+`. A lesson can be held from 30 minutes before its start: `starts_before=<now + 30 minutes>&confirmed=false` lists the lessons that can be ticked and nobody decided.",
+            "in": "query",
+            "name": "starts_before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only lessons starting at this instant or earlier, the boundary included. Write the offset as `Z` or percent-encode the `+`. A lesson can be held from 30 minutes before its start: `starts_before=<now + 30 minutes>&confirmed=false` lists the lessons that can be ticked and nobody decided.",
+              "examples": [
+                "2026-11-02T16:30:00Z"
+              ],
+              "title": "Starts Before"
+            }
           }
         ],
         "responses": {
@@ -14138,7 +14160,7 @@
         ]
       },
       "post": {
-        "description": "Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once:\na ticked lesson that routes to `prepaid` is charged to its payer's credit account. The `Location` header points to\nit.",
+        "description": "Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once:\na ticked lesson that routes to `prepaid` is charged to its payer's credit account. A lesson can be `held` only\nfrom 30 minutes before its start: one that starts later is `lesson_not_started`. The `Location` header points to\nit.",
         "operationId": "billing_create_lesson",
         "requestBody": {
           "content": {
@@ -14225,6 +14247,12 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "lesson_not_started": {
+                    "value": {
+                      "code": "lesson_not_started",
+                      "detail": "A lesson can be held only from 30 minutes before its start"
+                    }
+                  },
                   "rate_not_quarter_hour": {
                     "value": {
                       "code": "rate_not_quarter_hour",
@@ -14259,7 +14287,7 @@
                 }
               }
             },
-            "description": "Unknown student / A rate must be at least 0 cents per hour and divisible by 4"
+            "description": "Unknown student / A rate must be at least 0 cents per hour and divisible by 4 / A lesson can be held only from 30 minutes before its start"
           }
         },
         "security": [
@@ -14526,7 +14554,7 @@
         ]
       },
       "patch": {
-        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.\n\nA billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of\ncredit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate\ntakes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided. A charge on a\nclosed credit account is frozen: a change that would void, rebook or re-rate it is `lesson_charged`.",
+        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.\n\nA lesson can be `held` only from 30 minutes before its start: a change that leaves it `held` with a later start -\nthe tick, a move ahead, any other change of such a lesson - is `lesson_not_started`. Setting `planned`,\n`cancelled` or `not_held`, and the cancellation route, are never refused for the time.\n\nA billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of\ncredit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate\ntakes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided. A charge on a\nclosed credit account is frozen: a change that would void, rebook or re-rate it is `lesson_charged`.",
         "operationId": "billing_update_lesson",
         "parameters": [
           {
@@ -14660,6 +14688,12 @@
                       "detail": "Only a held or cancelled lesson can be billable"
                     }
                   },
+                  "lesson_not_started": {
+                    "value": {
+                      "code": "lesson_not_started",
+                      "detail": "A lesson can be held only from 30 minutes before its start"
+                    }
+                  },
                   "rate_not_quarter_hour": {
                     "value": {
                       "code": "rate_not_quarter_hour",
@@ -14694,7 +14728,7 @@
                 }
               }
             },
-            "description": "Unknown student / A rate must be at least 0 cents per hour and divisible by 4 / Only a held or cancelled lesson can be billable"
+            "description": "Unknown student / A rate must be at least 0 cents per hour and divisible by 4 / Only a held or cancelled lesson can be billable / A lesson can be held only from 30 minutes before its start"
           }
         },
         "security": [

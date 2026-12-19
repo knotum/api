@@ -8,6 +8,7 @@ through the route; they are worked out by hand and signed off in their own PR (`
 import random
 import uuid
 from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -30,11 +31,12 @@ from app.core.db.models import (
     RateSource,
 )
 from app.core.db.models.billing.base import BillingBase
-from app.services.billing import prepaid
+from app.services.billing import lessons, prepaid
 from app.services.billing.berlin import berlin_day
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
 from tests.billing.scenarios.statement_schema import Input, Statement, StatementScenario
+from tests.db.billing.charge_support import CHARGING
 
 pytestmark = pytest.mark.db
 
@@ -323,7 +325,10 @@ async def test_close_needs_balance_0_and_lessons_after_it_go_to_the_invoice(clie
         await client.post(f"{base}/entries/{credit.json()['id']}/void", json={"reason": "Synthetic"}),
     ]
     found_later = await held("2026-11-12T15:00:00Z")
-    after = await held(f"{today.isoformat()}T23:30:00Z")
+    # Ticked as the route would once it ran: the route refuses the tick ahead (SF2-8).
+    at = datetime.fromisoformat(f"{today.isoformat()}T23:30:00Z")
+    tick = partial(lessons.create_lesson, session, student_id=student, subject="Mathe", minutes=60, charging=CHARGING)
+    after = (await client.get(f"/lessons/{(await tick(starts_at=at, status=LessonStatus.HELD)).id}")).json()
 
     assert (in_debt.status_code, in_debt.json()["code"]) == (409, "prepaid_account_not_settled")
     assert (credit.status_code, credit.json()["effective_on"]) == (201, today.isoformat()), credit.text
