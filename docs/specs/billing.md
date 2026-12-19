@@ -3079,8 +3079,9 @@ from knotum/site#413's review. Needs SF2-4 and SFP-1b._ As decision AO has it:
   `now: datetime | None = None`, the request's time, which only the two routes pass (`datetime.now(UTC)`, as the
   list's `ended`). `create_lesson` checks before it adds the row; `_update_lesson` checks the lesson's status and
   start after the change, under the lesson's lock, before it changes anything. `record_cancellation` passes no `now`;
-  the import never ends a write in `held` (it creates `planned` lessons and sets `cancelled`), and `seed-demo` ticks
-  only lessons of the month before. `LessonNotStartedError` (`DomainValidationError`) joins the
+  the import and `assign_event` (`POST /calendar/events/{event_id}/assign`) never end a write in `held` (they create
+  `planned` lessons and set `cancelled`), and `seed-demo` ticks only lessons of the month before; `now=None` skips the
+  check. `starts_before` is bounded like `StartsAt` (`Instant` in `schemas.py`): an instant out of range is a `422`. `LessonNotStartedError` (`DomainValidationError`) joins the
   [Error catalog](#error-catalog). `LessonListParams.starts_before` (an aware timestamp) and `lesson_filters`'
   `starts_before`: lessons that start at that instant or earlier, combined with every other filter.
 - _Tests that change:_ the registries of the billing route tests gain `lesson_not_started` on `POST /lessons` and

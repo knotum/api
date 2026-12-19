@@ -47,7 +47,9 @@ _UNIQUE_START = "uq_lesson_student_start"
 
 HELD_WINDOW = timedelta(minutes=30)
 """How long before its start a lesson may be ticked (billing spec, decision AO, SF2-8): a person's write that leaves a
-lesson ``held`` while its start is further ahead of the request's time is ``LessonNotStartedError``."""
+lesson ``held`` while its start is further ahead of the request's time is ``LessonNotStartedError``. Every route that
+writes a lesson for a person passes the request's time as ``now`` to ``create_lesson`` and ``update_lesson``;
+``now=None`` skips the check, for the writers that never tick ahead (the import, ``assign_event``, ``seed-demo``)."""
 
 
 class CalendarState(enum.StrEnum):

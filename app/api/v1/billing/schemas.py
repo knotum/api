@@ -91,6 +91,10 @@ def _in_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+Instant = Annotated[AwareDatetime, AfterValidator(_in_utc)]
+"""An instant with its offset, read in UTC; one a datetime cannot hold in UTC is a `422`, not a 500."""
+
+
 def _whole_minute(value: datetime) -> datetime:
     """A start on the minute: one with seconds would escape `uq_lesson_student_start` - `16:00:30` beside `16:00`."""
     if not is_on_the_minute(value):
