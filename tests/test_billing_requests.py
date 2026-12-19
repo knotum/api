@@ -51,6 +51,10 @@ REFUSED: dict[str, tuple[type[BaseModel], dict[str, Any], str | None]] = {
     "list-from-the-first-day": (LessonListParams, {"from": "0001-01-01"}, "from"),
     "list-to-the-last-day": (LessonListParams, {"to": "9999-12-31"}, "to"),
     "list-unknown-parameter": (LessonListParams, {"from_": "2026-11-01"}, "from_"),
+    **{
+        f"list-starts-before-{at}": (LessonListParams, {"starts_before": at}, "starts_before")
+        for at in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00")
+    },
     # A sevDesk id in its canonical form only, so one contact cannot be linked twice (BIL-8).
     **{
         f"contact-{contact_id!r}": (SevdeskContactPutRequest, {"sevdesk_contact_id": contact_id}, "sevdesk_contact_id")
