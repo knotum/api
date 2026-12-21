@@ -179,11 +179,18 @@ class PrepaidAccountStartsBeforeLastCloseError(ConflictError):
 
 
 class PrepaidAccountNotSettledError(ConflictError):
-    """A credit account closes only at balance 0, and a closed account stays there (decision S): a close whose balance,
-    read under the account's ``FOR UPDATE``, is not 0 answers it, and so does an adjustment posted to or voided on a
-    closed account. Its message never names the balance."""
+    """A credit account closes only at balance 0 (decision S): a close whose balance, read under the account's
+    ``FOR UPDATE``, is not 0 answers it. Its message never names the balance."""
 
-    message = "A credit account closes, and stays closed, only at balance 0"
+    message = "A credit account closes only at balance 0"
+
+
+class PrepaidAccountChargedAheadError(ConflictError):
+    """The credit account cannot close while an active charge on it lies on a lesson day after today in
+    ``Europe/Berlin``: once the account is closed, the charge is frozen (``PrepaidAccountClosedError``) and the lesson
+    could no longer be unticked."""
+
+    message = "A lesson after today is charged to the credit account"
 
 
 class PrepaidEntryNotFoundError(NotFoundError):

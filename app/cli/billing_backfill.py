@@ -323,8 +323,6 @@ class _Stored:
     contact_of: dict[uuid.UUID, str]
     party_of: dict[str, uuid.UUID]
     marked: set[uuid.UUID]
-    prepaid: set[uuid.UUID]
-    """The payers with an open credit account."""
     rates: dict[tuple[uuid.UUID, date], int]
     open_accounts: dict[uuid.UUID, tuple[date, int]]
     """A payer's open credit account: its first day and its default top-up."""
@@ -361,7 +359,6 @@ class _Stored:
             contact_of=contact_of,
             party_of={contact_id: party_id for party_id, contact_id in contact_of.items()},
             marked=set(marked),
-            prepaid=set(await payers.prepaid_windows(session, payer_ids)),
             rates={(student_id, day): cents for student_id, day, cents in stored_rates},
             open_accounts=open_accounts,
             last_close=last_close,
@@ -445,7 +442,9 @@ def _check(
             problems.append(Problem(row.line, Reason.CONTACT_CONFLICT))
         if contact is not None and payer != stored.party_of.get(contact, payer):
             problems.append(Problem(row.line, Reason.CONTACT_CONFLICT))
-        if (row.manual_billing is False and payer in stored.marked) or (row.manual_billing and payer in stored.prepaid):
+        if (row.manual_billing is False and payer in stored.marked) or (
+            row.manual_billing and payer in stored.open_accounts
+        ):
             problems.append(Problem(row.line, Reason.MANUAL_BILLING_CONFLICT))
         if row.prepaid is not None and (payer in by_hand or not _account_fits(row.prepaid, payer, stored)):
             problems.append(Problem(row.line, Reason.PREPAID_CONFLICT))
@@ -528,11 +527,11 @@ async def billing_backfill(file: str, *, apply: bool) -> None:
     with what it writes - a party row it updates or locks for a mark, a key its insert meets, a payer deleted under
     its foreign key - fails the whole run ("run it again"); one that collides with nothing ends as if it had come
     right after the run, and nothing is overwritten. ``SERIALIZABLE`` adds a second backfill at the same
-    time: one of the two fails. A credit account is the one row a mark must not meet and no constraint would catch -
-    the snapshot does not show one opened after it was taken -, so ``--apply`` first locks the accounts against
-    writes: it waits for an open that is under way and then sees its account, and a later open waits for the run and
-    then sees its mark. A failure prints its code or its class, never its message: those name ids, cells and
-    the URL.
+    time: one of the two fails. A mark and a credit account of one payer must not meet, and no constraint would catch
+    them - the snapshot shows neither one written after it was taken -, so ``--apply`` first locks both tables against
+    writes: it waits for a mark or an open that is under way and then sees its row, and a later one waits for the run
+    and then sees what the run wrote. A failure prints its code or its class, never its message: those name ids, cells
+    and the URL.
     """
     try:
         mapping = read_mapping(file)
@@ -548,8 +547,8 @@ async def billing_backfill(file: str, *, apply: bool) -> None:
         raise SystemExit("billing-backfill refused: the database settings cannot be read") from None
     try:
         async with db.session(write=apply, isolation_level="SERIALIZABLE" if apply else "REPEATABLE READ") as session:
-            if apply:  # before the first read, which takes the snapshot, and before any party lock, as an open does
-                await session.execute(text("LOCK TABLE billing.prepaid_account IN SHARE MODE"))
+            if apply:  # before the first read, which takes the snapshot, and before any party lock, as both writes do
+                await session.execute(text("LOCK TABLE billing.manual_payer, billing.prepaid_account IN SHARE MODE"))
             plan = await plan_mapping(session, mapping)
             if apply and not plan.problems:
                 charging = Charging(

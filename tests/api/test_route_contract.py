@@ -177,7 +177,7 @@ PREPAID_ACCOUNT_NOT_SETTLED: Error = (
     billing.PrepaidAccountNotSettledError(INTERNAL),
     409,
     "prepaid_account_not_settled",
-    "A credit account closes, and stays closed, only at balance 0",
+    "A credit account closes only at balance 0",
 )
 UNKNOWN_STUDENT: Error = (billing.UnknownStudentError(INTERNAL), 422, "unknown_student", "Unknown student")
 NOT_QUARTER_HOUR: Error = (
@@ -696,7 +696,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/entries"): _billing(
         "prepaid.add_adjustment",
         PREPAID_ACCOUNT_NOT_FOUND,
-        PREPAID_ACCOUNT_NOT_SETTLED,
+        PREPAID_ACCOUNT_CLOSED,
         json={"amount_cents": -500, "note": "Synthetic correction"},
     ),
     ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/entries/{entry_id}/void"): _billing(
@@ -715,11 +715,19 @@ ROUTES: dict[tuple[str, str], Route] = {
             "prepaid_entry_already_voided",
             "The credit entry is voided already",
         ),
-        PREPAID_ACCOUNT_NOT_SETTLED,
+        PREPAID_ACCOUNT_CLOSED,
         json={"reason": "Synthetic: entered twice"},
     ),
     ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/close"): _billing(
-        "prepaid.close_prepaid_account", PREPAID_ACCOUNT_NOT_FOUND, PREPAID_ACCOUNT_NOT_SETTLED
+        "prepaid.close_prepaid_account",
+        PREPAID_ACCOUNT_NOT_FOUND,
+        (
+            billing.PrepaidAccountChargedAheadError(INTERNAL),
+            409,
+            "prepaid_account_charged_ahead",
+            "A lesson after today is charged to the credit account",
+        ),
+        PREPAID_ACCOUNT_NOT_SETTLED,
     ),
     ("POST", "/api/v1/billing/calendar/aliases"): _billing(
         "calendar_aliases.create_alias",
@@ -996,7 +1004,8 @@ BILLING_SPEC_CATALOG = {
     "LessonAlreadyExistsError", "LessonChargedError", "CalendarAliasAlreadyExistsError",
     "CalendarEventAlreadyAssignedError", "SevdeskContactAlreadyLinkedError", "PreviewOutdatedError",
     "InvoiceStateError", "PayerBilledByHandError", "InvoiceReconcileTooEarlyError",
-    "PrepaidAccountAlreadyOpenError", "PrepaidAccountClosedError", "PrepaidAccountNotSettledError",
+    "PrepaidAccountAlreadyOpenError", "PrepaidAccountChargedAheadError", "PrepaidAccountClosedError",
+    "PrepaidAccountNotSettledError",
     "PrepaidAccountStartsBeforeLastCloseError", "PrepaidEntryAlreadyVoidedError",
     "UnknownStudentError", "RateNotQuarterHourError", "LessonNotBillableError", "CalendarEventNotAssignableError",
     "MixedPayersError", "InvoiceBlockedError", "PrepaidEntryNotVoidableError", "TopupAmountOutOfRangeError",

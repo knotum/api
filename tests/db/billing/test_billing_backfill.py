@@ -41,7 +41,11 @@ from app.core.db.models import (
 from app.core.db.models.base import Base
 from app.core.db.models.schemata import get_schemata
 from app.services.billing import payers, prepaid, rates
-from app.services.billing.errors import PayerBilledByHandError, SevdeskContactAlreadyLinkedError
+from app.services.billing.errors import (
+    PayerBilledByHandError,
+    PrepaidAccountAlreadyOpenError,
+    SevdeskContactAlreadyLinkedError,
+)
 from app.services.crm import companies, parties, persons, relations, roles
 from app.services.crm.errors import PartyInUseError
 from app.services.crm.inputs import StudentRoleData
@@ -732,10 +736,6 @@ async def _another_contact_linked_to_the_payer(session: AsyncSession, world: Rac
     await payers.link_sevdesk_contact(session, world.payer, OTHER_CONTACT)
 
 
-async def _manual_mark_committed(session: AsyncSession, world: RaceWorld) -> None:
-    await payers.put_manual_payer(session, world.payer, note="Marked through the API")
-
-
 async def _student_role_removed(session: AsyncSession, world: RaceWorld) -> None:
     await roles.remove_student_role(session, world.student)
 
@@ -751,7 +751,6 @@ async def _payer_deleted(session: AsyncSession, world: RaceWorld) -> None:
         _rate_committed,
         _files_contact_linked_to_another_party,
         _another_contact_linked_to_the_payer,
-        _manual_mark_committed,
         _student_role_removed,
         _payer_deleted,
     ],
@@ -761,7 +760,7 @@ async def test_a_write_that_collides_with_the_apply_makes_it_write_nothing(
 ):
     """Another transaction commits a write of the API's services after the check and before the write, and it
     collides with what the apply writes: the party row both sides `saved` (a second payer, a role removal), a key the
-    apply's insert meets (a rate, a contact either way, a mark), or a payer deleted under the apply's foreign key. The
+    apply's insert meets (a rate, a contact either way), or a payer deleted under the apply's foreign key. The
     snapshot's write conflict fails the apply as a whole: the database stays as the other transaction left it."""
     _, run = await _race(own_database, monkeypatch, tmp_path, lambda world: [world.full_row()], between)
 
@@ -887,11 +886,11 @@ async def test_a_delete_of_a_checked_student_waits_for_the_apply(own_database: D
         assert list(await look.execute(select(Rate.student_party_id, Rate.cents_per_hour))) == [(student, CENTS)]
 
 
-async def _marked_payer_file(own_database: Database, monkeypatch, tmp_path: Path) -> tuple[uuid.UUID, Path]:
-    """A committed person whom the file, ready to apply, marks as billed by hand."""
+async def _payer_file(own_database: Database, monkeypatch, tmp_path: Path, **billed: object) -> tuple[uuid.UUID, Path]:
+    """A committed person and a file, ready to apply, that gives how they are billed."""
     async with own_database.session() as setup:
         payer = await _person(setup, "P")
-    cells = _row(payer, payer, manual_billing="true")
+    cells = _row(payer, payer, **billed)
     path = tmp_path / "mapping.csv"
     path.write_text(f"{','.join(COLUMNS)}\n{','.join(str(cells.get(column, '')) for column in COLUMNS)}\n")
     url = own_database.engine.url.render_as_string(hide_password=False)
@@ -907,32 +906,61 @@ async def _marks_and_accounts(database: Database) -> tuple[int | None, int | Non
         )
 
 
+async def _apply_while_another_write_waits(
+    database: Database, monkeypatch, path: Path, write: Callable[[AsyncSession], Awaitable[object]]
+) -> asyncio.Task[None]:
+    """Apply the file; ``write`` starts in another transaction between the check and the write, and has to wait."""
+    write_plan = billing_backfill.write_plan
+    writes: list[asyncio.Task[None]] = []
+
+    async def write_elsewhere() -> None:
+        async with database.session() as elsewhere:
+            await write(elsewhere)
+
+    async def write_while_the_other_waits(session: AsyncSession, plan: Any, **charging: Any) -> None:
+        writes.append(asyncio.create_task(write_elsewhere()))
+        await asyncio.sleep(0.5)
+        assert not writes[0].done(), "the other write waits for the apply's table lock"
+        await write_plan(session, plan, **charging)
+
+    monkeypatch.setattr(billing_backfill, "write_plan", write_while_the_other_waits)
+    await billing_backfill.billing_backfill(str(path), apply=True)
+    return writes[0]
+
+
 async def test_an_account_opened_between_the_check_and_the_mark_never_ends_beside_it(
     own_database: Database, monkeypatch, tmp_path: Path
 ):
     """The apply's snapshot cannot show an account opened after it, so the apply locks the accounts first: an open
     waits with no lock on the payer, the run goes through, and the open then finds the mark."""
-    payer, path = await _marked_payer_file(own_database, monkeypatch, tmp_path)
-    write_plan = billing_backfill.write_plan
-    opens: list[asyncio.Task[None]] = []
+    payer, path = await _payer_file(own_database, monkeypatch, tmp_path, manual_billing="true")
 
-    async def open_account() -> None:
-        async with own_database.session() as elsewhere:
-            await prepaid.open_prepaid_account(elsewhere, payer, opened_on=DAY, charging=CHARGING)
-
-    async def write_while_an_open_waits(session: AsyncSession, plan: Any, **charging: Any) -> None:
-        opens.append(asyncio.create_task(open_account()))
-        await asyncio.sleep(0.5)
-        assert not opens[0].done(), "the open waits for the apply's table lock"
-        await write_plan(session, plan, **charging)
-
-    monkeypatch.setattr(billing_backfill, "write_plan", write_while_an_open_waits)
-
-    await billing_backfill.billing_backfill(str(path), apply=True)
+    opening = await _apply_while_another_write_waits(
+        own_database,
+        monkeypatch,
+        path,
+        lambda elsewhere: prepaid.open_prepaid_account(elsewhere, payer, opened_on=DAY, charging=CHARGING),
+    )
 
     with pytest.raises(PayerBilledByHandError):
-        await opens[0]
+        await opening
     assert await _marks_and_accounts(own_database) == (1, 0)
+
+
+async def test_a_mark_set_between_the_check_and_the_open_never_ends_beside_the_account(
+    own_database: Database, monkeypatch, tmp_path: Path
+):
+    """The mirror of the race above: a mark waits with no lock on the payer, the run opens its account, and the mark
+    then finds it. A mark that locked the payer first would deadlock with the run."""
+    payer, path = await _payer_file(own_database, monkeypatch, tmp_path, prepaid_opened_on=DAY)
+
+    marking = await _apply_while_another_write_waits(
+        own_database, monkeypatch, path, lambda elsewhere: payers.put_manual_payer(elsewhere, payer)
+    )
+
+    with pytest.raises(PrepaidAccountAlreadyOpenError):
+        await marking
+    assert await _marks_and_accounts(own_database) == (0, 1)
 
 
 async def test_an_account_opened_while_the_apply_starts_is_a_problem_of_its_row(
@@ -940,7 +968,7 @@ async def test_an_account_opened_while_the_apply_starts_is_a_problem_of_its_row(
 ):
     """The apply waits for an open under way before its first read takes the snapshot, so its check sees the account.
     With the table lock below that read it would mark the payer beside the account."""
-    payer, path = await _marked_payer_file(own_database, monkeypatch, tmp_path)
+    payer, path = await _payer_file(own_database, monkeypatch, tmp_path, manual_billing="true")
 
     async def apply() -> object:
         try:

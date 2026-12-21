@@ -17,7 +17,7 @@ from collections.abc import Collection, Mapping, Set
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy import delete, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -220,7 +220,13 @@ async def put_manual_payer(session: AsyncSession, party_id: uuid.UUID, *, note: 
 
     A payer with an open credit account is ``PrepaidAccountAlreadyOpenError``: its lessons are settled to the account,
     so a payer is one or the other. The party is locked against a racing open (``lock_payer_mode``) before the
-    accounts are read."""
+    accounts are read.
+
+    The first statement takes the table lock the insert would take anyway, as ``open_prepaid_account`` does on its
+    table: ``billing-backfill --apply`` holds the marks against writes and then locks its payers, so a mark that
+    locked the payer first could deadlock with it. Every caller that locks a party before it marks a payer takes that
+    lock first as well."""
+    await session.execute(text("LOCK TABLE billing.manual_payer IN ROW EXCLUSIVE MODE"))
     if not await lock_payer_mode(session, party_id):
         raise PartyNotFoundError(f"No party with id {party_id}")
     if await prepaid_windows(session, [party_id]):
@@ -246,7 +252,10 @@ async def put_manual_payer(session: AsyncSession, party_id: uuid.UUID, *, note: 
 
 
 async def delete_manual_payer(session: AsyncSession, party_id: uuid.UUID) -> None:
-    """Unmark the party; a party that is not marked is left as it is. Never refused: the way to a credit account."""
+    """Unmark the party; a party that is not marked is left as it is. Never refused: the way to a credit account.
+
+    It needs no table lock before the party: it holds the party ``FOR KEY SHARE``, which ``billing-backfill --apply``
+    never waits for."""
     await _require_party(session, party_id)
     await session.execute(delete(ManualPayer).where(ManualPayer.party_id == party_id))
 

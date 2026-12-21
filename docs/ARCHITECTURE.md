@@ -653,15 +653,15 @@ payment page's client, in no role and never vouched.
   anew: the minutes alone or another account keep the frozen rate, a new student, Berlin day or own rate (`_reprices`)
   prices afresh, and a lesson no longer due a charge has it voided; a charge on an invoice is never touched. A charge on
   a closed account is frozen like an invoice's: a write that would void, rebook or re-rate it is
-`prepaid_account_closed`, since
-  an account closes only at balance 0 (decision S). Every account a write would charge, or whose charge it would void or
-  rebook, is read `FOR KEY SHARE` and checked again before anything is written (`_hold`), so a write racing a close
-  (`close_prepaid_account`, `FOR UPDATE`) either commits before the close reads the balance or finds the account closed - a tick then
-  charges nothing, a correction is refused; the insert is `ON CONFLICT DO NOTHING` on `uq_lesson_charge_active`. `POST
-  /billing/prepaid-accounts` and `POST /billing/prepaid-accounts/{account_id}/settle` (`settle_account`) charge the
-  lessons in the window that have none - billable, the account's payer, from `opened_on` on, locked `FOR UPDATE` in id
-  order - and answer them as `charged_lesson_ids`; a closed account charges nothing. A lesson charged to an account is
-  not open: no list, block, preview or create takes it.
+  `prepaid_account_closed`, since an account closes only at balance 0 (decision S). Every account a write would charge,
+  or whose charge it would void or rebook, is read `FOR KEY SHARE` and checked again before anything is written
+  (`_hold`), so a write racing a close (`close_prepaid_account`, `FOR UPDATE`) either commits before the close reads the
+  balance or finds the account closed - a tick then charges nothing, a correction is refused; the insert is `ON CONFLICT
+  DO NOTHING` on `uq_lesson_charge_active`. `POST /billing/prepaid-accounts` and `POST
+  /billing/prepaid-accounts/{account_id}/settle` (`settle_account`) charge the lessons in the window that have none -
+  billable, the account's payer, from `opened_on` on, locked `FOR UPDATE` in id order - and answer them as
+  `charged_lesson_ids`; a closed account charges nothing. A lesson charged to an account is not open: no list, block,
+  preview or create takes it.
 - **Statement, adjustments and close.** `GET /billing/prepaid-accounts/{account_id}/statement` (`prepaid_statement` in
   `statement.py`) reads an account's entries and charges in one SQL statement - a `UNION ALL` ordered by day (an
   entry's `effective_on`, a charge's lesson's Berlin day), credits first, then `created_at` and `id`, with the running
@@ -672,11 +672,12 @@ payment page's client, in no role and never vouched.
   `tests/billing/scenarios/statements/` pin it. `POST .../entries` (`add_adjustment`) posts an adjustment with its note,
   `POST .../entries/{entry_id}/void` (`void_adjustment`) voids one - only an adjustment: a top-up's credit or a lesson's
   charge is `prepaid_entry_not_voidable`; both hold the account `FOR KEY SHARE` like a tick and refuse a closed account
-  (`prepaid_account_not_settled`). `POST .../close` (`close_prepaid_account`) takes the account `FOR UPDATE`, reads the
-  balance in a statement of its own after it - a subquery in the locking statement would read the snapshot from before
-  the wait -, refuses any balance but 0 (`prepaid_account_not_settled`) and sets `closed_on` to the latest of the
-  Berlin day, `opened_on` and the day after the last charged lesson; it locks no lesson and settles nothing, so it
-  cannot deadlock with a tick.
+  (`prepaid_account_closed`). `POST .../close` (`close_prepaid_account`) takes the account `FOR UPDATE`, reads its
+  last charged lesson and its balance in statements of their own after it - a subquery in the locking statement would
+  read the snapshot from before the wait -, refuses a lesson charged after today (`prepaid_account_charged_ahead`), then
+  any balance but 0 (`prepaid_account_not_settled`), and sets `closed_on` to the Berlin day - the next one if a lesson
+  of today is charged - or to `opened_on`, if that is later; it locks no lesson and settles nothing, so it cannot
+  deadlock with a tick.
   `ck_prepaid_account_window` holds `closed_on` on or after `opened_on`. `just billing-backfill` opens credit accounts
   from its columns `prepaid_opened_on` and `default_topup_cents`, with no opening balance (decision U); the lessons
   an opening charges it reports as a count (`prepaid_charges`, `count_unsettled` in a dry run).
@@ -718,12 +719,13 @@ payment page's client, in no role and never vouched.
   its insert meets, a payer deleted under its foreign key - fails the run ("run it again"), caught by the snapshot's
   write conflicts; one that collides with nothing ends as if it had come right after the run, and nothing is
   overwritten. `SERIALIZABLE` adds the protection against a second backfill at the same time, and a table lock on
-  `billing.prepaid_account` taken before the snapshot makes an account opened meanwhile wait, since the snapshot would
-  not show it, and the run wait for one being opened. It only adds - a row that contradicts the database is a problem,
-  never an update - so a second run changes no row. The output holds counts, line numbers and reason codes, never an id,
-  a cell, the path or the database URL - a failure prints its error code or class, never its message; before it
-  connects, it prints the smallest and the largest rate of the file in euros per hour (`Mapping.lines`). The payer
-  already stored on a lesson (PD1) is not touched.
+  `billing.manual_payer` and `billing.prepaid_account`, in that order and taken before the snapshot, makes a mark set or
+  an account opened meanwhile wait, since the snapshot would not show it, and the run wait for one under way
+  (`put_manual_payer` and `open_prepaid_account` lock their table before the payer, so neither deadlocks with it). It
+  only adds - a row that contradicts the database is a problem, never an update - so a second run changes no row. The
+  output holds counts, line numbers and reason codes, never an id, a cell, the path or the database URL - a failure
+  prints its error code or class, never its message; before it connects, it prints the smallest and the largest rate of
+  the file in euros per hour (`Mapping.lines`). The payer already stored on a lesson (PD1) is not touched.
 - **Errors.** The catalog is closed (the spec's "Error catalog"); its classes live in `app/services/billing/errors.py`
   and are pinned per route by `tests/api/test_route_contract.py`.
 

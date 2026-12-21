@@ -27,6 +27,7 @@ from app.services.billing import lessons, prepaid
 from app.services.billing.errors import (
     LessonAlreadyExistsError,
     LessonChargedError,
+    PrepaidAccountChargedAheadError,
     PrepaidAccountClosedError,
     PrepaidAccountNotSettledError,
     UnknownStudentError,
@@ -271,6 +272,8 @@ async def test_two_overlapping_ticks_charge_the_lesson_once(db: Database, studen
         pytest.param("tick", "write", False, [True], None, id="tick before the close"),
         pytest.param("untick", "close", True, [True], True, id="untick after the close"),
         pytest.param("untick", "write", False, [False], True, id="untick before the close"),
+        pytest.param("move", "close", True, [True], True, id="move after the close"),
+        pytest.param("move", "write", False, [True], True, id="move past today before the close"),
         pytest.param("void", "close", True, [True], True, id="void after the close"),
         pytest.param("void", "write", False, [True], False, id="void before the close"),
         pytest.param("adjust", "close", True, [], None, id="adjust after the close"),
@@ -288,13 +291,14 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
 ):
     """The close (`close_prepaid_account`) takes the account `FOR UPDATE`, then reads its balance in a statement of
     its own. A write that meets a close under way waits for it and finds the account closed: a tick charges nothing -
-    its lesson routes to the invoice -, an untick is `prepaid_account_closed`, and an adjustment or the void of one
-    `prepaid_account_not_settled`, and the closed account stays at 0. A close that meets a write under way waits for
-    it, reads the balance the write left and is `prepaid_account_not_settled`. Before an untick or a void, the account
-    holds the lesson's charge and an adjustment that settles it."""
+    its lesson routes to the invoice -, an untick, a move, an adjustment and the void of one are
+    `prepaid_account_closed`, and the closed account stays at 0. A close that meets a write under way waits for it,
+    reads what the write left and is `prepaid_account_not_settled` - or `prepaid_account_charged_ahead`, when the write
+    moved the lesson past today at the same price. Before an untick, a move or a void, the account holds the lesson's
+    charge and an adjustment that settles it."""
     account_id, lesson_id = await _prepaid_lesson(db, students[0])
     entry_id = None
-    if write in ("untick", "void"):
+    if write in ("untick", "move", "void"):
         async with db.session() as setup:
             await _tick(setup, lesson_id)
             entry = await prepaid.add_adjustment(
@@ -316,15 +320,14 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
         elif write == "void":
             assert entry_id is not None
             await prepaid.void_adjustment(writing, account_id, entry_id, reason="Synthetic")
+        elif write == "move":
+            moved = datetime(2026, 4, 2, 15, tzinfo=UTC)
+            await lessons.update_lesson(writing, lesson_id, starts_at=moved, charging=CHARGING)
         else:
             status = LessonStatus.HELD if write == "tick" else LessonStatus.PLANNED
             await lessons.update_lesson(writing, lesson_id, status=status, charging=CHARGING)
 
-    refused = {
-        "untick": PrepaidAccountClosedError,
-        "void": PrepaidAccountNotSettledError,
-        "adjust": PrepaidAccountNotSettledError,
-    }
+    refusal = PrepaidAccountChargedAheadError if write == "move" else PrepaidAccountNotSettledError
     try:
         if first == "close":
             await close()
@@ -336,11 +339,11 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
         assert not pending.done(), "the second waits for the first"
 
         await (closing if first == "close" else writing).commit()
-        if first == "close" and write in refused:
-            with pytest.raises(refused[write]):
+        if first == "close" and write != "tick":
+            with pytest.raises(PrepaidAccountClosedError):
                 await asyncio.wait_for(pending, timeout=10)
         elif first == "write":
-            with pytest.raises(PrepaidAccountNotSettledError):
+            with pytest.raises(refusal):
                 await asyncio.wait_for(pending, timeout=10)
         else:
             await asyncio.wait_for(pending, timeout=10)
@@ -359,6 +362,6 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
     assert (account.closed_on is not None) == closed
     assert [active for _, active in await _charges(db, lesson_id)] == charges
     assert active is credit
-    assert (balance == 0) == closed
+    assert (balance == 0) == (closed or write == "move")
     if write == "tick" and first == "close":
         assert (read.route.value, read.prepaid_account_id) == ("invoice", None)

@@ -10,6 +10,8 @@ from app.services.billing.berlin import berlin_day
 from app.services.billing.errors import (
     PayerBilledByHandError,
     PrepaidAccountAlreadyOpenError,
+    PrepaidAccountChargedAheadError,
+    PrepaidAccountClosedError,
     PrepaidAccountNotFoundError,
     PrepaidAccountNotSettledError,
     PrepaidAccountStartsBeforeLastCloseError,
@@ -140,14 +142,14 @@ async def get_prepaid_statement(
 @router.post(
     "/{account_id}/entries",
     status_code=status.HTTP_201_CREATED,
-    responses=error_responses(PrepaidAccountNotFoundError, PrepaidAccountNotSettledError),
+    responses=error_responses(PrepaidAccountNotFoundError, PrepaidAccountClosedError),
 )
 async def add_prepaid_adjustment(
     account_id: AccountId, request: PrepaidAdjustmentRequest, session: DBSession, principal: BillingWriter
 ) -> PrepaidEntryResponse:
     """Post an adjustment to an open credit account: a correction by hand with its sign and a mandatory note, the one
     way to correct a balance. A top-up invoice written by hand in sevDesk is entered this way, named in the note. A
-    closed account stays at balance 0: an adjustment to it is `prepaid_account_not_settled`."""
+    closed account stays at balance 0: an adjustment to it is `prepaid_account_closed`."""
     entry = await prepaid_service.add_adjustment(
         session,
         account_id,
@@ -168,7 +170,7 @@ async def add_prepaid_adjustment(
         PrepaidEntryNotFoundError,
         PrepaidEntryNotVoidableError,
         PrepaidEntryAlreadyVoidedError,
-        PrepaidAccountNotSettledError,
+        PrepaidAccountClosedError,
     ),
 )
 async def void_prepaid_entry(
@@ -177,7 +179,7 @@ async def void_prepaid_entry(
     """Void an adjustment of an open credit account: it stops counting, and the row stays with its reason. Only an
     adjustment is voided here: a top-up's credit or a lesson's charge - by the `id` the statement shows - is
     `prepaid_entry_not_voidable`; it follows its invoice or its lesson. On a closed account it is
-    `prepaid_account_not_settled`."""
+    `prepaid_account_closed`."""
     entry = await prepaid_service.void_adjustment(session, account_id, entry_id, reason=request.reason)
     return PrepaidEntryResponse.from_model(entry)
 
@@ -185,13 +187,16 @@ async def void_prepaid_entry(
 @router.post(
     "/{account_id}/close",
     dependencies=[require_scopes(Scope.BILLING_WRITE)],
-    responses=error_responses(PrepaidAccountNotFoundError, PrepaidAccountNotSettledError),
+    responses=error_responses(
+        PrepaidAccountNotFoundError, PrepaidAccountChargedAheadError, PrepaidAccountNotSettledError
+    ),
 )
 async def close_prepaid_account(account_id: AccountId, session: DBSession) -> PrepaidAccountResponse:
-    """Close a credit account at balance 0; any other balance is `prepaid_account_not_settled` - settle a minus with a
-    top-up or an adjustment first. `closed_on` becomes the latest of today in `Europe/Berlin`, the day the account
-    opened, and the day after the account's last charged lesson. From then on the payer's lessons go to the invoice,
-    those found later inside the closed window included, and a new account may open on or after `closed_on`. A closed
-    account is answered as it is."""
+    """Close a credit account at balance 0. While a lesson after today in `Europe/Berlin` is charged to it, the close
+    is `prepaid_account_charged_ahead`: untick the lesson, or wait for its day. Any balance other than 0 is
+    `prepaid_account_not_settled`: settle it with an adjustment or, a minus, with a top-up. `closed_on` becomes today -
+    tomorrow if a lesson of today is charged - or the day the account opens, if that is later. From then on the
+    payer's lessons go to the invoice, those found later inside the closed window included, and a new account may open
+    on or after `closed_on`. A closed account is answered as it is."""
     account = await prepaid_service.close_prepaid_account(session, account_id, today=berlin_day(datetime.now(UTC)))
     return PrepaidAccountResponse.from_model(await prepaid_service.prepaid_account_read(session, account.id))

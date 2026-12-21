@@ -59,6 +59,7 @@ from .charges import active_charge
 from .errors import (
     PayerBilledByHandError,
     PrepaidAccountAlreadyOpenError,
+    PrepaidAccountChargedAheadError,
     PrepaidAccountClosedError,
     PrepaidAccountNotFoundError,
     PrepaidAccountNotSettledError,
@@ -416,13 +417,13 @@ async def add_adjustment(
     """Post an adjustment - a manual correction with a sign and its note (PD12) - to an open account.
 
     The account is held ``FOR KEY SHARE`` and checked, as a tick holds it: a close under way makes this wait, and a
-    closed account is ``PrepaidAccountNotSettledError`` - it stays at balance 0 (decision S). An unknown id is
+    closed account is ``PrepaidAccountClosedError`` - it stays at balance 0 (decision S). An unknown id is
     ``PrepaidAccountNotFoundError``."""
     account = (await _hold(session, [account_id])).get(account_id)
     if account is None:
         raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
     if account.closed_on is not None:
-        raise PrepaidAccountNotSettledError(f"Credit account {account_id} is closed")
+        raise PrepaidAccountClosedError(f"Credit account {account_id} is closed")
     entry = PrepaidEntry(
         prepaid_account_id=account_id,
         kind=PrepaidEntryKind.ADJUSTMENT,
@@ -447,7 +448,7 @@ async def void_adjustment(
 
     The account is held ``FOR KEY SHARE`` and the entry ``FOR UPDATE``: a close under way makes this wait, and two voids
     of one entry run one after the other - the second is ``PrepaidEntryAlreadyVoidedError``. On a closed account it is
-    ``PrepaidAccountNotSettledError``."""
+    ``PrepaidAccountClosedError``."""
     account = (await _hold(session, [account_id])).get(account_id)
     if account is None:
         raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
@@ -468,7 +469,7 @@ async def void_adjustment(
     if entry.voided_at is not None:
         raise PrepaidEntryAlreadyVoidedError(f"Credit entry {entry_id} is voided already")
     if account.closed_on is not None:
-        raise PrepaidAccountNotSettledError(f"Credit account {account_id} is closed")
+        raise PrepaidAccountClosedError(f"Credit account {account_id} is closed")
     entry.voided_at = func.now()
     entry.void_reason = reason
     await session.flush()
@@ -477,20 +478,23 @@ async def void_adjustment(
 
 
 async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *, today: date) -> PrepaidAccount:
-    """Close the account at balance 0 (decision S); any other balance is ``PrepaidAccountNotSettledError``, and an
-    unknown id ``PrepaidAccountNotFoundError``. A closed account is answered as it is.
+    """Close the account at balance 0 (decision S). An active charge on a lesson after the Berlin day ``today`` is
+    ``PrepaidAccountChargedAheadError`` - asked first, since unticking that lesson changes the balance -, a balance
+    other than 0 ``PrepaidAccountNotSettledError``, and an unknown id ``PrepaidAccountNotFoundError``. A closed account
+    is answered as it is.
 
-    ``closed_on`` is the first day after the window, the latest of: the Berlin day ``today``; ``opened_on``, if the
-    account opens later; and the day after the Berlin day of the last lesson charged to it, so the window holds
-    every lesson that counts on it, as ``_priced_as_charged`` reads it. An entry places no bound: it routes nothing.
-    From the close on, the payer's lessons go to the invoice, those found later inside the window included: a closed
-    account routes nothing (``prepaid_windows``).
+    ``closed_on`` is the first day after the window: ``today``, or ``opened_on`` if the account opens later, or
+    tomorrow if a lesson of today is charged to it, so the window holds every lesson that counts on it, as
+    ``_priced_as_charged`` reads it. An entry places no bound: it routes nothing. From the close on, the payer's
+    lessons go to the invoice, those found later inside the window included: a closed account routes nothing
+    (``prepaid_windows``).
 
-    The account is taken ``FOR UPDATE`` first, and the balance is read in a statement of its own after it: a write that
-    holds the account ``FOR KEY SHARE`` - a tick, a correction, an adjustment or its void - commits before the close
-    reads the balance, or waits for it and finds the account closed. A scalar subquery inside the ``SELECT ... FOR
-    UPDATE`` would read the snapshot from before the wait. Nothing here locks a lesson, so no tick deadlocks with it:
-    the close settles nothing (``settle_account``) - a lesson still due a charge goes to the invoice."""
+    The account is taken ``FOR UPDATE`` first, and the last charged lesson and the balance are read in statements of
+    their own after it: a write that holds the account ``FOR KEY SHARE`` - a tick, a correction, an adjustment or its
+    void - commits before the close reads them, or waits for it and finds the account closed. A scalar subquery inside
+    the ``SELECT ... FOR UPDATE`` would read the snapshot from before the wait. Nothing here locks a lesson, so no tick
+    deadlocks with it: the close settles nothing (``settle_account``) - a lesson still due a charge goes to the
+    invoice."""
     account = await session.scalar(
         select(PrepaidAccount)
         .where(PrepaidAccount.id == account_id)
@@ -501,16 +505,18 @@ async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *,
         raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
     if account.closed_on is not None:
         return account
-    balance = await session.scalar(select(balance_cents()).where(PrepaidAccount.id == account_id))
-    if balance != 0:
-        raise PrepaidAccountNotSettledError(f"Credit account {account_id} is not at balance 0")
     last_start = await session.scalar(
         select(func.max(Lesson.starts_at))
         .join(LessonCharge, LessonCharge.lesson_id == Lesson.id)
         .where(LessonCharge.prepaid_account_id == account_id, LessonCharge.voided_at.is_(None))
     )
-    after_lessons = [] if last_start is None else [berlin_day(last_start) + timedelta(days=1)]
-    account.closed_on = max([today, account.opened_on, *after_lessons])
+    last_day = None if last_start is None else berlin_day(last_start)
+    if last_day is not None and last_day > today:
+        raise PrepaidAccountChargedAheadError(f"Credit account {account_id} holds a charge after {today}")
+    balance = await session.scalar(select(balance_cents()).where(PrepaidAccount.id == account_id))
+    if balance != 0:
+        raise PrepaidAccountNotSettledError(f"Credit account {account_id} is not at balance 0")
+    account.closed_on = max(today + timedelta(days=1) if last_day == today else today, account.opened_on)
     await session.flush()
     return account
 

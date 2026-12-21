@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import inspect
+from sqlalchemy import func, inspect, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import (
@@ -31,7 +31,8 @@ from app.core.db.models import (
 )
 from app.core.db.models.billing.base import BillingBase
 from app.services.billing import prepaid
-from app.services.billing.berlin import berlin_day
+from app.services.billing.berlin import berlin_day, berlin_midnight
+from app.services.billing.errors import PrepaidAccountChargedAheadError
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
 from tests.billing.scenarios.statement_schema import Input, Statement, StatementScenario
@@ -262,15 +263,17 @@ async def test_the_balance_is_a_sum_of_the_rows_that_count_and_no_column_stores_
     ("today", "lesson_day", "closed_on"),
     [
         pytest.param(date(2026, 12, 1), date(2026, 11, 10), date(2026, 12, 1), id="today"),
-        pytest.param(date(2026, 11, 5), date(2026, 11, 10), date(2026, 11, 11), id="after its last lesson"),
+        pytest.param(date(2026, 11, 10), date(2026, 11, 10), date(2026, 11, 11), id="after a lesson of today"),
+        pytest.param(date(2026, 11, 9), date(2026, 11, 10), None, id="charged ahead"),
         pytest.param(date(2026, 10, 20), None, date(2026, 11, 1), id="the day it opened"),
     ],
 )
-async def test_the_close_ends_the_window_today_or_after_every_charged_lesson(
-    session: AsyncSession, today: date, lesson_day: date | None, closed_on: date
+async def test_the_close_ends_the_window_today_or_after_a_lesson_of_today(
+    session: AsyncSession, today: date, lesson_day: date | None, closed_on: date | None
 ):
-    """`closed_on` is today, or later when the account opened later or a lesson charged to it lies on or after today:
-    the window holds every charged lesson, and `ck_prepaid_account_window` holds."""
+    """`closed_on` is today, or later when the account opens later or a lesson of today is charged to it: the window
+    holds every charged lesson, and `ck_prepaid_account_window` holds. A lesson charged on a later Berlin day refuses
+    the close, whatever the balance; unticked - here its charge voided with the adjustment -, it no longer does."""
     payer, (student,) = await _family(session, ("Student", "A"))
     account = PrepaidAccount(payer_party_id=payer, opened_on=date(2026, 11, 1))
     session.add(account)
@@ -279,7 +282,7 @@ async def test_the_close_ends_the_window_today_or_after_every_charged_lesson(
         lesson = Lesson(
             student_party_id=student,
             subject="Mathe",
-            starts_at=datetime(lesson_day.year, lesson_day.month, lesson_day.day, 15, tzinfo=UTC),
+            starts_at=berlin_midnight(lesson_day).astimezone(UTC),
             minutes=60,
             status=LessonStatus.HELD,
             billable=True,
@@ -288,10 +291,20 @@ async def test_the_close_ends_the_window_today_or_after_every_charged_lesson(
         session.add(lesson)
         await session.flush()
         await prepaid.settle_prepaid(session, lesson, charging=prepaid.Charging(3000, *BY.values()))
+        if closed_on is None:  # at a minus, too: unticking comes before settling it
+            with pytest.raises(PrepaidAccountChargedAheadError):
+                await prepaid.close_prepaid_account(session, account.id, today=today)
         await prepaid.add_adjustment(
             session, account.id, amount_cents=3000, note="Synthetic", effective_on=date(2026, 11, 2), **BY
         )
 
+    if closed_on is None:
+        with pytest.raises(PrepaidAccountChargedAheadError):
+            await prepaid.close_prepaid_account(session, account.id, today=today)
+        assert account.closed_on is None
+        await session.execute(update(LessonCharge).values(voided_at=func.now(), void_reason="unticked"))
+        await session.execute(update(PrepaidEntry).values(voided_at=func.now(), void_reason="Synthetic"))
+        closed_on = today
     closed = await prepaid.close_prepaid_account(session, account.id, today=today)
 
     assert closed.closed_on == closed_on
@@ -300,7 +313,7 @@ async def test_the_close_ends_the_window_today_or_after_every_charged_lesson(
 async def test_close_needs_balance_0_and_lessons_after_it_go_to_the_invoice(client: AsyncClient, session: AsyncSession):
     """Decision S: a close at a balance other than 0 is `prepaid_account_not_settled` and changes nothing; at 0 it
     closes, a second close answers the account as it is, and the closed account stays at 0 - an adjustment or its void
-    is `prepaid_account_not_settled`. Afterwards a lesson found inside the closed window and one after it go to the
+    is `prepaid_account_closed`. Afterwards a lesson found inside the closed window and one after it go to the
     invoice: nothing charges them to the account."""
     payer, (student,) = await _family(session, ("Student", "A"))
     account = (await client.post("/prepaid-accounts", json={"payer_id": str(payer), "opened_on": "2026-11-01"})).json()
@@ -334,7 +347,7 @@ async def test_close_needs_balance_0_and_lessons_after_it_go_to_the_invoice(clie
     )
     assert again.json() == closed.json()
     assert [(response.status_code, response.json()["code"]) for response in refused] == [
-        (409, "prepaid_account_not_settled")
+        (409, "prepaid_account_closed")
     ] * 2
     assert [(lesson["route"], lesson["prepaid_account_id"]) for lesson in (found_later, after)] == [
         ("invoice", None)

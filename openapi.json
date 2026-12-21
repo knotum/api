@@ -15953,7 +15953,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/close": {
       "post": {
-        "description": "Close a credit account at balance 0; any other balance is `prepaid_account_not_settled` - settle a minus with a\ntop-up or an adjustment first. `closed_on` becomes the latest of today in `Europe/Berlin`, the day the account\nopened, and the day after the account's last charged lesson. From then on the payer's lessons go to the invoice,\nthose found later inside the closed window included, and a new account may open on or after `closed_on`. A closed\naccount is answered as it is.",
+        "description": "Close a credit account at balance 0. While a lesson after today in `Europe/Berlin` is charged to it, the close\nis `prepaid_account_charged_ahead`: untick the lesson, or wait for its day. Any balance other than 0 is\n`prepaid_account_not_settled`: settle it with an adjustment or, a minus, with a top-up. `closed_on` becomes today -\ntomorrow if a lesson of today is charged - or the day the account opens, if that is later. From then on the\npayer's lessons go to the invoice, those found later inside the closed window included, and a new account may open\non or after `closed_on`. A closed account is answered as it is.",
         "operationId": "billing_close_prepaid_account",
         "parameters": [
           {
@@ -16047,10 +16047,16 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "prepaid_account_charged_ahead": {
+                    "value": {
+                      "code": "prepaid_account_charged_ahead",
+                      "detail": "A lesson after today is charged to the credit account"
+                    }
+                  },
                   "prepaid_account_not_settled": {
                     "value": {
                       "code": "prepaid_account_not_settled",
-                      "detail": "A credit account closes, and stays closed, only at balance 0"
+                      "detail": "A credit account closes only at balance 0"
                     }
                   }
                 },
@@ -16059,7 +16065,7 @@
                 }
               }
             },
-            "description": "A credit account closes, and stays closed, only at balance 0"
+            "description": "A lesson after today is charged to the credit account / A credit account closes only at balance 0"
           },
           "422": {
             "content": {
@@ -16101,7 +16107,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/entries": {
       "post": {
-        "description": "Post an adjustment to an open credit account: a correction by hand with its sign and a mandatory note, the one\nway to correct a balance. A top-up invoice written by hand in sevDesk is entered this way, named in the note. A\nclosed account stays at balance 0: an adjustment to it is `prepaid_account_not_settled`.",
+        "description": "Post an adjustment to an open credit account: a correction by hand with its sign and a mandatory note, the one\nway to correct a balance. A top-up invoice written by hand in sevDesk is entered this way, named in the note. A\nclosed account stays at balance 0: an adjustment to it is `prepaid_account_closed`.",
         "operationId": "billing_add_prepaid_adjustment",
         "parameters": [
           {
@@ -16205,10 +16211,10 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "prepaid_account_not_settled": {
+                  "prepaid_account_closed": {
                     "value": {
-                      "code": "prepaid_account_not_settled",
-                      "detail": "A credit account closes, and stays closed, only at balance 0"
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
                     }
                   }
                 },
@@ -16217,7 +16223,7 @@
                 }
               }
             },
-            "description": "A credit account closes, and stays closed, only at balance 0"
+            "description": "The credit account is closed"
           },
           "422": {
             "content": {
@@ -16259,7 +16265,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/entries/{entry_id}/void": {
       "post": {
-        "description": "Void an adjustment of an open credit account: it stops counting, and the row stays with its reason. Only an\nadjustment is voided here: a top-up's credit or a lesson's charge - by the `id` the statement shows - is\n`prepaid_entry_not_voidable`; it follows its invoice or its lesson. On a closed account it is\n`prepaid_account_not_settled`.",
+        "description": "Void an adjustment of an open credit account: it stops counting, and the row stays with its reason. Only an\nadjustment is voided here: a top-up's credit or a lesson's charge - by the `id` the statement shows - is\n`prepaid_entry_not_voidable`; it follows its invoice or its lesson. On a closed account it is\n`prepaid_account_closed`.",
         "operationId": "billing_void_prepaid_entry",
         "parameters": [
           {
@@ -16384,10 +16390,10 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "prepaid_account_not_settled": {
+                  "prepaid_account_closed": {
                     "value": {
-                      "code": "prepaid_account_not_settled",
-                      "detail": "A credit account closes, and stays closed, only at balance 0"
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
                     }
                   },
                   "prepaid_entry_already_voided": {
@@ -16402,7 +16408,7 @@
                 }
               }
             },
-            "description": "The credit entry is voided already / A credit account closes, and stays closed, only at balance 0"
+            "description": "The credit entry is voided already / The credit account is closed"
           },
           "422": {
             "content": {

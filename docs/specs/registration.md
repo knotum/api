@@ -513,9 +513,10 @@ sevdesk_contact_already_linked`.
    for `prepaid` (RG-7). A reused payer is billed by hand or has an open credit account, never both
    ([`billing.md`](billing.md#credit-accounts)): `manual` for one with an open account is billing's `409
    prepaid_account_already_open`, `prepaid` for one billed by hand its `409 payer_billed_by_hand`, both declared on the
-   route; nothing is written. A take-over that may open an account takes `LOCK TABLE billing.prepaid_account IN ROW
-   EXCLUSIVE MODE` before step 2 locks a party, as `open_prepaid_account` does: `just billing-backfill` locks that table
-   before its parties, and the other order could deadlock. _Amended 2026-12-21._
+   route; nothing is written. Before step 2 locks a party, the take-over takes the table lock of its billing mode, `IN
+   ROW EXCLUSIVE MODE`: `billing.manual_payer` for `manual`, as `put_manual_payer` does, `billing.prepaid_account` for
+   `prepaid`, as `open_prepaid_account` does. `just billing-backfill` locks both tables before its parties, and the
+   other order could deadlock. _Amended 2026-12-21._
 6. `link_sevdesk_contact` for `link`.
 7. The registration: `taken_over`, `closed_at`, the three party ids.
 8. Commit.
