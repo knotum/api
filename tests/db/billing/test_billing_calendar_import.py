@@ -345,7 +345,7 @@ async def test_a_cancellation_taken_back_before_an_import_is_flagged_only_if_its
     """BIL-26: no import saw the category while the lesson was `cancelled`, and none cancels it again."""
     lesson_id, start, title = await _settled(session, fake, run, before)
     for status in (LessonStatus.CANCELLED, *statuses):
-        await lessons.update_lesson(session, lesson_id, status=status, decided=True)
+        await lessons.update_lesson(session, lesson_id, status=status, decided=True, charging=CHARGING)
 
     answer_view(fake, [graph_event("lesson", title, start, categories=categories)])
     flags = [(await run(*ONE_DAY)).changed for _ in range(2)]
@@ -497,7 +497,7 @@ async def test_a_lesson_that_outlived_its_appointment_stays_and_only_a_dismiss_c
             if step is DISMISS:
                 await calendar.dismiss_event(session, (await _event(session, G2_MOVED)).id)
             else:
-                await lessons.update_lesson(session, lesson_id, **step)
+                await lessons.update_lesson(session, lesson_id, charging=CHARGING, **step)
 
     await new_student(session, MAX)
     first_read = fixture_events("g2-series-first-read")

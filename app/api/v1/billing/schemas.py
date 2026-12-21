@@ -422,7 +422,7 @@ class CancellationPreview(ApiModel):
 
 
 class LessonQuoteRequest(ApiModel):
-    """Body of `POST /lessons/quote`: a lesson not yet added."""
+    """Body of `POST /lessons/quote`: a lesson not yet added, or - with `lesson_id` - an edit not yet saved."""
 
     student_id: uuid.UUID
     """ID of a party holding the student role."""
@@ -431,26 +431,31 @@ class LessonQuoteRequest(ApiModel):
     the student's rate and the route."""
     minutes: Minutes
     """The duration, a multiple of 15."""
-    rate_cents_per_hour: CentsPerHour | None = None
-    """The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the
-    default. For a lesson that exists, send its read's `own_rate_cents_per_hour`, never its resolved
-    `rate_cents_per_hour`."""
+    rate_cents_per_hour: CentsPerHour | None | MISSING = MISSING
+    """The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it, or send `null`, for the student's
+    rate or the default. With `lesson_id` it is read as by `PATCH /lessons/{lesson_id}`: omitted it keeps the lesson's
+    own rate, `null` clears it. Never send a read's resolved `rate_cents_per_hour`."""
+    lesson_id: uuid.UUID | None = None
+    """The lesson an edit would change: the quote is then what `PATCH /lessons/{lesson_id}` with these values would
+    leave it at."""
 
 
 class LessonQuote(ApiModel):
-    """What a lesson would have, were it added now. Nothing is stored; the amount is never sent back - an own rate is
-    the only override."""
+    """What a lesson would have, were it added or edited now. Nothing is stored; the amount is never sent back - an own
+    rate is the only override."""
 
     rate_cents_per_hour: int
-    """The rate in cents per hour: the own rate sent, else the student's rate valid on the Berlin day of `starts_at`,
-    else the default."""
+    """The rate in cents per hour: the own rate, else the student's rate valid on the Berlin day of `starts_at`, else
+    the default. A lesson charged to a credit account keeps the rate frozen on its charge while its student, Berlin day
+    and own rate stay."""
     rate_source: RateSource
-    """Where the rate comes from: `lesson` (the own rate sent), `student` or `default`."""
+    """Where the rate comes from: `lesson` (the own rate), `student` or `default`."""
     amount_cents: int
     """The amount in cents: `minutes // 15 * (rate_cents_per_hour // 4)`, as the invoice preview would freeze it."""
     payer_id: uuid.UUID | None
     """ID of the student's payer as the CRM resolves it now: the one party that pays for the student, else the
-    student; `null` when several parties do."""
+    student; `null` when several parties do. A billable lesson whose student and Berlin day stay keeps its stored
+    payer."""
     payer_name: str | None
     """The payer's display name, as the CRM shows it; `null` without a payer."""
     route: LessonRoute

@@ -529,10 +529,11 @@ payment page's client, in no role and never vouched.
   `own_rate_cents_per_hour` - what the writes' `rate_cents_per_hour` sets -, the route - the path the lesson takes while
   it has no active charge; a charged lesson's `invoice_id` or `prepaid_account_id` says where it was billed - and the
   active charge's `invoice_id` or `prepaid_account_id`. `POST /billing/lessons/quote` (`quote_lesson`, `billing:read`)
-  prices a lesson not yet added the same way, with the payer the CRM resolves now and its route; the cancellation
-  preview takes the lesson read's amount. None of them stores anything or calls sevDesk. `GET /billing/subjects` pages
-  the labels of `part_ids` - the configuration the preview checks `subject_without_part` against, so in the fake mode
-  without `SEVDESK__PART_IDS` the fake's.
+  prices a lesson not yet added the same way, with the payer the CRM resolves now and its route - with `lesson_id`, what
+  `update_lesson` would leave that lesson at, by the write's own rules (`_reprices`, `price_after_edit` in
+  `prepaid.py`); the cancellation preview takes the lesson read's amount. None of them stores anything or calls sevDesk.
+  `GET /billing/subjects` pages the labels of `part_ids` - the configuration the preview checks `subject_without_part`
+  against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its one
   writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
@@ -635,15 +636,15 @@ payment page's client, in no role and never vouched.
   window routed it, at the rate `resolve_rate` gives - never refused for lack of credit. A correction voids and books
   anew: the minutes alone or another account keep the frozen rate, a new student, Berlin day or own rate (`_reprices`)
   prices afresh, and a lesson no longer due a charge has it voided; a charge on an invoice is never touched. A charge on
-  a closed account is frozen like an invoice's: a write that would void, rebook or re-rate it is `lesson_charged`, since
-  an account closes only at balance 0 (decision S). Every account a write would charge, or whose charge it would void or
-  rebook, is read `FOR KEY SHARE` and checked again before anything is written (`_hold`), so a write racing a close
-  (SFP-1c, `FOR UPDATE`) either commits before the close reads the balance or finds the account closed - a tick then
-  charges nothing, a correction is refused; the insert is `ON CONFLICT DO NOTHING` on `uq_lesson_charge_active`. `POST
-  /billing/prepaid-accounts` and `POST /billing/prepaid-accounts/{account_id}/settle` (`settle_account`) charge the
-  lessons in the window that have none - billable, the account's payer, from `opened_on` on, locked `FOR UPDATE` in id
-  order - and answer them as `charged_lesson_ids`; a closed account charges nothing. A lesson charged to an account is
-  not open: no list, block, preview or create takes it.
+  a closed account is frozen like an invoice's: a write that would void, rebook or re-rate it is
+  `prepaid_account_closed`, since an account closes only at balance 0 (decision S). Every account a write would charge,
+  or whose charge it would void or rebook, is read `FOR KEY SHARE` and checked again before anything is written
+  (`_hold`), so a write racing a close (SFP-1c, `FOR UPDATE`) either commits before the close reads the balance or finds
+  the account closed - a tick then charges nothing, a correction is refused; the insert is `ON CONFLICT DO NOTHING` on
+  `uq_lesson_charge_active`. `POST /billing/prepaid-accounts` and `POST /billing/prepaid-accounts/{account_id}/settle`
+  (`settle_account`) charge the lessons in the window that have none - billable, the account's payer, from `opened_on`
+  on, locked `FOR UPDATE` in id order - and answer them as `charged_lesson_ids`; a closed account charges nothing. A
+  lesson charged to an account is not open: no list, block, preview or create takes it.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no

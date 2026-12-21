@@ -362,6 +362,59 @@ async def test_a_tick_charges_the_account_at_the_frozen_rate_and_a_correction_vo
     assert balance == -sum(charge.amount_cents for charge in kept)
 
 
+@pytest.mark.parametrize(
+    ("own", "status", "patch", "price"),
+    [
+        pytest.param(None, "held", {}, (4000, "student", 4000), id="nothing"),
+        pytest.param(None, "held", {"minutes": 90}, (4000, "student", 6000), id="minutes only"),
+        pytest.param(None, "held", {"starts_at": "2026-11-10T16:00:00Z"}, (4000, "student", 4000), id="another hour"),
+        pytest.param(None, "held", {"starts_at": "2026-11-11T15:00:00Z"}, (4800, "student", 4800), id="another day"),
+        pytest.param(None, "held", {"student_id": "B"}, (3000, "default", 3000), id="another student"),
+        pytest.param(None, "held", {"rate_cents_per_hour": 2000}, (2000, "lesson", 2000), id="own rate"),
+        pytest.param(None, "held", {"rate_cents_per_hour": None}, (4000, "student", 4000), id="null without own rate"),
+        pytest.param(2000, "held", {"minutes": 90}, (2000, "lesson", 3000), id="own rate not sent"),
+        pytest.param(2000, "held", {"rate_cents_per_hour": None}, (4800, "student", 4800), id="own rate cleared"),
+        pytest.param(2000, "planned", {"minutes": 90}, (2000, "lesson", 3000), id="uncharged, own rate not sent"),
+        pytest.param(2000, "planned", {"rate_cents_per_hour": None}, (4800, "student", 4800), id="uncharged, cleared"),
+    ],
+)
+async def test_the_quote_of_an_edit_is_what_the_patch_leaves_the_lesson_at(
+    client: AsyncClient,
+    session: AsyncSession,
+    own: int | None,
+    status: str,
+    patch: dict[str, Any],
+    price: tuple[int, str, int],
+):
+    """BIL-42, money rule 2: with `lesson_id` the quote of a full edit form is the price the same `PATCH` stores - the
+    frozen rate or the rate valid now, by one rule - with an own rate not sent and one sent as `null` kept apart, and
+    the payer stored on a billable lesson although the CRM's changed since. The quote stores nothing."""
+    a, b = await _student(session, "A"), await _student(session, "B")
+    payer = await _parent(session, "P", a, b)
+    await _open(client, payer, "2026-11-01")
+    assert (await client.put(f"/students/{a}/rates/2026-11-01", json={"cents_per_hour": 4000})).is_success
+    body = {"student_id": str(a), "starts_at": "2026-11-10T15:00:00Z", "minutes": 60}
+    lesson = (
+        await client.post("/lessons", json={**body, "subject": "Mathe", "status": status, "rate_cents_per_hour": own})
+    ).json()
+    assert (await client.put(f"/students/{a}/rates/2026-11-01", json={"cents_per_hour": 4800})).is_success
+    if patch.keys() <= {"minutes"}:
+        await relations.remove_relation(session, payer, PartyRelationType.PAYS_FOR, a)
+    edit = body | patch | ({"student_id": str(b)} if "student_id" in patch else {})
+
+    quote = await client.post("/lessons/quote", json={**edit, "lesson_id": lesson["id"]})
+    untouched = (await client.get(f"/lessons/{lesson['id']}")).json()
+    patched = await client.patch(f"/lessons/{lesson['id']}", json=edit)
+
+    assert (quote.status_code, patched.status_code) == (200, 200), quote.text
+    keys = ["rate_cents_per_hour", "rate_source", "amount_cents"]
+    assert tuple(quote.json()[key] for key in keys) == price
+    if status == "held":
+        keys += ["payer_id", "payer_name", "route"]  # A lesson not billable stores no payer.
+    assert {key: quote.json()[key] for key in keys} == {key: patched.json()[key] for key in keys}
+    assert untouched["amount_cents"] == lesson["amount_cents"] or status == "planned"
+
+
 async def test_opening_an_account_and_settle_charge_what_the_window_holds_once(
     client: AsyncClient, session: AsyncSession
 ):
@@ -427,7 +480,8 @@ async def test_a_charge_on_a_closed_account_is_frozen(
     client: AsyncClient, session: AsyncSession, patch: dict[str, Any], status_code: int
 ):
     """BIL-42, decision S: an account closes at balance 0, so its charges are frozen like an invoice's - an edit that
-    would void, rebook or re-rate one is `lesson_charged`, any other leaves it, and the balance stays 0."""
+    would void, rebook or re-rate one is `prepaid_account_closed`, any other leaves it, and the balance stays 0. A
+    quote of the edit answers the same."""
     child = await _student(session, "A")
     account = await _open(client, await _parent(session, "P", child), "2026-11-01")
     body = {"student_id": str(child), "subject": "Mathe", "starts_at": "2026-11-10T15:00:00Z", "minutes": 60}
@@ -444,13 +498,17 @@ async def test_a_charge_on_a_closed_account_is_frozen(
     )
     await _close(session, account["id"], date(2026, 11, 20))
 
+    quoted = {key: value for key, value in (body | patch).items() if key not in {"status", "note", "subject"}}
+    quote = await client.post("/lessons/quote", json={**quoted, "lesson_id": lesson["id"]})
     response = await client.patch(f"/lessons/{lesson['id']}", json=patch)
     charges = await _charges(session, lesson["id"])
     balance = (await client.get(f"/prepaid-accounts/{account['id']}")).json()["balance_cents"]
 
-    assert (response.status_code, response.json().get("code")) == (
-        status_code,
-        "lesson_charged" if status_code == 409 else None,
-    )
+    refused = "prepaid_account_closed" if status_code == 409 else None
+    assert (response.status_code, response.json().get("code")) == (status_code, refused)
+    if "status" in patch or refused is None:  # A quote names no status: it shows the frozen price.
+        assert (quote.status_code, quote.json()["amount_cents"]) == (200, 3000)
+    else:
+        assert (quote.status_code, quote.json()["code"]) == (409, refused)
     assert [(charge.amount_cents, charge.voided_at) for charge in charges] == [(3000, None)]
     assert balance == 0

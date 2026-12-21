@@ -83,17 +83,19 @@ async def test_an_import_that_waits_for_a_take_back_never_cancels_the_lesson_aga
     days = {"first_day": dt.date(2026, 11, 23), "last_day": dt.date(2026, 12, 13)}
     answer_view(fake, events)
     async with db.session() as setup:
-        await calendar.import_calendar(setup, read, **days, now=NOW)
+        await calendar.import_calendar(setup, read, **days, now=NOW, charging=CHARGING)
     of_the_first = select(Lesson.id).join(CalendarEvent).where(CalendarEvent.external_id == events[0]["id"])
     async with db.session() as setup:
         lesson_id = (await setup.scalars(of_the_first)).one()
-        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.CANCELLED)
+        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.CANCELLED, charging=CHARGING)
     answer_view(fake, [{**events[0], "categories": ["Abgesagt"]}, *events[1:]])
 
     taking_back, importing = db.session_factory(), db.session_factory()
     try:
-        await lessons.update_lesson(taking_back, lesson_id, status=LessonStatus.PLANNED, decided=True)
-        pending = asyncio.create_task(calendar.import_calendar(importing, read, **days, now=NOW))
+        await lessons.update_lesson(
+            taking_back, lesson_id, status=LessonStatus.PLANNED, decided=True, charging=CHARGING
+        )
+        pending = asyncio.create_task(calendar.import_calendar(importing, read, **days, now=NOW, charging=CHARGING))
         await asyncio.sleep(0.5)
         assert not pending.done(), "the import waits for the take-back"
 

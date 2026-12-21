@@ -121,17 +121,21 @@ async def test_a_lesson_charged_on_an_invoice_cannot_be_edited_until_its_charge_
     client: AsyncClient, session: AsyncSession, student: uuid.UUID, method: str, suffix: str, body: Any
 ):
     """`lesson_charged`, and the lesson stays as it is; once the invoice is discarded - its charge voided - the same
-    edit passes."""
+    edit passes. A quote of an edit is refused alike, the quote of the lesson as it stands is not."""
     lesson = await _lesson(client, student, _days_ago(2), status="held")
     await charge(session, uuid.UUID(lesson["id"]))
     before = await _row(session, "lesson", "id", lesson["id"])
 
     refused = await client.request(method, f"/lessons/{lesson['id']}{suffix}", json=body)
+    form = {key: lesson[key] for key in ("student_id", "starts_at", "minutes")} | {"lesson_id": lesson["id"]}
+    quotes = [await client.post("/lessons/quote", json=form | edit) for edit in ({}, {"minutes": 90})]
     unchanged = await _row(session, "lesson", "id", lesson["id"])
     await _void(session, lesson["id"])
     passed = await client.request(method, f"/lessons/{lesson['id']}{suffix}", json=body)
 
     assert (refused.status_code, refused.json()["code"]) == (409, "lesson_charged")
+    assert [quote.status_code for quote in quotes] == [200, 409]
+    assert quotes[1].json()["code"] == "lesson_charged"
     assert unchanged == before
     assert passed.status_code == 200, passed.text
 

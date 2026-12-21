@@ -16,8 +16,8 @@ lack of credit (decision S). A correction voids and books anew (money rule 5): t
 rate afresh, and a lesson no longer due a charge has its charge voided. A charge on an invoice is never touched here.
 
 **A closed account's charges are frozen.** A charge on a closed account is treated like a charge on an issued
-invoice: it is left as it is, and a write that would void, rebook or re-rate it is refused (``LessonChargedError``) -
-an account closes only at balance 0 (decision S), and a void would leave credit on it.
+invoice: it is left as it is, and a write that would void, rebook or re-rate it is refused
+(``PrepaidAccountClosedError``) - an account closes only at balance 0 (decision S), and a void would leave credit on it.
 
 **The race with a close.** Every account a write would charge, or whose charge it would void or rebook, is read
 ``FOR KEY SHARE`` and checked again before anything is written: a close (SFP-1c) takes ``FOR UPDATE``, so the write
@@ -48,9 +48,9 @@ from . import builder
 from .berlin import berlin_day, berlin_midnight
 from .charges import active_charge
 from .errors import (
-    LessonChargedError,
     PayerBilledByHandError,
     PrepaidAccountAlreadyOpenError,
+    PrepaidAccountClosedError,
     PrepaidAccountNotFoundError,
     PrepaidAccountStartsBeforeLastCloseError,
 )
@@ -215,8 +215,8 @@ async def settle_prepaid(session: AsyncSession, lesson: Lesson, *, charging: Cha
     ``reprice`` - the write changed the student, the Berlin day or the own rate - or the student differs. A charge no
     longer due is voided. A lesson's charge on an invoice is left as it is: the writes refuse such a lesson first.
     A charge on a closed account is left as it is while the write left the lesson as the charge priced it, else the
-    write is ``LessonChargedError``. Ticking is never refused for lack of credit. Idempotent: called again, it changes
-    nothing."""
+    write is ``PrepaidAccountClosedError``. Ticking is never refused for lack of credit. Idempotent: called again, it
+    changes nothing."""
     await _settle(session, [lesson], charging=charging, reprice=reprice)
 
 
@@ -258,17 +258,13 @@ async def _settle(
             if charged_on.closed_on is not None:
                 if _priced_as_charged(lesson, charge, charged_on, reprice=reprice):
                     continue
-                raise LessonChargedError(f"Lesson {lesson.id} has an active charge on a closed credit account")
+                raise PrepaidAccountClosedError(f"Lesson {lesson.id} is charged on a closed credit account")
         account_id = due.get(lesson.id)
         if account_id is None:
             if charge is not None:
                 voided[REMOVED_VOID_REASON].append(charge.id)
             continue
-        if charge is None or reprice or charge.student_party_id != lesson.student_party_id:
-            price = builder.price(as_billable(lesson), rates, charging.default_cents_per_hour)
-        else:
-            frozen = builder.ResolvedRate(charge.rate_cents_per_hour, builder.RateSource(charge.rate_source.value))
-            price = builder.price_at(frozen, lesson.minutes)
+        price = _charge_price(lesson, charge, rates, charging.default_cents_per_hour, reprice=reprice)
         values = {
             "lesson_id": lesson.id,
             "prepaid_account_id": account_id,
@@ -310,6 +306,40 @@ async def _settle(
         .returning(LessonCharge.lesson_id)
     )
     return list(inserted)
+
+
+def _charge_price(
+    lesson: Lesson,
+    charge: LessonCharge | None,
+    rates: Collection[builder.StudentRate],
+    default_cents_per_hour: int,
+    *,
+    reprice: bool,
+) -> builder.Price:
+    """The price of the lesson after a write, given the active charge it had: the charge's frozen rate for the
+    lesson's minutes (money rule 2), resolved afresh without a charge, on ``reprice`` and for another student."""
+    if charge is None or reprice or charge.student_party_id != lesson.student_party_id:
+        return builder.price(as_billable(lesson), rates, default_cents_per_hour)
+    frozen = builder.ResolvedRate(charge.rate_cents_per_hour, builder.RateSource(charge.rate_source.value))
+    return builder.price_at(frozen, lesson.minutes)
+
+
+async def price_after_edit(
+    session: AsyncSession, edited: Lesson, *, default_cents_per_hour: int, reprice: bool
+) -> builder.Price:
+    """The price ``settle_prepaid`` would leave the lesson at, for a quote: ``edited`` is the lesson as a write would
+    make it, in no session. An edit of a charge on a closed account is ``PrepaidAccountClosedError``, as the write is.
+    Reads only and locks nothing."""
+    charge = await session.scalar(
+        select(LessonCharge).where(LessonCharge.lesson_id == edited.id, LessonCharge.voided_at.is_(None))
+    )
+    if charge is not None and charge.prepaid_account_id is not None:
+        account = await session.get_one(PrepaidAccount, charge.prepaid_account_id)
+        held = _HeldAccount(account.payer_party_id, account.opened_on, account.closed_on)
+        if held.closed_on is not None and not _priced_as_charged(edited, charge, held, reprice=reprice):
+            raise PrepaidAccountClosedError(f"Lesson {edited.id} is charged on a closed credit account")
+    rates = await student_rates(session, [edited.student_party_id])
+    return _charge_price(edited, charge, rates, default_cents_per_hour, reprice=reprice)
 
 
 @dataclass(frozen=True, slots=True)

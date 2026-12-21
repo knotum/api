@@ -11,6 +11,7 @@ from app.services.billing.errors import (
     LessonChargedError,
     LessonNotFoundError,
     PrepaidAccountAlreadyOpenError,
+    PrepaidAccountClosedError,
     SevdeskContactAlreadyLinkedError,
 )
 from app.services.crm.errors import PartyNotFoundError
@@ -45,7 +46,7 @@ async def get_student_payer(party_id: StudentId, session: DBSession) -> StudentP
 
 @router.post(
     "/lessons/{lesson_id}/resolve-payer",
-    responses=error_responses(LessonNotFoundError, LessonChargedError),
+    responses=error_responses(LessonNotFoundError, LessonChargedError, PrepaidAccountClosedError),
 )
 async def resolve_lesson_payer(lesson_id: LessonId, session: DBSession, charging: Charger) -> LessonPayerResponse:
     """Resolve the payer of a billable lesson afresh and store it, replacing the payer it got when it became billable.
@@ -53,7 +54,7 @@ async def resolve_lesson_payer(lesson_id: LessonId, session: DBSession, charging
     A lesson that is not billable has no payer and stays as it is. A lesson charged on an invoice keeps the payer it
     was billed to. A lesson charged to a credit account follows the new payer's route: charged to its account at the
     same rate, or its charge voided; a charge on a closed credit account is frozen, and a new payer is then
-    `lesson_charged`.
+    `prepaid_account_closed`.
     """
     lesson = await lessons_service.resolve_lesson_payer(session, lesson_id, charging=charging)
     return LessonPayerResponse.from_model(lesson)

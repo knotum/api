@@ -32,6 +32,7 @@ NOT_WRITES = {
     lessons.list_lessons,
     lessons.get_lesson,
     lessons.preview_cancellation,
+    lessons.abgesagt_written,  # writes the occurrence, never the lesson
 }
 START = datetime(2026, 11, 10, 15, tzinfo=UTC)
 

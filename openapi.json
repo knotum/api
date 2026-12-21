@@ -2277,7 +2277,7 @@
         "type": "object"
       },
       "LessonQuote": {
-        "description": "What a lesson would have, were it added now. Nothing is stored; the amount is never sent back - an own rate is\nthe only override.",
+        "description": "What a lesson would have, were it added or edited now. Nothing is stored; the amount is never sent back - an own\nrate is the only override.",
         "properties": {
           "amount_cents": {
             "description": "The amount in cents: `minutes // 15 * (rate_cents_per_hour // 4)`, as the invoice preview would freeze it.",
@@ -2294,7 +2294,7 @@
                 "type": "null"
               }
             ],
-            "description": "ID of the student's payer as the CRM resolves it now: the one party that pays for the student, else the\nstudent; `null` when several parties do.",
+            "description": "ID of the student's payer as the CRM resolves it now: the one party that pays for the student, else the\nstudent; `null` when several parties do. A billable lesson whose student and Berlin day stay keeps its stored\npayer.",
             "title": "Payer Id"
           },
           "payer_name": {
@@ -2310,13 +2310,13 @@
             "title": "Payer Name"
           },
           "rate_cents_per_hour": {
-            "description": "The rate in cents per hour: the own rate sent, else the student's rate valid on the Berlin day of `starts_at`,\nelse the default.",
+            "description": "The rate in cents per hour: the own rate, else the student's rate valid on the Berlin day of `starts_at`, else\nthe default. A lesson charged to a credit account keeps the rate frozen on its charge while its student, Berlin day\nand own rate stay.",
             "title": "Rate Cents Per Hour",
             "type": "integer"
           },
           "rate_source": {
             "$ref": "#/components/schemas/RateSource",
-            "description": "Where the rate comes from: `lesson` (the own rate sent), `student` or `default`."
+            "description": "Where the rate comes from: `lesson` (the own rate), `student` or `default`."
           },
           "route": {
             "$ref": "#/components/schemas/LessonRoute",
@@ -2335,8 +2335,21 @@
         "type": "object"
       },
       "LessonQuoteRequest": {
-        "description": "Body of `POST /lessons/quote`: a lesson not yet added.",
+        "description": "Body of `POST /lessons/quote`: a lesson not yet added, or - with `lesson_id` - an edit not yet saved.",
         "properties": {
+          "lesson_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lesson an edit would change: the quote is then what `PATCH /lessons/{lesson_id}` with these values would\nleave it at.",
+            "title": "Lesson Id"
+          },
           "minutes": {
             "description": "The duration, a multiple of 15.",
             "examples": [
@@ -2362,7 +2375,7 @@
                 "type": "null"
               }
             ],
-            "description": "The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the\ndefault. For a lesson that exists, send its read's `own_rate_cents_per_hour`, never its resolved\n`rate_cents_per_hour`.",
+            "description": "The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it, or send `null`, for the student's\nrate or the default. With `lesson_id` it is read as by `PATCH /lessons/{lesson_id}`: omitted it keeps the lesson's\nown rate, `null` clears it. Never send a read's resolved `rate_cents_per_hour`.",
             "title": "Rate Cents Per Hour"
           },
           "starts_at": {
@@ -12228,7 +12241,7 @@
     },
     "/api/v1/billing/lessons/quote": {
       "post": {
-        "description": "What a lesson would have, were it added now: its rate with its source, its amount, the payer as the CRM\nresolves it now and its route - through the rules of the lesson reads and the invoice preview. Stores nothing\nand calls no sevDesk. The amount is shown, never sent back: an own rate is the only override.",
+        "description": "What a lesson would have, were it added now: its rate with its source, its amount, the payer as the CRM\nresolves it now and its route - through the rules of the lesson reads and the invoice preview. Stores nothing\nand calls no sevDesk. The amount is shown, never sent back: an own rate is the only override.\n\nWith `lesson_id` it answers what `PATCH /lessons/{lesson_id}` with the same values would leave that lesson at: a\nlesson charged to a credit account keeps the charge's rate for new minutes and takes the rate valid now for a new\nstudent, day or own rate. A change the `PATCH` would refuse is refused alike: `lesson_charged` for a lesson charged\non an invoice, `prepaid_account_closed` for one charged on a closed credit account; without a change such a lesson\nanswers the price frozen on its charge. Only `lesson_already_exists` is the `PATCH`'s alone: a start at which the\nstudent already has a lesson is quoted.",
         "operationId": "billing_quote_lesson",
         "requestBody": {
           "content": {
@@ -12292,6 +12305,48 @@
               }
             },
             "description": "Missing required scope: billing:read"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "lesson_not_found": {
+                    "value": {
+                      "code": "lesson_not_found",
+                      "detail": "Lesson not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Lesson not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "lesson_charged": {
+                    "value": {
+                      "code": "lesson_charged",
+                      "detail": "The lesson has an active charge"
+                    }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The lesson has an active charge / The credit account is closed"
           },
           "422": {
             "content": {
@@ -12477,7 +12532,7 @@
         ]
       },
       "patch": {
-        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.\n\nA billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of\ncredit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate\ntakes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided. A charge on a\nclosed credit account is frozen: a change that would void, rebook or re-rate it is `lesson_charged`.",
+        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.\n\nA billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of\ncredit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate\ntakes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided. A charge on a\nclosed credit account is frozen: a change that would void, rebook or re-rate it is `prepaid_account_closed`.",
         "operationId": "billing_update_lesson",
         "parameters": [
           {
@@ -12592,6 +12647,12 @@
                       "code": "lesson_charged",
                       "detail": "The lesson has an active charge"
                     }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
+                    }
                   }
                 },
                 "schema": {
@@ -12599,7 +12660,7 @@
                 }
               }
             },
-            "description": "The student already has a lesson at this start / The lesson has an active charge"
+            "description": "The student already has a lesson at this start / The lesson has an active charge / The credit account is closed"
           },
           "422": {
             "content": {
@@ -12663,7 +12724,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/cancellation": {
       "put": {
-        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself, and a billable one that routes to `prepaid` is charged to the credit account like any\nlesson. Recording the same cancellation again changes nothing; setting the status through `PATCH` takes it back.\nA lesson charged on an invoice cannot be changed until its invoice is discarded or cancelled, and a change that\nwould void, rebook or re-rate a charge on a closed credit account is `lesson_charged`.\n\nA `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly\nafter and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation\nback leaves the category, which is removed in Outlook. Until then the calendar import flags the lesson,\nset to `held` or to `planned`, and never cancels it again; dismissing the event acknowledges it.",
+        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself, and a billable one that routes to `prepaid` is charged to the credit account like any\nlesson. Recording the same cancellation again changes nothing; setting the status through `PATCH` takes it back.\nA lesson charged on an invoice cannot be changed until its invoice is discarded or cancelled, and a change that\nwould void, rebook or re-rate a charge on a closed credit account is `prepaid_account_closed`.\n\nA `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly\nafter and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation\nback leaves the category, which is removed in Outlook. Until then the calendar import flags the lesson,\nset to `held` or to `planned`, and never cancels it again; dismissing the event acknowledges it.",
         "operationId": "billing_record_cancellation",
         "parameters": [
           {
@@ -12772,6 +12833,12 @@
                       "code": "lesson_charged",
                       "detail": "The lesson has an active charge"
                     }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
+                    }
                   }
                 },
                 "schema": {
@@ -12779,7 +12846,7 @@
                 }
               }
             },
-            "description": "The lesson has an active charge"
+            "description": "The lesson has an active charge / The credit account is closed"
           },
           "422": {
             "content": {
@@ -12961,7 +13028,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/resolve-payer": {
       "post": {
-        "description": "Resolve the payer of a billable lesson afresh and store it, replacing the payer it got when it became billable.\n\nA lesson that is not billable has no payer and stays as it is. A lesson charged on an invoice keeps the payer it\nwas billed to. A lesson charged to a credit account follows the new payer's route: charged to its account at the\nsame rate, or its charge voided; a charge on a closed credit account is frozen, and a new payer is then\n`lesson_charged`.",
+        "description": "Resolve the payer of a billable lesson afresh and store it, replacing the payer it got when it became billable.\n\nA lesson that is not billable has no payer and stays as it is. A lesson charged on an invoice keeps the payer it\nwas billed to. A lesson charged to a credit account follows the new payer's route: charged to its account at the\nsame rate, or its charge voided; a charge on a closed credit account is frozen, and a new payer is then\n`prepaid_account_closed`.",
         "operationId": "billing_resolve_lesson_payer",
         "parameters": [
           {
@@ -13060,6 +13127,12 @@
                       "code": "lesson_charged",
                       "detail": "The lesson has an active charge"
                     }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
+                    }
                   }
                 },
                 "schema": {
@@ -13067,7 +13140,7 @@
                 }
               }
             },
-            "description": "The lesson has an active charge"
+            "description": "The lesson has an active charge / The credit account is closed"
           },
           "422": {
             "content": {

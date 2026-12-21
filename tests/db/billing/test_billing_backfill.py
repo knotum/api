@@ -853,7 +853,7 @@ async def test_an_account_opened_while_the_apply_starts_is_a_problem_of_its_row(
         return None
 
     async with own_database.session() as opening:
-        await prepaid.open_prepaid_account(opening, payer, opened_on=DAY)
+        await prepaid.open_prepaid_account(opening, payer, opened_on=DAY, charging=CHARGING)
         run = asyncio.create_task(apply())
         await asyncio.sleep(0.5)
         assert not run.done(), "the apply waits for the open"

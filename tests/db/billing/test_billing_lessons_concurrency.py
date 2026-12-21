@@ -15,7 +15,12 @@ from sqlalchemy import delete, select, text, update
 from app.core.db import Database
 from app.core.db.models import Invoice, Lesson, LessonCharge, LessonStatus, Party, PreferredMeetingTool, PrepaidAccount
 from app.services.billing import lessons
-from app.services.billing.errors import LessonAlreadyExistsError, LessonChargedError, UnknownStudentError
+from app.services.billing.errors import (
+    LessonAlreadyExistsError,
+    LessonChargedError,
+    PrepaidAccountClosedError,
+    UnknownStudentError,
+)
 from app.services.billing.prepaid import balance_cents, open_prepaid_account
 from app.services.crm import parties, persons
 from app.services.crm.inputs import StudentRoleData
@@ -260,8 +265,8 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
 ):
     """The close is a stand-in for SFP-1c's: the account `FOR UPDATE`, then its balance in a statement of its own,
     then `closed_on`. A write that meets a close under way waits for it: a tick then charges nothing - its lesson
-    routes to the invoice -, an untick is `lesson_charged` and the charge stays. A close that meets a write under way
-    waits for it and reads the balance the write left."""
+    routes to the invoice -, an untick is `prepaid_account_closed` and the charge stays. A close that meets a write
+    under way waits for it and reads the balance the write left."""
     account_id, lesson_id = await _prepaid_lesson(db, students[0])
     if write == "untick":
         async with db.session() as setup:
@@ -291,7 +296,7 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
 
         await (closing if first == "close" else writing).commit()
         if first == "close" and write == "untick":
-            with pytest.raises(LessonChargedError):
+            with pytest.raises(PrepaidAccountClosedError):
                 await asyncio.wait_for(pending, timeout=10)
         else:
             outcome = await asyncio.wait_for(pending, timeout=10)

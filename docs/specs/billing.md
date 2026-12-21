@@ -906,9 +906,14 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   `manual` block is billed by hand (decision V; recording that invoice is SF6-9's, M19). Both are `blocked`.
 - **Quote.** `POST /lessons/quote` takes `student_id`, `starts_at`, `minutes` and an optional own rate and answers
   the amount, rate, `rate_source`, the payer (`payer_id`, `payer_name`, as the CRM resolves it now) and the route the
-  lesson would have; it stores nothing (knotum Site's ask A-B5). The amount shown in mockup A4 and in A2's "edit
-  lesson" popover is this answer and is never sent back: an own rate (PD3) is the only override, set as a rate,
-  never as an amount - PD3 rejected an own total per lesson.
+  lesson would have; it stores nothing (knotum Site's ask A-B5). With `lesson_id` it quotes an edit: what `PATCH
+  /lessons/{lesson_id}` with these values would leave the lesson at, by the write's own rules
+  ([Corrections](#credit-accounts)). The own rate is then read as the `PATCH` reads it - omitted it stays, `null` clears
+  it -, and a change the `PATCH` would refuse answers its error - except `lesson_already_exists`, which only the write
+  answers: a start at which the student already has a lesson is quoted; an unchanged charged lesson answers its frozen
+  price (_added 2026-12-21_). The amount shown in mockup A4 and in A2's "edit lesson" popover is this answer and is
+  never sent back: an own rate (PD3) is the only override, set as a rate, never as an amount - PD3 rejected an own
+  total per lesson.
 - **Subjects.** `GET /subjects` lists the subject labels that have a sevDesk part (`SEVDESK__PART_IDS`), so a lesson
   added by hand never meets `subject_without_part`; it reads configuration only.
 
@@ -1266,15 +1271,17 @@ billing services translate them; no endpoint catches one.
   again, and inserts the charge with `ON CONFLICT DO NOTHING` on `uq_lesson_charge_active`. Ticking is never refused
   for lack of credit. _Amended with SFP-1b: the signature took `charging` (the default rate `resolve_rate` needs and
   the principal a charge stores) and `reprice` (the write moved the student, the Berlin day or the own rate)._
-  _Proposed in #464: the account is held and checked before the insert, so a closed one is never named; and so is
-  the account of a charge the write would void or rebook, so a void racing a close lands before it or is refused._
+  The account is held and checked before the insert, so a closed one is never named; and so is the account of a
+  charge the write would void or rebook, so a void racing a close lands before it or is refused.
 - **A late cancellation made billable** is charged to the account like any lesson (decision M).
 - **Corrections.** Only the minutes changed: the charge is voided and booked anew at the _same_ rate. The day or
   the student changed, or the lesson was ticked again: route and rate are resolved afresh. The tick was removed or
-  the lesson set to `not_held`: the charge is voided. _Proposed in #464: "ticked again" means ticked again after the
-  tick was removed - a tick on a lesson still charged changes nothing; an own rate set or cleared re-prices like a
-  day or a student (Decide 1); a charge on a closed account is frozen like an invoice's, and a correction that would
-  void, rebook or re-rate it is `lesson_charged` (Decide 2)._
+  the lesson set to `not_held`: the charge is voided. "Ticked again" means ticked again after the tick was removed: a
+  tick on a lesson still charged changes nothing. An own rate set or cleared re-prices like a day or a student: it is
+  an explicit price change (decided 2026-12-21).
+- **A closed account stays at balance 0** (decided 2026-12-21). A charge on it is frozen like an invoice's: a
+  correction that would void, rebook or re-rate it is `prepaid_account_closed`; one that leaves the lesson as the
+  charge priced it - a note, a tick again - is allowed.
 - **Opening an account** charges the open lessons in its window and reports them.
 - **Not charged.** A prepaid lesson without a charge - the account was opened later, the payer was fixed later -
   shows in `GET /billable-lessons` with route `prepaid`, ready to be charged, and never in an invoice.
@@ -1628,7 +1635,7 @@ Target shape, under `/api/v1/billing`, tag `billing`. R is `billing:read`, W is 
 |---|---|---|---|
 | `GET /lessons` | R | SF2-2 | `Page` of lessons; filters `from`, `to` (Berlin days), `student_id`, `status`; from SF2-4 also `ended`, `confirmed`, `payer_id`, `billable`. |
 | `POST /lessons` | W | SF2-2 | Adds a lesson by hand; from SF2-4 optionally ticked at once (`status` `held`). |
-| `POST /lessons/quote` | R | SF5-5 | Amount, rate, payer and route a lesson would have; stores nothing. |
+| `POST /lessons/quote` | R | SF5-5 | Amount, rate, payer and route a lesson would have, with `lesson_id` after an edit; stores nothing. |
 | `PUT /lessons/{lesson_id}/cancellation` | W | SF2-5 | Records a cancellation: kind, time, channel, status and `billable` in one write; from SF2-5b also `reason` (M21) ([Cancellations](#cancellations)). |
 | `POST /lessons/{lesson_id}/cancellation/preview` | R | SF2-5 | `minutes_before` and the amount for a cancellation not yet saved; from SF2-6 also the suggestion (M12). |
 | `GET /lessons/{lesson_id}` | R | SF2-2 | One lesson, with its active charge once SF5-3 exists. |
@@ -1689,7 +1696,7 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 | Category | Classes |
 |---|---|
 | `NotFoundError` (404) | `LessonNotFoundError`, `RateNotFoundError`, `CalendarEventNotFoundError`, `CalendarAliasNotFoundError`, `InvoiceNotFoundError`, `PrepaidAccountNotFoundError`, `PrepaidEntryNotFoundError`, `InvoiceNotPayableError` |
-| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PayerBilledByHandError` (SFP-1a), `InvoiceReconcileTooEarlyError` (SF6-2), `PrepaidAccountAlreadyOpenError`, `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidEntryAlreadyVoidedError` |
+| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PayerBilledByHandError` (SFP-1a), `InvoiceReconcileTooEarlyError` (SF6-2), `PrepaidAccountAlreadyOpenError`, `PrepaidAccountClosedError` (SFP-1b), `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidEntryAlreadyVoidedError` |
 | `DomainValidationError` (422) | `DeferralNotAfterTodayError` (SF5-6), `SevdeskInvoiceNotRecordableError` (SF6-9, M19), `UnknownStudentError`, `RateNotQuarterHourError`, `LessonNotBillableError`, `CalendarEventNotAssignableError`, `MixedPayersError`, `InvoiceBlockedError`, `PrepaidEntryNotVoidableError`, `TopupAmountOutOfRangeError` |
 | `UpstreamError` (502; PD6) | `SevdeskUnavailableError`, `SevdeskRefusedError`, `CalendarUnavailableError` |
 
@@ -1703,6 +1710,8 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 - `InvoiceStateError` answers an action that does not fit the invoice's state, in the knotum API or in sevDesk - a
   discard of a draft that still exists, for instance. `InvoiceReconcileTooEarlyError` answers a reconcile inside its
   state's grace ([Invoice states](#invoice-states)): the same call is allowed later. _Added 2026-12-21._
+- `PrepaidAccountClosedError` answers a write that would change what a closed credit account holds
+  ([Credit accounts](#credit-accounts)); `LessonChargedError` stays for a charge on an invoice. _Added 2026-12-21._
 - Creating a draft answers `201` with the invoice in state `created`, `failed` or `unknown`: the row exists in all
   three, so the outcome is returned, not raised (the pattern of decision O in
   [`user-authentication.md`](user-authentication.md)).
@@ -2640,9 +2649,9 @@ for `payer_name` (knotum Site's ask A-B21)._
   - [x] A tick on a prepaid lesson creates one charge at the child's frozen rate; two ticks at once create one.
   - [x] A tick that races a close either lands before it or routes to the invoice (DB test). _Built against a
         stand-in for SFP-1c's close: the account `FOR UPDATE`, its balance, then `closed_on`; a void racing it lands
-        before it or is `lesson_charged`._
-  - [x] Corrections follow [Credit accounts](#credit-accounts): minutes only, day or student, tick removed. _Built
-        (2026-12-17) with an own rate priced afresh like a day or a student (open in the PR, Decide 1)._
+        before it or is `prepaid_account_closed`._
+  - [x] Corrections follow [Credit accounts](#credit-accounts): minutes only, day or student, own rate, tick removed;
+        a quote with `lesson_id` equals what the `PATCH` stores.
   - [x] A late cancellation made billable is charged like a lesson.
   - [x] No lesson has a charge on both paths, and a tick is never refused for lack of credit.
   - [x] The account read's `balance_cents` equals a recomputation over its active entries minus its active charges.

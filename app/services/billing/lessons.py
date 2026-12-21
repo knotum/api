@@ -35,7 +35,7 @@ from . import builder, charges, payers
 from .berlin import berlin_day, berlin_midnight
 from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError
 from .payers import LessonRoute
-from .prepaid import Charging, settle_prepaid
+from .prepaid import Charging, price_after_edit, settle_prepaid
 from .rates import as_billable, require_quarter_hour_rate, student_rates
 from .students import require_named_student
 
@@ -142,17 +142,18 @@ async def lesson_read(session: AsyncSession, lesson: Lesson, *, default_cents_pe
 
 
 QUOTED = uuid.UUID(int=0)
-"""The lesson id of a quote, which names no lesson: ``builder.price`` reads neither the id nor the subject."""
+"""The lesson id of a quote that names no lesson: ``builder.price`` reads neither the id nor the subject."""
 
 
 @dataclass(frozen=True)
 class Quote:
-    """What a lesson would have, were it added now (billing spec, "Open lessons per payer"): its price, the payer as
-    the CRM resolves it now, and its route. Nothing is stored."""
+    """What a lesson would have, were it added or edited now (billing spec, "Open lessons per payer"): its price, its
+    payer and its route. Nothing is stored."""
 
     price: builder.Price
     payer_id: uuid.UUID | None
-    """The CRM's payer now; ``None`` when the student has several (ambiguous)."""
+    """The CRM's payer now - of a billable lesson whose student and Berlin day stay, the stored one; ``None`` when the
+    student has several (ambiguous)."""
     payer_name: str | None
     route: LessonRoute
 
@@ -163,23 +164,58 @@ async def quote_lesson(
     student_id: uuid.UUID,
     starts_at: datetime,
     minutes: int,
-    rate_cents_per_hour: int | None = None,
+    rate_cents_per_hour: int | None | Unset = UNSET,
+    lesson_id: uuid.UUID | None = None,
     default_cents_per_hour: int,
 ) -> Quote:
     """Quote a lesson of the student at ``starts_at`` for ``minutes``, with its own rate if given: the price, payer
     and route a lesson added now would have, through the functions of the read and the preview. Reads only.
 
+    With ``lesson_id``, what ``update_lesson`` with these fields would leave that lesson at, through the write's own
+    rules (``_changed``, ``_reprices``, ``_resolves_payer``, ``price_after_edit``): ``UNSET`` keeps the stored own rate,
+    ``None`` clears it, and a lesson charged to a credit account keeps its frozen rate unless the change re-prices it.
+    An unknown lesson is ``LessonNotFoundError``; a change the write would refuse is refused alike, by a charge on an
+    invoice (``LessonChargedError``) or on a closed account (``PrepaidAccountClosedError``). One exception: a start at
+    which the student already has a lesson is quoted, and only the write is ``LessonAlreadyExistsError``.
+
     A party that is no student is ``UnknownStudentError``, an own rate off rule G ``RateNotQuarterHourError`` - as
     for ``create_lesson``."""
-    await require_named_student(session, student_id)
-    if rate_cents_per_hour is not None:
+    lesson = None if lesson_id is None else await get_lesson(session, lesson_id)
+    sent: dict[str, Any] = {"student_party_id": student_id, "starts_at": starts_at, "minutes": minutes}
+    if rate_cents_per_hour is not UNSET:
+        sent["rate_cents_per_hour"] = rate_cents_per_hour
+    changes = sent if lesson is None else _changed(lesson, sent)
+    if lesson is not None and changes:
+        await charges.require_not_charged(session, lesson.id)
+    if "student_party_id" in changes:
+        await require_named_student(session, student_id)
+    if rate_cents_per_hour is not UNSET and rate_cents_per_hour is not None:
         require_quarter_hour_rate(rate_cents_per_hour)
 
-    payer_id = (await resolve_payer(session, student_id)).payer_id
-    quoted = builder.BillableLesson(QUOTED, student_id, "", starts_at, minutes, rate_cents_per_hour)
+    if lesson is not None and lesson.billable and not _resolves_payer(lesson, changes):
+        payer_id = lesson.payer_party_id
+    else:
+        payer_id = (await resolve_payer(session, student_id)).payer_id
+    # Never added to the session: the lesson as the write would make it.
+    quoted = Lesson(
+        id=QUOTED if lesson is None else lesson.id,
+        student_party_id=student_id,
+        payer_party_id=payer_id,
+        subject="" if lesson is None else lesson.subject,
+        starts_at=starts_at,
+        minutes=minutes,
+        rate_cents_per_hour=changes.get("rate_cents_per_hour", None if lesson is None else lesson.rate_cents_per_hour),
+        billable=lesson is not None and lesson.billable,
+    )
+    price = await price_after_edit(
+        session,
+        quoted,
+        default_cents_per_hour=default_cents_per_hour,
+        reprice=lesson is not None and _reprices(lesson, changes),
+    )
     names = await display_names(session, [payer_id] if payer_id is not None else [])
     return Quote(
-        price=builder.price(quoted, await student_rates(session, [student_id]), default_cents_per_hour),
+        price=price,
         payer_id=payer_id,
         payer_name=names.get(payer_id) if payer_id is not None else None,
         route=payers.route_lesson(payer_id, berlin_day(starts_at), await payers.route_marks(session, [payer_id])),
@@ -429,7 +465,7 @@ async def _update_lesson(
     if note is not UNSET:
         sent["note"] = note
 
-    changes = {name: value for name, value in sent.items() if getattr(lesson, name) != value}
+    changes = _changed(lesson, sent)
     if "status" in changes:
         # A status set here takes a recorded cancellation back; `record_cancellation` writes it again after this.
         changes.update(dict.fromkeys(CANCELLATION_DETAILS))
@@ -606,6 +642,11 @@ def billable_after(lesson: Lesson, *, status: LessonStatus | None, billable: boo
         raise LessonNotBillableError(f"A {new_status} lesson cannot be billable")
 
     return billable
+
+
+def _changed(lesson: Lesson, sent: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of ``sent`` whose value the lesson does not have yet: one sent with its current value is no change."""
+    return {name: value for name, value in sent.items() if getattr(lesson, name) != value}
 
 
 def _reprices(lesson: Lesson, changes: Mapping[str, Any]) -> bool:
