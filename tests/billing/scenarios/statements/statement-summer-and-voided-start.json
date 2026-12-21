@@ -87,8 +87,5 @@
         "notes": "No voided row: the same as the default statement."
       }
     ]
-  },
-  "pending": [
-    {"field": "expected_with_voided.sections.*.rows", "question": "Decide 1 of the PR: voided rows before the first active top-up start no section; they lead the first section's rows with the carry-over as their balance, so both views have the same sections."}
-  ]
+  }
 }

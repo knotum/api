@@ -100,8 +100,5 @@
         "notes": "No voided row: the same as the default statement."
       }
     ]
-  },
-  "pending": [
-    {"field": "expected.sections.*.children", "question": "Decide 1 of the PR: \"lessons per child\" read as one sum per child beside the rows, which stay in day order with the running balance."}
-  ]
+  }
 }

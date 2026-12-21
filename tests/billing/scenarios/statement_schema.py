@@ -24,6 +24,10 @@ The statement as the spec describes it, and as these files spell it out:
   each with the carry-over as its balance. An account without any active row has one section without a top-up, which
   holds its voided rows.
 
+The maintainer settled the presentation on 2026-12-21: rows in day order with the running balance, and a section per
+active top-up with its carry-over, the lessons per child and the remainder. The files themselves still await the
+maintainer's sign-off.
+
 These models check the shape and that the parts agree - every key resolves, each row's balance follows from the one
 before, a remainder is the next carry-over, the lessons per child add up -; they compute no expected value. A scenario
 changes only in a PR of its own, never together with money logic (money rule 11). A field named in ``pending`` holds
