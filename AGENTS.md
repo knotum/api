@@ -151,8 +151,8 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 - **Ask first** about anything families see, money logic outside the spec, data protection, a new external service,
   legal texts, a new runtime dependency (a dev dependency needs only its reason in the PR) and deviating from an
   ADR. A spec decision that looks wrong: ask with a counter-proposal, follow the spec while that stays reversible.
-  Under _Decisions_, distinguish questions from settled choices. Without a PR, send one numbered message
-  with a proposal and reason for each question. Raise blockers immediately.
+  Under _Decisions_, list questions as **Open** and settled choices as **Decided**. Without a PR, send one
+  numbered message with a proposal and reason for each question. Raise blockers immediately.
 - **Stop at once** on a credential prompt, real personal data in view, a live system the work would need (the
   production database, a third-party API on a real account) and a spec-code contradiction in a money path.
 - **Specs while implementing**: a slice PR updates status, checkboxes and obvious slips; decisions change only with
@@ -217,7 +217,7 @@ contract as deletion candidates.
   (`P0-3`), not the whole spec and not a single fixup: an arc lands as ~6-8 commits, not ~40 and not 1-2, so
   `git bisect` and the story both survive. Every commit on `main` is green on its own; fold fixups into their slice.
 - Never tag, release, or change repo settings, rulesets, secrets, variables or deploy configuration; name a needed
-  setting directly in the session.
+  setting in the session and under _Decisions_ in the PR.
 
 ## Commits
 
@@ -226,8 +226,8 @@ contract as deletion candidates.
   in production; 1.0 is the maintainer's call.
 - Commits are signed as configured, never bypassed (no `--no-gpg-sign`, `-c commit.gpgsign=false`, `-c gpg.*`, no
   `git config` or `GIT_CONFIG_*` for them; deny rules block these); a signing prompt or error means stop and ask.
-- Keep AI attribution and co-author trailers out of commits. Record known models, roles and work only
-  under _AI Contributions_ in the PR body. Never guess a model or name a person.
+- Keep AI attribution and co-author trailers out of commits. Record models, roles and work only
+  under _AI Contributions_ in the PR body. Write "Unknown" for a model you cannot verify. Name no person.
 - `feat`, `fix`, `perf` and `revert` cut releases; version, tag and `CHANGELOG.md` come from the release-please PR,
   which the maintainer ships - never by hand. Nothing deploys on a plain push to `main`; only prod exists.
 
