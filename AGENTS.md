@@ -138,7 +138,8 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 - **The plan lives in specs** (`docs/specs/`): a larger arc starts with its spec, code follows; one PR per slice,
   ticking its own boxes; a lasting decision goes into the spec or an ADR.
 - Follow the [shared workflow][workflow]. Work only on Tasks within the maintainer's explicit assignment.
-  Mark a task _In progress_ when starting it, if needed. Stack unblocked tasks and restack after merges.
+  When starting a task, mark it _In progress_ if it is on the board and still _Todo_. Stack unblocked tasks and
+  restack after merges.
   The maintainer sets priority, marks PRs ready for review, merges and closes Features.
 - Keep open questions in the draft PR with `needs-answers`. Reserve _Decide_ for genuine choices about money,
   legal texts or what families see. Start every agent comment with `<!-- agent -->` under the shared login.
