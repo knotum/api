@@ -1,7 +1,7 @@
 {
   "id": "two-children-one-day",
   "title": "The weekly invoice of two siblings who share the default rate, both lessons on one day",
-  "notes": "The common case of a sibling family billed after the weekly session (decision C; M20: a family's children share one rate). Both lessons fall on one Berlin day, so the delivery date is a range of one day or one day alone: proposed in Decide 2, one day without deliveryDateUntil, as for one lesson. The descriptions carry the first names; B's lesson comes first by start and by child alike, so Decide 1 does not change the order here.",
+  "notes": "The common case of a sibling family billed after the weekly session (decision C; M20: a family's children share one rate). Both lessons fall on one Berlin day, so the delivery date is that day alone, without deliveryDateUntil, as for one lesson. The descriptions carry the first names; B's lesson comes first by its start.",
   "covers": [],
   "input": {
     "now": "2026-12-07T17:00:00Z",
@@ -79,7 +79,7 @@
       }
     ],
     "total_cents": 6000,
-    "total_notes": "3000 + 3000 = 6000 cents (60.00 EUR). Invoice date: now is 17:00Z = 18:00 Berlin on 07.12.2026. Both lessons on 07.12.2026: delivery that day, without until (Decide 2).",
+    "total_notes": "3000 + 3000 = 6000 cents (60.00 EUR). Invoice date: now is 17:00Z = 18:00 Berlin on 07.12.2026. Both lessons on 07.12.2026: delivery that day, without until.",
     "save_invoice": {
       "method": "POST",
       "path": "/Invoice/Factory/saveInvoice",
@@ -133,11 +133,5 @@
         "takeDefaultAddress": true
       }
     }
-  },
-  "pending": [
-    {"field": "expected.delivery_until", "question": "Decide 2 of the PR: the delivery date when every lesson falls on one Berlin day. Proposed: that day alone, without until."},
-    {"field": "expected.save_invoice.body.invoice", "question": "Decide 2 of the PR: deliveryDateUntil left out, as for one lesson."},
-    {"field": "expected.positions.*.quantity", "question": "Decide 3 of the PR: the quantity's form on the wire. Proposed: the client's minimal form (1, 1.5, 0.75); the spec's examples show two decimals (1.50)."},
-    {"field": "expected.save_invoice.body.invoicePosSave.*.quantity", "question": "Decide 3 of the PR: the quantity's form on the wire. Proposed: the client's minimal form (1, 1.5, 0.75); the spec's examples show two decimals (1.50)."}
-  ]
+  }
 }

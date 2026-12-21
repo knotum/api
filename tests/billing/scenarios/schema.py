@@ -56,8 +56,7 @@ CentsPerHour = Annotated[int, Field(ge=0, multiple_of=4)]
 Minutes = Annotated[int, Field(gt=0, multiple_of=15)]
 """Rule G: a lesson's minutes come in quarter hours."""
 Hours = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]*)(\.[0-9]*[1-9])?$")]
-"""Minutes / 60 as an exact decimal without trailing zeros, as the sevDesk client sends it (``1``, ``1.5``). The
-spec's examples show two decimals (``1.50``); a scenario names its quantities in ``pending`` while that is open."""
+"""Minutes / 60 as an exact decimal without trailing zeros, as the sevDesk client sends it (``1``, ``1.5``)."""
 Euros = Annotated[str, Field(pattern=r"^(0|[1-9][0-9]*)\.[0-9]{2}$")]
 """Cents per hour as the sevDesk client sends a price (``30.00``)."""
 IsoDay = Annotated[str, AfterValidator(_iso_day)]

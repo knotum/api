@@ -225,7 +225,7 @@ it left to the spec, each with its reason; a row marked **pending approval** wai
 | **I - Payer** | The payer is the party with a `pays_for` relation to the student, otherwise the student. A student has exactly one payer at a time. When the payer changes, the new one applies from a date and older lessons stay with the old one ([PD1](#approved-by-the-maintainer)). An authority that pays is a company party with `pays_for`. | The CRM already holds who pays (ADR 0007). |
 | **J - Recipient** | The invoice goes to the payer's sevDesk contact (`ext.sevdesk_contact`). Without that link there is no draft. | sevDesk addresses an invoice to a contact, and the `ext` link is the one place a party meets its contact - nothing is looked up by name. |
 | **K - One invoice layout, no payment method** | Since 2026-11-18 every invoice uses one sevDesk layout. It always prints the GiroCode and a PayPal link to `/zahlung`, which it builds itself ([Not set by the knotum API](#not-set-by-the-knotum-api)). No payment method appears on an invoice: the knotum API reads none, freezes none and sets no PayPal link. The maintainer no longer maintains the contact field "Zahlungsverfahren". Which customers may not pay by PayPal is configuration (`BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS`), read only by the payment-request lookup (SF-PAY). | One layout for every family; the payment page, not the invoice, asks a blocked customer to transfer. _Amended 2026-11-25: replaces "Payment method" - the contact's custom field "Zahlungsverfahren", frozen at the preview, with the PayPal link only for `PayPal`._ |
-| **L - Dates and tax** | Invoice date: the day the draft is created. Delivery date: the lesson's day, or the range from the first to the last lesson; a top-up's is the day of the draft (Q15). A lesson that has not ended is never billed. Payment term: 14 days for everyone. § 19 UStG: `taxRule` 11. | A normal sevDesk invoice refuses a delivery date after its invoice date. |
+| **L - Dates and tax** | Invoice date: the day the draft is created. Delivery date: the lesson's day, or the range from the first to the last lesson - one day alone, without an end, when all fall on one Berlin day (decided 2026-12-21); a top-up's is the day of the draft (Q15). A lesson that has not ended is never billed. Payment term: 14 days for everyone. § 19 UStG: `taxRule` 11. | A normal sevDesk invoice refuses a delivery date after its invoice date. |
 | **M - Cancellations** | A late cancellation or a no-show is never billable by itself. It shows as cancelled, and the maintainer makes it billable per lesson with one click; it is then the same position as any lesson. A lesson the maintainer cancelled costs nothing, and its replacement is a normal lesson. | Each case is the maintainer's own decision. |
 | **N - Calendar** | Lessons come from one Microsoft 365 calendar, read through Microsoft Graph without a signed-in user. Titles follow `<Fach> mit <Vorname Nachname>`. Lessons are online (Discord or Teams), cost the same and all count. A phone appointment and the free first meeting (`Kennenlernen mit <Name>`) are never proposed as a lesson but can be added by hand. A title without ` mit ` shows as unassigned; there is no ignore list. An alias table maps calendar names to students. | The lesson calendar holds lessons and first meetings only. Names can carry typos or belong to a student not yet in the CRM. |
 | **O - One charge per lesson** | One table, `billing.lesson_charge`, holds every lesson's invoice position and prepaid debit alike. A unique index allows one active charge per lesson. "Billed" is derived from it and never stored. A top-up's positions bill no lesson and are frozen in `billing.topup_position` (SFP-2a). | The database rules out a lesson charged twice, not service discipline. _Amended at the freeze (2026-11): top-up positions._ |
@@ -909,7 +909,8 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   on or before the lesson's Berlin day, else `BILLING__DEFAULT_RATE_CENTS_PER_HOUR`. The result carries its
   `rate_source` so a preview can show where a price comes from.
 - **On the wire.** A draft carries amounts as `int` cents; the client sends quantity and price as exact decimal
-  strings built from integers (`0.25`, `1.50`, `30.00`) - never a `float`.
+  strings built from integers - the quantity without trailing zeros (`0.25`, `1.5`), the price with two decimals
+  (`30.00`) - never a `float`.
 - **Payer.** `resolve_payer`: exactly one incoming `pays_for` - that party; none - the student; several - ambiguous,
   which blocks.
 - **Route.** `route_lesson(lesson, payer, accounts)` answers `invoice`, `manual` (PD5) or, from SFP-1a, `prepaid`. The
@@ -1413,8 +1414,11 @@ What is _not_ family-visible text and lives elsewhere - German words included, b
 ### Position
 
 The position's name is the sevDesk part of the subject (`<Fach>-Online`: `Mathe-Online`, `Informatik-Online`, ...).
-The knotum API sends the part's name read at the preview (PD4). Quantity: `minutes / 60` with two decimals (`1,00`,
-`1,50`), unit `Std`.
+The knotum API sends the part's name read at the preview (PD4). Quantity: `minutes / 60` as the client
+sends it, without trailing zeros (`1`, `1.5` for 90 minutes; decided 2026-12-21), unit `Std`.
+
+The positions stand in the order of their lessons' starts, the lessons of several children interleaved; equal starts
+stand in the order of the children's first names (decided 2026-12-21).
 
 `POSITION_DESCRIPTION` - a lesson:
 

@@ -1,7 +1,7 @@
 {
   "id": "two-children-different-rates",
   "title": "Two children of one payer with different rates and subjects on one invoice",
-  "notes": "Each lesson is priced at its own child's rate (decision E); since the invoice holds lessons of several children, every description starts with the child's first name (POSITION_DESCRIPTION_WITH_NAME). The children's lessons alternate over two days, so the order of the positions shows: by start, as proposed in Decide 1, or by child (L1, L3, L2, L4).",
+  "notes": "Each lesson is priced at its own child's rate (decision E); since the invoice holds lessons of several children, every description starts with the child's first name (POSITION_DESCRIPTION_WITH_NAME). The children's lessons alternate over two days, so the order of the positions shows: by start, children interleaved, never by child (L1, L3, L2, L4).",
   "covers": ["two children with different rates on one invoice", "45 minutes"],
   "input": {
     "now": "2026-12-03T16:30:00Z",
@@ -203,11 +203,5 @@
         "takeDefaultAddress": true
       }
     }
-  },
-  "pending": [
-    {"field": "expected.positions", "question": "Decide 1 of the PR: the order of the positions when an invoice holds lessons of several children. Proposed: by start, then by the child's first name for equal starts."},
-    {"field": "expected.save_invoice.body.invoicePosSave", "question": "Decide 1 of the PR: the same order in the request."},
-    {"field": "expected.positions.*.quantity", "question": "Decide 3 of the PR: the quantity's form on the wire. Proposed: the client's minimal form (1, 1.5, 0.75); the spec's examples show two decimals (1.50)."},
-    {"field": "expected.save_invoice.body.invoicePosSave.*.quantity", "question": "Decide 3 of the PR: the quantity's form on the wire. Proposed: the client's minimal form (1, 1.5, 0.75); the spec's examples show two decimals (1.50)."}
-  ]
+  }
 }
