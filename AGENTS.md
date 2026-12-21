@@ -137,7 +137,7 @@ Everything runs through [`just`](justfile), which wraps `uv`:
   private context; what an agent needs for the work is in the repository, in public wording.
 - **The plan lives in specs** (`docs/specs/`): a larger arc starts with its spec, code follows; one PR per slice,
   ticking its own boxes; a lasting decision goes into the spec or an ADR.
-- Follow the [shared workflow][workflow]. Work only on Tasks within the maintainer's explicit assignment.
+- Follow the [shared workflow][workflow]. Work only on Tasks the maintainer assigned in the session.
   When starting a task, mark it _In progress_ if it is on the board and still _Todo_. Stack unblocked tasks and
   restack after merges.
   The maintainer sets priority, marks PRs ready for review, merges and closes Features.
