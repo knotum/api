@@ -491,7 +491,7 @@ kind invoice_kind NOT NULL DEFAULT 'lessons'             -- SFP-2a
 prepaid_account_id UUID NULL REFERENCES billing.prepaid_account(id)  -- SFP-2a; set exactly for a top-up
 sevdesk_paid_cents INTEGER NULL                          -- SF6-3; paidAmount as last read
 sevdesk_gross_cents INTEGER NULL                         -- SF6-3; sumGross as last read, which open_cents counts
-                                                         --   from (proposed in SF6-3's PR)
+                                                         --   from (decided 2026-12-21)
 sevdesk_pay_date DATE NULL                               -- SF6-3; payDate as last read
 due_on DATE NULL                                         -- SF6-3; invoiceDate + timeToPay as last read, + 14 days
                                                          --   (decision L) while timeToPay reads null (Q31)
@@ -1079,9 +1079,9 @@ _Added 2026-12-09 (roadmap deviation 3, decisions AG and AH)._
   | `cancelled`, `discarded` | The invoice's state. |
   | `paid` | `issued`; status 1000 with `paidAmount` above 0. |
   | `overdue` | `issued`; status 200 or 750, `due_on` before the Berlin day, an open amount above 0. |
-  | `partly_paid` | `issued`; status 750, not overdue. |
-  | `open` | `issued`; status 200, not overdue. |
-  | `needs_check` | `issued` and anything else - status 1000 with nothing paid (a Storno not yet recorded, Q12), a status the table does not name. |
+  | `partly_paid` | `issued`; status 750, not overdue, `paidAmount` at most `sumGross`. |
+  | `open` | `issued`; status 200, not overdue, `paidAmount` at most `sumGross`. |
+  | `needs_check` | `issued` and anything else - status 200 or 750 with `paidAmount` above `sumGross` (overpaid; decided 2026-12-21), status 1000 with nothing paid (a Storno not yet recorded, Q12), a status the table does not name. |
 
   `drift` and `sevdesk_missing` stay flags of their own. Overdue wins over partly paid; the paid part is shown
   either way. The table is one SQL expression (`display_state_expression` in
@@ -3114,7 +3114,7 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
   _Built (2026-12-17): `payment_read`, `due_on`, `DisplayState`, `display_state_expression` and
   `open_cents_expression` in `payment_state.py`; the invoice reads (`InvoiceRead` in `invoices.py`) select both
   expressions, and every invoice response carries `display_state`, `paid_cents`, `open_cents` and `due_on`. The
-  revision `0032_billing_invoice_payment` also stores `sumGross` (`sevdesk_gross_cents`, proposed in this slice's PR:
+  revision `0032_billing_invoice_payment` also stores `sumGross` (`sevdesk_gross_cents`, decided 2026-12-21:
   `open_cents` counts from it, and no other column holds it) and adds `ck_invoice_payment_read` (paid amount, gross sum
   and due day stored together) and `ck_invoice_sevdesk_paid_cents`; its downgrade refuses while an invoice holds a
   payment state. An issued invoice's read without an invoice date, a gross sum or a paid amount, with a paid amount

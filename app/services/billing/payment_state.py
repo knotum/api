@@ -8,8 +8,9 @@ while ``timeToPay`` reads ``null``, as every issued invoice of SP-SD's run does 
 
 The display state is derived on every read and never stored: ``display_state_expression`` is the table of
 "Payment state" as one SQL ``case`` with the Berlin day as a bound parameter, and ``open_cents_expression`` the open
-amount over it, so every response that selects them shows one state. Amounts are ``int`` cents through ``Money``
-(money rule 1).
+amount over it, so every response that selects them shows one state. An invoice paid above its gross sum is
+``needs_check`` without an open amount, so no open amount is ever negative; the payment page refuses the same reading
+(``payment_requests.py``). Amounts are ``int`` cents through ``Money`` (money rule 1).
 """
 
 from dataclasses import dataclass
@@ -152,6 +153,10 @@ def display_state_expression(today: date) -> ColumnElement[str]:
             literal(DisplayState.PAID.value),
         ),
         (
+            issued & Invoice.sevdesk_status.in_((OPEN_STATUS, PARTLY_PAID_STATUS)) & (owed < 0),
+            literal(DisplayState.NEEDS_CHECK.value),
+        ),
+        (
             issued
             & Invoice.sevdesk_status.in_((OPEN_STATUS, PARTLY_PAID_STATUS))
             & (Invoice.due_on < today)
@@ -165,7 +170,8 @@ def display_state_expression(today: date) -> ColumnElement[str]:
 
 
 def open_cents_expression(today: date) -> ColumnElement[int | None]:
-    """``sumGross`` minus ``paidAmount`` while the invoice is owed, 0 once it is paid, ``NULL`` otherwise."""
+    """``sumGross`` minus ``paidAmount`` while the invoice is owed - never below 0, since an overpaid invoice is
+    ``needs_check`` -, 0 once it is paid, ``NULL`` otherwise."""
     state = display_state_expression(today)
     return case(
         (state.in_([value.value for value in _OWED]), Invoice.sevdesk_gross_cents - Invoice.sevdesk_paid_cents),

@@ -1973,7 +1973,7 @@
           },
           "display_state": {
             "$ref": "#/components/schemas/DisplayState",
-            "description": "What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as\nits state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something\npaid), `overdue` (status 200 or 750, `due_on` before today in Berlin, something open; it wins over partly paid),\n`partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else, such as status 1000 with\nnothing paid (a cancellation not yet marked). `drift` stays a flag of its own."
+            "description": "What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as\nits state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something\npaid), `overdue` (status 200 or 750, `due_on` before today in Berlin, something open; it wins over partly paid),\n`partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else: more paid than the gross\nsum on status 200 or 750, or status 1000 with nothing paid (a cancellation not yet marked). `drift` stays a flag of\nits own."
           },
           "drift": {
             "description": "sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the\nmaintainer checks the draft in sevDesk.",

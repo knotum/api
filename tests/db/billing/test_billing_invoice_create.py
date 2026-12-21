@@ -877,6 +877,8 @@ def _recorded(name: str, **fields: Any) -> dict[str, Any]:
     return recorded_object(name) | {"id": str(SEVDESK_INVOICE), **fields}
 
 
+_DUE = date(2026, 11, 25)
+"""The due day of ``read-back-158`` and ``-195``: 11 November plus 14 days."""
 _158_IN_UTC = "2026-11-10T23:00:00+00:00"
 """``read-back-158``'s invoice date, the Berlin midnight of 11 November, written in UTC: still the 11th in Berlin."""
 
@@ -901,6 +903,9 @@ _158_IN_UTC = "2026-11-10T23:00:00+00:00"
         (_recorded("read-back-195"), None, date(2026, 11, 25), "partly_paid", 2000, 2500, date(2026, 11, 25)),
         (_recorded("read-back-195"), None, date(2026, 11, 26), "overdue", 2000, 2500, date(2026, 11, 25)),
         (_recorded("read-back-158", paidAmount=45), None, date(2026, 11, 26), "open", 4500, 0, date(2026, 11, 25)),
+        (_recorded("read-back-195", paidAmount=45), None, date(2026, 11, 26), "partly_paid", 4500, 0, _DUE),
+        (_recorded("read-back-158", paidAmount="45.01"), None, _DUE, "needs_check", 4501, None, _DUE),
+        (_recorded("read-back-195", paidAmount=46), None, date(2026, 11, 26), "needs_check", 4600, None, _DUE),
         (_recorded("read-back-163"), None, date(2026, 11, 26), "paid", 9750, 0, date(2026, 11, 25)),
         (_recorded("read-back-163", paidAmount=90), None, date(2026, 11, 26), "paid", 9000, 0, date(2026, 11, 25)),
         (_recorded("read-back-168"), None, date(2026, 11, 26), "needs_check", 0, None, date(2026, 11, 25)),
@@ -934,6 +939,9 @@ _158_IN_UTC = "2026-11-10T23:00:00+00:00"
         "partly paid",
         "overdue wins over partly paid",
         "past its due day with nothing owed",
+        "partly paid with nothing owed",
+        "overpaid by a cent",
+        "overpaid, status 750, past its due day",
         "paid",
         "paid with less than the gross sum",
         "a cancelled original: 1000 with nothing paid",
@@ -960,7 +968,8 @@ async def test_a_refresh_stores_the_payment_state_and_the_display_state_follows_
 ):
     """BIL-31, "Payment state": SP-SD's recorded invoices, each a row of the table; `due_on` is the Berlin invoice day
     plus `timeToPay`, plus 14 days while it reads `null` (every recorded issued invoice); overdue means a due day before
-    the Berlin day and something owed; a draft without a paid amount stores no payment state."""
+    the Berlin day and something owed; more paid than the gross sum needs a check and has no open amount; a draft
+    without a paid amount stores no payment state."""
     invoice = (await _create(api, family.lesson_ids)).json()["id"]
     fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.Response(200, json={"objects": [read]}))
     _positions(fake, SEVDESK_INVOICE, await _sent(db, invoice))

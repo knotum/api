@@ -1094,8 +1094,9 @@ class InvoiceResponse(ApiModel):
     """What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as
     its state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something
     paid), `overdue` (status 200 or 750, `due_on` before today in Berlin, something open; it wins over partly paid),
-    `partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else, such as status 1000 with
-    nothing paid (a cancellation not yet marked). `drift` stays a flag of its own."""
+    `partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else: more paid than the gross
+    sum on status 200 or 750, or status 1000 with nothing paid (a cancellation not yet marked). `drift` stays a flag of
+    its own."""
     paid_cents: int | None
     """What sevDesk last reported paid (`paidAmount`), in cents, a part payment included; `null` until a refresh read
     it."""
