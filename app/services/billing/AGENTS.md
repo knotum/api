@@ -20,7 +20,7 @@ They are absolute. A slice that cannot keep one stops and reports.
 |---|---|---|
 | 1 | Money is `int` cents. No `float` near an amount; an amount from sevDesk goes through `Decimal` into cents once, and an amount to sevDesk leaves as an exact decimal string. | Architecture test (SF5-2); parsing tests (SF1-2). |
 | 2 | The rate is frozen on each position at the preview. A later rate change touches no charge. | Fingerprint and charge tests (SF5-4, SF2-3). |
-| 3 | Quarter-hour rule: cents per hour divisible by 4, minutes by 15. There is no rounding code. Needing to round means stop. | `ck_rate_quarter_hour_cents`, `ck_lesson_quarter_hour_minutes` (SF2-1); the exactness test (SF5-2). |
+| 3 | Quarter-hour rule: cents per hour divisible by 4, minutes by 15. There is no rounding code. Needing to round means stop. | `ck_rate_quarter_hour_cents`, `ck_lesson_quarter_hour_minutes` (SF2-1); `ck_lesson_charge_quarter_hour_minutes`, `ck_lesson_charge_quarter_hour_cents` (SF5-3); the exactness test (SF5-2). |
 | 4 | Issued is immutable. An issued invoice's charges and snapshot change only through `mark-cancelled`. | Route tests (SF6-2). |
 | 5 | One active charge per lesson, on whatever path. A correction voids and rebooks; it never deletes a charge. | `uq_lesson_charge_active` (SF5-3, SFP-1b). |
 | 6 | No stored balance. A balance is a sum of active entries minus active charges. | Statement test (SFP-1c). |

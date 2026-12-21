@@ -27,8 +27,7 @@ def test_the_golden_scenarios_cover_every_case_sf5_1_names():
 
 @pytest.mark.parametrize("path", SCENARIOS, ids=[path.stem for path in SCENARIOS])
 def test_the_builders_plan_a_golden_scenario_exactly(path: Path):
-    """Every field of ``expected`` but the notes and the request (SF6-1's). A ``pending`` field holds its question's
-    proposal, so this checks the builders against the proposals too."""
+    """Every field of ``expected`` but the notes and the request (SF6-1's)."""
     scenario = Scenario.model_validate_json(path.read_bytes())
     given = scenario.input
     students = {student.key: uuid.uuid4() for student in given.students}

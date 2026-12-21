@@ -88,6 +88,21 @@ def test_the_builder_refuses_a_lesson_it_cannot_bill(build: Callable[[], object]
         build()
 
 
+def test_lessons_of_two_children_at_one_start_stand_in_the_order_of_the_first_names():
+    """Decided 2026-12-21 (billing spec, "Position"); no golden scenario has equal starts. The ids sort otherwise."""
+    c, b = uuid.UUID(int=1), uuid.UUID(int=2)
+    plan = build_invoice(
+        [BillableLesson(uuid.uuid4(), student, "Mathe", START, 60) for student in (c, b)],
+        rates=[],
+        default_cents_per_hour=3000,
+        first_names={c: "Student C", b: "Student B"},
+        parts={"Mathe": Part(31, "Mathe-Online")},
+        as_of=START + timedelta(hours=2),
+    )
+
+    assert [position.student_id for position in plan.positions] == [b, c]
+
+
 def _lesson(starts_at: datetime) -> BillableLesson:
     return BillableLesson(uuid.uuid4(), uuid.uuid4(), "Mathe", starts_at, 60)
 

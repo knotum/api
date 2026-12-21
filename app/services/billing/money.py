@@ -10,8 +10,8 @@ QUARTER_HOURS_PER_HOUR = 4
 
 QUARTER_HOUR_DIGITS = ("", ".25", ".5", ".75")
 """What a quantity's quarter hours add after its whole hours: the minimal exact form the sevDesk client sends
-(``1``, ``1.5``, ``0.75``; ``f"{hours(minutes):f}"`` in ``app/integrations/sevdesk/invoices.py``). The proposal of
-Decide 3 in the golden scenarios' PR (#450); two decimals would read ``(".00", ".25", ".50", ".75")``."""
+(``1``, ``1.5``, ``0.75``; ``f"{hours(minutes):f}"`` in ``app/integrations/sevdesk/invoices.py``), as the
+billing spec's "Position" says."""
 
 
 def amount_cents(minutes: int, cents_per_hour: int) -> int:

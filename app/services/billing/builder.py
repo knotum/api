@@ -4,9 +4,9 @@ invoices", "Family-visible texts"; decisions E, H and L).
 Pure: plain data in, a frozen ``PlannedInvoice`` out - no session, no integration, no clock (money rule 7,
 architecture test): ``as_of``, the moment of the preview or the create, is the caller's. Times are stored in UTC and
 billed in ``Europe/Berlin``, daylight saving included (money rule 9): a lesson's day is the Berlin day of its start,
-and its end is its start plus its minutes as an instant, read in Berlin. Three choices are the proposals of the golden
-scenarios' open questions (Decide 1 to 3 of #450), each in one place: the positions' order (``_billing_order``), a
-one-day delivery (``_delivery_range``) and the quantity's form (``money.QUARTER_HOUR_DIGITS``).
+and its end is its start plus its minutes as an instant, read in Berlin. Three choices families see are the
+maintainer's (2026-12-21, billing spec), each in one place: the positions' order (``_billing_order``), a one-day
+delivery (``_delivery_range``) and the quantity's form (``money.QUARTER_HOUR_DIGITS``).
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -202,14 +202,13 @@ def build_invoice(
 
 
 def _billing_order(lesson: BillableLesson, first_name: str | None) -> tuple[datetime, str, str]:
-    """By start, children interleaved; equal starts by the child's first name (Decide 1 of #450, its proposal). The
+    """By start, children interleaved; equal starts by the child's first name (billing spec, "Position"). The
     student id only fixes the order of two children with one first name; one student has one lesson per start."""
     return lesson.starts_at, first_name or "", str(lesson.student_id)
 
 
 def _delivery_range(days: set[date]) -> tuple[date, date | None]:
-    """The first and the last lesson's day (decision L); lessons on one day give that day alone (Decide 2 of #450,
-    its proposal)."""
+    """The first and the last lesson's day (decision L); lessons on one day give that day alone."""
     first, last = min(days), max(days)
     return first, (last if last != first else None)
 
