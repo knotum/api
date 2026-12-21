@@ -495,6 +495,16 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             id="negative amount",
         ),
         pytest.param(
+            _CHARGE_INSERT.format(lesson_id=_VOIDED_LESSON_ID, amount_cents=0).replace("60, 0,", "50, 0,"),
+            "ck_lesson_charge_quarter_hour_minutes",
+            id="charge not a quarter hour",
+        ),
+        pytest.param(
+            _CHARGE_INSERT.format(lesson_id=_VOIDED_LESSON_ID, amount_cents=0).replace("60, 0,", "60, 3002,"),
+            "ck_lesson_charge_quarter_hour_cents",
+            id="charge rate not divisible by four",
+        ),
+        pytest.param(
             "INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from, "
             "head_text, foot_text, total_cents, principal_type, principal_id) VALUES (gen_random_uuid(), "
             f"'{_INVOICE_PAYER_ID}', 'pending', '1', '2026-11-11', '2026-11-09', '', '', -1, 'application', 'x')",

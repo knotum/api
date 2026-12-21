@@ -318,8 +318,8 @@ UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_d
 Lessons, the rates they are billed at, who pays for them, the names the lesson calendar uses for students, its
 occurrences as the import last saw them, how current the import is, and the invoices with the charges of their
 lessons ([billing spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the
-database for lessons and rates: cents per hour are divisible by 4 and minutes by 15, so every amount is a whole cent.
-`billing.lesson_charge` copies minutes and rate without a check of its own.
+database for lessons, rates and charges: cents per hour are divisible by 4 and minutes by 15, so every amount is a
+whole cent.
 
 ```sql
 billing.lesson_status = ('planned', 'held', 'cancelled', 'not_held')
@@ -427,8 +427,8 @@ id UUID PRIMARY KEY DEFAULT uuid4
 lesson_id UUID NOT NULL REFERENCES billing.lesson(id) ON DELETE RESTRICT  -- a lesson with charge history stays
 invoice_id UUID NOT NULL REFERENCES billing.invoice(id)
 student_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- the snapshot starts here
-minutes INTEGER NOT NULL
-rate_cents_per_hour INTEGER NOT NULL
+minutes INTEGER NOT NULL CHECK (minutes % 15 = 0)  -- ck_lesson_charge_quarter_hour_minutes
+rate_cents_per_hour INTEGER NOT NULL CHECK (rate_cents_per_hour % 4 = 0)  -- ck_lesson_charge_quarter_hour_cents
 rate_source rate_source NOT NULL
 amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)  -- ck_lesson_charge_amount_cents
 description TEXT NOT NULL                 -- the position's description as sent

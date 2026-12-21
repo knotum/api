@@ -41,6 +41,9 @@ class LessonCharge(TimestampMixin, BillingBase):
     __tablename__ = "lesson_charge"
     __table_args__ = BillingBase.extend_table_args(
         Index(UQ_LESSON_CHARGE_ACTIVE, "lesson_id", unique=True, postgresql_where=text("voided_at IS NULL")),
+        # Rule G on the frozen record itself: quarter hours at a rate divisible by four, so its amount is whole cents.
+        CheckConstraint("minutes % 15 = 0", name="ck_lesson_charge_quarter_hour_minutes"),
+        CheckConstraint("rate_cents_per_hour % 4 = 0", name="ck_lesson_charge_quarter_hour_cents"),
         CheckConstraint("amount_cents >= 0", name="ck_lesson_charge_amount_cents"),
         # Whether a lesson has any charge, voided ones included: the import's question and the RESTRICT check.
         Index("ix_lesson_charge_lesson_id", "lesson_id"),

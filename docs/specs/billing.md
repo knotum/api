@@ -502,8 +502,8 @@ lesson_id UUID NOT NULL REFERENCES billing.lesson(id) ON DELETE RESTRICT
 invoice_id UUID NULL REFERENCES billing.invoice(id)      -- NOT NULL until SFP-1b
 prepaid_account_id UUID NULL REFERENCES billing.prepaid_account(id)  -- SFP-1b
 student_party_id UUID NOT NULL                           -- the snapshot starts here
-minutes INTEGER NOT NULL
-rate_cents_per_hour INTEGER NOT NULL
+minutes INTEGER NOT NULL CHECK (minutes % 15 = 0)        -- rule G on the frozen record (decided 2026-12-21)
+rate_cents_per_hour INTEGER NOT NULL CHECK (rate_cents_per_hour % 4 = 0)
 rate_source rate_source NOT NULL
 amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)
 description TEXT NOT NULL                                -- the position description as sent; '' for a prepaid debit
@@ -2290,6 +2290,7 @@ write (`invoices.py`)._
   - [x] A lesson with an active charge on an invoice cannot be edited (`lesson_charged`).
   - [x] A lesson that has a charge - a voided one included - is never deleted: the import leaves it, and the
         database refuses (`ON DELETE RESTRICT`).
+  - [x] The database refuses a charge whose minutes or rate break rule G (decided 2026-12-21).
 
 **SF5-4 - Preview.** _Needs PD6._
 
@@ -3420,7 +3421,7 @@ They are absolute. A slice that cannot keep one stops and reports.
 |---|---|---|
 | 1 | Money is `int` cents. No `float` near an amount; an amount from sevDesk goes through `Decimal` into cents once, and an amount to sevDesk leaves as an exact decimal string. | Architecture test (SF5-2); parsing tests (SF1-2). |
 | 2 | The rate is frozen on each position at the preview. A later rate change touches no charge. | Fingerprint and charge tests (SF5-4, SF2-3). |
-| 3 | Quarter-hour rule: cents per hour divisible by 4, minutes by 15. There is no rounding code. Needing to round means stop. | `ck_rate_quarter_hour_cents`, `ck_lesson_quarter_hour_minutes` (SF2-1); the exactness test (SF5-2). |
+| 3 | Quarter-hour rule: cents per hour divisible by 4, minutes by 15. There is no rounding code. Needing to round means stop. | `ck_rate_quarter_hour_cents`, `ck_lesson_quarter_hour_minutes` (SF2-1); `ck_lesson_charge_quarter_hour_minutes`, `ck_lesson_charge_quarter_hour_cents` (SF5-3); the exactness test (SF5-2). |
 | 4 | Issued is immutable. An issued invoice's charges and snapshot change only through `mark-cancelled`. | Route tests (SF6-2). |
 | 5 | One active charge per lesson, on whatever path. A correction voids and rebooks; it never deletes a charge. | `uq_lesson_charge_active` (SF5-3, SFP-1b). |
 | 6 | No stored balance. A balance is a sum of active entries minus active charges. | Statement test (SFP-1c). |

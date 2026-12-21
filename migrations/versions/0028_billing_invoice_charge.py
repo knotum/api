@@ -6,7 +6,8 @@ Create Date: 2026-12-16 00:00:00.000000
 
 An invoice of one payer and the charges of its lessons (billing spec, decision O; SF5-3). A charge is the frozen
 price of one lesson on an invoice position; ``uq_lesson_charge_active`` - a partial unique index over the charges not
-voided - keeps one active charge per lesson, and a voided charge frees the lesson. ``lesson_charge.lesson_id`` is
+voided - keeps one active charge per lesson, and a voided charge frees the lesson. Its minutes and rate hold rule G
+by checks of their own. ``lesson_charge.lesson_id`` is
 ``RESTRICT``, so a lesson with charge history is never deleted (money rule 14); the party references are ``RESTRICT``
 (PD9). Nothing to backfill: no lesson is charged yet. The downgrade drops both tables and both enum types.
 """
@@ -93,6 +94,8 @@ def upgrade() -> None:
         sa.Column("void_reason", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.CheckConstraint("minutes % 15 = 0", name="ck_lesson_charge_quarter_hour_minutes"),
+        sa.CheckConstraint("rate_cents_per_hour % 4 = 0", name="ck_lesson_charge_quarter_hour_cents"),
         sa.CheckConstraint("amount_cents >= 0", name="ck_lesson_charge_amount_cents"),
         sa.ForeignKeyConstraint(["lesson_id"], ["billing.lesson.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["invoice_id"], ["billing.invoice.id"]),
