@@ -266,7 +266,7 @@ maintainer approved every row below in the review of SF0 (2026-11); the last col
 
 | Topic | Proposal | Rationale | Maintainer's answer |
 |---|---|---|---|
-| **PD1 - Payer on the lesson** | The payer is resolved when a lesson becomes billable - it is ticked, or a late cancellation is marked billable - and stored on it (`Lesson.payer_party_id`). Becoming billable again, or changing the student or the day, resolves afresh. When the stored payer differs from what the CRM resolves now, the preview shows the warning `payer_changed` and blocks nothing. The maintainer then chooses per lesson: keep - creating the draft from that preview, whose fingerprint covers the stored payer - or resolve afresh (`resolve-payer`). A billable lesson without a stored payer blocks (`payer_missing`). | Decision I wants the new payer "from a date", and `core.party_relation` carries no dates. Freezing when a lesson becomes billable keeps older lessons with the old payer; the warning makes every remaining case a visible choice. | Approved: the warning and the choice per lesson are all "from a date" needs. |
+| **PD1 - Payer on the lesson** | The payer is resolved when a lesson becomes billable - it is ticked, or a late cancellation is marked billable - and stored on it (`Lesson.payer_party_id`). Becoming billable again, or changing the student or the day, resolves afresh. When the stored payer differs from what the CRM resolves now, the preview shows the warning `payer_changed` and blocks nothing; while the CRM names several payers, `payer_ambiguous` blocks instead _(decided 2026-12-21)_. The maintainer then chooses per lesson: keep - creating the draft from that preview, whose fingerprint covers the stored payer - or resolve afresh (`resolve-payer`). A billable lesson without a stored payer blocks (`payer_missing`). | Decision I wants the new payer "from a date", and `core.party_relation` carries no dates. Freezing when a lesson becomes billable keeps older lessons with the old payer; the warning makes every remaining case a visible choice. | Approved: the warning and the choice per lesson are all "from a date" needs. |
 | **PD3 - A lesson's own rate** | A lesson can carry its own rate in cents per hour, 0 included, under the same rule G. | One invariant for every amount. An own _total_ would not fit a quantity in hours. | Approved; no flat price per lesson is needed. |
 | **PD6 - Upstream errors** | A fourth category joins the API's error taxonomy: `UpstreamError`, mapped to 502. It is decided in [ADR 0010](../decisions/0010-outbound-integrations.md) (point 10), which amends [ADR 0006](../decisions/0006-error-envelope.md). | Endpoints stay free of `try/except`; 502 says "not your request, not our bug". | Approved, as point 10 of ADR 0010, accepted with the freeze of SP-SD. |
 | **PD9 - Party references** | Billing tables reference `core.party(id)` with `ON DELETE RESTRICT`, never `core.student`, and join `EXTERNAL_LINKS`: a party with billing rows cannot be deleted. This amends decision K of [`crm-api.md`](crm-api.md), which guards a delete by `ext` links only. | Taking a student role away must not fail on a lesson, and a charge must not lose its party. | Approved, together with the retention answer of [M10](#for-the-maintainer). |
@@ -923,7 +923,7 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   |---|---|
   | `lesson_not_open` | The lesson is not billable or already has an active charge. |
   | `lesson_not_ended` | The lesson ends after now. |
-  | `payer_ambiguous` | The student has more than one payer. |
+  | `payer_ambiguous` | The student has more than one payer in the CRM now, also when the lesson has a stored payer. |
   | `payer_missing` | The lesson is billable and has no stored payer (PD1). |
   | `no_sevdesk_contact` | The payer has no `ext.sevdesk_contact`. |
   | `manual_payer` | The payer is billed by hand. |
@@ -932,6 +932,8 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
 
   A warning blocks nothing. The closed list has one code, `payer_changed`: the payer stored on a lesson is not the
   one the CRM resolves now (PD1). _Amended 2026-11-25: the blocker `payment_method_missing` is gone (decision K)._
+  While the CRM names several payers, `payer_ambiguous` stands alone: it blocks until the CRM names one payer again
+  _(decided 2026-12-21)_; `payer_changed` is not given beside it.
   From SF6-8 (M13) it gains `no_invoice_recipient` while `BILLING__SEND_INVOICES` is on: the payer has no recipient
   for the invoice mail ([Sending](#sending)), so a send would be refused - the draft can still be created, and
   "create and send" knows before the create. While sending is off the maintainer sends in sevDesk, so the warning is
@@ -969,9 +971,10 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   with `MODE=live`. `ACCOUNT` defaults to `trial`, so a real token without it fails closed.
 - **The fake is an explicit mode.** `SEVDESK__MODE=fake` gives the billing services a fake sevDesk client instead
   of the real one. SF1 builds `IntegrationMode` with `dry_run` and `live`; `fake` is SF5-4's addition, with the
-  one place the client is injected. The mode is refused together with `SEVDESK__ACCOUNT=live`. `just seed-demo`,
-  the checks of the admin screens and the test of the command-line stage set it, and `just seed-demo` fills the
-  fake with synthetic contacts and parts.
+  one place the client is injected. The mode is refused together with `SEVDESK__ACCOUNT=live`. The process that runs
+  the API sets it: the checks of the admin screens and the test of the command-line stage. `just seed-demo` runs in a
+  process of its own and does not set it; it links its payers to the fake's contacts, and without
+  `SEVDESK__PART_IDS` the mode takes the fake's parts.
 - **A missing token selects nothing.** Without a token and without `fake`, every sevDesk call is
   `sevdesk_refused`. A production that lost its token refuses; it never stores an invoice with a fake id.
 
@@ -2305,8 +2308,8 @@ write (`invoices.py`)._
 - _Technique:_ `POST /invoices/preview`: blockers, fingerprint (PD2), `SEVDESK__PART_IDS`; no payment method
   (decision K). The one place the sevDesk client is
   injected into the billing services, and the mode `fake` with its fake client
-  ([sevDesk in `dry_run` and without a token](#sevdesk-in-dry_run-and-without-a-token)); `just seed-demo` sets
-  the mode and fills the fake. The sevDesk mapping of [Errors from an integration](#errors-from-an-integration);
+  ([sevDesk in `dry_run` and without a token](#sevdesk-in-dry_run-and-without-a-token)); `just seed-demo` links its
+  payers to the fake's contacts. The sevDesk mapping of [Errors from an integration](#errors-from-an-integration);
   `UpstreamError` itself came with SF4-3.
 - _Tests that change:_ `_required_scope` in `tests/api/test_billing_auth.py`, which maps every route but a `GET` to
   `billing:write`, learns the preview - a `POST` under `billing:read`. The registries of the billing route tests gain

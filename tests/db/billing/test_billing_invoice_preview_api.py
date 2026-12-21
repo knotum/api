@@ -309,7 +309,7 @@ async def test_each_blocker_is_reported_with_its_lesson_and_plans_nothing(
     code: str,
 ):
     """A blocked selection answers its blockers and no invoice and no fingerprint, and reads no sevDesk. No row
-    warns: a stored payer while the CRM resolves several is `payer_ambiguous` alone (the PR's Decide 1)."""
+    warns: a stored payer while the CRM resolves several is `payer_ambiguous` alone (PD1)."""
     lesson_id = await setup(client, session, student)
 
     response = await _preview(client, lesson_id)
