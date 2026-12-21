@@ -1474,10 +1474,11 @@ async def test_a_vanished_tentative_appointment_leaves_no_row(session: AsyncSess
     assert await snapshot(session) == []
 
 
-async def test_a_lesson_whose_appointment_turns_tentative_stays_unchanged_and_is_flagged(
+async def test_a_lesson_whose_appointment_turns_tentative_stays_flagged_until_the_appointment_goes(
     session: AsyncSession, fake: FakeGraph, run
 ):
-    """A tentative appointment made by hand that the import made a lesson of before it read `showAs`."""
+    """A tentative appointment made by hand that the import made a lesson of before it read `showAs`. Untouched and not
+    started, the lesson goes with it (decision AF); the flag for `tentative` is no flagged vanishing."""
     await new_student(session, MAX)
     answer_view(fake, [graph_event("by-hand", "Mathe mit Max Mustermann", TENTATIVE_START)])
     await run(TENTATIVE_DAY, TENTATIVE_DAY)
@@ -1490,3 +1491,7 @@ async def test_a_lesson_whose_appointment_turns_tentative_stays_unchanged_and_is
     assert await _row(session, lesson_id) == row
     event = await _event(session, "by-hand")
     assert (event.reason, event.changed) == (NoLessonReason.TENTATIVE, True)
+
+    answer_view(fake, [])
+    gone = await run(TENTATIVE_DAY, TENTATIVE_DAY, now=TENTATIVE_START - dt.timedelta(minutes=1))
+    assert gone == ImportCounts(lessons_removed=1, deleted=1)
