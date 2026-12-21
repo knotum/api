@@ -1253,7 +1253,8 @@ class InvoiceSummaryResponse(ApiModel):
     """The number of invoices in each view."""
     open_cents: int
     """The sum of `open_cents` over the view `open` - the display states `open`, `partly_paid` and `overdue` - so a
-    part payment counts by what is left to pay; in cents."""
+    part payment counts by what is left to pay; in cents. An overpaid invoice is `needs_check`, in the view `attention`,
+    and never lowers the sum."""
     refresh_succeeded_at: AwareDatetime | None
     """When the invoice refresh last succeeded (`GET /sync-status`'s `invoice_refresh`); `null` before the first."""
     sending_enabled: bool

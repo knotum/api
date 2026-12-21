@@ -1156,7 +1156,8 @@ _Added 2026-12-09 (roadmap deviation 3; knotum Site's asks A-B11 and A-B12)._
   SF6-5), `send_state` (from SF6-8), `dunning_level` (from SF6-6), `sevdesk_amount_differs` (a top-up's, from SFP-2b;
   [Credit accounts](#credit-accounts)).
 - **`GET /invoices/summary`** - the count per `view`, the open sum - the sum of `open_cents` over the `open` view,
-  that is over the display states `open`, `partly_paid` and `overdue`, a part payment's rest included - the invoice
+  that is over the display states `open`, `partly_paid` and `overdue`, a part payment's rest included; an overpaid
+  invoice is `needs_check` and lowers no other debt (decided 2026-12-21) - the invoice
   refresh's `succeeded_at`, and `sending_enabled` (`false` until SF6-8, then `BILLING__SEND_INVOICES`), so the admin
   app labels "create" or "create and send".
 - **`GET /invoices/{invoice_id}`** - the item plus its positions (each charge, voided ones included with their

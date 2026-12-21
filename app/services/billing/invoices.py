@@ -195,7 +195,8 @@ class InvoiceSummary:
     counts: dict[InvoiceView, int]
     """The number of invoices in each view: each view's ``total``."""
     open_cents: int
-    """The sum of ``open_cents`` over the ``open`` view: a part payment counts by what is left to pay."""
+    """The sum of ``open_cents`` over the ``open`` view, no amount of it below 0: a part payment counts by what is left
+    to pay, and an overpaid invoice - ``needs_check`` - lowers nobody else's debt."""
     refresh_succeeded_at: datetime | None
     """When the invoice refresh last read every invoice it was due to (``billing.sync_state``)."""
     sending_enabled: bool

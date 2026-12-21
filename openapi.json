@@ -2497,7 +2497,7 @@
             "description": "The number of invoices in each view."
           },
           "open_cents": {
-            "description": "The sum of `open_cents` over the view `open` - the display states `open`, `partly_paid` and `overdue` - so a\npart payment counts by what is left to pay; in cents.",
+            "description": "The sum of `open_cents` over the view `open` - the display states `open`, `partly_paid` and `overdue` - so a\npart payment counts by what is left to pay; in cents. An overpaid invoice is `needs_check`, in the view `attention`,\nand never lowers the sum.",
             "title": "Open Cents",
             "type": "integer"
           },

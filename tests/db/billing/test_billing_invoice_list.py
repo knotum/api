@@ -46,6 +46,13 @@ CASES: dict[str, dict[str, Any]] = {
     "partly paid": _issued(750, 6000, 2000, TODAY + timedelta(days=7)),
     "overdue": _issued(200, 3000, 0, TODAY - timedelta(days=1)),
     "overdue and partly paid": _issued(750, 6000, 1000, TODAY - timedelta(days=1)),
+    "issued, not read yet": {"state": InvoiceState.ISSUED, "sevdesk_status": 200},
+    "all of it paid, status 750": _issued(750, 3000, 3000, TODAY - timedelta(days=1)),
+    "overpaid": _issued(200, 3000, 5000, TODAY + timedelta(days=7)),
+    "overpaid, status 750, past its due day": _issued(750, 3000, 3001, TODAY - timedelta(days=1)),
+    "overpaid, status 1000": _issued(1000, 3000, 5000, TODAY - timedelta(days=30)),
+    "issued, back to status 100": _issued(100, 3000, 0, TODAY - timedelta(days=30)),
+    "issued, status 50": _issued(50, 3000, 0, TODAY - timedelta(days=30)),
     "paid": _issued(1000, 3000, 3000, TODAY - timedelta(days=30)),
     "paid with drift": _issued(1000, 3000, 3000, TODAY - timedelta(days=30), drift=True),
     "needs check": _issued(1000, 3000, 0, TODAY - timedelta(days=30)),
@@ -55,11 +62,28 @@ CASES: dict[str, dict[str, Any]] = {
 VIEWS = {
     InvoiceView.ALL: set(CASES),
     InvoiceView.DRAFT: {"draft", "draft with drift"},
-    InvoiceView.OPEN: {"open on its due day", "partly paid", "overdue", "overdue and partly paid"},
+    InvoiceView.OPEN: {
+        "open on its due day",
+        "partly paid",
+        "overdue",
+        "overdue and partly paid",
+        "issued, not read yet",
+        "all of it paid, status 750",
+    },
     InvoiceView.OVERDUE: {"overdue", "overdue and partly paid"},
-    InvoiceView.PAID: {"paid", "paid with drift"},
+    InvoiceView.PAID: {"paid", "paid with drift", "overpaid, status 1000"},
     InvoiceView.CANCELLED: {"cancelled with drift", "discarded with drift"},
-    InvoiceView.ATTENTION: {"pending", "unknown", "draft with drift", "paid with drift", "needs check"},
+    InvoiceView.ATTENTION: {
+        "pending",
+        "unknown",
+        "draft with drift",
+        "paid with drift",
+        "needs check",
+        "overpaid",
+        "overpaid, status 750, past its due day",
+        "issued, back to status 100",
+        "issued, status 50",
+    },
 }
 
 
@@ -110,6 +134,7 @@ async def test_each_view_holds_exactly_its_display_states_and_flags_and_the_summ
 async def test_the_open_sum_is_the_open_views_open_amounts_with_a_part_payment_counted_by_its_rest(
     session: AsyncSession, invoices: dict[uuid.UUID, str]
 ):
+    """An overpaid invoice lowers nothing, and one paid in full or not read yet adds nothing."""
     reads, _ = await list_invoices(session, limit=50, offset=0, now=NOW, view=InvoiceView.OPEN)
 
     summary = await invoice_summary(session, now=NOW)
