@@ -93,11 +93,13 @@ type ExchangeResult = CreatedAccessToken | TokenDenial
 """The outcome of ``exchange_discord_user``: a person's access token - no refresh token, no session - or the denial."""
 
 
-class PasswordChangeDenial(StrEnum):
-    """Why a person's own password change was refused: the ``code`` of the answer.
+class SelfServiceDenial(StrEnum):
+    """Why a person's write to their own account was refused.
 
     Returned, never raised (user-authentication spec, decision O): a wrong current password counts toward the login
     lockout and is audited, and raising would roll both back.
     """
 
     INVALID_CURRENT_PASSWORD = "invalid_current_password"
+    SESSION_ENDED = "session_ended"
+    """The caller's own session ended after the guard admitted the request: the 401 the guard answers."""

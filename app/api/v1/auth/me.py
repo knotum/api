@@ -11,18 +11,19 @@ from app.api.v1.common import DBSession, Page, PageQuery, error_responses
 from app.core.auth import Principal
 from app.core.auth.dependencies import AuthConfig, require_scopes
 from app.services.auth import self_service
-from app.services.auth.errors import (
-    UserAccountNotFoundError,
-    UserAccountStateError,
-    UserSessionNotFoundError,
-    WeakPasswordError,
-)
+from app.services.auth.errors import UserSessionNotFoundError, WeakPasswordError
+from app.services.auth.results import SelfServiceDenial
 
-from .errors import INVALID_CURRENT_PASSWORD
+from .errors import INVALID_CURRENT_PASSWORD, SESSION_ENDED
 from .params import AccountOwner
 from .schemas import MeResponse, PasswordChangeRequest, UserSessionListItem
 
 router = APIRouter()
+
+_DENIALS = {
+    SelfServiceDenial.INVALID_CURRENT_PASSWORD: INVALID_CURRENT_PASSWORD,
+    SelfServiceDenial.SESSION_ENDED: SESSION_ENDED,
+}
 
 # No scope: any valid token may ask what it carries.
 AnyPrincipal = Annotated[Principal, require_scopes()]
@@ -42,9 +43,7 @@ async def get_me(principal: AnyPrincipal) -> MeResponse:
     "/me/password",
     status_code=status.HTTP_204_NO_CONTENT,
     response_model=None,
-    responses=error_responses(
-        INVALID_CURRENT_PASSWORD, WeakPasswordError, UserAccountStateError, UserAccountNotFoundError
-    ),
+    responses=error_responses(INVALID_CURRENT_PASSWORD, WeakPasswordError),
 )
 async def change_my_password(
     request: PasswordChangeRequest, session: DBSession, settings: AuthConfig, caller: AccountOwner
@@ -53,7 +52,8 @@ async def change_my_password(
 
     A wrong current password counts toward the lock of the password login, and while it is locked the current
     password is refused even when right - the same `invalid_current_password` for both. A change ends every other
-    session of the account and its unused invitation and reset tokens; the caller's session stays.
+    session of the account and its unused invitation and reset tokens; the caller's session stays. An access token
+    whose session has ended is a `401`, even before it expires.
     """
     denial = await self_service.change_password(
         session,
@@ -63,12 +63,15 @@ async def change_my_password(
         new_password=request.new_password,
     )
     # Returned, not raised: the counted failure and its audit entry must commit.
-    return INVALID_CURRENT_PASSWORD.response() if denial is not None else None
+    return _DENIALS[denial].response() if denial is not None else None
 
 
 @router.get("/me/sessions")
 async def list_my_sessions(params: PageQuery, session: DBSession, caller: AccountOwner) -> Page[UserSessionListItem]:
-    """List the caller's live sessions - every login of their account that has not ended - oldest first."""
+    """List the caller's live sessions - every login of their account that has not ended - oldest first.
+
+    An access token whose session has ended is a `401`, even before it expires.
+    """
     sessions, total = await self_service.list_own_sessions(session, caller=caller, **params.model_dump())
     return Page.of(
         [UserSessionListItem.from_model(item, current_session_id=caller.session_id) for item in sessions],
@@ -80,11 +83,14 @@ async def list_my_sessions(params: PageQuery, session: DBSession, caller: Accoun
 @router.delete(
     "/me/sessions/{session_id}",
     status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
     responses=error_responses(UserSessionNotFoundError),
 )
-async def revoke_my_session(session_id: SessionId, session: DBSession, caller: AccountOwner) -> None:
+async def revoke_my_session(session_id: SessionId, session: DBSession, caller: AccountOwner) -> JSONResponse | None:
     """End one of the caller's live sessions, the current one included, so its refresh token stops working.
 
-    Its access tokens live out their short lifetime. A session of another person answers like an unknown one.
+    Its access tokens are refused here at once - a `401` on every route of the caller's password and sessions - and
+    live out their short lifetime elsewhere. A session of another person answers like an unknown one.
     """
-    await self_service.revoke_own_session(session, caller=caller, session_id=session_id)
+    denial = await self_service.revoke_own_session(session, caller=caller, session_id=session_id)
+    return _DENIALS[denial].response() if denial is not None else None

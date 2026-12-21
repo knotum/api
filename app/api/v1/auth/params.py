@@ -21,8 +21,8 @@ ExchangeClient = Annotated[ApplicationPrincipal, require_application_scopes(Scop
 token is refused whatever it carries."""
 
 AccountOwner = Annotated[PasswordCaller, require_password_login_scopes(Scope.ACCOUNT_SELF)]
-"""A person managing their own account (`account:self`) through a password login; an application token and a token
-without `amr` `pwd` are refused whatever they carry."""
+"""A person managing their own account (`account:self`) through a password login that is still live; an application
+token, a token without `amr` `pwd` and one whose session has ended are refused whatever they carry."""
 
 ManageUsers = Annotated[Principal, require_scopes(Scope.AUTH_USERS_MANAGE)]
 """The caller of an admin route (`auth:users:manage`); its principal is the actor of the audit entry."""

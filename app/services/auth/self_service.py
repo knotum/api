@@ -2,8 +2,10 @@
 spec, "Self-service", decisions R to U).
 
 Every function takes the ``PasswordCaller`` the route's guard admitted - a person's token from a password login -
-and acts on that person's account only. A wrong current password is *returned* as a ``PasswordChangeDenial``
-instead of raised (decision O): it counts toward the login lockout and is audited, and raising would roll both back.
+and acts on that person's account only. The guard admits a live session only; a write asks again under the account's
+row lock, which every write ending an account's sessions together takes, so a session that ended while the request ran
+writes nothing. A refusal is *returned* as a ``SelfServiceDenial`` instead of raised (decision O): a wrong current
+password counts toward the login lockout and is audited, and raising would roll both back.
 """
 
 import uuid
@@ -14,17 +16,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.core.auth.config import AuthSettings
+from app.core.auth.live_sessions import is_live_session, live_sessions_of
 from app.core.auth.passwords import meets_password_policy, verify_dummy_password
 from app.core.auth.principal import PasswordCaller
 from app.core.auth.secrets import hash_secret_async, verify_secret_async
 from app.core.db.models import UserAccount, UserAccountStatus, UserSession
 
-from .accounts import count_failed_login, get_user_account, is_login_locked, lock_user_account
+from .accounts import count_failed_login, is_login_locked, lock_user_account
 from .action_tokens import PASSWORD_PURPOSES, invalidate_action_tokens
 from .audit import AuditEventType, write_user_account_audit_log
-from .errors import UserAccountStateError, UserSessionNotFoundError, WeakPasswordError
-from .results import PasswordChangeDenial
-from .sessions import SessionRevokedReason, live_sessions_of, revoke_session, revoke_sessions
+from .errors import UserAccountNotFoundError, UserSessionNotFoundError, WeakPasswordError
+from .results import SelfServiceDenial
+from .sessions import SessionRevokedReason, revoke_session, revoke_sessions
 
 
 async def change_password(
@@ -35,9 +38,9 @@ async def change_password(
     current_password: str,
     new_password: str,
     now: datetime | None = None,
-) -> PasswordChangeDenial | None:
-    """Replace the caller's password; ``None`` once it is changed, a ``PasswordChangeDenial`` when the current
-    password is refused.
+) -> SelfServiceDenial | None:
+    """Replace the caller's password; ``None`` once it is changed, a ``SelfServiceDenial`` when the current password is
+    refused or the caller's session ended meanwhile.
 
     A wrong current password counts toward the login lockout exactly as a wrong login does; while the login is
     locked nothing is checked or counted. A change ends every other session of the account and its unused
@@ -49,9 +52,9 @@ async def change_password(
 
     # Read and verified without a lock, as the login does: a lock held through a refused attempt's Argon2 would hold
     # the account against every login meanwhile. The re-read under the lock decides.
-    found = await get_user_account(session, caller.user_id)
-    if found.status is UserAccountStatus.DISABLED:
-        raise UserAccountStateError(f"User account {found.id} is disabled")
+    found = await session.get(UserAccount, caller.user_id, populate_existing=True)
+    if found is None:
+        return SelfServiceDenial.SESSION_ENDED
     if is_login_locked(found, now=now) or found.password_hash is None:
         await verify_dummy_password(current_password)
         return await _deny(session, caller, "the password login is locked or not set up")
@@ -59,7 +62,10 @@ async def change_password(
     checked_hash = found.password_hash
     verified = await verify_secret_async(current_password, checked_hash)
 
-    account = await lock_user_account(session, caller.user_id)
+    account = await _lock_account_of_live_session(session, caller, now=now)
+    if account is None:
+        # Whether the password was right or wrong: nothing is counted, and the answer tells nothing about it.
+        return SelfServiceDenial.SESSION_ENDED
     if _changed_since(account, checked_hash, now=now):
         return await _deny(session, caller, "the account changed during the request")
     if not verified:
@@ -104,12 +110,18 @@ async def list_own_sessions(
     return list(await session.scalars(statement)), total or 0
 
 
-async def revoke_own_session(session: AsyncSession, *, caller: PasswordCaller, session_id: uuid.UUID) -> None:
-    """End one live session of the caller's account - the current one included - as a logout by the person.
+async def revoke_own_session(
+    session: AsyncSession, *, caller: PasswordCaller, session_id: uuid.UUID
+) -> SelfServiceDenial | None:
+    """End one live session of the caller's account - the current one included - as a logout by the person; ``None``
+    once it has ended, a ``SelfServiceDenial`` when the caller's own session ended first.
 
     Another person's session, an unknown ID and an ended session are one ``UserSessionNotFoundError``.
     """
     now = datetime.now(UTC)
+    if await _lock_account_of_live_session(session, caller, now=now) is None:
+        return SelfServiceDenial.SESSION_ENDED
+
     user_session = await session.scalar(
         select(UserSession)
         .where(live_sessions_of(caller.user_id, now=now), UserSession.id == session_id)
@@ -120,6 +132,24 @@ async def revoke_own_session(session: AsyncSession, *, caller: PasswordCaller, s
         raise UserSessionNotFoundError(f"No live session {session_id} of user account {caller.user_id}")
 
     await revoke_session(session, user_session, reason=SessionRevokedReason.LOGOUT, actor=caller.principal, now=now)
+    return None
+
+
+async def _lock_account_of_live_session(
+    session: AsyncSession, caller: PasswordCaller, *, now: datetime
+) -> UserAccount | None:
+    """Lock the caller's account and return it, or ``None`` when the caller's session is no longer live.
+
+    Asked after the lock: a password change, a reset, a disabling or another session of the person that ended this one
+    held the same lock, so what it committed shows here. An account deleted meanwhile took its sessions with it.
+    """
+    try:
+        account = await lock_user_account(session, caller.user_id)
+    except UserAccountNotFoundError:
+        return None
+
+    live = await is_live_session(session, caller.session_id, user_id=caller.user_id, now=now)
+    return account if live else None
 
 
 def _changed_since(account: UserAccount, checked_hash: str, *, now: datetime) -> bool:
@@ -132,7 +162,7 @@ def _changed_since(account: UserAccount, checked_hash: str, *, now: datetime) ->
     )
 
 
-async def _deny(session: AsyncSession, caller: PasswordCaller, why: str) -> PasswordChangeDenial:
+async def _deny(session: AsyncSession, caller: PasswordCaller, why: str) -> SelfServiceDenial:
     """Record a refused password change against the account and return the denial."""
     await write_user_account_audit_log(
         session,
@@ -142,4 +172,4 @@ async def _deny(session: AsyncSession, caller: PasswordCaller, why: str) -> Pass
         actor=caller.principal,
         success=False,
     )
-    return PasswordChangeDenial.INVALID_CURRENT_PASSWORD
+    return SelfServiceDenial.INVALID_CURRENT_PASSWORD

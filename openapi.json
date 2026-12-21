@@ -5442,7 +5442,7 @@
     },
     "/api/v1/auth/me/password": {
       "post": {
-        "description": "Change the caller's password; it needs the current one and a token from a password login.\n\nA wrong current password counts toward the lock of the password login, and while it is locked the current\npassword is refused even when right - the same `invalid_current_password` for both. A change ends every other\nsession of the account and its unused invitation and reset tokens; the caller's session stays.",
+        "description": "Change the caller's password; it needs the current one and a token from a password login.\n\nA wrong current password counts toward the lock of the password login, and while it is locked the current\npassword is refused even when right - the same `invalid_current_password` for both. A change ends every other\nsession of the account and its unused invitation and reset tokens; the caller's session stays. An access token\nwhose session has ended is a `401`, even before it expires.",
         "operationId": "auth_change_my_password",
         "requestBody": {
           "content": {
@@ -5500,42 +5500,6 @@
             },
             "description": "Missing required scope: account:self"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "examples": {
-                  "user_account_not_found": {
-                    "value": {
-                      "code": "user_account_not_found",
-                      "detail": "User account not found"
-                    }
-                  }
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "User account not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "examples": {
-                  "user_account_state": {
-                    "value": {
-                      "code": "user_account_state",
-                      "detail": "The state of the user account does not allow this"
-                    }
-                  }
-                },
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "The state of the user account does not allow this"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -5592,7 +5556,7 @@
     },
     "/api/v1/auth/me/sessions": {
       "get": {
-        "description": "List the caller's live sessions - every login of their account that has not ended - oldest first.",
+        "description": "List the caller's live sessions - every login of their account that has not ended - oldest first.\n\nAn access token whose session has ended is a `401`, even before it expires.",
         "operationId": "auth_list_my_sessions",
         "parameters": [
           {
@@ -5717,7 +5681,7 @@
     },
     "/api/v1/auth/me/sessions/{session_id}": {
       "delete": {
-        "description": "End one of the caller's live sessions, the current one included, so its refresh token stops working.\n\nIts access tokens live out their short lifetime. A session of another person answers like an unknown one.",
+        "description": "End one of the caller's live sessions, the current one included, so its refresh token stops working.\n\nIts access tokens are refused here at once - a `401` on every route of the caller's password and sessions - and\nlive out their short lifetime elsewhere. A session of another person answers like an unknown one.",
         "operationId": "auth_revoke_my_session",
         "parameters": [
           {

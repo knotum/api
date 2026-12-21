@@ -98,7 +98,8 @@ class UserPrincipal(Principal):
 @dataclass(frozen=True)
 class PasswordCaller:
     """A person whose token comes from a password login, as a route that demands one receives them: the principal and
-    the session that login opened (``sid``). ``require_password_login`` builds it, so no route matches ``login``."""
+    the session that login opened (``sid``), live when the request came in. ``require_password_login`` builds it, so no
+    route matches ``login``."""
 
     principal: UserPrincipal
     session_id: uuid.UUID

@@ -10,18 +10,18 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import AuthSettings, PasswordCaller, PasswordLogin, UserPrincipal, validate_access_token
-from app.core.auth.roles import Role
-from app.core.db.models import UserSession
+from app.core.auth import AuthSettings, PasswordLogin, UserPrincipal, validate_access_token
+from app.core.db.models import UserActionToken, UserActionTokenPurpose, UserSession
 from app.services.auth import self_service
-from app.services.auth.results import PasswordChangeDenial
-from tests.db.auth.logins import LoginClientCredentials
+from app.services.auth.results import SelfServiceDenial
+from tests.db.auth.logins import LoginClientCredentials, password_caller
 
 pytestmark = pytest.mark.db
 
 NEW_PASSWORD = "another horse battery staple"
 INVALID_GRANT = {"detail": "Invalid credentials or refresh token", "code": "invalid_grant"}
 INVALID_CURRENT_PASSWORD = {"detail": "The current password is wrong", "code": "invalid_current_password"}
+UNAUTHORIZED = {"detail": "Invalid authentication credentials", "code": "unauthorized"}
 SESSION_NOT_FOUND = {"detail": "Session not found", "code": "user_session_not_found"}
 
 
@@ -63,7 +63,7 @@ def _sid(settings: AuthSettings, login: dict) -> UUID:
     return principal.login.session_id
 
 
-async def test_a_password_change_ends_every_other_session_and_open_resets_but_keeps_the_callers(
+async def test_a_password_change_ends_every_other_session_and_open_password_tokens_but_keeps_the_callers(
     token_api: AsyncClient,
     operator: AsyncClient,
     login_client,
@@ -72,10 +72,22 @@ async def test_a_password_change_ends_every_other_session_and_open_resets_but_ke
     password: str,
     auth_settings: AuthSettings,
     audit_events,
+    live_tokens,
 ):
     account = await make_login_account()
     caller = await _logged_in(token_api, login_client, password)
     other = await _logged_in(token_api, login_client, password)
+    link_code = await operator.post(f"/users/{account.id}/discord-link-code")
+    assert link_code.status_code == 201, link_code.text
+    session.add(
+        UserActionToken(
+            user_account_id=account.id,
+            purpose=UserActionTokenPurpose.INVITATION,
+            token_hash="test-hash-invitation",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            issued_by="cli",
+        )
+    )
     reset = (await operator.post(f"/users/{account.id}/password-reset")).json()["token"]
     account.failed_login_count = 3
     await session.flush()
@@ -89,6 +101,8 @@ async def test_a_password_change_ends_every_other_session_and_open_resets_but_ke
     await _logged_in(token_api, login_client, NEW_PASSWORD)
     redeemed = await operator.post("/password/redeem", json={"token": reset, "new_password": password})
     assert _answer(redeemed) == (422, {"detail": "Invalid or expired token", "code": "invalid_action_token"})
+    # The invitation is gone with the reset; a Discord link code sets no password and stays.
+    assert [token.purpose for token in await live_tokens(account.id)] == [UserActionTokenPurpose.DISCORD_LINK]
     await session.refresh(account)
     assert account.failed_login_count == 0
     ended = await session.get(UserSession, _sid(auth_settings, other), populate_existing=True)
@@ -183,9 +197,55 @@ async def test_a_person_ends_their_own_session_but_never_another_persons(
     assert own is not None and own.revoked_reason == "logout"
 
 
+@pytest.mark.parametrize("ended", ["revoked", "expired"])
+async def test_an_access_token_whose_session_has_ended_loses_the_self_service_at_once(
+    ended: str,
+    token_api: AsyncClient,
+    login_client,
+    make_login_account,
+    session: AsyncSession,
+    password: str,
+    auth_settings: AuthSettings,
+    audit_events,
+    monkeypatch,
+):
+    account = await make_login_account()
+    caller = await _logged_in(token_api, login_client, password)
+    other = await _logged_in(token_api, login_client, password)
+    own = await session.get_one(UserSession, _sid(auth_settings, caller))
+    if ended == "revoked":
+        own.revoked_at = datetime.now(UTC)
+    else:
+        own.expires_at = datetime.now(UTC)
+    await session.flush()
+    verified = []
+    monkeypatch.setattr(self_service, "verify_secret_async", lambda *args: verified.append(args))
+
+    answers = [
+        await _change(token_api, caller, password),
+        await _change(token_api, caller, "not the password"),
+        await token_api.get("/me/sessions", headers=_bearer(caller)),
+        await token_api.delete(f"/me/sessions/{_sid(auth_settings, other)}", headers=_bearer(caller)),
+    ]
+
+    assert [_answer(answer) for answer in answers] == [(401, UNAUTHORIZED)] * 4
+    assert {answer.headers["www-authenticate"] for answer in answers} == {'Bearer scope="account:self"'}
+    # Neither verified nor counted, and the live session it aimed at still refreshes.
+    await session.refresh(account)
+    assert (verified, account.failed_login_count) == ([], 0)
+    assert "password.change_denied" not in await audit_events(account.id)
+    assert (await _refresh(token_api, login_client, other)).status_code == 200
+
+
 @pytest.mark.parametrize("locked", ["before the request", "while the password was verified"])
 async def test_a_refused_change_costs_one_verification_and_never_hashes_the_new_password(
-    locked: str, make_login_account, session: AsyncSession, password: str, auth_settings: AuthSettings, monkeypatch
+    locked: str,
+    make_login_account,
+    add_user_session,
+    session: AsyncSession,
+    password: str,
+    auth_settings: AuthSettings,
+    monkeypatch,
 ):
     """Right or wrong, a refused change takes the same time - else concurrent attempts past the lock would tell the
     right password by an extra Argon2. A login locked beforehand is not even verified against the real hash."""
@@ -218,22 +278,11 @@ async def test_a_refused_change_costs_one_verification_and_never_hashes_the_new_
         await session.flush()
     else:
         monkeypatch.setattr(self_service, "lock_user_account", locked_meanwhile)
-    sid = uuid4()
-    caller = PasswordCaller(
-        principal=UserPrincipal(
-            principal_id=account.id,
-            client_id="portal",
-            scopes=frozenset({"account:self"}),
-            party_id=account.party_id,
-            roles=frozenset[Role](),
-            login=PasswordLogin(session_id=sid),
-        ),
-        session_id=sid,
-    )
+    caller = password_caller(account.id, account.party_id, (await add_user_session(account.id)).id)
 
     denial = await self_service.change_password(
         session, auth_settings, caller=caller, current_password=password, new_password=NEW_PASSWORD
     )
 
-    assert denial is PasswordChangeDenial.INVALID_CURRENT_PASSWORD
+    assert denial is SelfServiceDenial.INVALID_CURRENT_PASSWORD
     assert (len(verified), len(hashed)) == ((0, 0) if locked == "before the request" else (1, 0))

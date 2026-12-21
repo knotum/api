@@ -683,8 +683,9 @@ read nor written.
   (`login_lockout_threshold`, `login_lockout_max_minutes`). Argon2 runs off the event loop.
 - **Self-service** (`app/services/auth/self_service.py`, `/api/v1/auth/me/...`, `account:self`): a person changes
   their password and lists or ends their own sessions. `require_password_login` admits only a person's token from a
-  password login (`require_user` refuses an application token) and hands the route a `PasswordCaller` with its
-  session. A wrong current password counts toward the login lock and is *returned* as `invalid_current_password`; a
+  password login (`require_user` refuses an application token) whose session is still live - the one exception to the
+  stateless access token (`is_live_session` in `app/core/auth/live_sessions.py`, else a `401`), asked again under the
+  account's row lock before a write - and hands the route a `PasswordCaller` with its session. A wrong current password counts toward the login lock and is *returned* as `invalid_current_password`; a
   change ends every other session (`password_change`) and the unused invitations and resets, never the caller's
   session. Another person's session is a `404` like an unknown one.
 - **Discord links** (`app/services/auth/discord_links.py`, `/api/v1/auth/discord-links`): which Discord account

@@ -3,7 +3,7 @@ opening, rotating and ending them.
 
 A session's refresh token is opaque and rotates on every refresh; the session stores the digests of the
 current one and of the one it replaced. Revoking acts on the session only: the access tokens already
-handed out stay valid until they expire.
+handed out stay valid until they expire - except on the self-service routes, which ask for a live session.
 """
 
 import uuid
@@ -11,15 +11,16 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import cast
 
-from sqlalchemy import ColumnElement, CursorResult, and_, or_, select, update
+from sqlalchemy import CursorResult, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth.live_sessions import live_sessions_of
 from app.core.auth.principal import ApplicationPrincipal
 from app.core.auth.scopes import format_scopes
 from app.core.auth.secrets import digest, generate_secret
 from app.core.db.models import UserSession
 
-from .accounts import get_user_account
+from .accounts import lock_user_account
 from .audit import Actor, AuditEventType, write_user_account_audit_log
 from .results import OpenedSession
 
@@ -103,15 +104,6 @@ async def lock_session_by_refresh_token(
     )
 
 
-def live_sessions_of(user_id: uuid.UUID, *, now: datetime) -> ColumnElement[bool]:
-    """The condition of the account's live sessions: neither revoked nor expired."""
-    return and_(
-        UserSession.user_account_id == user_id,
-        UserSession.revoked_at.is_(None),
-        UserSession.expires_at > now,
-    )
-
-
 def refresh_token_state(user_session: UserSession, token_digest: str, *, now: datetime) -> RefreshTokenState:
     """Classify the refresh token with ``token_digest`` - the one ``lock_session_by_refresh_token`` found
     ``user_session`` by."""
@@ -168,8 +160,12 @@ async def revoke_session_by_refresh_token(
 
 
 async def revoke_user_sessions(session: AsyncSession, user_id: uuid.UUID, *, actor: Actor) -> int:
-    """Revoke every live session of the account on an administrator's request; return how many."""
-    await get_user_account(session, user_id)
+    """Revoke every live session of the account on an administrator's request; return how many.
+
+    Under the account's lock, like every write that ends an account's sessions together: a password change running
+    meanwhile finds its own session ended.
+    """
+    await lock_user_account(session, user_id)
     return await revoke_sessions(session, user_id, reason=SessionRevokedReason.ADMIN, actor=actor)
 
 

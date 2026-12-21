@@ -37,8 +37,6 @@ from app.services.auth.errors import (
     InvalidActionTokenError,
     LinkPartyNotAPersonError,
     UnknownLinkPartyError,
-    UserAccountNotFoundError,
-    UserAccountStateError,
     UserSessionNotFoundError,
     WeakPasswordError,
 )
@@ -95,7 +93,8 @@ class Route:
     client_only: bool = False
     """A client-only scope's route: an application principal alone, never a person's token."""
     person_only: bool = False
-    """A self-service route: a person's password login alone, never an application's token or a vouched one."""
+    """A self-service route: a person's live password login alone, never an application's token, a vouched one or one
+    whose session has ended."""
     declared: frozenset[str] = frozenset()
     """Error codes the route documents whose answers the DB tests drive; ``errors`` adds its own."""
     public: bool = False
@@ -236,8 +235,6 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/auth/me/password"): _own(
         "change_password",
         (WeakPasswordError(INTERNAL), 422, "weak_password", "Password must be text of 8 to 128 characters"),
-        (UserAccountStateError(INTERNAL), 409, STATE, "The state of the user account does not allow this"),
-        (UserAccountNotFoundError(INTERNAL), 404, NOT_FOUND, "User account not found"),
         declared=frozenset({"invalid_current_password"}),
         json={"current_password": "correct horse battery staple", "new_password": "another horse battery staple"},
     ),
@@ -645,6 +642,16 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
             response = await client.request(method, path, headers=headers)
             assert (response.status_code, response.json()) == (403, FORBIDDEN)
 
+        if route.person_only:
+            monkeypatch.setattr(auth_dependencies, "is_live_session", _answers(False))
+            response = await client.request(method, path, json=route.json, headers=_caller(route))
+            assert (response.status_code, response.json()) == (
+                401,
+                {"detail": "Invalid authentication credentials", "code": "unauthorized"},
+            )
+            assert response.headers["www-authenticate"] == _challenge(route)
+            monkeypatch.setattr(auth_dependencies, "is_live_session", _answers(True))
+
         if route.stub is not None:
             monkeypatch.setattr(route.stub, _raises(HTTPException(status_code=418)))
         for headers in _holding(route):
@@ -812,6 +819,13 @@ def _documented_codes(operation: dict[str, Any]) -> set[str]:
         for response in operation["responses"].values()
         for code in response.get("content", {}).get("application/json", {}).get("examples", {})
     } - DERIVED_CODES
+
+
+def _answers(value: object):
+    async def _inner(*args: object, **kwargs: object) -> object:
+        return value
+
+    return _inner
 
 
 def _raises(error: Exception):
