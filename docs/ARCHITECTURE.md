@@ -519,7 +519,8 @@ payment page's client, in no role and never vouched.
   before `HANDLER_TIMEOUT` and, in its last transaction, records the run (`RefreshCounts`) in `billing.sync_state` and
   stores its successor under the fixed key `invoice-refresh`: at once while due invoices are left, else at the next
   `REFRESH_AT`, across a change of daylight saving time too - the queue keeps no schedule. Only a failed identity
-  check, or a run in which every invoice it tried failed, fails the run; the first after a success returns the finding
+  check, or a run in which every invoice it tried failed, fails the run (`sevdesk_refused` or
+  `sevdesk_unavailable` in `sync_state`), and an outage's first failing run returns the finding
   `InvoiceRefreshFailing`. Without `SEVDESK__TOKEN`, or in `SEVDESK__MODE=fake`, the start stores none and a stored
   one ends without a successor.
 - **Charges and open lessons.** A charge (`billing.lesson_charge`) is the frozen price of one lesson on an invoice

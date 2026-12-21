@@ -1,6 +1,6 @@
 # ADR 0013 - The knotum API may read sevDesk on a schedule, as a job
 
-Status: Proposed, 2026-12. Amends [0010](0010-outbound-integrations.md) (point 4), for scheduled reads of sevDesk only,
+Status: Accepted, 2026-12. Amends [0010](0010-outbound-integrations.md) (point 4), for scheduled reads of sevDesk only,
 and records how the PDF route reads within point 1. Records [`billing.md`](../specs/billing.md)'s M17 and M24 (both
 approved by the maintainer on 2026-12-13); first slice SF6-5.
 

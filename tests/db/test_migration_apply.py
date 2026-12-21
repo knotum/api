@@ -668,11 +668,17 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
         pytest.param(_JOB_INSERT.format("NULL, 'pending', 9, 8, NULL, NULL"), "ck_job_attempts", id="too many"),
         pytest.param(_JOB_INSERT.format("NULL, 'pending', -1, 8, NULL, NULL"), "ck_job_attempts", id="negative"),
         pytest.param(_JOB_INSERT.format("NULL, 'pending', 0, 0, NULL, NULL"), "ck_job_attempts", id="no attempt"),
-        # A sync state names one of billing's two sources (decision AJ).
+        # A sync state names one of billing's two sources, and a failure one of its codes (decision AJ).
         pytest.param(
             "INSERT INTO billing.sync_state (source, attempted_at) VALUES ('payments', now())",
             "ck_sync_state_source",
             id="unknown sync source",
+        ),
+        pytest.param(
+            "INSERT INTO billing.sync_state (source, attempted_at, failure) "
+            "VALUES ('invoice_refresh', now(), 'RuntimeError')",
+            "ck_sync_state_failure",
+            id="unknown sync failure",
         ),
         # One mailbox per address, whatever its case, and per subscription.
         pytest.param(

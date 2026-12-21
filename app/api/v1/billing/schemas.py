@@ -869,7 +869,9 @@ class SyncSourceStatus(ApiModel):
     attempted_at: AwareDatetime | None
     """The last run, whatever its outcome; `null` for a source that never ran."""
     failure: SyncFailure | None
-    """Why the last run failed, as a stable code such as `calendar_unavailable`; `null` after a success."""
+    """Why the last run failed, as a stable code: the calendar import's `calendar_unavailable`; the invoice refresh's
+    `sevdesk_unavailable`, or `sevdesk_refused` when the configuration or the account could not be confirmed.
+    `null` after a success."""
 
 
 class CalendarImportStatus(SyncSourceStatus):
@@ -903,9 +905,6 @@ class InvoiceRefreshStatus(SyncSourceStatus):
 
     source: Literal[SyncSource.INVOICE_REFRESH]
     """The copy: `invoice_refresh`, billing's read of the invoices' state in sevDesk."""
-    failure: str | None
-    """The failing run's error class, such as `SevdeskRefusedError` or `SevdeskUnavailableError`; `null` after a
-    success."""
     counts: InvoiceRefreshCountsResponse | None
     """What the last successful run did; `null` before the first."""
 

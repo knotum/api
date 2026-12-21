@@ -27,6 +27,7 @@ from app.core.db.models import (
     LessonStatus,
     Party,
     PreferredMeetingTool,
+    SyncFailure,
     SyncSource,
     SyncState,
 )
@@ -208,8 +209,10 @@ SPRING = dt.datetime(2027, 3, 27, 9, tzinfo=dt.UTC)
 AUTUMN = dt.datetime(2026, 10, 24, 8, tzinfo=dt.UTC)
 """10:00 in Berlin the day before the clocks go back: the next 09:00 is 24 hours later."""
 OTHER_ACCOUNT = objects([{"id": str(ACCOUNT_ID + 1), "objectName": "SevClient", "name": "x"}])
+UNSTORABLE = objects([recorded_object("read-back-28") | {"id": "9001", "status": "200", "timeToPay": "99999999"}])
+"""A ``timeToPay`` that overflows ``due_on``."""
 ZERO, H22, H24 = dt.timedelta(0), dt.timedelta(hours=22), dt.timedelta(hours=24)
-REFUSED, UNAVAILABLE, REPORTED = "SevdeskRefusedError", "SevdeskUnavailableError", "InvoiceRefreshFailing"
+REFUSED, UNAVAILABLE, REPORTED = "sevdesk_refused", "sevdesk_unavailable", "InvoiceRefreshFailing"
 # due invoices, now, kwargs, sevDesk, the run before, invoices read, successor's delay, failure, label
 RUNS: dict[str, tuple[Any, ...]] = {
     "due invoices left at the batch": (3, NOW, {"batch": 2}, "answers", None, 2, ZERO, None, None),
@@ -217,9 +220,12 @@ RUNS: dict[str, tuple[Any, ...]] = {
     "every due invoice reached": (2, NOW, {}, "answers", None, 2, TO_NEXT, None, None),
     "across the spring change": (1, SPRING, {}, "answers", None, 1, H22, None, None),
     "across the autumn change": (1, AUTUMN, {}, "answers", None, 1, H24, None, None),
-    "a failed identity check, never succeeded": (2, NOW, {}, "another account", None, 0, TO_NEXT, REFUSED, None),
+    "a failed identity check on the first run": (2, NOW, {}, "another account", None, 0, TO_NEXT, REFUSED, REPORTED),
+    "the first run failed, and so does the next": (1, NOW, {}, "fails", "first failed", 1, TO_NEXT, UNAVAILABLE, None),
     "a failed identity check after a success": (2, NOW, {}, "another account", "ok", 0, TO_NEXT, REFUSED, REPORTED),
     "every read failed after a success": (2, NOW, {}, "fails", "ok", 2, TO_NEXT, UNAVAILABLE, REPORTED),
+    "every read failed after a recovery": (1, NOW, {}, "fails", "recovered", 1, TO_NEXT, UNAVAILABLE, REPORTED),
+    "no read could be stored": (1, NOW, {}, "cannot be stored", "ok", 1, TO_NEXT, UNAVAILABLE, REPORTED),
     "every read failed while failing": (1, NOW, {}, "fails", "failing", 1, TO_NEXT, UNAVAILABLE, None),
     "nothing due while failing": (0, NOW, {}, "fails", "failing", 0, TO_NEXT, None, None),
 }
@@ -230,21 +236,22 @@ async def test_a_run_records_itself_and_stores_one_successor_at_once_while_due_i
     context: JobContext, fake: FakeSevdesk, student: uuid.UUID, run: tuple[Any, ...]
 ):
     """BIL-27: the next ``REFRESH_AT`` is 09:00 Berlin wall time, daylight saving included - the queue holds no
-    schedule. A run fails only on the identity check or when every read it tried failed, and reports the first failing
-    run after a success."""
+    schedule. A run fails only on the identity check or when every read it tried failed, and reports an outage's
+    first failing run, the very first run included; a success re-arms the report."""
     due, now, kwargs, sevdesk, previous, read, delay, failure, label = run
     db = context.database
     async with db.session() as session:
-        if previous is not None:
-            await record_sync(session, SyncSource.INVOICE_REFRESH, now=EARLIER, counts={})
-        if previous == "failing":
-            await record_sync(session, SyncSource.INVOICE_REFRESH, now=EARLIER, failure=RuntimeError)
+        for failed in {None: [], "ok": [0], "failing": [0, 1], "first failed": [1], "recovered": [1, 0]}[previous]:
+            before = SyncFailure.SEVDESK_UNAVAILABLE if failed else None
+            await record_sync(session, SyncSource.INVOICE_REFRESH, now=EARLIER, failure=before)
     cases = await _invoices(db, student, **{f"due {n}": {} for n in range(due)})
     _answering(fake, cases)
     if sevdesk == "another account":
         fake.on("GET", "/SevClient", OTHER_ACCOUNT)
-    for sevdesk_id in range(9001, 9001 + due) if sevdesk == "fails" else ():
-        fake.on("GET", f"/Invoice/{sevdesk_id}", FAILING)
+    failing = {"fails": FAILING, "cannot be stored": UNSTORABLE}.get(sevdesk)
+    if failing is not None:
+        for sevdesk_id in range(9001, 9001 + due):
+            fake.on("GET", f"/Invoice/{sevdesk_id}", failing)
 
     assert await _run(context, fake, now, **kwargs) == label
 
@@ -262,11 +269,7 @@ async def test_a_run_records_itself_and_stores_one_successor_at_once_while_due_i
         (InvoiceState.CREATED, httpx.Response(401, json={"message": "synthetic"}), False),
         (InvoiceState.ISSUED, FAILING, False),
         (InvoiceState.CREATED, httpx.ConnectError("synthetic: the read failed"), False),
-        (
-            InvoiceState.ISSUED,
-            objects([recorded_object("read-back-28") | {"id": "9001", "status": "200", "timeToPay": "99999999"}]),
-            False,
-        ),
+        (InvoiceState.ISSUED, UNSTORABLE, False),
     ],
     ids=[
         "404 on a draft",
@@ -299,6 +302,7 @@ async def test_each_invoice_commits_on_its_own_and_a_404_only_flags_it(
     rows = await _rows(db, student)
     assert rows[cases["failing"]] == (state, missing, NOW, None, 1)
     assert rows[cases["other"]] == (InvoiceState.CREATED, False, NOW, NOW, 1)
+    assert fake.sent() == fake.sent("GET")
     counts = {"refreshed": 1, "missing": int(missing), "failed": int(not missing)}
     assert await _sync(db) == (NOW, None, counts)
 

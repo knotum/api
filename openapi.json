@@ -860,7 +860,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the last run failed, as a stable code such as `calendar_unavailable`; `null` after a success."
+            "description": "Why the last run failed, as a stable code: the calendar import's `calendar_unavailable`; the invoice refresh's\n`sevdesk_unavailable`, or `sevdesk_refused` when the configuration or the account could not be confirmed.\n`null` after a success."
           },
           "source": {
             "const": "calendar_import",
@@ -2295,14 +2295,13 @@
           "failure": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/SyncFailure"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The failing run's error class, such as `SevdeskRefusedError` or `SevdeskUnavailableError`; `null` after a\nsuccess.",
-            "title": "Failure"
+            "description": "Why the last run failed, as a stable code: the calendar import's `calendar_unavailable`; the invoice refresh's\n`sevdesk_unavailable`, or `sevdesk_refused` when the configuration or the account could not be confirmed.\n`null` after a success."
           },
           "source": {
             "const": "invoice_refresh",
@@ -6254,7 +6253,9 @@
       "SyncFailure": {
         "description": "Why a run failed, as a closed set of stable codes (billing spec, decision AJ).",
         "enum": [
-          "calendar_unavailable"
+          "calendar_unavailable",
+          "sevdesk_unavailable",
+          "sevdesk_refused"
         ],
         "title": "SyncFailure",
         "type": "string"

@@ -2,7 +2,8 @@
 
 Status: Accepted, 2026-11, with the freeze of [`billing.md`](../specs/billing.md) (SP-SD). Amends
 [0006](0006-error-envelope.md) (point 10); amended by [0011](0011-integration-jobs-and-graph-notifications.md)
-(2026-11) and [0012](0012-lesson-mailbox-writes-use-the-group-grant.md) (point 9, 2026-12).
+(2026-11), [0012](0012-lesson-mailbox-writes-use-the-group-grant.md) (point 9, 2026-12) and
+[0013](0013-scheduled-sevdesk-reads.md) (point 4, 2026-12).
 
 ## Context
 

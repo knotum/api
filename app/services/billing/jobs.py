@@ -115,7 +115,7 @@ REFRESH_TIME_LEFT = timedelta(minutes=3)
 """How long before ``HANDLER_TIMEOUT`` a run stops taking invoices: one invoice's two reads at the transport's
 timeout, so the run commits what it read and stores its successor before the worker cuts it off."""
 INVOICE_REFRESH_FAILING = "InvoiceRefreshFailing"
-"""The finding of the first failing refresh run after a success (``REPORT_LABEL`` in ``app/workers/jobs.py``)."""
+"""The finding of an outage's first failing refresh run (``REPORT_LABEL`` in ``app/workers/jobs.py``)."""
 _REFRESHABLE = (InvoiceState.CREATED, InvoiceState.ISSUED)
 _SEVDESK_FAILURES = (SevdeskRefusedError, SevdeskUnavailableError)
 
@@ -372,12 +372,12 @@ async def refresh_invoices_job(
     counts = RefreshCounts(tally[_Outcome.REFRESHED], tally[_Outcome.MISSING], tally[_Outcome.FAILED])
     delay = timedelta(0) if left_over else max(timedelta(0), next_refresh_at(started) - now())
     async with context.database.session() as session:
-        succeeded_before = await record_sync(
+        outage_starts = await record_sync(
             session,
             SyncSource.INVOICE_REFRESH,
             now=started,
             counts=None if failure is not None else asdict(counts),
-            failure=failure,
+            failure=None if failure is None else _sync_failure(failure),
         )
         await store_refresh(session, settings, delay=delay)
     logger.info(
@@ -389,8 +389,17 @@ async def refresh_invoices_job(
     )
     if failure is not None:
         logger.warning("billing_refresh_failed", kind=REFRESH_INVOICES, error=failure.__name__)
-        return INVOICE_REFRESH_FAILING if succeeded_before else None
+        return INVOICE_REFRESH_FAILING if outage_starts else None
     return None
+
+
+def _sync_failure(error: type[Exception]) -> SyncFailure:
+    """The code of a failing refresh run: ``sevdesk_refused`` when the configuration or the account could not be
+    confirmed, else ``sevdesk_unavailable`` - a read that failed, or an answer billing cannot store; the log names the
+    class."""
+    if issubclass(error, SevdeskRefusedError):
+        return SyncFailure.SEVDESK_REFUSED
+    return SyncFailure.SEVDESK_UNAVAILABLE
 
 
 def _reusing(api: SevdeskApi) -> SevdeskConnect:
