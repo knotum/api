@@ -11970,7 +11970,7 @@
         ]
       },
       "put": {
-        "description": "Mark the party as a payer billed by hand: their lessons never reach a draft. Idempotent.",
+        "description": "Mark the party as a payer billed by hand: their lessons never reach a draft. Idempotent.\n\nA payer with an open credit account is `prepaid_account_already_open`: its lessons are settled to the account.",
         "operationId": "billing_put_manual_billing",
         "parameters": [
           {
@@ -12069,6 +12069,24 @@
               }
             },
             "description": "Party not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_already_open": {
+                    "value": {
+                      "code": "prepaid_account_already_open",
+                      "detail": "The payer already has an open credit account"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The payer already has an open credit account"
           },
           "422": {
             "content": {
@@ -12685,7 +12703,7 @@
         ]
       },
       "post": {
-        "description": "Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons without an active\ncharge are settled to it, not invoiced. A payer has one open account at a time, and a new one starts on or after\nthe day the last one closed. The `Location` header points to it.",
+        "description": "Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons without an active\ncharge are settled to it, not invoiced. A payer has one open account at a time, and a new one starts on or after\nthe day the last one closed. A payer billed by hand is `payer_billed_by_hand`: remove the mark first\n(`DELETE /parties/{party_id}/manual-billing`). The `Location` header points to it.",
         "operationId": "billing_open_prepaid_account",
         "requestBody": {
           "content": {
@@ -12772,6 +12790,12 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "payer_billed_by_hand": {
+                    "value": {
+                      "code": "payer_billed_by_hand",
+                      "detail": "The payer is billed by hand"
+                    }
+                  },
                   "prepaid_account_already_open": {
                     "value": {
                       "code": "prepaid_account_already_open",
@@ -12790,7 +12814,7 @@
                 }
               }
             },
-            "description": "The payer already has an open credit account / A new credit account must start on or after the day the last one closed"
+            "description": "The payer is billed by hand / The payer already has an open credit account / A new credit account must start on or after the day the last one closed"
           },
           "422": {
             "content": {

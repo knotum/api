@@ -147,10 +147,18 @@ class PrepaidAccountNotFoundError(NotFoundError):
 
 
 class PrepaidAccountAlreadyOpenError(ConflictError):
-    """The payer has an open credit account already (``uq_prepaid_account_payer_open``): one payer has one open account
-    at a time (billing spec, "Credit accounts")."""
+    """The payer has an open credit account already: one payer has one open account at a time
+    (``uq_prepaid_account_payer_open``), and none is marked as billed by hand while it has one (billing spec, "Credit
+    accounts")."""
 
     message = "The payer already has an open credit account"
+
+
+class PayerBilledByHandError(ConflictError):
+    """A credit account would open for a payer marked as billed by hand (PD5): a payer is one or the other (billing
+    spec, "Credit accounts"). Clearing the mark first is always possible."""
+
+    message = "The payer is billed by hand"
 
 
 class PrepaidAccountStartsBeforeLastCloseError(ConflictError):

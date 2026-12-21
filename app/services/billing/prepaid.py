@@ -1,7 +1,8 @@
 """Credit accounts (billing spec, "Credit accounts", decisions S and U, PD12; SFP-1a).
 
 A payer has at most one open account (``uq_prepaid_account_payer_open``), for every child it pays for; its window is
-``[opened_on, closed_on)``, and a new account starts on or after the last ``closed_on``. An account starts at
+``[opened_on, closed_on)``, and a new account starts on or after the last ``closed_on``. A payer billed by hand has
+none: this module refuses to open one, ``put_manual_payer`` to mark a payer with an open one. An account starts at
 balance 0 (decision U): nothing is carried over from elsewhere. No column stores a balance (money rule 6): it is
 summed in SQL from the account's active entries (``balance_cents``) - its active charges join with SFP-1b, which
 brings the prepaid charge.
@@ -17,12 +18,12 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import ScalarSelect, func, select
+from sqlalchemy import ScalarSelect, exists, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.integrity import violated_constraint
-from app.core.db.models import PrepaidAccount, PrepaidEntry
+from app.core.db.models import ManualPayer, PrepaidAccount, PrepaidEntry
 from app.core.db.models.billing.prepaid_account import UQ_PREPAID_ACCOUNT_PAYER_OPEN
 from app.core.unset import UNSET, Unset
 from app.services.crm.errors import PartyNotFoundError
@@ -30,11 +31,12 @@ from app.services.crm.names import display_names
 from app.services.crm.payers import students_paid_by
 
 from .errors import (
+    PayerBilledByHandError,
     PrepaidAccountAlreadyOpenError,
     PrepaidAccountNotFoundError,
     PrepaidAccountStartsBeforeLastCloseError,
 )
-from .locks import hold_party
+from .locks import lock_payer_mode
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,15 +104,23 @@ async def open_prepaid_account(
     """Open a credit account for the payer from the Berlin day ``opened_on``, at balance 0 (decision U).
 
     Without ``default_topup_cents`` the column's default applies. A party that does not exist is
-    ``PartyNotFoundError``; ``opened_on`` before the day the payer's last account closed is
-    ``PrepaidAccountStartsBeforeLastCloseError``; a payer with an open account ``PrepaidAccountAlreadyOpenError``.
+    ``PartyNotFoundError``; a payer billed by hand is ``PayerBilledByHandError``; ``opened_on`` before the day the
+    payer's last account closed is ``PrepaidAccountStartsBeforeLastCloseError``; a payer with an open account
+    ``PrepaidAccountAlreadyOpenError``.
 
-    The payer's accounts are locked ``FOR UPDATE`` before the last close is read, so a close (SFP-1c) that commits in
-    between cannot move it; the unique index decides whether another open account exists, so two opens racing for a
-    payer without any cannot both pass.
+    The first statement takes the table lock the insert would take anyway: ``billing-backfill --apply`` holds the
+    accounts against writes and then locks its payers, so an open that locked the payer first could deadlock with it.
+    Every caller that locks a party before it opens an account takes that lock first as well. The payer is locked
+    against a racing mark (``lock_payer_mode``) before its mark is read. The payer's
+    accounts are locked ``FOR UPDATE`` before the last close is read, so a close (SFP-1c) that commits in between
+    cannot move it; the unique index decides whether another open account exists, so two opens racing for a payer
+    without any cannot both pass.
     """
-    if not await hold_party(session, payer_party_id):
+    await session.execute(text("LOCK TABLE billing.prepaid_account IN ROW EXCLUSIVE MODE"))
+    if not await lock_payer_mode(session, payer_party_id):
         raise PartyNotFoundError(f"No party with id {payer_party_id}")
+    if await session.scalar(select(exists().where(ManualPayer.party_id == payer_party_id))):
+        raise PayerBilledByHandError(f"Party {payer_party_id} is marked as billed by hand")
     closes = await session.scalars(
         select(PrepaidAccount.closed_on).where(PrepaidAccount.payer_party_id == payer_party_id).with_for_update()
     )

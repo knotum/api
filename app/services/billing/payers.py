@@ -24,8 +24,13 @@ from app.services.crm.payers import PayerResolution, resolve_payer
 
 from . import charges
 from .berlin import berlin_day
-from .errors import DeferralNotAfterTodayError, LessonNotFoundError, SevdeskContactAlreadyLinkedError
-from .locks import hold_party
+from .errors import (
+    DeferralNotAfterTodayError,
+    LessonNotFoundError,
+    PrepaidAccountAlreadyOpenError,
+    SevdeskContactAlreadyLinkedError,
+)
+from .locks import hold_party, lock_payer_mode
 from .prepaid import PrepaidWindow, prepaid_windows
 
 
@@ -61,8 +66,9 @@ def route_lesson(payer_id: uuid.UUID | None, day: date, marks: RouteMarks) -> Le
     ``manual`` when the payer is billed by hand, else ``invoice`` - also without a payer, which the preview blocks
     (``payer_missing``). Pure: the caller reads the marks (``route_marks``).
 
-    The account wins over the manual mark: it is the dated choice for exactly these days, and its lessons are
-    settled to it (the PR's Decide 1)."""
+    No payer has both: each write refuses the other's (``put_manual_payer``, ``open_prepaid_account``). Should the
+    database hold both all the same, the account wins: neither route reaches a draft, and what is settled to the
+    account stays a charge in the knotum API that can be voided."""
     if payer_id is None:
         return LessonRoute.INVOICE
     window = marks.prepaid.get(payer_id)
@@ -201,8 +207,15 @@ async def unlink_sevdesk_contact(session: AsyncSession, party_id: uuid.UUID) -> 
 
 
 async def put_manual_payer(session: AsyncSession, party_id: uuid.UUID, *, note: str | None = None) -> ManualPayer:
-    """Mark the party as billed by hand, or replace the note of its mark. The same note again changes nothing."""
-    await _require_party(session, party_id)
+    """Mark the party as billed by hand, or replace the note of its mark. The same note again changes nothing.
+
+    A payer with an open credit account is ``PrepaidAccountAlreadyOpenError``: its lessons are settled to the account,
+    so a payer is one or the other. The party is locked against a racing open (``lock_payer_mode``) before the
+    accounts are read."""
+    if not await lock_payer_mode(session, party_id):
+        raise PartyNotFoundError(f"No party with id {party_id}")
+    if await prepaid_windows(session, [party_id]):
+        raise PrepaidAccountAlreadyOpenError(f"Party {party_id} has an open credit account")
 
     mark = insert(ManualPayer).values(party_id=party_id, note=note)
     written = (
@@ -224,7 +237,7 @@ async def put_manual_payer(session: AsyncSession, party_id: uuid.UUID, *, note: 
 
 
 async def delete_manual_payer(session: AsyncSession, party_id: uuid.UUID) -> None:
-    """Unmark the party; a party that is not marked is left as it is."""
+    """Unmark the party; a party that is not marked is left as it is. Never refused: the way to a credit account."""
     await _require_party(session, party_id)
     await session.execute(delete(ManualPayer).where(ManualPayer.party_id == party_id))
 

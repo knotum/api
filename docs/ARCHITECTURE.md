@@ -70,16 +70,17 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 - **`app/services/billing/`** - the billing services, in the CRM's shape: `lessons.py` (with the lesson read and the
   quote), `rates.py`, `payers.py` (the payer of a lesson, the one writer of `ext.sevdesk_contact`, of
   `billing.manual_payer` and of `billing.payer_deferral`, and `route_lesson`, the one route rule), `students.py` (the
-  student check), `locks.py` (`hold_party`, the party lock every write takes before a row names a party),
-  `calendar_rules.py` (what a calendar occurrence is; pure), `calendar.py` (the import), `calendar_aliases.py`,
-  `jobs.py` (billing's job handlers: `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py`
-  (`record_sync`, the one writer of `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges
-  allow: `active_charge`, `require_not_charged`, `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the
-  open lessons), `preview.py` (the invoice preview and `lesson_findings`), `blocks.py` (the payer blocks, their state
-  and summary), `prepaid.py` (the credit accounts, `prepaid_windows` and `open_prepaid_account`), `sevdesk.py` (sevDesk
-  for billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned
-  invoice; pure), `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
-  `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
+  student check), `locks.py` (`hold_party`, the party lock every write takes before a row names a party;
+  `lock_payer_mode`), `calendar_rules.py` (what a calendar occurrence is; pure), `calendar.py` (the import),
+  `calendar_aliases.py`, `jobs.py` (billing's job handlers: `billing.import_calendar`,
+  `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of `billing.sync_state`, and
+  `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`, `require_not_charged`,
+  `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the open lessons), `preview.py` (the invoice
+  preview and `lesson_findings`), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit
+  accounts, `prepaid_windows` and `open_prepaid_account`), `sevdesk.py` (sevDesk for billing), `texts.py` (every
+  family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned invoice; pure), `errors.py` (the
+  error catalog). Imports only `app.core`, `app.integrations`, the CRM services, `app/services/jobs/` and itself;
+  `AGENTS.md` beside them holds the money rules.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
@@ -421,11 +422,14 @@ payment page's client, in no role and never vouched.
   contact id is stored as given, nothing is looked up in sevDesk, and one `INSERT ... ON CONFLICT DO NOTHING`
   decides a link, so a contact linked elsewhere is `sevdesk_contact_already_linked` also for racing requests. A
   contact id is accepted only in its canonical form (a positive integer without leading zeros), so one contact
-  cannot be linked twice under two spellings.
+  cannot be linked twice under two spellings. A payer with an open credit account cannot be marked as billed by hand
+  (`prepaid_account_already_open`); the `DELETE` is never refused.
 - **Party locks.** Every billing write holds each party it names - the student, the payer, the party of a link or
   a mark - with `hold_party` (`locks.py`, `FOR KEY SHARE`) before it writes, so a concurrent party delete either
   makes it wait and find no party (a domain error) or waits for it and answers `party_in_use`, never a 500. The
-  lock blocks nothing else: neither another billing write nor any other CRM write on the party.
+  lock blocks nothing else: neither another billing write nor any other CRM write on the party. The two writes that
+  exclude each other, the manual mark and the opening of a credit account, take `lock_payer_mode` instead (`FOR NO KEY
+  UPDATE`): they take turns with each other and with the CRM's writes on that party, and still with no `hold_party`.
 - **Reading the CRM.** Whether a party is a student is read through the CRM's `load_party` (`require_student` in
   `students.py`): a party without the student role is `unknown_student`; a party in a path that does not exist is the
   CRM's `party_not_found`, one named in a body `unknown_student`.
@@ -572,7 +576,9 @@ payment page's client, in no role and never vouched.
 - **Credit accounts.** `billing.prepaid_account` holds a payer's credit account (decision S), `billing.prepaid_entry`
   its credits - a `topup` naming its invoice or an `adjustment` with its note (PD12); no column stores a balance.
   `POST /billing/prepaid-accounts` (`open_prepaid_account` in `prepaid.py`) opens one at balance 0 (decision U): it
-  holds the payer, locks the payer's accounts `FOR UPDATE` and refuses an `opened_on` before the last `closed_on`
+  takes the insert's table lock first, as the backfill locks the table before a party, locks the payer
+  (`lock_payer_mode`), refuses one billed by hand (`payer_billed_by_hand`), locks the payer's accounts
+  `FOR UPDATE` and refuses an `opened_on` before the last `closed_on`
   (`prepaid_account_starts_before_last_close`); `uq_prepaid_account_payer_open` decides a second open account
   (`prepaid_account_already_open`, translated from the index in a SAVEPOINT). `GET` lists them newest `opened_on`
   first (filter `payer_id`) and reads one, `PATCH` changes the default top-up and the note; each read carries the
@@ -614,14 +620,16 @@ payment page's client, in no role and never vouched.
   (`plan_mapping`), and every problem is reported by line and reason code; without `--apply` the check reads one
   snapshot (`REPEATABLE READ`) in a transaction that is rolled back; with it, the whole file is checked and written in
   one `SERIALIZABLE` transaction or nothing (`Database.session(isolation_level=...)`). An API write committed between
-  check and write that collides with what the apply writes - a party row both `saved`, a key its insert meets, a payer
-  deleted under its foreign key - fails the run ("run it again"), caught by the snapshot's write conflicts; one that
-  collides with nothing ends as if it had come right after the run, and nothing is overwritten. `SERIALIZABLE` adds the
-  protection against a second backfill at the same time. It only adds - a row that contradicts the database is a
-  problem, never an update - so a second run changes no row. The output holds counts, line numbers and reason codes,
-  never an id, a cell, the path or the database URL - a failure prints its error code or class, never its message;
-  before it connects, it prints the smallest and the largest rate of the file in euros per hour (`Mapping.lines`). The
-  payer already stored on a lesson (PD1) is not touched.
+  check and write that collides with what the apply writes - a party row both `saved` or the run locks for a mark, a key
+  its insert meets, a payer deleted under its foreign key - fails the run ("run it again"), caught by the snapshot's
+  write conflicts; one that collides with nothing ends as if it had come right after the run, and nothing is
+  overwritten. `SERIALIZABLE` adds the protection against a second backfill at the same time, and a table lock on
+  `billing.prepaid_account` taken before the snapshot makes an account opened meanwhile wait, since the snapshot would
+  not show it, and the run wait for one being opened. It only adds - a row that contradicts the database is a problem,
+  never an update - so a second run changes no row. The output holds counts, line numbers and reason codes, never an id,
+  a cell, the path or the database URL - a failure prints its error code or class, never its message; before it
+  connects, it prints the smallest and the largest rate of the file in euros per hour (`Mapping.lines`). The payer
+  already stored on a lesson (PD1) is not touched.
 - **Errors.** The catalog is closed (the spec's "Error catalog"); its classes live in `app/services/billing/errors.py`
   and are pinned per route by `tests/api/test_route_contract.py`.
 

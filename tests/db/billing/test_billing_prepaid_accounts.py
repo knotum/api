@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db.models import (
     Invoice,
     InvoiceState,
+    ManualPayer,
     PartyRelationType,
     PreferredMeetingTool,
     PrepaidAccount,
@@ -95,6 +96,32 @@ async def test_one_open_account_per_payer_and_a_new_one_starts_on_or_after_the_l
         (date(2026, 11, 1), date(2026, 11, 20)),
         (date(2026, 11, 20), None),
     ]
+
+
+async def test_a_payer_is_billed_by_hand_or_has_an_open_account_never_both(client: AsyncClient, session: AsyncSession):
+    """Decided 2026-12-21: marking a payer with an open account is `prepaid_account_already_open`, opening one for a
+    marked payer `payer_billed_by_hand`, and neither writes. Removing the mark, and the close, clear the way."""
+    payer = await _parent(session, "A")
+    mark, body = f"/parties/{payer}/manual-billing", {"payer_id": str(payer), "opened_on": "2026-11-01"}
+
+    account = await _open(client, payer, "2026-11-01")
+    refused_mark = await client.put(mark, json={})
+    unmarked = await session.get(ManualPayer, payer) is None
+    await _close(session, account["id"], date(2026, 11, 1))
+    marked = await client.put(mark, json={})
+    refused_open = await client.post("/prepaid-accounts", json=body)
+    accounts = (await client.get("/prepaid-accounts", params={"payer_id": str(payer)})).json()["total"]
+    cleared = await client.delete(mark)
+    opened = await client.post("/prepaid-accounts", json=body)
+
+    assert (refused_mark.status_code, refused_mark.json()["code"], unmarked) == (
+        409,
+        "prepaid_account_already_open",
+        True,
+    )
+    assert marked.status_code == 200, marked.text
+    assert (refused_open.status_code, refused_open.json()["code"], accounts) == (409, "payer_billed_by_hand", 1)
+    assert (cleared.status_code, opened.status_code) == (204, 201)
 
 
 async def test_patch_changes_only_what_is_sent_and_an_unknown_account_is_not_found(
@@ -229,15 +256,12 @@ LATE_EVENING = "2026-11-09T22:45:00Z"
 
 
 @pytest.mark.parametrize(
-    ("starts_at", "manual", "closed", "route"),
+    ("starts_at", "closed", "route"),
     [
-        pytest.param(MIDNIGHT, False, False, "prepaid", id="opened that berlin day"),
-        pytest.param(LATE_EVENING, False, False, "invoice", id="the berlin day before"),
-        # The account is the dated choice for these days: it wins over the manual mark (the PR's Decide 1).
-        pytest.param(MIDNIGHT, True, False, "prepaid", id="manual payer in the window"),
-        pytest.param(LATE_EVENING, True, False, "manual", id="manual payer before the window"),
+        pytest.param(MIDNIGHT, False, "prepaid", id="opened that berlin day"),
+        pytest.param(LATE_EVENING, False, "invoice", id="the berlin day before"),
         # After a close, lessons inside the closed window go to the invoice (SFP-1c's close).
-        pytest.param(MIDNIGHT, False, True, "invoice", id="closed window"),
+        pytest.param(MIDNIGHT, True, "invoice", id="closed window"),
     ],
 )
 async def test_a_lesson_routes_to_prepaid_from_the_berlin_day_its_payers_open_account_opens(
@@ -245,7 +269,6 @@ async def test_a_lesson_routes_to_prepaid_from_the_berlin_day_its_payers_open_ac
     session: AsyncSession,
     new_student,
     starts_at: str,
-    manual: bool,
     closed: bool,
     route: str,
 ):
@@ -254,8 +277,6 @@ async def test_a_lesson_routes_to_prepaid_from_the_berlin_day_its_payers_open_ac
     route is `prepaid`, so no draft plans a lesson the reads settle to the account (money rule 9). A lesson's active
     charge is the only source of its `prepaid_account_id`, so it stays `null` before SFP-1b."""
     student = await new_student()
-    if manual:
-        assert (await client.put(f"/parties/{student}/manual-billing", json={})).status_code == 200
     account = await _open(client, student, "2026-11-10")
     if closed:
         await _close(session, account["id"], date(2026, 11, 20))

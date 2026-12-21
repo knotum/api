@@ -286,7 +286,7 @@ The maintainer made every row below a decision at the freeze of SP-SD (2026-11).
 |---|---|---|
 | **PD2 - Preview and create** | The preview is pure and stores nothing. It returns the planned invoice and a fingerprint; creating takes the same selection and that fingerprint, rebuilds, and refuses if they differ. | "Frozen at the preview" without a second write path: the maintainer gets exactly what was shown, or a fresh preview. |
 | **PD4 - Subject and part** | A lesson's subject is the label from the calendar title (`Mathe`). Configuration maps labels to sevDesk part ids (`SEVDESK__PART_IDS`); a label without a part blocks the preview. No foreign key to `core.subject`. The preview reads the part's name from sevDesk and freezes it in the fingerprint and on the charge (`part_name`); the draft sends it as the position's `name`, because sevDesk shows none otherwise (Q5). | Parts are account data and so configuration (ADR 0010); `core.subject` and its closed error catalog stay untouched. |
-| **PD5 - Payers billed by hand** | A payer is marked in `billing.manual_payer`. Their lessons show as "bill manually" and never reach a draft. | Decision V needs a marker, and "company" is not one: companies also get normal invoices. |
+| **PD5 - Payers billed by hand** | A payer is marked in `billing.manual_payer`. Their lessons show as "bill manually" and never reach a draft. A payer with an open credit account cannot be marked, and a marked one gets no account ([Credit accounts](#credit-accounts); _decided 2026-12-21_). | Decision V needs a marker, and "company" is not one: companies also get normal invoices. |
 | **PD7 - Refresh only reads** | A refresh updates status, number, sums and the drift flag. It never voids a charge - not on a 404 either. Voiding is an explicit action, `mark-cancelled` or `discard`, and each first reads from sevDesk that the invoice is cancelled or gone. | A read error never changes money (decision Q), and one click must not undo a charge sevDesk still holds. |
 | **PD8 - Billing scopes need a password** | `billing:read` and `billing:write` do not join `VOUCHED_SCOPES`. | A token the bot vouched for should not move money ([ADR 0009](../decisions/0009-bot-owns-its-discord-workflows.md), point 6). |
 | **PD10 - `dry_run` create** | In `dry_run`, creating a draft stores nothing and sends nothing. It answers `200` with a `PlannedDraft`: the planned invoice and the `saveInvoice` request it would have sent. `201` and an invoice row exist only outside `dry_run`; `invoice_state` has no value for a dry run. | No row claims a draft that does not exist. |
@@ -1245,6 +1245,16 @@ billing services translate them; no endpoint catches one.
   `payer_id`, and from SFP-2b `low_credit`; the item and the filter select one expression, so they cannot disagree,
   at a fixed number of statements per page. _Added 2026-12-10 (knotum Site's asks A-B21 and A-B27)._
 - **Routing.** A lesson is prepaid when its payer has an account whose window contains the lesson's Berlin day.
+- **By hand or prepaid, never both** _(decided 2026-12-21)_. Opening an account for a payer billed by hand (PD5) is
+  `payer_billed_by_hand`; marking a payer with an open account `prepaid_account_already_open`. Removing the mark is
+  always allowed, and so is marking a payer whose account is closed. No constraint spans the two tables: both writes
+  lock the payer's party `FOR NO KEY UPDATE` (`lock_payer_mode`) before they read the other's row, so of two racing
+  writes the second is refused. Every other write goes through the same two services: `just billing-backfill` reports
+  the conflict for its row and locks the accounts while it applies; a take-over of
+  [`registration.md`](registration.md) answers the refusal and writes nothing. The locks have one order, the table
+  `billing.prepaid_account` before a party: the backfill takes the table lock before its first read, and
+  `open_prepaid_account` takes the insert's own (`ROW EXCLUSIVE`) as its first statement. Should both rows exist all the
+  same, `route_lesson` lets the account win: neither route reaches a draft, and a prepaid charge can be voided.
 - **Charging at the tick.** Every lesson write service ends with `settle_prepaid(session, lesson)`, as every CRM
   write ends with `saved(...)`. It inserts the charge with `ON CONFLICT DO NOTHING` on `uq_lesson_charge_active`,
   reads the account `FOR KEY SHARE` and checks `closed_on` again. Ticking is never refused for lack of credit.
@@ -1666,13 +1676,16 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 | Category | Classes |
 |---|---|
 | `NotFoundError` (404) | `LessonNotFoundError`, `RateNotFoundError`, `CalendarEventNotFoundError`, `CalendarAliasNotFoundError`, `InvoiceNotFoundError`, `PrepaidAccountNotFoundError`, `PrepaidEntryNotFoundError`, `InvoiceNotPayableError` |
-| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PrepaidAccountAlreadyOpenError`, `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidEntryAlreadyVoidedError` |
+| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PayerBilledByHandError` (SFP-1a), `PrepaidAccountAlreadyOpenError`, `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidEntryAlreadyVoidedError` |
 | `DomainValidationError` (422) | `DeferralNotAfterTodayError` (SF5-6), `SevdeskInvoiceNotRecordableError` (SF6-9, M19), `UnknownStudentError`, `RateNotQuarterHourError`, `LessonNotBillableError`, `CalendarEventNotAssignableError`, `MixedPayersError`, `InvoiceBlockedError`, `PrepaidEntryNotVoidableError`, `TopupAmountOutOfRangeError` |
 | `UpstreamError` (502; PD6) | `SevdeskUnavailableError`, `SevdeskRefusedError`, `CalendarUnavailableError` |
 
 - A preview never raises for a blocker: it lists them. `InvoiceBlockedError` answers a create whose preview has
   one - a lesson that is not open included.
 - `LessonNotBillableError` answers `billable` set on a `planned` or `not_held` lesson.
+- `PayerBilledByHandError` answers opening a credit account for a payer billed by hand;
+  `PrepaidAccountAlreadyOpenError` a second open account, and the manual mark for a payer with an open one
+  _(the exclusion: decided 2026-12-21)_.
 - `InvoiceStateError` answers an action that does not fit the invoice's state, in the knotum API or in sevDesk - a
   discard of a draft that still exists, for instance.
 - Creating a draft answers `201` with the invoice in state `created`, `failed` or `unknown`: the row exists in all
@@ -2537,18 +2550,17 @@ for `payer_name` (knotum Site's ask A-B21)._
 - _Technique:_ `PrepaidAccount` and `PrepaidEntry` with their revision; the account routes; `route_lesson` answers
   `prepaid`, and the preview reports `prepaid_payer`; `PrepaidAccount.payer_party_id` joins `EXTERNAL_LINKS`.
   `open_prepaid_account(session, payer_party_id, *, opened_on, default_topup_cents=None)` in
-  `app/services/billing/prepaid.py`, behind `POST /prepaid-accounts`: it refuses a payer with an open account
-  (`PrepaidAccountAlreadyOpenError`) and an `opened_on` before the last close
-  (`PrepaidAccountStartsBeforeLastCloseError`), takes the column's default top-up when none is given, and - from SFP-1b
-  on, which brings the prepaid charge - charges the open lessons in its window. _Amended 2026-12-09: named, since
-  `registration.md`'s RG-7 calls it; the windows `route_lesson` reads come from `prepaid_windows(session,
+  `app/services/billing/prepaid.py`, behind `POST /prepaid-accounts`: it refuses a payer billed by hand
+  (`PayerBilledByHandError`), one with an open account (`PrepaidAccountAlreadyOpenError`) and an `opened_on` before the
+  last close (`PrepaidAccountStartsBeforeLastCloseError`), takes the column's default top-up when none is given, and -
+  from SFP-1b on, which brings the prepaid charge - charges the open lessons in its window. _Amended 2026-12-09: named,
+  since `registration.md`'s RG-7 calls it; the windows `route_lesson` reads come from `prepaid_windows(session,
   payer_party_ids)` in the same module, which `calendar-week.md`'s `prepaid` marker reads too._ The account read's
-  fields and its filter `payer_id` ([Credit accounts](#credit-accounts)), names through `display_names`; if SF5-6
-  landed first, its blocks gain `prepaid_account_id` here (_added 2026-12-10_). The account's `students` come from
-  `students_paid_by(session, payer_party_ids)` in `app/services/crm/payers.py`, beside `resolve_payer`: the same
-  rule for a page of payers in one query - the students among the targets of a payer's `pays_for` that no other
-  party pays for, and the payer itself when it is a student no party pays for (_added 2026-12-10, knotum Site's
-  ask A-B27_).
+  fields and its filter `payer_id` ([Credit accounts](#credit-accounts)), names through `display_names`; if SF5-6 landed
+  first, its blocks gain `prepaid_account_id` here (_added 2026-12-10_). The account's `students` come from
+  `students_paid_by(session, payer_party_ids)` in `app/services/crm/payers.py`, beside `resolve_payer`: the same rule
+  for a page of payers in one query - the students among the targets of a payer's `pays_for` that no other party pays
+  for, and the payer itself when it is a student no party pays for (_added 2026-12-10, knotum Site's ask A-B27_).
 - _Tests that change:_ the preview and `GET /billable-lessons` tests of SF5-3 and SF5-4 gain the route `prepaid`;
   `NOT_AGGREGATE_WRITES` in `tests/db/crm/test_crm_write_services.py` gains `students_paid_by`, a read for billing
   like `resolve_payer`; `LINKS` in `tests/db/crm/test_crm_party_delete_api.py` gains `prepaid_account`; if SF5-6
@@ -2565,8 +2577,10 @@ for `payer_name` (knotum Site's ask A-B21)._
         second `pays_for`, and a child of another payer, are absent; the payer itself is listed when it is a student
         no party pays for; `students_paid_by` agrees with `resolve_payer` on every synthetic case.
   - [x] A lesson whose Berlin day lies in the window of its payer's account routes to `prepaid`; outside it, to
-        the invoice. _Built (2026-12-17): the window of the payer's open account; a manual payer with an open
-        account routes `prepaid` (open in the PR, Decide 1)._
+        the invoice. _Built (2026-12-17): the window of the payer's open account._
+  - [x] A payer billed by hand gets no account (`payer_billed_by_hand`), one with an open account no manual mark
+        (`prepaid_account_already_open`), also when the two race, in either order; removing the mark is never
+        refused. Mutation probe: with `hold_party` in either write, the race test fails. _Decided 2026-12-21._
   - [x] A prepaid lesson is never in an invoice preview (`prepaid_payer`).
   - [x] A topup entry without an invoice, and an adjustment without a note, are refused by the database.
 
@@ -3281,7 +3295,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-36 $ | The dunning level is what sevDesk reports, or nothing. | Integrations, DB | SF6-6 |
 | BIL-37 $ | An invoice written by hand (M19) is recorded only after sevDesk shows it, issued, for the payer's contact with the sum of its lessons' charges, and charges its lessons once; its refresh compares the sum only. | Integrations, DB | SF6-9 |
 | BIL-41 | `hours_left` is the balance divided by the highest rate valid today among the account's children, rounded down to whole quarter hours; nothing stores hours. | Unit, DB | SFP-2c |
-| BIL-42 $ | A credit account's balance on its read equals its entries minus its charges; its `students` are exactly the students for whom `resolve_payer` answers its payer; `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
+| BIL-42 $ | A credit account's balance on its read equals its entries minus its charges; its `students` are exactly the students for whom `resolve_payer` answers its payer; a payer is billed by hand or has an open account, never both, also when the two writes race (`payer_billed_by_hand`, `prepaid_account_already_open`); `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
 | BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, or the same sum, changes nothing; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
 | BIL-44 $ | The invoice mail goes to the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient; without a recipient the send is refused before its pending state, stores nothing and sends nothing, and the preview warns of it while sending is on. | DB | SF6-8 |
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB | SF2-5b |

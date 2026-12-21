@@ -361,7 +361,8 @@ created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE (student_party_id, starts_at)  -- uq_lesson_student_start
 INDEX (payer_party_id)                -- ix_lesson_payer_party_id
 
--- billing.manual_payer  (a payer billed by hand; the party is the key, there is no id)
+-- billing.manual_payer  (a payer billed by hand; the party is the key, there is no id; never beside an open
+-- billing.prepaid_account of the party: the two writes refuse each other, no constraint does)
 party_id UUID PRIMARY KEY REFERENCES core.party(id) ON DELETE RESTRICT
 note TEXT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

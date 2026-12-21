@@ -1,7 +1,8 @@
 """Overlapping payer writes answer by a service rule, never by a database constraint as a 500.
 
-Two links of one sevDesk contact answer `sevdesk_contact_already_linked` or the link; a lesson that stores its payer
-while that payer is deleted stores the payer the CRM resolves after the delete.
+Two links of one sevDesk contact answer `sevdesk_contact_already_linked` or the link; a manual mark and a credit
+account written for one payer at once end as the first of the two; a lesson that stores its payer while that payer is
+deleted stores the payer the CRM resolves after the delete.
 
 This needs two real transactions, so it cannot run on the rolled-back ``session`` fixture: it commits, and removes
 what it created.
@@ -11,25 +12,41 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Insert, delete, select, text
+from sqlalchemy import Insert, delete, exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import Database
-from app.core.db.models import Lesson, LessonStatus, PartyRelationType, PreferredMeetingTool, SevdeskContact
-from app.services.billing import lessons, payers
-from app.services.billing.errors import SevdeskContactAlreadyLinkedError
+from app.core.db.models import (
+    Lesson,
+    LessonStatus,
+    ManualPayer,
+    PartyRelationType,
+    PreferredMeetingTool,
+    PrepaidAccount,
+    SevdeskContact,
+)
+from app.core.errors import DomainError
+from app.services.billing import lessons, payers, prepaid
+from app.services.billing.errors import (
+    PayerBilledByHandError,
+    PrepaidAccountAlreadyOpenError,
+    SevdeskContactAlreadyLinkedError,
+)
 from app.services.crm import parties, persons, relations
 from app.services.crm.errors import PartyInUseError, PartyNotFoundError
 from app.services.crm.inputs import StudentRoleData
+from tests.db.auth.overlap import overlapping
 
 pytestmark = pytest.mark.db
 
 CONTACT = "4711003"
 OTHER_CONTACT = "4711004"
+
+PayerWrite = Callable[[AsyncSession, uuid.UUID], Coroutine[Any, Any, None]]
 
 
 async def _race(
@@ -58,6 +75,8 @@ async def two_parties(db: Database):
     yield ids
     async with db.session() as cleanup:
         await cleanup.execute(delete(SevdeskContact).where(SevdeskContact.party_id.in_(ids)))
+        await cleanup.execute(delete(ManualPayer).where(ManualPayer.party_id.in_(ids)))
+        await cleanup.execute(delete(PrepaidAccount).where(PrepaidAccount.payer_party_id.in_(ids)))
         for party_id in ids:
             await parties.delete_party(cleanup, party_id)
 
@@ -116,6 +135,39 @@ async def test_the_same_link_again_while_it_is_unlinked_links_it_again(db: Datab
     assert [isinstance(statement, Insert) for statement in statements] == [True, False, True]
     async with db.session(write=False) as check:
         assert await check.scalar(select(SevdeskContact.party_id).where(SevdeskContact.sevdesk_id == CONTACT)) == party
+
+
+# --- The manual mark against a credit account of the same payer ---
+
+
+async def _mark(session: AsyncSession, party_id: uuid.UUID) -> None:
+    await payers.put_manual_payer(session, party_id)
+
+
+async def _open_account(session: AsyncSession, party_id: uuid.UUID) -> None:
+    await prepaid.open_prepaid_account(session, party_id, opened_on=date(2026, 11, 1))
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "refusal"),
+    [
+        pytest.param(_open_account, _mark, PrepaidAccountAlreadyOpenError, id="the account first"),
+        pytest.param(_mark, _open_account, PayerBilledByHandError, id="the mark first"),
+    ],
+)
+async def test_a_mark_and_an_account_for_one_payer_at_once_leave_only_the_first(
+    db: Database, two_parties, first: PayerWrite, second: PayerWrite, refusal: type[DomainError]
+):
+    """No constraint spans the two tables, so the second write waits for the first and then finds its row."""
+    party, _ = two_parties
+
+    raced = await overlapping(db, lambda session: first(session, party), lambda session: second(session, party))
+
+    assert isinstance(raced.exception(), refusal)
+    async with db.session() as check:
+        marked = await check.scalar(select(exists().where(ManualPayer.party_id == party)))
+        opened = await check.scalar(select(exists().where(PrepaidAccount.payer_party_id == party)))
+    assert (marked, opened) == (first is _mark, first is _open_account)
 
 
 # --- A lesson's payer against a delete of that payer (PD1, PD9) ---
@@ -255,9 +307,11 @@ async def test_the_payer_lock_blocks_neither_another_billing_write_nor_a_crm_wri
         for session in (other, crm):
             await session.execute(LOCK_TIMEOUT)
 
-        # ... and neither a billing write naming the payer nor a CRM write on it waits.
-        await payers.put_manual_payer(other, family.payer_id)
+        # ... and neither a CRM write on the payer nor a billing write naming it waits - not the mark's either, whose
+        # own lock (`lock_payer_mode`) is the CRM's, so the two run one after the other.
         assert await crm.scalar(NO_KEY_UPDATE, {"party_id": family.payer_id}) == family.payer_id
+        await crm.rollback()
+        await payers.put_manual_payer(other, family.payer_id)
     finally:
         await holding.close()
         await other.close()

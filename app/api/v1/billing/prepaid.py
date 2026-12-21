@@ -4,6 +4,7 @@ from app.api.v1.common import DBSession, Page, error_responses
 from app.core.auth import Scope, require_scopes
 from app.services.billing import prepaid as prepaid_service
 from app.services.billing.errors import (
+    PayerBilledByHandError,
     PrepaidAccountAlreadyOpenError,
     PrepaidAccountNotFoundError,
     PrepaidAccountStartsBeforeLastCloseError,
@@ -31,7 +32,10 @@ async def list_prepaid_accounts(params: PrepaidAccountListQuery, session: DBSess
     status_code=status.HTTP_201_CREATED,
     dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(
-        PartyNotFoundError, PrepaidAccountAlreadyOpenError, PrepaidAccountStartsBeforeLastCloseError
+        PartyNotFoundError,
+        PayerBilledByHandError,
+        PrepaidAccountAlreadyOpenError,
+        PrepaidAccountStartsBeforeLastCloseError,
     ),
 )
 async def open_prepaid_account(
@@ -39,7 +43,8 @@ async def open_prepaid_account(
 ) -> PrepaidAccountResponse:
     """Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons without an active
     charge are settled to it, not invoiced. A payer has one open account at a time, and a new one starts on or after
-    the day the last one closed. The `Location` header points to it."""
+    the day the last one closed. A payer billed by hand is `payer_billed_by_hand`: remove the mark first
+    (`DELETE /parties/{party_id}/manual-billing`). The `Location` header points to it."""
     account = await prepaid_service.open_prepaid_account(
         session,
         request.payer_id,
