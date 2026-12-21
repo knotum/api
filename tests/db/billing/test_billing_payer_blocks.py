@@ -300,7 +300,7 @@ async def test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_
     blockers: list[str],
 ):
     """A deferral groups: a lesson ticked after it joins the deferred block. The summary's deferred numbers are the
-    deferred blocks'."""
+    deferred blocks', and "Create all" (its ready numbers) takes none of them, with a blocker or without."""
     student = await _student(session, "G")
     if route != "no contact":
         await _link(client, student)
@@ -318,6 +318,8 @@ async def test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_
     assert block.lesson_ids == (uuid.UUID(first), uuid.UUID(joined))
     deferred = state is BlockState.DEFERRED
     assert (summary.deferred_count, summary.deferred_total_cents) == (int(deferred), 6000 * deferred)
+    ready = state is BlockState.READY
+    assert (summary.ready_count, summary.ready_total_cents) == (int(ready), 6000 * ready)
 
 
 @pytest.mark.parametrize(
@@ -340,7 +342,7 @@ async def test_put_sets_and_moves_a_deferral_refuses_today_and_delete_twice_answ
     client: AsyncClient, session: AsyncSession, student: uuid.UUID
 ):
     """The same day again writes nothing: the row keeps who set it. An unknown party is a 404 before its day is
-    looked at."""
+    looked at. Any later day is taken, ten years on too."""
     today, later = _berlin_today(), _berlin_today() + timedelta(days=14)
     path = f"/parties/{student}/deferral"
     author = select(PayerDeferral.principal_id).where(PayerDeferral.payer_party_id == student)
@@ -352,7 +354,7 @@ async def test_put_sets_and_moves_a_deferral_refuses_today_and_delete_twice_answ
     again = await client.put(path, json={"until": later.isoformat()})
     await payers.put_deferral(session, student, until=later, now=datetime.now(UTC), **BY)
     kept_by = await session.scalar(author)
-    moved = await client.put(path, json={"until": (later + timedelta(days=7)).isoformat()})
+    moved = await client.put(path, json={"until": (later + timedelta(days=3650)).isoformat()})
     deleted = [(await client.delete(path)).status_code for _ in range(2)]
 
     assert (unknown.status_code, unknown.json()["code"]) == (404, "party_not_found")
@@ -361,5 +363,5 @@ async def test_put_sets_and_moves_a_deferral_refuses_today_and_delete_twice_answ
     assert again.json() == first.json()
     assert set_by != BY["principal_id"]
     assert kept_by == set_by
-    assert moved.json()["until"] == str(later + timedelta(days=7))
+    assert moved.json()["until"] == str(later + timedelta(days=3650))
     assert deleted == [204, 204]

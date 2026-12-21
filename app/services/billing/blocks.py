@@ -218,7 +218,7 @@ def _block(reads: Sequence[LessonRead], context: _Context) -> PayerBlock:
 
     found = findings(blockers)
     # A route other than `invoice` never becomes an invoice, so no deferral holds it; a deferral holds an `invoice`
-    # block with blockers, which stay listed (decision AN; the order is open in the PR, Decide 1).
+    # block with blockers, which stay listed (decision AN).
     if first.route is not LessonRoute.INVOICE:
         state = BlockState.BLOCKED
     elif deferred_until is not None:
