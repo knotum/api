@@ -21,6 +21,7 @@ from app.core.db.models import (
     ManualPayer,
     Rate,
     SevdeskContact,
+    SyncFailure,
     SyncSource,
 )
 from app.services.billing.calendar import ImportCounts, ListedEvent
@@ -676,15 +677,15 @@ class PaymentRequest(ApiModel):
 
 
 class SyncSourceStatus(ApiModel):
-    """How current one of billing's copies is: times and an error's class - no message, id or name; each source adds
+    """How current one of billing's copies is: times and a failure's code - no message, id or name; each source adds
     its counts."""
 
     succeeded_at: AwareDatetime | None
     """The last run that read everything; `null` before the first."""
     attempted_at: AwareDatetime | None
     """The last run, whatever its outcome; `null` for a source that never ran."""
-    failure: str | None
-    """The failing run's error class; `null` after a success."""
+    failure: SyncFailure | None
+    """Why the last run failed, as a stable code such as `calendar_unavailable`; `null` after a success."""
 
 
 class CalendarImportStatus(SyncSourceStatus):
@@ -692,8 +693,6 @@ class CalendarImportStatus(SyncSourceStatus):
 
     source: Literal[SyncSource.CALENDAR_IMPORT]
     """The copy: `calendar_import`, billing's import of the lesson calendar."""
-    failure: str | None
-    """The failing run's error class, such as `CalendarUnavailableError`; `null` after a success."""
     counts: CalendarImportResponse | None
     """What the last successful run did; `null` before the first."""
 

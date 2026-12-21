@@ -390,7 +390,7 @@ INDEX (starts_at)                         -- ix_calendar_event_starts_at
 source TEXT PRIMARY KEY                   -- ck_sync_state_source: 'calendar_import' or 'invoice_refresh'
 succeeded_at TIMESTAMPTZ NULL             -- the last run that read everything
 attempted_at TIMESTAMPTZ NOT NULL         -- the last run, whatever its outcome
-failure TEXT NULL                         -- the failing run's error class; NULL after a success; never a message
+failure TEXT NULL                         -- the failing run's code (SyncFailure); NULL after a success; never a message
 counts JSONB NULL                         -- the last successful run's counts: the import's ImportCounts
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 ```

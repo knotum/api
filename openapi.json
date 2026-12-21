@@ -803,14 +803,13 @@
           "failure": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/SyncFailure"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The failing run's error class, such as `CalendarUnavailableError`; `null` after a success.",
-            "title": "Failure"
+            "description": "Why the last run failed, as a stable code such as `calendar_unavailable`; `null` after a success."
           },
           "source": {
             "const": "calendar_import",
@@ -1608,14 +1607,13 @@
           "failure": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/SyncFailure"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The failing run's error class; `null` after a success.",
-            "title": "Failure"
+            "description": "Why the last run failed, as a stable code such as `calendar_unavailable`; `null` after a success."
           },
           "source": {
             "const": "invoice_refresh",
@@ -3564,6 +3562,14 @@
         },
         "title": "SubjectUpdateRequest",
         "type": "object"
+      },
+      "SyncFailure": {
+        "description": "Why a run failed, as a closed set of stable codes (billing spec, decision AJ).",
+        "enum": [
+          "calendar_unavailable"
+        ],
+        "title": "SyncFailure",
+        "type": "string"
       },
       "SyncStatusResponse": {
         "description": "How current billing's copy of the lesson calendar and of sevDesk is, one entry per source.",
@@ -11017,7 +11023,7 @@
     },
     "/api/v1/billing/sync-status": {
       "get": {
-        "description": "How current billing's copies are: when the calendar import and the invoice refresh last succeeded and last\nran, the failing run's error class and the last success's counts. A source that never ran answers `null` times.\n\nThe calendar import runs by itself every 15 minutes; a successful `POST /calendar/import` counts too, a failing\none changes nothing here.",
+        "description": "How current billing's copies are: when the calendar import and the invoice refresh last succeeded and last\nran, the failing run's code and the last success's counts. A source that never ran answers `null` times.\n\nThe calendar import runs by itself every 15 minutes; a successful `POST /calendar/import` counts too, a failing\none changes nothing here.",
         "operationId": "billing_get_sync_status",
         "responses": {
           "200": {

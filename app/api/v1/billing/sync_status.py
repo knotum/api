@@ -12,7 +12,7 @@ router = APIRouter()
 @router.get("/sync-status", dependencies=[require_scopes(Scope.BILLING_READ)])
 async def get_sync_status(session: DBSession) -> SyncStatusResponse:
     """How current billing's copies are: when the calendar import and the invoice refresh last succeeded and last
-    ran, the failing run's error class and the last success's counts. A source that never ran answers `null` times.
+    ran, the failing run's code and the last success's counts. A source that never ran answers `null` times.
 
     The calendar import runs by itself every 15 minutes; a successful `POST /calendar/import` counts too, a failing
     one changes nothing here."""

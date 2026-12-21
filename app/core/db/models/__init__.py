@@ -24,6 +24,7 @@ from .billing import (
     LessonStatus,
     ManualPayer,
     Rate,
+    SyncFailure,
     SyncSource,
     SyncState,
 )
@@ -83,6 +84,7 @@ __all__ = [
     "CancellationReason",
     "ManualPayer",
     "Rate",
+    "SyncFailure",
     "SyncSource",
     "SyncState",
     "Mailbox",

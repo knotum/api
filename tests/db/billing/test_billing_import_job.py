@@ -172,21 +172,31 @@ async def test_a_run_imports_the_window_around_today_and_stores_exactly_one_succ
 
 
 @pytest.mark.parametrize(
-    ("previous", "reported"),
-    [("never ran", False), ("succeeded", True), ("failing", False)],
+    ("runs_before", "reported"),
+    [
+        ([], True),
+        (["fails"], False),
+        (["succeeds"], True),
+        (["succeeds", "fails"], False),
+        (["fails", "succeeds"], True),
+    ],
 )
 async def test_a_calendar_that_cannot_be_read_is_recorded_reported_once_per_outage_and_followed_by_a_successor(
-    context: JobContext, fake: FakeGraph, student: uuid.UUID, previous: str, reported: bool
+    context: JobContext, fake: FakeGraph, student: uuid.UUID, runs_before: list[str], reported: bool
 ):
-    """No failed job, no lesson changed; the failure keeps the last success and its counts. Only the first failing run
-    after a success reports: a source that never succeeded shows only in ``GET /sync-status``."""
+    """No failed job, no lesson changed; the failure keeps the last success and its counts. Only an outage's first
+    failing run reports, also when no run ever succeeded; a success re-arms the report."""
     db = context.database
-    answer_view(fake, fixture_events("g2-series-first-read"))
-    if previous != "never ran":
-        assert await _handler(fake, EARLIER - dt.timedelta(hours=1))(context, {}) is None
+    succeeded = None
+    for hours, outcome in enumerate(runs_before):
+        ran_at = EARLIER - dt.timedelta(hours=len(runs_before) - hours)
+        if outcome == "succeeds":
+            answer_view(fake, fixture_events("g2-series-first-read"))
+            succeeded = ran_at
+        else:
+            fake.on("GET", VIEW_PATH, UNAVAILABLE)
+        await _handler(fake, ran_at)(context, {})
     fake.on("GET", VIEW_PATH, UNAVAILABLE)
-    if previous == "failing":
-        assert await _handler(fake, EARLIER)(context, {}) == "CalendarImportFailing"
     rows = await _rows(db)
 
     label = await _handler(fake)(context, {})
@@ -194,10 +204,9 @@ async def test_a_calendar_that_cannot_be_read_is_recorded_reported_once_per_outa
     assert label == ("CalendarImportFailing" if reported else None)
     assert await _rows(db) == rows
     status = await _status(db)
-    succeeded = None if previous == "never ran" else EARLIER - dt.timedelta(hours=1)
-    assert (status.succeeded_at, status.attempted_at, status.failure) == (succeeded, NOW, "CalendarUnavailableError")
+    assert (status.succeeded_at, status.attempted_at, status.failure) == (succeeded, NOW, "calendar_unavailable")
     counts = None if status.counts is None else status.counts.model_dump()
-    assert counts == (None if previous == "never ran" else _counts(occurrences=3, lessons_created=3))
+    assert counts == (None if succeeded is None else _counts(occurrences=3, lessons_created=3))
     assert [job.status for job in await _imports(db)] == [JobStatus.PENDING]
 
 

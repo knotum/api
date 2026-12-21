@@ -6,7 +6,7 @@ Create Date: 2026-12-16 00:00:00.000000
 
 How current billing's copies are (billing spec, decision AJ; SF4-4): one row per source - ``calendar_import`` now,
 ``invoice_refresh`` with SF6-5 - its key the source, which ``ck_sync_state_source`` keeps to the two. A row holds when
-a run last succeeded and when one last ran, the failing run's error class and the last success's counts; never a
+a run last succeeded and when one last ran, the failing run's code and the last success's counts; never a
 message, an id or a name. Nothing to backfill: the first run writes the row. The downgrade drops the table; it has no
 enum type.
 """

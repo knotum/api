@@ -3,7 +3,7 @@
 ``record_sync`` is the one writer of ``billing.sync_state``: the import job records every run - a failure in a
 session of its own, after the import's transaction rolled back - and ``POST /calendar/import`` a success, in the
 request's transaction. ``sync_status`` answers every source, one that never ran with ``None`` times. A row holds
-counts and an error's class only: never a message, an id or a name.
+counts and a failure's code only: never a message, an id or a name.
 """
 
 from collections.abc import Mapping
@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import SyncSource, SyncState
+from app.core.db.models import SyncFailure, SyncSource, SyncState
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ class SyncStatus:
     source: SyncSource
     succeeded_at: datetime | None
     attempted_at: datetime | None
-    failure: str | None
+    failure: SyncFailure | None
     counts: Mapping[str, int] | None
 
 
@@ -34,12 +34,12 @@ async def record_sync(
     *,
     now: datetime,
     counts: Mapping[str, int] | None = None,
-    failure: type[BaseException] | None = None,
+    failure: SyncFailure | None = None,
 ) -> bool:
     """Record a run of ``source`` that started at ``now``: a success with its ``counts``, or - with ``failure`` - a
-    failing run by its error's class, which keeps the last success and its counts. Returns whether the run before
-    this one succeeded - so a failure starts an outage: a source that never succeeded, or whose last run
-    failed, did not.
+    failing run by its code, which keeps the last success and its counts. Returns whether the run starts an outage:
+    it failed, and the run before it did not - or there was none, so a source that fails from its first run on is
+    reported too. The next success ends the outage.
 
     The row is locked first, so two runs record one after the other and each sees the other's outcome. A run that
     started before the recorded success - a job's read that overlapped a route's import - changes nothing: the newer
@@ -55,16 +55,16 @@ async def record_sync(
             .execution_options(populate_existing=True)
         )
     ).one()
-    succeeded_before = state.succeeded_at is not None and state.failure is None
+    failing_before = state.failure is not None
     if state.succeeded_at is not None and now < state.succeeded_at:
         return False
     state.attempted_at = now
     if failure is None:
         state.succeeded_at, state.failure, state.counts = now, None, dict(counts or {})
     else:
-        state.failure = failure.__name__
+        state.failure = failure
     await session.flush()
-    return succeeded_before
+    return failure is not None and not failing_before
 
 
 async def sync_status(session: AsyncSession) -> list[SyncStatus]:
@@ -73,6 +73,12 @@ async def sync_status(session: AsyncSession) -> list[SyncStatus]:
     return [
         SyncStatus(source, None, None, None, None)
         if (row := rows.get(source)) is None
-        else SyncStatus(source, row.succeeded_at, row.attempted_at, row.failure, row.counts)
+        else SyncStatus(
+            source,
+            row.succeeded_at,
+            row.attempted_at,
+            None if row.failure is None else SyncFailure(row.failure),
+            row.counts,
+        )
         for source in SyncSource
     ]

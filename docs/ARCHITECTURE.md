@@ -447,12 +447,12 @@ payment page's client, in no role and never vouched.
   Berlin days back to 63 ahead (`IMPORT_DAYS_BEFORE`, `IMPORT_DAYS_AFTER`) on its own session and, in the
   transaction of its result, stores its successor `IMPORT_INTERVAL` (15 min) later under the fixed key
   `lesson-calendar`: one pending import at a time. A calendar that cannot be read is no failed job: the failure's
-  class goes into `billing.sync_state` in a session of its own, the successor is stored, and the first failing run
-  after a success returns the finding `CalendarImportFailing` (at most once: a crash before the post loses it). A
+  code goes into `billing.sync_state` in a session of its own, the successor is stored, and an outage's first failing
+  run returns the finding `CalendarImportFailing` (at most once: a crash before the post loses it). A
   database error raises and the queue retries it; the worker's next start stores the import again. Without
   `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` the start stores none and a stored one ends without a successor.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
-  the last run, the failing run's error class and the last success's counts (decision AJ); `record_sync` is its one
+  the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its one
   writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
   route run rolls back and records nothing); a run that started before the recorded success changes nothing.
   `GET /billing/sync-status` answers both sources, one that never ran with `null` times; no message, id or name.
