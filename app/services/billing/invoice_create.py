@@ -234,8 +234,8 @@ async def _store_pending(
     session: AsyncSession, preview: InvoicePreview, *, principal_type: str, principal_id: str
 ) -> uuid.UUID:
     """The invoice in state ``pending`` and one charge per position, frozen as planned (decisions F and O). Its
-    ``created_at`` is the database clock at the insert, not the transaction's start: the reconcile's grace counts from
-    it (``RECONCILE_GRACE`` in ``invoice_actions.py``).
+    ``created_at`` is the database clock at the insert, not the transaction's start: the reconcile's graces count
+    from it (``RECONCILE_GRACE`` and ``UNKNOWN_RECONCILE_GRACE`` in ``invoice_actions.py``).
 
     No party lock is taken: every party named here - the payer, each student - is named by a locked lesson under a
     ``RESTRICT`` key, so none can be deleted before this transaction ends."""

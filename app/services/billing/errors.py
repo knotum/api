@@ -193,9 +193,17 @@ class PreviewOutdatedError(ConflictError):
 
 class InvoiceStateError(ConflictError):
     """The action does not fit the invoice's state, in the knotum API or in sevDesk (billing spec, "Invoice states"):
-    a reconcile of an invoice that is not ``pending`` or ``unknown``, or of a ``pending`` one whose create may still be
-    running; a refresh of one without a sevDesk draft, or of one sevDesk does not know; a discard of anything but a
-    draft, or of a draft that still exists; ``mark-cancelled`` of anything but an issued invoice, or without the one
-    cancellation in sevDesk that negates it exactly. Nothing was changed. The message names no sevDesk id or sum."""
+    a reconcile of an invoice that is not ``pending`` or ``unknown``; a refresh of one without a sevDesk draft, or of
+    one sevDesk does not know; a discard of anything but a draft, or of a draft that still exists; ``mark-cancelled`` of
+    anything but an issued invoice, or without the one cancellation in sevDesk that negates it exactly. Nothing was
+    changed. The message names no sevDesk id or sum."""
 
     message = "The invoice's state does not allow this action"
+
+
+class InvoiceReconcileTooEarlyError(ConflictError):
+    """A reconcile of a ``pending`` invoice whose create may still be running, or of an ``unknown`` one whose draft
+    sevDesk may still be saving (billing spec, "Invoice states"). sevDesk was not read and nothing was changed; the
+    same reconcile is allowed later."""
+
+    message = "The invoice cannot be reconciled yet: sevDesk may still be saving its draft"

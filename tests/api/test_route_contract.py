@@ -216,6 +216,12 @@ INVOICE_STATE: Error = (
     "invoice_state",
     "The invoice's state does not allow this action",
 )
+RECONCILE_TOO_EARLY: Error = (
+    billing.InvoiceReconcileTooEarlyError(INTERNAL),
+    409,
+    "invoice_reconcile_too_early",
+    "The invoice cannot be reconciled yet: sevDesk may still be saving its draft",
+)
 SEVDESK_REFUSED: Error = (
     billing.SevdeskRefusedError(INTERNAL),
     502,
@@ -630,14 +636,15 @@ ROUTES: dict[tuple[str, str], Route] = {
             f"invoice_actions.{stub}",
             INVOICE_NOT_FOUND,
             INVOICE_STATE,
+            *extra,
             SEVDESK_UNAVAILABLE,
             SEVDESK_REFUSED,
         )
-        for action, stub in [
-            ("reconcile", "reconcile_invoice"),
-            ("refresh", "refresh_invoice"),
-            ("discard", "discard_invoice"),
-            ("mark-cancelled", "mark_invoice_cancelled"),
+        for action, stub, extra in [
+            ("reconcile", "reconcile_invoice", [RECONCILE_TOO_EARLY]),
+            ("refresh", "refresh_invoice", []),
+            ("discard", "discard_invoice", []),
+            ("mark-cancelled", "mark_invoice_cancelled", []),
         ]
     },
     ("GET", "/api/v1/billing/sync-status"): Route(Scope.BILLING_READ),
@@ -933,7 +940,8 @@ BILLING_SPEC_CATALOG = {
     "InvoiceNotFoundError", "PrepaidAccountNotFoundError", "PrepaidEntryNotFoundError",
     "LessonAlreadyExistsError", "LessonChargedError", "CalendarAliasAlreadyExistsError",
     "CalendarEventAlreadyAssignedError", "SevdeskContactAlreadyLinkedError", "PreviewOutdatedError",
-    "InvoiceStateError", "PayerBilledByHandError", "PrepaidAccountAlreadyOpenError", "PrepaidAccountNotSettledError",
+    "InvoiceStateError", "PayerBilledByHandError", "InvoiceReconcileTooEarlyError",
+    "PrepaidAccountAlreadyOpenError", "PrepaidAccountNotSettledError",
     "PrepaidAccountStartsBeforeLastCloseError", "PrepaidEntryAlreadyVoidedError",
     "UnknownStudentError", "RateNotQuarterHourError", "LessonNotBillableError", "CalendarEventNotAssignableError",
     "MixedPayersError", "InvoiceBlockedError", "PrepaidEntryNotVoidableError", "TopupAmountOutOfRangeError",

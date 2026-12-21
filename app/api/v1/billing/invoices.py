@@ -11,6 +11,7 @@ from app.services.billing import preview as preview_service
 from app.services.billing.errors import (
     InvoiceBlockedError,
     InvoiceNotFoundError,
+    InvoiceReconcileTooEarlyError,
     InvoiceStateError,
     LessonChargedError,
     LessonNotFoundError,
@@ -185,10 +186,17 @@ async def get_invoice(invoice_id: InvoiceId, session: DBSession) -> InvoiceRespo
 # The four actions on a stored invoice (billing spec, "Invoice states"): each reads sevDesk before it changes anything,
 # and a read that fails changes nothing.
 _ACTION_ERRORS = error_responses(InvoiceNotFoundError, InvoiceStateError, SevdeskUnavailableError, SevdeskRefusedError)
+_RECONCILE_ERRORS = error_responses(
+    InvoiceNotFoundError,
+    InvoiceStateError,
+    InvoiceReconcileTooEarlyError,
+    SevdeskUnavailableError,
+    SevdeskRefusedError,
+)
 
 
 @router.post(
-    "/invoices/{invoice_id}/reconcile", dependencies=[require_scopes(Scope.BILLING_WRITE)], responses=_ACTION_ERRORS
+    "/invoices/{invoice_id}/reconcile", dependencies=[require_scopes(Scope.BILLING_WRITE)], responses=_RECONCILE_ERRORS
 )
 async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceResponse:
     """Resolve a `pending` or `unknown` invoice: is its draft in sevDesk?
@@ -197,9 +205,10 @@ async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: 
     invoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice
     names. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;
     none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is.
-    A `pending` or `unknown` invoice whose create may still be running - stored less than three minutes ago - and any
-    other state are `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`
-    and changes nothing."""
+    A `pending` invoice stored less than three minutes ago (its create may still be running) and an `unknown` one
+    stored less than 15 minutes ago (sevDesk may still be saving its draft) are `invoice_reconcile_too_early`: try
+    later. Any other state is `invoice_state`. A sevDesk read that fails or lists less than it counts is
+    `sevdesk_unavailable` and changes nothing."""
     return InvoiceResponse.from_model(await actions_service.reconcile_invoice(session, sevdesk, invoice_id))
 
 

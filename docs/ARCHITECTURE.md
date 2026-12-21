@@ -587,9 +587,9 @@ payment page's client, in no role and never vouched.
   (`pending` or `unknown`) reads the invoices of the contact frozen on the invoice whole: candidates are `RE` invoices of any
   status no invoice row names, created by sevDesk at most `CANDIDATE_LEAD` (five minutes) before the row; one whose sum and
   positions (quantity, price, description) equal the charges binds it `created`, none at all makes it `failed` and voids
-  its charges, anything else leaves it. A `pending` or `unknown` row younger than `RECONCILE_GRACE` - the transport's
-  timeout for each of the create's `CREATE_CALLS` sevDesk calls, plus one minute, from the row's insert on the
-  database clock - is refused. Refresh (`created` or `issued`) stores
+  its charges, anything else leaves it. A `pending` row younger than `RECONCILE_GRACE` - the transport's
+  timeout for each of the create's `CREATE_CALLS` sevDesk calls, plus one minute - and an `unknown` row younger than
+  `UNKNOWN_RECONCILE_GRACE` (15 minutes) are `invoice_reconcile_too_early`, both from the row's insert on the database clock. Refresh (`created` or `issued`) stores
   status, number and `sumNet`, turns a draft with status 200 or more `issued`, sets `drift` when the sum or the
   positions differ and answers the differences (`InvoiceDifference`); it never touches a charge, and a `404` is
   `invoice_state`. Discard (`created`) voids only after sevDesk's `404`; mark-cancelled (`issued`) only when the frozen

@@ -577,8 +577,10 @@ type Setup = Callable[[FakeSevdesk, Sent], None]
 CREATE_WINDOW = timedelta(seconds=4 * DEFAULT_TIMEOUT_SECONDS + 60)
 """A create's four sevDesk calls - the parts read, `saveInvoice`, the read-back's invoice and positions - each at the
 transport's timeout, plus one minute."""
-AGED = CREATE_WINDOW + timedelta(minutes=1)
-"""How long before a reconcile `_unknown` stores its invoice: past `CREATE_WINDOW`."""
+UNKNOWN_WINDOW = timedelta(minutes=15)
+"""How long an `unknown` invoice waits for a draft sevDesk may still be saving."""
+AGED = UNKNOWN_WINDOW + timedelta(minutes=1)
+"""How long before a reconcile `_unknown` stores its invoice: past both windows."""
 
 
 def _draft(sevdesk_id: int, sum_net: str = "60", minutes_before: int = 0, **fields: Any) -> dict[str, Any]:
@@ -749,9 +751,16 @@ async def test_a_draft_another_invoice_holds_is_no_candidate(
         (InvoiceState.PENDING, timedelta(0), 409, InvoiceState.PENDING),
         (InvoiceState.PENDING, CREATE_WINDOW - timedelta(seconds=10), 409, InvoiceState.PENDING),
         (InvoiceState.PENDING, CREATE_WINDOW + timedelta(seconds=10), 200, InvoiceState.FAILED),
-        (InvoiceState.UNKNOWN, timedelta(0), 409, InvoiceState.UNKNOWN),
+        (InvoiceState.UNKNOWN, UNKNOWN_WINDOW - timedelta(seconds=10), 409, InvoiceState.UNKNOWN),
+        (InvoiceState.UNKNOWN, UNKNOWN_WINDOW + timedelta(seconds=10), 200, InvoiceState.FAILED),
     ],
-    ids=["pending just stored", "pending inside the create's calls", "pending after them", "unknown just stored"],
+    ids=[
+        "pending just stored",
+        "pending inside the create's calls",
+        "pending after them",
+        "unknown inside 15 minutes",
+        "unknown after them",
+    ],
 )
 async def test_an_invoice_is_reconciled_only_once_its_create_can_no_longer_wait_for_sevdesk(
     api: AsyncClient,
@@ -763,8 +772,8 @@ async def test_an_invoice_is_reconciled_only_once_its_create_can_no_longer_wait_
     status: int,
     state: InvoiceState,
 ):
-    """`CREATE_WINDOW`: inside it a reconcile that finds no draft could fail an invoice whose draft sevDesk is still
-    saving - an `unknown` one too, whose create timed out on its own clock. A refusal reads nothing."""
+    """Inside its window a reconcile that finds no draft could fail an invoice whose draft sevDesk is still saving:
+    `CREATE_WINDOW` for a `pending` one, `UNKNOWN_WINDOW` for one whose create gave up. A refusal reads nothing."""
     invoice = await _unknown(api, db, fake, family.lesson_ids)
     await _set(db, invoice, state=stored, created_at=func.now() - age)
     _listed(fake)
@@ -772,7 +781,8 @@ async def test_an_invoice_is_reconciled_only_once_its_create_can_no_longer_wait_
 
     response = await api.post(f"/invoices/{invoice}/reconcile")
 
-    assert (response.status_code, response.json().get("code")) == (status, "invoice_state" if status == 409 else None)
+    code = "invoice_reconcile_too_early" if status == 409 else None
+    assert (response.status_code, response.json().get("code")) == (status, code)
     assert await _stored(db, family.payer) == [(state, 2, 0 if state is InvoiceState.FAILED else 2)]
     assert ("GET /Invoice" in fake.sent()[asked:]) == (status == 200)
 
