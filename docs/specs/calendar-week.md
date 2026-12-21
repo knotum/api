@@ -1,7 +1,7 @@
 # Spec: Calendar week (the schedule of the lesson calendar, busy times, free slots and offered slots)
 
 > Status: Draft, 2026-12-09 - CW-1 done (2026-12-16); `GRAPH__MODE=live` with offers waits for the maintainer's run of
-> CW-SP1 and the acceptance of the ADR of `billing.md`'s M27; `CALCOM__MODE=live` for the maintainer's run of CW-SP3
+> CW-SP1 and the acceptance of an ADR on event writes (ADR 0012, accepted 2026-12-21, covers categories only); `CALCOM__MODE=live` for the maintainer's run of CW-SP3
 > | Arc `scheduling`
 > **Amended 2026-12-13, round 2** (approved by the maintainer in the session): OQ-1 to OQ-9 are answered as proposed
 > and move to Decided - OQ-1 without a privacy-policy change (the maintainer revises the policy later), OQ-7
@@ -109,7 +109,7 @@ The knotum API cannot help today:
 | **S - The replaced lesson** | `replaces_lesson_id` names an existing `cancelled` or `not_held` lesson of the same student; otherwise `422 offer_lesson_mismatch` (an unknown id too). Subject and minutes default to that lesson's (decision W). The reference is `ON DELETE SET NULL`. | B4's "Ersatztermin anbieten" is this offer, and B1's "Nachholtermin" card shows it. The import may delete an untouched lesson whose appointment vanished; a reference from scheduling must never make the import fail. |
 | **T - Why offers are stored** | `scheduling.offer` is domain data, not a screen's: the roadmap decision asks the knotum API to record it; the Mac and the iPad read the same open offers; it outlives every session; accept and withdraw act on it. | `AGENTS.md`: never a table for one frontend's workflow. |
 | **U - Slot rules** | A slot starts on a whole minute, after now, lasts the offer's minutes (a multiple of 15, at most 1440); the slots of one offer do not overlap. Slots of different offers may overlap. | Billing's rule G and its whole-minute rule for lessons; the import refuses a start off the minute. Cal.com shows a tentative slot as busy, so overlaps are the maintainer's deliberate choice. |
-| **V - Exchange grant** | No new role assignment: the writes use `Application Calendars.ReadWrite` on the group scope of ADR 0011 point 5; `GRAPH__MAILBOX` must be a member of the group. Approved 2026-12-13 (`billing.md`'s M27, OQ-6): the first slice that writes to the lesson mailbox writes a new ADR saying so, as `Proposed`, for the maintainer to accept; going `live` waits for that acceptance and the maintainer's run of CW-SP1, the code does not wait. | The role cannot be narrowed to categories, and a second assignment of the same role adds nothing. |
+| **V - Exchange grant** | No new role assignment: the writes use `Application Calendars.ReadWrite` on the group scope of ADR 0011 point 5; `GRAPH__MAILBOX` must be a member of the group. Approved 2026-12-13 (`billing.md`'s M27, OQ-6): the first slice that writes to the lesson mailbox writes a new ADR saying so, as `Proposed`, for the maintainer to accept; going `live` waits for that acceptance and the maintainer's run of CW-SP1, the code does not wait. _2026-12-21: SF2-7's [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) is accepted for an event's categories only; the offers' writes need an ADR of their own, written by CW-3._ | The role cannot be narrowed to categories, and a second assignment of the same role adds nothing. |
 | **W - Default subject and minutes** | `POST /offers` takes `subject` and `minutes` as optional. Without them they come from the replaced lesson; else from the student's latest lesson that started before now; `minutes` else `DEFAULT_SLOT_MINUTES`. A student without any lesson and no `subject` is `422 offer_subject_required`. `GET /free-slots` with `student_id` answers the same `subject` with its source (`replaced_lesson` is not a source there: `student` or none). | B1's "Schnell planen" has a student, a duration and chips but no subject control, and "the site computes nothing". The latest lesson is also decision O's default for the duration, so the two answers agree. |
 | **X - Suggested slots** | `GET /free-slots` answers `suggested[]` besides the full `slots[]`: the earliest start of each Berlin day that has one, at most `MAX_SUGGESTED_SLOTS` (4), in start order. | B1 shows four chips on four days and B4 three on three days; the first starts in order would be one morning's neighbours. Picking them on a screen would be the screen computing a suggestion. P1-2 refines the choice. |
 | **Y - Hand changes win** | An event the knotum API created and the maintainer changed (another `showAs`, another time) or deleted is never written again: its row becomes `kept` (or `deleted` when gone), and the week shows a `kept` event from Graph like any appointment. | Outlook stays the maintainer's tool; a job that undid a hand change would surprise and could cost a lesson (decision I). |
@@ -745,8 +745,8 @@ Standing criteria, for every slice:
   then reused -, `CALENDAR_EVENTS_TEMPLATE`, `KEY_PROPERTY_ID`, `EventDraft`, `CreatedEvent`, `create_event`,
   `set_show_as` and `delete_event` ("Graph-write foundation"); the module and class docstrings of `client.py` say
   which client reaches what; `_require_mailbox_row` and the mailbox-row methods stay as they are. `fake_graph.py`
-  answers the new paths. If CW-3 lands before SF2-7, its PR carries the new ADR `billing.md`'s M27 names, as
-  `Proposed`, and its merge waits for the maintainer's acceptance (OQ-6).
+  answers the new paths. Its PR carries an ADR on creating, changing and deleting events, as
+  `Proposed`, and its merge waits for the maintainer's acceptance (OQ-6; ADR 0012 covers categories only).
 - _Tests that change:_ SF2-7's test of what the lesson-calendar client reaches, if SF2-7 landed first, admits
   `create_event`, `set_show_as` and `delete_event`; new tests in
   `tests/integrations/graph/test_graph_lesson_calendar_writes.py`.
@@ -1218,7 +1218,7 @@ Answered by the maintainer in the session on 2026-12-13 (rounds 2 and 3). Each k
   writes use ADR 0011 point 5's grant with `GRAPH__MAILBOX` a member of the group, and the first slice that writes to
   the lesson mailbox (SF2-7, or CW-3 if it lands first) writes a new ADR saying so, as `Proposed`, for the maintainer
   to accept before its merge (decision V). The maintainer's run of CW-SP1 waits for no answer; `GRAPH__MODE=live` with
-  offers waits for that run and the ADR's acceptance.
+  offers waits for that run and the ADR's acceptance. _2026-12-21: ADR 0012 is accepted for categories only (V)._
 - **OQ-7 - Retention of closed offers** (data protection). Approved 2026-12-13, as proposed: delete an offer with its
   slots and events 90 Berlin days after it closed, like billing's PD13 (P1-4). The deletion removes only the knotum
   API's own rows (`offer`, `offer_slot`, `outlook_event`) and never an Outlook entry: what is in the calendar stays in
@@ -1292,7 +1292,7 @@ None: every question of this spec is answered ([Decided](#decided-formerly-open-
 | **CW-14** | all | |
 
 - **Going live:** the release carries CW-1 to CW-9 with `GRAPH__MODE=dry_run`; the maintainer runs CW-SP1, decisions
-  G, H and I stand or are amended (with their slices) first, the maintainer accepts the ADR of `billing.md`'s M27
+  G, H and I stand or are amended (with their slices) first, the maintainer accepts the ADR on event writes
   (OQ-6) and reads a `PlannedOffer`, then sets `live`. The mode is shared: `live` also sends the categories arc's
   writes and billing's `Abgesagt` job (decision AD of `billing.md`).
 - **Scopes for the admin app:** no scheduling route is reachable from knotum Site's admin until its client's

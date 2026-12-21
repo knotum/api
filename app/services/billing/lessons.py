@@ -204,7 +204,7 @@ async def create_lesson(
 CANCELLATION_DETAILS = ("cancellation_kind", "cancelled_at", "cancellation_channel", "cancellation_reason")
 
 _TAKING_BACK = frozenset({LessonStatus.PLANNED, LessonStatus.HELD})
-"""The statuses that take a ``cancelled`` lesson's cancellation back while its occurrence may stay cancelled."""
+"""The statuses that take a cancellation back - from ``cancelled`` or ``not_held`` - while ``Abgesagt`` may stay."""
 
 MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"
 """The job that adds ``Abgesagt`` to the appointment of a lesson recorded ``cancelled`` (decision AD); its payload and
@@ -238,9 +238,11 @@ async def update_lesson(
     since deciding to keep it is a decision. A lesson that ends up ``planned`` is unconfirmed, whoever moves it. The
     import never passes ``decided``.
 
-    A ``cancelled`` lesson set to ``planned`` or ``held`` takes its cancellation back: if its occurrence is cancelled,
-    what was acknowledged of it ends (``dismissed`` cleared), so the next import flags the occurrence until the
-    category goes or the maintainer dismisses it again (billing spec, "``Abgesagt`` in the calendar").
+    A ``cancelled`` or ``not_held`` lesson set to ``planned`` or ``held`` takes its cancellation back. Its occurrence is
+    then stored as cancelled and what was acknowledged of it ends (``dismissed`` cleared), whatever an import has seen:
+    the job, or the maintainer, may have set ``Abgesagt`` since. The next import reads the calendar: with the category
+    it flags the occurrence, until it goes or the maintainer dismisses it, and never cancels the lesson again; without
+    it the calendar agrees (billing spec, "``Abgesagt`` in the calendar").
     """
     lesson = await _get_lesson_for_update(session, lesson_id)
     if student_id is not None and student_id != lesson.student_party_id:
@@ -283,17 +285,12 @@ async def update_lesson(
             billable=changes.get("billable", lesson.billable),
         )
 
-    taken_back = lesson.status is LessonStatus.CANCELLED and changes.get("status") in _TAKING_BACK
+    taken_back = lesson.status not in _TAKING_BACK and changes.get("status") in _TAKING_BACK
     async with _unique_start(session):
         for name, value in changes.items():
             setattr(lesson, name, value)
-    if taken_back and lesson.calendar_event_id is not None:
-        # An acknowledgment made before the cancellation - an assignment, a dismissed change - must not silence it.
-        await session.execute(
-            update(CalendarEvent)
-            .where(CalendarEvent.id == lesson.calendar_event_id, CalendarEvent.cancelled)
-            .values(dismissed=False)
-        )
+    if taken_back:
+        await _keep_taken_back(session, lesson)
 
     await session.refresh(lesson)
     return lesson
@@ -432,6 +429,30 @@ def _berlin_day(instant: datetime) -> date:
 def berlin_midnight(day: date) -> datetime:
     """The instant ``day`` begins in Berlin. Midnight exists on every day: the clocks change at 2 and 3 a.m."""
     return datetime.combine(day, time(), tzinfo=BILLING_TIME_ZONE)
+
+
+async def abgesagt_written(session: AsyncSession, lesson_id: uuid.UUID) -> None:
+    """The calendar carries ``Abgesagt`` for this lesson now. If its cancellation was taken back while the job wrote, an
+    import may have found the calendar without the category since, so the next one would read it as new."""
+    try:
+        lesson = await _get_lesson_for_update(session, lesson_id)
+    except LessonNotFoundError:
+        return
+    if lesson.status in _TAKING_BACK:
+        await _keep_taken_back(session, lesson)
+
+
+async def _keep_taken_back(session: AsyncSession, lesson: Lesson) -> None:
+    """Store the occurrence of a lesson whose cancellation was taken back as cancelled, whether or not the calendar
+    carries ``Abgesagt``: the import must not read it as a new cancellation. An acknowledgment made before - an
+    assignment, a dismissed change - must not silence it."""
+    if lesson.calendar_event_id is None:
+        return
+    await session.execute(
+        update(CalendarEvent)
+        .where(CalendarEvent.id == lesson.calendar_event_id)
+        .values(dismissed=False, cancelled=True)
+    )
 
 
 async def _get_lesson_for_update(session: AsyncSession, lesson_id: uuid.UUID) -> Lesson:

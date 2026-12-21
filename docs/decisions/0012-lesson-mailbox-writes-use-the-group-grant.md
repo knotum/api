@@ -1,6 +1,6 @@
 # ADR 0012 - Category writes to the lesson calendar of `GRAPH__MAILBOX` use ADR 0011's group grant
 
-Status: Proposed, 2026-12. Amends [0010](0010-outbound-integrations.md) (point 9), for writes of an event's categories
+Status: Accepted, 2026-12. Amends [0010](0010-outbound-integrations.md) (point 9), for writes of an event's categories
 in the lesson calendar of `GRAPH__MAILBOX` only. Records [`billing.md`](../specs/billing.md)'s M27 (approved by the
 maintainer on 2026-12-13) for its first slice, SF2-7.
 

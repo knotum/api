@@ -173,7 +173,7 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   `lesson_event_categories` reads only `categories` (with the `@odata.etag`), answers a `404` with `None` and refuses
   an answer without them; `set_lesson_event_categories` replaces the list with a `PATCH` of only the categories, sent
   once and planned in `dry_run`, and sends no `If-Match` until calendar-categories' SP-2 showed Graph honours it
-  ([ADR 0012](decisions/0012-lesson-mailbox-writes-use-the-group-grant.md), proposed).
+  ([ADR 0012](decisions/0012-lesson-mailbox-writes-use-the-group-grant.md)).
   `get_event` reads one event with only `TAGGING_FIELDS` - for a series master its `exceptionOccurrences` too, with
   only `EXCEPTION_FIELDS`, refused if Graph pages them - and answers a `404` with `None`; `set_categories` replaces
   the category list with a `PATCH` of only the categories, planned in `dry_run`, never repeated: a `429` reaches the
@@ -378,8 +378,9 @@ payment page's client, in no role and never vouched.
   billing's one write to the lesson calendar (decision AD). Its handler (`mark_cancelled_category` in `jobs.py`) reads
   the lesson in a session closed before Graph, stops if it is no longer `cancelled` or has no occurrence, reads the
   event's categories and stops if the event is gone or carries `Abgesagt` (`carries_category`), else sends the
-  categories it read plus `Abgesagt` once; a repeat reads again, so it never writes twice, and in `dry_run` it logs
-  the planned write by the lesson's id. Nothing removes the category.
+  categories it read plus `Abgesagt` once; a repeat reads again, so it never writes twice; after the write it keeps a
+  cancellation taken back meanwhile from being read as new (`abgesagt_written`); in `dry_run` it only logs the planned
+  write by the lesson's id. Nothing removes the category.
 - **No delete route.** "Remove" is `not_held`; a lesson keeps its history.
 - **Times** are stored in UTC and filtered by days in `Europe/Berlin` (`BILLING_TIME_ZONE`, `berlin_midnight`):
   `from` and `to` of `GET /billing/lessons` are Berlin days, both included.
@@ -442,7 +443,8 @@ payment page's client, in no role and never vouched.
   `showAs`, `ShowAs` in `app/integrations/graph/models.py`) is no lesson until an import reads it busy. When in doubt
   the import flags `changed` and changes nothing: an occurrence with a lesson is judged by `propose` again at every
   import, and only while it still gives this student and this subject does an untouched lesson - `planned`, no note, no
-  own rate, at the start and length of its occurrence as last seen - follow a change; an untouched lesson that has not
+  own rate, at the start and length of its occurrence as last seen, which was not cancelled -
+  follow a change; an untouched lesson that has not
   started goes with its vanished occurrence, whatever the title said (decision AF). Any other difference is flagged, a
   vanishing once (`vanished`): an untouched lesson that started stays, unconfirmed, and shows its calendar state; a
   `not_held` lesson's occurrence is only marked `vanished`, not `changed`; a lesson that outlived its appointment is not
@@ -454,9 +456,10 @@ payment page's client, in no role and never vouched.
   alias settles it, then cleared by a dismiss. A name that matches nobody or several cannot be compared, as no name is
   kept. A difference in the
   cancellation alone, toward a lesson that is already `cancelled`, is no difference (`_agrees`: billing's `Abgesagt`
-  write does not flag its own lesson); a touched `planned` or `held` lesson whose occurrence is cancelled - a
-  cancellation taken back - is flagged at every import unless dismissed after it (`update_lesson` clears `dismissed` of
-  a cancelled occurrence when it takes a cancellation back, so an earlier assignment or dismiss does not silence it). An occurrence that could not get its lesson - its student has one at that start - stays flagged and is not
+  write does not flag its own lesson); a `planned` or `held` lesson whose occurrence is cancelled - a
+  cancellation taken back - never follows it and is flagged at every import unless dismissed after it (`update_lesson` clears `dismissed`
+  and stores the occurrence as cancelled when it takes a cancellation back, so an earlier assignment or dismiss does not
+  silence it and an `Abgesagt` no import has seen is no new cancellation; without the category the calendar agrees). An occurrence that could not get its lesson - its student has one at that start - stays flagged and is not
   proposed again; a student who lost the role is `unmatched`. A title with a NUL character is read as no title. The
   roster is read through the CRM's `list_parties`. `GET /billing/calendar/events` lists the occurrences that wait or are
   flagged; `.../{event_id}/assign` creates the lesson (optionally storing an alias) and `.../{event_id}/dismiss` takes

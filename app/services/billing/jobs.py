@@ -22,8 +22,9 @@ closed before the first Graph call - it stops if the lesson is gone, no longer `
 then the event's categories through billing's lesson-calendar client; it stops if the event is gone or already
 carries ``Abgesagt``, else sends the categories it read plus ``Abgesagt`` once. A repeat reads again, so it never
 writes twice; the integration's errors propagate for the worker's retry, and a write with an unknown outcome is
-reconciled by the retry's read. In ``dry_run`` the planned write is logged and nothing is sent; nothing is stored
-either way. The ``If-Match`` the read's etag could carry waits for calendar-categories' SP-2.
+reconciled by the retry's read. After its write it stores the occurrence as cancelled if the cancellation
+was taken back meanwhile (``abgesagt_written``). In ``dry_run`` the planned write is logged, and nothing is sent or
+stored. The ``If-Match`` the read's etag could carry waits for calendar-categories' SP-2.
 
 A log line names the job's kind and counts, or the lesson's id; never a title, a name, an event id or the mailbox.
 """
@@ -52,7 +53,7 @@ from app.services.jobs.handler import JobContext
 from .calendar import graph_calendar, import_calendar
 from .calendar_rules import LATE_CANCELLATION_CATEGORY, carries_category
 from .errors import CalendarUnavailableError
-from .lessons import BILLING_TIME_ZONE, MARK_CANCELLED_CATEGORY
+from .lessons import BILLING_TIME_ZONE, MARK_CANCELLED_CATEGORY, abgesagt_written
 from .sync_state import record_sync
 
 IMPORT_CALENDAR = "billing.import_calendar"
@@ -166,6 +167,8 @@ async def mark_cancelled_category(
         # The planned request is never logged: its URL holds the mailbox and the event id.
         logger.info("billing_cancellation_mark_planned", kind=MARK_CANCELLED_CATEGORY, lesson_id=str(lesson_id))
         return
+    async with context.database.session() as session:
+        await abgesagt_written(session, lesson_id)
     logger.info("billing_cancellation_marked", kind=MARK_CANCELLED_CATEGORY, lesson_id=str(lesson_id))
 
 

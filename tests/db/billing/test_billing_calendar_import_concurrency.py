@@ -1,5 +1,5 @@
 """The calendar import across real transactions: overlapping imports run one after the other - no occurrence and no
-lesson twice, no 500.
+lesson twice, no 500 - and an import that waited for a write of a lesson judges what the write left.
 
 These tests commit, so they cannot run on the rolled-back ``session`` fixture; they remove what they created.
 """
@@ -13,8 +13,8 @@ import pytest
 from sqlalchemy import delete, func, select
 
 from app.core.db import Database
-from app.core.db.models import CalendarEvent, Lesson, Party
-from app.services.billing import calendar
+from app.core.db.models import CalendarEvent, Lesson, LessonStatus, Party
+from app.services.billing import calendar, lessons
 from tests.db.billing.calendar_support import MAX, NOW, answer_view, fixture_events, graph_settings, new_student, reader
 from tests.integrations.graph.fake_graph import Credential, FakeGraph
 
@@ -69,5 +69,40 @@ async def test_overlapping_imports_wait_for_each_other_and_store_every_occurrenc
     assert (counts.occurrences, counts.lessons_created) == (3, 0)
     async with db.session(write=False) as check:
         stored = await check.scalar(select(func.count()).where(CalendarEvent.external_id.in_(SERIES)))
-        lessons = await check.scalar(select(func.count()).where(Lesson.student_party_id == student))
-    assert (stored, lessons) == (3, 3)
+        created = await check.scalar(select(func.count()).where(Lesson.student_party_id == student))
+    assert (stored, created) == (3, 3)
+
+
+async def test_an_import_that_waits_for_a_take_back_never_cancels_the_lesson_again(db: Database, student: uuid.UUID):
+    """BIL-26: read before the wait, the occurrence would still look uncancelled, and `Abgesagt` like a new
+    cancellation of an untouched lesson."""
+    fake = FakeGraph()
+    events = fixture_events("g2-series-first-read")
+    read = reader(fake, graph_settings(Credential.generate()))
+    days = {"first_day": dt.date(2026, 11, 23), "last_day": dt.date(2026, 12, 13)}
+    answer_view(fake, events)
+    async with db.session() as setup:
+        await calendar.import_calendar(setup, read, **days, now=NOW)
+    of_the_first = select(Lesson.id).join(CalendarEvent).where(CalendarEvent.external_id == events[0]["id"])
+    async with db.session() as setup:
+        lesson_id = (await setup.scalars(of_the_first)).one()
+        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.CANCELLED)
+    answer_view(fake, [{**events[0], "categories": ["Abgesagt"]}, *events[1:]])
+
+    taking_back, importing = db.session_factory(), db.session_factory()
+    try:
+        await lessons.update_lesson(taking_back, lesson_id, status=LessonStatus.PLANNED, decided=True)
+        pending = asyncio.create_task(calendar.import_calendar(importing, read, **days, now=NOW))
+        await asyncio.sleep(0.5)
+        assert not pending.done(), "the import waits for the take-back"
+
+        await taking_back.commit()
+        counts = await asyncio.wait_for(pending, timeout=10)
+        await importing.commit()
+    finally:
+        await taking_back.close()
+        await importing.close()
+
+    async with db.session(write=False) as check:
+        status = await check.scalar(select(Lesson.status).where(Lesson.id == lesson_id))
+    assert (status, counts.changed) == (LessonStatus.PLANNED, 1)

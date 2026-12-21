@@ -25,10 +25,12 @@ from app.integrations.config import IntegrationMode
 from app.integrations.errors import OutcomeUnknownError
 from app.integrations.graph.credential import TokenCache
 from app.services.billing import lessons
+from app.services.billing.calendar import ImportCounts, import_calendar
 from app.services.billing.jobs import MARK_CANCELLED_CATEGORY, mark_cancelled_category
 from app.services.jobs.handler import JobContext
 from app.workers import jobs as worker
-from tests.db.billing.calendar_support import MAX, NOW, graph_settings, new_student
+from tests.db.billing.calendar_support import MAX, NOW, answer_view, graph_settings, new_student, reader
+from tests.db.billing.calendar_support import graph_event as view_event
 from tests.integrations.graph.fake_graph import CALENDAR_ID, MAILBOX, SUBJECT, Credential, FakeGraph, graph_event
 
 pytestmark = pytest.mark.db
@@ -123,9 +125,13 @@ def _context(db: Database, credential: Credential, mode: IntegrationMode = Integ
     return JobContext(database=db, settings=Settings(_env_file=None).model_copy(update={"graph": graph}))
 
 
-async def _run(context: JobContext, fake: FakeGraph, lesson_id: uuid.UUID) -> None:
+async def _run(
+    context: JobContext, fake: FakeGraph, lesson_id: uuid.UUID, transport: httpx.MockTransport | None = None
+) -> None:
     assert worker.HANDLERS[MARK_CANCELLED_CATEGORY] is mark_cancelled_category
-    handler = partial(mark_cancelled_category, transport=fake.transport, tokens=TokenCache(), sleep=fake.sleep)
+    handler = partial(
+        mark_cancelled_category, transport=transport or fake.transport, tokens=TokenCache(), sleep=fake.sleep
+    )
     assert await handler(context, {"lesson_id": str(lesson_id)}) is None
 
 
@@ -182,6 +188,42 @@ async def test_a_write_with_an_unknown_outcome_raises_once_and_the_retry_reads_f
     await _run(_context(db, credential), fake, cancelled)
 
     assert _sent(fake) == [("GET", "categories"), ("PATCH", {"categories": ["Abgesagt"]}), ("GET", "categories")]
+
+
+@pytest.mark.parametrize("taken_back", ["after the job", "with an import, during the job's write"])
+async def test_a_cancellation_taken_back_before_the_next_import_is_flagged_and_not_cancelled_again(
+    db: Database, credential: Credential, fake: FakeGraph, cancelled: uuid.UUID, taken_back: str
+):
+    """The import first reads `Abgesagt` once the lesson is `planned` again - also when an import already found the
+    calendar without it, because the write was still under way."""
+    context = _context(db, credential)
+    read = reader(fake, context.settings.graph)
+    fake.on("GET", EVENT_PATH, _event())
+    fake.on("PATCH", EVENT_PATH, MARKED)
+
+    async def take_back() -> None:
+        async with db.session() as session:
+            await lessons.update_lesson(session, cancelled, status=LessonStatus.PLANNED, decided=True)
+
+    async def import_with(*categories: str) -> ImportCounts:
+        answer_view(fake, [view_event(EVENT_ID, "Mathe mit Max Mustermann", START, categories=categories)])
+        async with db.session() as session:
+            return await import_calendar(session, read, first_day=START.date(), last_day=START.date(), now=NOW)
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "PATCH" and taken_back != "after the job":
+            await take_back()
+            await import_with()
+        return await fake.transport.handle_async_request(request)
+
+    await _run(context, fake, cancelled, transport=httpx.MockTransport(answer))
+    if taken_back == "after the job":
+        await take_back()
+    counts = await import_with("Abgesagt")
+
+    assert (counts.changed, counts.lessons_updated) == (1, 0)
+    async with db.session(write=False) as session:
+        assert (await session.get_one(Lesson, cancelled)).status is LessonStatus.PLANNED
 
 
 async def test_in_dry_run_nothing_is_sent_or_stored_and_the_planned_write_is_logged_without_an_id_or_title(

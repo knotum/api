@@ -45,7 +45,8 @@ class CalendarEvent(TimestampMixin, BillingBase):
     title_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     """The text after `` mit ``: a name, kept only while the occurrence waits for an assignment (PD13)."""
     cancelled: Mapped[bool] = mapped_column(nullable=False)
-    """Cancelled in the calendar or by the late-cancellation category (``is_cancelled``)."""
+    """Cancelled in the calendar or by the late-cancellation category (``is_cancelled``), as last seen; taking a
+    lesson's cancellation back sets it until the next import reads the calendar."""
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     """Why the rules give no lesson (``NoLessonReason``), as last seen - with a lesson too: an assigned occurrence keeps
     the reason it waited for; ``None`` while the rules give a lesson."""

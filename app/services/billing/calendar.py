@@ -20,20 +20,22 @@ invents, moves, duplicates or drops a lesson a person may have looked at.
   the cancellation, see ``Abgesagt``). Another student or subject is never acknowledged; a name that matches nobody
   or several cannot be compared (PD13 keeps no name). A vanishing is flagged once (``vanished``).
 - ``Abgesagt`` (decision AD, billing's own write): a difference in the cancellation alone, toward a lesson that is
-  already ``cancelled``, is no difference - the job's write does not flag its own lesson. A touched ``planned`` or
-  ``held`` lesson whose occurrence is cancelled - a cancellation taken back while the category stays - is flagged at
-  every import unless the maintainer acknowledged the occurrence as it is after the take-back: taking a cancellation
-  back (``update_lesson`` in ``lessons.py``) ends any acknowledgment made before it, an assignment's included.
+  already ``cancelled``, is no difference - the job's write does not flag its own lesson. A ``planned`` or ``held``
+  lesson whose occurrence is cancelled - a cancellation taken back while the category stays - never follows it and is
+  flagged at every import unless the maintainer acknowledged the occurrence as it is after the take-back. Taking a
+  cancellation back (``update_lesson`` in ``lessons.py``) ends any acknowledgment made before it, an assignment's
+  included, and stores the occurrence as cancelled whether or not an import saw ``Abgesagt``: the next one flags it if
+  the category is there, and otherwise finds that the calendar agrees (``_agrees``) and stays quiet.
 - An occurrence without a lesson is proposed at every import until it gets one, unless it was dismissed or flagged
   because it could not get its lesson: then it waits for the maintainer. ``assign`` gives it its lesson through
   ``lessons.py``. Only an occurrence that starts inside the range can vanish.
 
-The calendar is read first - outside any lock and before any statement, so a failed read changes no row and the
-Graph client's time limit covers the read alone; every integration error becomes ``CalendarUnavailableError``. The
-writers of this table hold one transaction-level advisory lock, so overlapping imports and assignments run one after
-the other. A title holds a name (PD13): ``title_name`` is kept only while an occurrence waits for an assignment, the
-counts and log lines name nobody, and occurrences without a lesson are deleted 90 Berlin days after their start,
-with the next import.
+The calendar is read first - outside any lock and before any statement, so a failed read changes no row and the Graph
+client's time limit covers the read alone; every integration error becomes ``CalendarUnavailableError``. The import,
+the assignment and the dismiss hold one transaction-level advisory lock, so they run one after the other;
+``lessons.py`` changes an occurrence only with its lesson locked, which the import waits for. A title holds a name
+(PD13): ``title_name`` is kept only while an occurrence waits for an assignment, the counts and log lines name nobody,
+and occurrences without a lesson are deleted 90 Berlin days after their start, with the next import.
 """
 
 import asyncio
@@ -91,7 +93,7 @@ type CalendarReader = Callable[[datetime, datetime], Awaitable[list[GraphEvent]]
 RETENTION_DAYS = 90
 """An occurrence without a lesson is deleted this many Berlin days after its start (PD13)."""
 _AGAINST_A_CANCELLATION = frozenset({LessonStatus.PLANNED, LessonStatus.HELD})
-"""The statuses a touched lesson must not have while its occurrence is cancelled: a cancellation taken back."""
+"""The statuses a lesson must not have while its occurrence is cancelled: a cancellation taken back."""
 WAITING = frozenset({
     NoLessonReason.NO_TITLE_PATTERN,
     NoLessonReason.DURATION,
@@ -156,19 +158,24 @@ async def import_calendar(
     await _lock_calendar(session)
 
     returned = {event.id: event for event in read_events}
-    stored = {
-        event.external_id: event
-        for event in await session.scalars(
-            select(CalendarEvent).where(or_(CalendarEvent.external_id.in_(list(returned)), _starts_within(start, end)))
-        )
-    }
+    concerned = or_(CalendarEvent.external_id.in_(list(returned)), _starts_within(start, end))
+    # The lessons are locked before their occurrences are read: a write of a lesson changes its occurrence with it
+    # (a cancellation taken back), and one this import waited for must show in both. By id, as every statement that
+    # locks several lessons does, so that two of them never wait for each other.
     linked = {
         lesson.calendar_event_id: lesson
         for lesson in await session.scalars(
             select(Lesson)
-            .where(Lesson.calendar_event_id.in_([event.id for event in stored.values()]))
+            .where(Lesson.calendar_event_id.in_(select(CalendarEvent.id).where(concerned)))
+            .order_by(Lesson.id)
             .with_for_update()
             .execution_options(populate_existing=True)
+        )
+    }
+    stored = {
+        event.external_id: event
+        for event in await session.scalars(
+            select(CalendarEvent).where(concerned).execution_options(populate_existing=True)
         )
     }
     roster = await _roster(session)
@@ -265,7 +272,7 @@ async def dismiss_event(session: AsyncSession, event_id: uuid.UUID) -> None:
     """Take the occurrence off the list. Without a lesson it waits for nothing: the import proposes it no more. With
     one, the occurrence as last seen is acknowledged: a "no lesson" answer of the rules and a change already seen stay
     quiet until start, end, cancellation, subject, a new no-lesson reason or presence changes - except the cancellation
-    alone toward a ``cancelled`` lesson (``_agrees``); taking a cancellation back ends it (``update_lesson``). A title
+    alone toward the lesson's status (``_agrees``); taking a cancellation back ends it (``update_lesson``). A title
     naming another student or subject is never acknowledged: the next import flags it again. Idempotent."""
     await _lock_calendar(session)
     event = await _get_event(session, event_id)
@@ -317,7 +324,12 @@ async def _take(
     event.title_name = None
     seen_now = _seen(event)
     new_reason = event.reason not in (None, reason_before)
-    differs = new_reason or (seen_before != seen_now and not _agrees(seen_before, seen_now, lesson))
+    agrees = _agrees(seen_before, seen_now, lesson)
+    differs = new_reason or (seen_before != seen_now and not agrees)
+    if agrees and not (event.cancelled or event.changed or new_reason) and event.reason is not None:
+        # A take-back ended the acknowledgment of the "no lesson" answer, and nothing speaks against it: an answer
+        # that was not flagged had been acknowledged, and is again.
+        event.dismissed = True
     await _check(
         session,
         event,
@@ -349,11 +361,10 @@ async def _check(
     - The rules give no lesson, or the appointment changed and the lesson is touched: flagged, unless the maintainer
       acknowledged the occurrence as it is (``dismissed``: a dismiss, or the assignment - an assigned occurrence has
       no lesson by the rules). Any difference in start, end, cancellation, subject, the no-lesson reason or presence
-      ends the acknowledgment (``differs``) - except the cancellation alone toward a ``cancelled`` lesson
-      (``_agrees``), billing's own ``Abgesagt``.
-    - A touched ``planned`` or ``held`` lesson whose occurrence is cancelled - a cancellation taken back while
-      ``Abgesagt`` stays: flagged at every import until the status or the category agrees, unless acknowledged after
-      the take-back (``update_lesson`` clears ``dismissed`` of a cancelled occurrence when it takes one back).
+      ends the acknowledgment (``differs``) - except the cancellation alone toward the lesson's status (``_agrees``).
+    - A ``planned`` or ``held`` lesson whose occurrence is cancelled - a cancellation taken back while
+      ``Abgesagt`` stays: flagged at every import while both stay so, unless acknowledged after
+      the take-back (``update_lesson`` clears ``dismissed`` when it takes one back).
     - Otherwise - this student, this subject, an untouched lesson - it follows a changed appointment.
     """
     if differs:
@@ -369,7 +380,7 @@ async def _check(
                 event.changed = True
             return
     if not differs:
-        if event.cancelled and lesson.status in _AGAINST_A_CANCELLATION and not untouched and not event.dismissed:
+        if event.cancelled and lesson.status in _AGAINST_A_CANCELLATION and not event.dismissed:
             event.changed = True
         return
     if not untouched:
@@ -458,13 +469,15 @@ async def _vanished(
 
 def _untouched(lesson: Lesson, event: CalendarEvent) -> bool:
     """Whether the lesson is still as the import made it: ``planned``, without a note or an own rate, at the start and
-    with the length of its occurrence as last seen. Any other lesson is touched: it never follows and never goes."""
+    with the length of its occurrence as last seen, which was not cancelled - a ``planned`` lesson of a cancelled one is
+    a cancellation a person took back. Any other lesson is touched: it never follows and never goes."""
     return (
         lesson.status is LessonStatus.PLANNED
         and lesson.note is None
         and lesson.rate_cents_per_hour is None
         and lesson.starts_at == event.starts_at
         and timedelta(minutes=lesson.minutes) == event.ends_at - event.starts_at
+        and not event.cancelled
     )
 
 
@@ -511,9 +524,12 @@ def _seen(event: CalendarEvent) -> _Seen:
 
 
 def _agrees(before: _Seen, after: _Seen, lesson: Lesson) -> bool:
-    """Whether the occurrence only became cancelled while its lesson already is: billing's own ``Abgesagt`` write, or
-    the maintainer's marking after the cancellation was recorded - the calendar came to agree with the lesson."""
-    return lesson.status is LessonStatus.CANCELLED and not before.cancelled and after == before._replace(cancelled=True)
+    """Whether the calendar only came to agree with the lesson: the occurrence became cancelled while its lesson already
+    is - billing's own ``Abgesagt`` write, or the maintainer's marking - or it is not cancelled while its lesson is
+    ``planned`` or ``held`` - the category of a cancellation taken back went, or never was there."""
+    if before.cancelled:
+        return lesson.status in _AGAINST_A_CANCELLATION and after == before._replace(cancelled=False)
+    return lesson.status is LessonStatus.CANCELLED and after == before._replace(cancelled=True)
 
 
 async def _expire(session: AsyncSession, now: datetime) -> int:

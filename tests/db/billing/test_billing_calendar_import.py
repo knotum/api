@@ -274,31 +274,87 @@ async def test_an_import_after_abgesagt_flags_only_a_lesson_that_does_not_agree_
     assert (counts.changed, (await _event(session, "lesson")).changed) == (int(flagged), flagged)
 
 
-@pytest.mark.parametrize("before", ["imported", "assigned", "assigned-unmatched", "dismissed-move"])
+@pytest.mark.parametrize(
+    ("before", "status"),
+    [
+        ("imported", LessonStatus.HELD),
+        ("imported", LessonStatus.PLANNED),
+        ("assigned", LessonStatus.HELD),
+        ("assigned-unmatched", LessonStatus.HELD),
+        ("dismissed-move", LessonStatus.HELD),
+    ],
+)
 async def test_a_cancellation_taken_back_is_flagged_at_every_import_while_its_occurrence_keeps_abgesagt(
-    session: AsyncSession, fake: FakeGraph, run, before: str
+    session: AsyncSession, fake: FakeGraph, run, before: str, status: LessonStatus
 ):
-    """BIL-26: the lesson set to `held` while the category stays is flagged until a dismiss acknowledges the
-    occurrence as it is - an acknowledgment from before the cancellation (an assignment, a dismissed move) does not
-    count; the category going is then a difference of the touched lesson, flagged once."""
+    """BIL-26: the lesson set to `held`, or to `planned` as the import made it, while the category stays is flagged
+    until a dismiss acknowledges the occurrence as it is - an acknowledgment from before the cancellation (an
+    assignment, a dismissed move) does not count; once the category goes, the calendar agrees with the lesson."""
     lesson_id, start, title = await _settled(session, fake, run, before)
     await lessons.record_cancellation(
         session, lesson_id, kind=CancellationKind.NO_SHOW, status=LessonStatus.CANCELLED, billable=False
     )
     answer_view(fake, [graph_event("lesson", title, start, categories=["Abgesagt"])])
     await run(*ONE_DAY)
-    await lessons.update_lesson(session, lesson_id, status=LessonStatus.HELD, decided=True)
+    await lessons.update_lesson(session, lesson_id, status=status, decided=True)
 
     flags = [(await run(*ONE_DAY)).changed for _ in range(2)]
     await calendar.dismiss_event(session, (await _event(session, "lesson")).id)
     flags += [(await run(*ONE_DAY)).changed for _ in range(2)]
     answer_view(fake, [graph_event("lesson", title, start)])
     flags.append((await run(*ONE_DAY)).changed)
-    await calendar.dismiss_event(session, (await _event(session, "lesson")).id)
-    flags.append((await run(*ONE_DAY)).changed)
 
-    assert flags == [1, 1, 0, 0, 1, 0]
-    assert (await _lesson_of(session, "lesson")).status is LessonStatus.HELD
+    assert flags == [1, 1, 0, 0, 0]
+    assert (await _lesson_of(session, "lesson")).status is status
+
+
+@pytest.mark.parametrize(
+    ("before", "statuses", "categories", "flagged"),
+    [
+        ("imported", [LessonStatus.PLANNED], [], 0),
+        ("imported", [LessonStatus.HELD], [], 0),
+        ("imported", [LessonStatus.NOT_HELD, LessonStatus.PLANNED], [], 0),
+        ("assigned-unmatched", [LessonStatus.HELD], [], 0),
+        ("imported", [LessonStatus.NOT_HELD, LessonStatus.PLANNED], ["Abgesagt"], 1),
+        ("assigned", [LessonStatus.PLANNED], ["Abgesagt"], 1),
+        ("assigned-unmatched", [LessonStatus.HELD], ["Abgesagt"], 1),
+    ],
+)
+async def test_a_cancellation_taken_back_before_an_import_is_flagged_only_if_its_occurrence_carries_abgesagt(
+    session: AsyncSession,
+    fake: FakeGraph,
+    run,
+    before: str,
+    statuses: list[LessonStatus],
+    categories: list[str],
+    flagged: int,
+):
+    """BIL-26: no import saw the category while the lesson was `cancelled`, and none cancels it again."""
+    lesson_id, start, title = await _settled(session, fake, run, before)
+    for status in (LessonStatus.CANCELLED, *statuses):
+        await lessons.update_lesson(session, lesson_id, status=status, decided=True)
+
+    answer_view(fake, [graph_event("lesson", title, start, categories=categories)])
+    flags = [(await run(*ONE_DAY)).changed for _ in range(2)]
+
+    assert (flags, (await _lesson_of(session, "lesson")).status) == ([flagged] * 2, statuses[-1])
+
+
+async def test_a_dismissed_take_back_is_flagged_and_not_cancelled_again_when_its_appointment_moves(
+    session: AsyncSession, fake: FakeGraph, run
+):
+    """BIL-26: the import never reverses the decision to set the lesson back to `planned`."""
+    lesson_id, start, title = await _settled(session, fake, run, "imported")
+    answer_view(fake, [graph_event("lesson", title, start, categories=["Abgesagt"])])
+    await run(*ONE_DAY)
+    await lessons.update_lesson(session, lesson_id, status=LessonStatus.PLANNED, decided=True)
+    await calendar.dismiss_event(session, (await _event(session, "lesson")).id)
+    row = await _row(session, lesson_id)
+
+    answer_view(fake, [graph_event("lesson", title, LATER, categories=["Abgesagt"])])
+
+    assert (await run(*ONE_DAY)).changed == 1
+    assert await _row(session, lesson_id) == row
 
 
 async def test_a_dismissed_difference_stays_dismissed_until_the_appointment_changes_again(
@@ -396,7 +452,7 @@ DISMISS = None
         ([NOTE], BEFORE_START, [NO_NOTE, DISMISS], False),
         ([{"status": LessonStatus.NOT_HELD}], BEFORE_START, [{"status": LessonStatus.PLANNED}], True),
         ([DISMISS, {"status": LessonStatus.NOT_HELD}], NOW, [{"status": LessonStatus.CANCELLED}], True),
-        ([{"status": LessonStatus.CANCELLED}], BEFORE_START, [DISMISS, {"status": LessonStatus.PLANNED}], False),
+        ([{"status": LessonStatus.CANCELLED}], BEFORE_START, [DISMISS, {"status": LessonStatus.PLANNED}], True),
     ],
     ids=[
         "edited",

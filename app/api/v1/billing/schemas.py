@@ -603,7 +603,8 @@ class CalendarEventResponse(ApiModel):
     title_name: str | None
     """The name after ` mit `, as written, while the occurrence waits for an assignment; `null` otherwise."""
     cancelled: bool
-    """Cancelled in the calendar or by the late-cancellation category."""
+    """Cancelled in the calendar or by the late-cancellation category; also `true` from taking its lesson's
+    cancellation back until the next import reads the calendar."""
     reason: NoLessonReason | None
     """Why the rules give no lesson, as last seen - for an occurrence with a lesson too (an assigned one keeps the
     reason it waited for); `null` while the rules give a lesson, or when its student has a lesson at that start

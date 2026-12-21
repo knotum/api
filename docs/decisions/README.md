@@ -18,9 +18,9 @@ do it this way?" doesn't get lost in commit messages and memory. They complement
 | [0007](0007-crm-system-of-record.md) | CRM is the system of record; the bot is a consumer | Accepted, amended by 0009 |
 | [0008](0008-user-authentication-and-reach.md) | The knotum API authenticates people itself; client grants have a mode; scopes carry a reach qualifier | Accepted, amended by 0009 |
 | [0009](0009-bot-owns-its-discord-workflows.md) | The bot owns its Discord workflows; the knotum API keeps central data and pushes nothing | Accepted, amended by 0011 |
-| [0010](0010-outbound-integrations.md) | The knotum API calls third-party systems itself, through one guarded transport | Accepted, amended by 0011 |
+| [0010](0010-outbound-integrations.md) | The knotum API calls third-party systems itself, through one guarded transport | Accepted, amended by 0011, 0012 |
 | [0011](0011-integration-jobs-and-graph-notifications.md) | Integration work may run as jobs, and Microsoft Graph may notify the knotum API | Accepted |
-| [0012](0012-lesson-mailbox-writes-use-the-group-grant.md) | Category writes to the lesson calendar of `GRAPH__MAILBOX` use ADR 0011's group grant | Proposed |
+| [0012](0012-lesson-mailbox-writes-use-the-group-grant.md) | Category writes to the lesson calendar of `GRAPH__MAILBOX` use ADR 0011's group grant | Accepted |
 
 ## When to write an ADR?
 
