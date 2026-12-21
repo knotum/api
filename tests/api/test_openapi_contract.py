@@ -1,4 +1,4 @@
-"""Contract-level assertions over the generated OpenAPI document (API-1, API-4, API-5, AUTH-24)."""
+"""Contract-level assertions over the generated OpenAPI document (API-1, API-4, API-5, AUTH-25)."""
 
 import json
 import re
@@ -229,7 +229,7 @@ SECRET_NAME = re.compile(r"(^|_)(token|secret)$")
 
 
 def test_every_token_or_secret_a_response_carries_is_typed_plaintext_secret(schema: dict[str, Any]):
-    """`no-store` follows from `PlaintextSecret` alone (AUTH-24): a secret typed plain `str` would leave its route
+    """`no-store` follows from `PlaintextSecret` alone (AUTH-25): a secret typed plain `str` would leave its route
     cacheable unnoticed, so every `token` or `secret` string a response reaches says `format: password`."""
     secrets = [
         (where, strings)

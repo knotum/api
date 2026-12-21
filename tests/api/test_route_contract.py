@@ -1,11 +1,12 @@
 """One test per route the app serves: who may call it, and what each of its domain errors answers.
 
 AUTH-2, AUTH-3, BIL-1, CAL-10 and CRM-14 (the guard), API-2, API-3 and API-5 (the domain errors and their
-documentation), AUTH-24 (`no-store` exactly where a response carries a plaintext secret). ``ROUTES`` names every
-route with the scope it demands, which must follow its domain's rule; a route added without a row fails here, one left
-out of `openapi.json` too unless ``HIDDEN`` names it. Each error row stubs the service function the route calls,
-raises the error with an internal message and pins the status, ``code`` and ``detail`` a client sees; every route
-documents exactly the codes of its rows and its ``declared`` ones.
+documentation). ``ROUTES`` names every route with the scope it demands, which must follow its domain's rule; a route
+added without a row fails here, one left out of `openapi.json` too unless ``HIDDEN`` names it. Each error row stubs
+the service function the route calls, raises the error with an internal message and pins the status, ``code`` and
+``detail`` a client sees; every route documents exactly the codes of its rows and its ``declared`` ones.
+
+A second test per route guards AUTH-25: `no-store` exactly where a response carries a plaintext secret.
 """
 
 from __future__ import annotations
