@@ -294,6 +294,76 @@ async def test_a_started_or_not_held_lesson_stays_when_its_appointment_vanishes(
     assert (again.lessons_removed, await snapshot(session)) == (0, after)
 
 
+NOTE = {"note": "Synthetic note"}
+NO_NOTE = {"note": None}
+DISMISS = None
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "steps", "flagged"),
+    [
+        ([], NOW, [NOTE], True),
+        ([], NOW, [{"status": LessonStatus.HELD, "decided": True}], True),
+        ([], NOW, [{"status": LessonStatus.CANCELLED, "decided": True}], True),
+        ([], NOW, [{"status": LessonStatus.NOT_HELD, "decided": True}], True),
+        ([NOTE], BEFORE_START, [NO_NOTE], True),
+        ([NOTE], BEFORE_START, [DISMISS, NO_NOTE], False),
+        ([NOTE], BEFORE_START, [NO_NOTE, DISMISS], False),
+        ([{"status": LessonStatus.NOT_HELD}], BEFORE_START, [{"status": LessonStatus.PLANNED}], True),
+        ([DISMISS, {"status": LessonStatus.NOT_HELD}], NOW, [{"status": LessonStatus.CANCELLED}], True),
+        ([{"status": LessonStatus.CANCELLED}], BEFORE_START, [DISMISS, {"status": LessonStatus.PLANNED}], False),
+    ],
+    ids=[
+        "edited",
+        "confirmed",
+        "cancelled",
+        "not-held",
+        "untouched-again",
+        "dismissed-then-untouched",
+        "untouched-then-dismissed",
+        "not-held-taken-back",
+        "acknowledged-before-then-not-held-then-cancelled",
+        "dismissed-cancellation-taken-back",
+    ],
+)
+async def test_a_lesson_that_outlived_its_appointment_stays_and_only_a_dismiss_clears_its_flag(
+    session: AsyncSession,
+    fake: FakeGraph,
+    run,
+    before: list[dict[str, Any] | None],
+    now: dt.datetime,
+    steps: list[dict[str, Any] | None],
+    flagged: bool,
+):
+    """BIL-28: whatever an edit or a dismiss makes of the lesson after the import that first missed the appointment;
+    an acknowledgment from before the vanishing does not cover it."""
+
+    async def _apply(steps: list[dict[str, Any] | None]) -> None:
+        for step in steps:
+            if step is DISMISS:
+                await calendar.dismiss_event(session, (await _event(session, G2_MOVED)).id)
+            else:
+                await lessons.update_lesson(session, lesson_id, **step)
+
+    await new_student(session, MAX)
+    first_read = fixture_events("g2-series-first-read")
+    answer_view(fake, first_read)
+    await run(*G2_DAYS, now=now)
+    lesson_id = (await _lesson_of(session, G2_MOVED)).id
+    await _apply(before)
+    answer_view(fake, [event for event in first_read if event["id"] != G2_MOVED])
+    await run(*G2_DAYS, now=now)
+
+    await _apply(steps)
+    counts = await run(*G2_DAYS, now=now)
+
+    event = await _event(session, G2_MOVED)
+    assert (counts.lessons_removed, counts.changed, event.vanished, event.changed) == (0, int(flagged), True, flagged)
+    await calendar.dismiss_event(session, event.id)
+    again = await run(*G2_DAYS, now=now)
+    assert (again.lessons_removed, again.changed) == (0, 0)
+
+
 async def test_a_planned_lesson_follows_a_late_cancellation_and_is_then_touched(
     session: AsyncSession, fake: FakeGraph, run
 ):

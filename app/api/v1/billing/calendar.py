@@ -51,10 +51,11 @@ async def import_calendar(
     occurrence as last seen - goes when its occurrence vanishes before the lesson starts, and follows a moved, resized
     or cancelled appointment only while the title rules still give this student and this subject. Otherwise the lesson
     never changes and its occurrence is flagged `changed`; a vanished one is flagged `vanished` too, and only marked
-    `vanished` for a `not_held` lesson. Importing an unchanged
-    range again changes nothing. Answers with counts only; a calendar that cannot be read is `calendar_unavailable`,
-    and nothing is imported. A successful import counts as the calendar's last sync (`GET /sync-status`); a failing
-    one changes nothing there - the import job runs by itself every 15 minutes and records an outage.
+    `vanished` for a `not_held` lesson. Only the import that first misses an appointment removes its lesson. Importing
+    an unchanged range again changes nothing. Answers with counts only; a calendar that cannot be read is
+    `calendar_unavailable`, and nothing is imported. A successful import counts as the calendar's last sync (`GET
+    /sync-status`); a failing one changes nothing there - the import job runs by itself every 15 minutes and records an
+    outage.
     """
     now = datetime.now(UTC)
     counts = await calendar_service.import_calendar(

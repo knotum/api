@@ -430,7 +430,8 @@ payment page's client, in no role and never vouched.
   the start and length of its occurrence as last seen - follow a change; an untouched lesson that has not started
   goes with its vanished occurrence, whatever the title said (decision AF). Any other difference is flagged, a
   vanishing once (`vanished`): an untouched lesson that started stays, unconfirmed, and shows its calendar state; a
-  `not_held` lesson's occurrence is only marked `vanished`, not `changed`. A dismiss or an assignment acknowledges a
+  `not_held` lesson's occurrence is only marked `vanished`, not `changed`; a lesson that outlived its appointment is
+  not removed. A dismiss or an assignment acknowledges a
   "no lesson" answer of the rules and a change already seen, until start, end, cancellation, subject, the no-lesson
   reason (`reason`, kept for an occurrence with a lesson too) or presence changes again. A title
   naming another student or subject - by the rules' answer, or by its name where the rules stop before it (`_named`; the

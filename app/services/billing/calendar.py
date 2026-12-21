@@ -9,7 +9,8 @@ invents, moves, duplicates or drops a lesson a person may have looked at.
   and this subject, and the lesson is untouched - ``planned``, no note, no own rate, at the start and length of its
   occurrence as last seen - does it follow a moved, resized or cancelled appointment. An untouched lesson that has
   not started goes with a vanished appointment, whatever its title said; one that started stays and is flagged, and
-  a ``not_held`` lesson's occurrence is only marked ``vanished`` (decision AF).
+  a ``not_held`` lesson's occurrence is only marked ``vanished`` (decision AF). Only the import that first misses the
+  appointment removes a lesson: one that outlived it stays, unless the appointment came back and vanishes again.
 - Flagged: the title names another student or subject - by the rules' answer, or by its name where the rules stop
   before it (a subject only in a lesson title) - at every import, until the lesson, the title or an alias settles
   it; the rules give no lesson; a touched lesson's appointment changed or vanished; a started lesson's appointment
@@ -416,12 +417,16 @@ async def _vanished(
     lesson goes, and so does an untouched lesson that has not started yet, with its occurrence: a cancellation in
     time or a move. A lesson that started - it may have taken place - or a touched one stays, and its occurrence is
     flagged ``vanished`` and ``changed`` - once: an acknowledged vanishing is not flagged again. A ``not_held``
-    lesson's occurrence is only marked ``vanished``: nothing is left to decide."""
+    lesson's occurrence is only marked ``vanished``: nothing is left to decide - until it gets another status, which
+    flags it. A lesson that outlived its appointment is not removed, whatever an edit or a dismiss made of it, unless
+    the appointment came back and vanishes again."""
     if lesson is not None and lesson.status is LessonStatus.NOT_HELD:
-        event.vanished = True
-        return
-    if lesson is not None and (not _untouched(lesson, event) or lesson.starts_at <= now):
         if not event.vanished:
+            # An acknowledgment from before does not cover the vanishing, once another status makes it matter.
+            event.vanished, event.dismissed = True, False
+        return
+    if lesson is not None and (event.vanished or not _untouched(lesson, event) or lesson.starts_at <= now):
+        if not event.vanished or not (event.changed or event.dismissed):
             event.vanished, event.dismissed, event.changed = True, False, True
         return
 

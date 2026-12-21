@@ -379,7 +379,7 @@ reason TEXT NULL                          -- ck_calendar_event_reason: a NoLesso
 dismissed BOOLEAN NOT NULL DEFAULT false  -- acknowledged by the maintainer (a dismiss, or the assignment)
 changed BOOLEAN NOT NULL DEFAULT false    -- the maintainer has to look: differs from its lesson, or got none
 vanished BOOLEAN NOT NULL DEFAULT false   -- gone from the calendar while its lesson stays; flagged once,
-                                          -- only marked for a `not_held` lesson
+                                          -- only marked for a `not_held` lesson; its lesson is never removed
 last_seen_at TIMESTAMPTZ NOT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 CHECK (title_name IS NULL
