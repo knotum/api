@@ -692,6 +692,10 @@ What happens to an occurrence, first match wins:
   settles it; then a dismiss clears the flag. If the rules give no lesson, a touched lesson's appointment changed, or
   the lesson cannot follow because its student has a lesson at the new start already, it flags `changed`. In no case
   does it change the lesson.
+- **One import may free a start and take it** (_added 2026-12-22_): an appointment deleted and entered anew at the same
+  start, a series moved onto its own starts. Vanished occurrences are handled first, and a lesson whose start is taken
+  is tried again once the others are written; only what stays blocked is flagged `changed` - two lessons that swap
+  their starts, too.
 - **For an occurrence with a lesson, dismissing acknowledges** what was seen - and so does assigning an
   occurrence: a "no lesson" answer and a change already seen stay quiet until start, end, cancellation, subject, a
   new no-lesson reason or the presence changes again. Another student, and another subject where it is compared, is
@@ -1337,7 +1341,10 @@ billing services translate them; no endpoint catches one.
 - **Credit at issue.** A refresh that sees status >= 200 on a top-up posts one `topup` entry in the same
   transaction - the scheduled refresh's too (M23; _amended 2026-12-09_): the amount is sevDesk's gross sum, parsed
   with `Decimal` into cents, and `effective_on` is the invoice date. A draft shows as "top-up pending". A sum that
-  does not parse posts nothing and warns.
+  does not parse posts nothing and warns. _Amended 2026-12-22 (the maintainer's decision after the review of the
+  whole stack):_ only the refresh that first reads the top-up issued posts by itself. A top-up that sevDesk reports
+  cancelled (status 1000 with nothing paid, Q12) gets no credit, and when the first issued read shows 0 and a later one
+  a sum, the credit waits for `accept-sevdesk-amount`; both show `sevdesk_amount_differs`.
 - **After issue.** A changed amount in sevDesk raises a warning with one action, `accept-sevdesk-amount` (void and
   rebook) - never by itself. The warning is `sevdesk_amount_differs` on the invoice: an issued top-up whose active
   credit differs from the sum the last refresh read (`sevdesk_total_cents`; § 19 makes net and gross equal),
@@ -1349,6 +1356,8 @@ billing services translate them; no endpoint catches one.
   (`sevdesk_refused` for a refusal) and changes nothing. It only reads sevDesk - up to three requests (identity,
   invoice, positions), each bounded by the transport's per-phase `DEFAULT_TIMEOUT_SECONDS`
   (`app/integrations/transport.py`) - so no outcome is unknown. _Amended 2026-12-10 (knotum Site's ask A-B23)._
+  _Amended 2026-12-22:_ a top-up that sevDesk reports cancelled is `invoice_state`, and so is a read that waited for the
+  row lock while a newer read with another sum was stored: an older sum never replaces a newer one.
   `mark-cancelled` voids the credit. Paid and partly paid (status 1000, 750) are a
   badge; a top-up unpaid for more than 14 days is flagged.
 - **Adjustment.** A manual entry with a sign and a mandatory note - the one way to correct a balance by hand
@@ -3532,8 +3541,8 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-36 $ | The dunning level is what sevDesk reports, or nothing. | Integrations, DB | SF6-6 |
 | BIL-37 $ | An invoice written by hand (M19) is recorded only after sevDesk shows it, issued, for the payer's contact with the sum of its lessons' charges, and charges its lessons once; its refresh compares the sum only. | Integrations, DB | SF6-9 |
 | BIL-41 | `hours_left` is the balance divided by the highest rate valid today among the account's children, rounded down to whole quarter hours, `null` on a negative balance; nothing stores hours. | Unit, DB | SFP-2c |
-| BIL-42 $ | A credit account's balance on its read equals its entries minus its charges; its `students` are exactly the students for whom `resolve_payer` answers its payer; a payer is billed by hand or has an open account, never both, also when the two writes race (`payer_billed_by_hand`, `prepaid_account_already_open`); `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
-| BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, or the same sum, changes nothing; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
+| BIL-42 $ | A credit account's balance on its read equals its own entries minus its own charges, also beside other accounts; its `students` are exactly the students for whom `resolve_payer` answers its payer; a payer is billed by hand or has an open account, never both, also when the two writes race (`payer_billed_by_hand`, `prepaid_account_already_open`); `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
+| BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, one older than the stored read, or the same sum changes nothing; a top-up cancelled in sevDesk gets no credit; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
 | BIL-44 $ | The invoice mail goes to the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient; without a recipient the send is refused before its pending state, stores nothing and sends nothing, and the preview warns of it while sending is on. | DB | SF6-8 |
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB | SF2-5b |
 | BIL-46 $ | Every golden scenario (`tests/billing/scenarios/`) loads and validates against its schema, and together they cover every case SF5-1 names; from SF5-2 the builders plan each scenario's invoice exactly - positions, descriptions, quantities, prices, amounts, texts, dates and total - and from SF6-1 the `saveInvoice` request equals its planned request. | Unit | SF5-1, SF5-2, SF6-1 |

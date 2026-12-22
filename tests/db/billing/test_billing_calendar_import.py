@@ -583,6 +583,55 @@ async def test_a_planned_lesson_that_would_move_onto_another_lesson_is_unchanged
     assert (await _event(session, G2_MOVED)).changed is True
 
 
+# --- one import that frees a start and takes it ---
+
+
+async def test_an_appointment_replaced_at_its_start_gets_the_lesson_of_the_one_it_replaces(
+    session: AsyncSession, fake: FakeGraph, run
+):
+    """The appointment is deleted and entered again at the same start, 90 minutes long: the vanished one's lesson goes
+    before the new one is proposed, so the start holds one lesson and nothing is flagged."""
+    await new_student(session, MAX)
+    first_read = fixture_events("g2-series-first-read")
+    answer_view(fake, first_read)
+    await run(*G2_DAYS, now=BEFORE_START)
+    replaced = await _lesson_of(session, G2_MOVED)
+    start, old_id = replaced.starts_at, replaced.id
+
+    new = graph_event("synthetic-replacement", next(e["subject"] for e in first_read if e["id"] == G2_MOVED), start, 90)
+    answer_view(fake, [*(event for event in first_read if event["id"] != G2_MOVED), new])
+    counts = await run(*G2_DAYS, now=BEFORE_START)
+
+    assert (counts.lessons_created, counts.lessons_removed, counts.changed) == (1, 1, 0)
+    lesson = await _lesson_of(session, "synthetic-replacement")
+    assert (lesson.starts_at, lesson.minutes, lesson.id != old_id) == (start, 90, True)
+    assert len(await _lessons(session)) == 3
+
+
+async def test_a_series_moved_onto_its_own_starts_follows_whole(session: AsyncSession, fake: FakeGraph, run):
+    """Every occurrence moves to the start of the next one: each lesson follows once the one ahead of it has moved."""
+    await new_student(session, MAX)
+    first_read = fixture_events("g2-series-first-read")
+    answer_view(fake, first_read)
+    await run(*G2_DAYS, now=BEFORE_START)
+    before = {lesson.id: lesson.starts_at for lesson in await _lessons(session)}
+    week = dt.timedelta(days=7)
+
+    answer_view(
+        fake,
+        [
+            moved(event, dt.datetime.fromisoformat(event["start"]["dateTime"][:19]).replace(tzinfo=dt.UTC) + week)
+            for event in first_read
+        ],
+    )
+    counts = await run(*G2_DAYS, now=BEFORE_START)
+
+    assert (counts.lessons_updated, counts.changed) == (3, 0)
+    assert {lesson.id: lesson.starts_at for lesson in await _lessons(session)} == {
+        lesson: start + week for lesson, start in before.items()
+    }
+
+
 # --- times off the minute ---
 
 OFF_MINUTE_DAY = dt.date(2026, 12, 2)

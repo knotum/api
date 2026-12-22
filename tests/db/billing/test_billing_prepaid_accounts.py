@@ -239,6 +239,30 @@ async def test_the_account_read_carries_its_balance_and_exactly_the_students_its
         assert {payer for payer, paid in paid_by.items() if student in paid} == ({resolved} & accounts.keys())
 
 
+async def test_each_account_has_its_own_balance_beside_another_that_cancels_it_out(
+    client: AsyncClient, session: AsyncSession
+):
+    """BIL-42 with two accounts at +6000 and -6000 cents: the single read, the list, `hours_left` and `low_credit` count
+    each account's own rows, and neither account closes although the two add up to 0."""
+    read: dict[str, dict[str, Any]] = {}
+    for lastname, amount in (("A", 6000), ("B", -6000)):
+        payer = await _parent(session, lastname, await _student(session, lastname))
+        account = (await _open(client, payer, "2026-11-01"))["id"]
+        entry = await client.post(
+            f"/prepaid-accounts/{account}/entries", json={"amount_cents": amount, "note": "synthetic"}
+        )
+        assert entry.status_code == 201, entry.text
+        read[account] = {"balance_cents": amount, "low_credit": amount < 0, "hours_left": "2" if amount > 0 else None}
+
+    listed = {item["id"]: item for item in (await client.get("/prepaid-accounts")).json()["items"]}
+    for account, expected in read.items():
+        single = (await client.get(f"/prepaid-accounts/{account}")).json()
+        assert {name: single[name] for name in expected} == expected
+        assert {name: listed[account][name] for name in expected} == expected
+        closed = await client.post(f"/prepaid-accounts/{account}/close")
+        assert (closed.status_code, closed.json()["code"]) == (409, "prepaid_account_not_settled")
+
+
 async def test_a_page_of_accounts_costs_as_many_statements_as_one_account(
     client: AsyncClient, session: AsyncSession, statements: list[str]
 ):

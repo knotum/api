@@ -51,7 +51,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import ColumnElement, ScalarSelect, Select, and_, exists, func, select, text, update
+from sqlalchemy import ColumnElement, Select, and_, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -125,9 +125,10 @@ class Charging:
     principal_id: str
 
 
-def balance_cents() -> ScalarSelect[int]:
+def balance_cents() -> ColumnElement[int]:
     """The balance of the ``PrepaidAccount`` of the query, in cents: the sum of its active entries minus the sum of
-    its active charges (money rule 6), each 0 without a row."""
+    its active charges (money rule 6), each 0 without a row. The difference of the two subqueries itself, never wrapped
+    in a ``select`` of its own: they would then sum the rows of every account."""
     credits = (
         select(func.coalesce(func.sum(PrepaidEntry.amount_cents), 0))
         .where(PrepaidEntry.prepaid_account_id == PrepaidAccount.id, PrepaidEntry.voided_at.is_(None))
@@ -138,7 +139,7 @@ def balance_cents() -> ScalarSelect[int]:
         .where(LessonCharge.prepaid_account_id == PrepaidAccount.id, LessonCharge.voided_at.is_(None))
         .scalar_subquery()
     )
-    return select(credits - debits).scalar_subquery()
+    return credits - debits
 
 
 def topup_pending() -> ColumnElement[bool]:

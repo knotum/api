@@ -150,6 +150,12 @@ def due_on(invoice_day: date, time_to_pay: int | None) -> date:
     return invoice_day + timedelta(days=PAYMENT_TERM_DAYS if time_to_pay is None else time_to_pay)
 
 
+def creditable(status: int | None, paid_cents: int | None) -> bool:
+    """Whether a top-up that sevDesk reports with this status and paid amount may carry its credit: issued, and no
+    cancelled original (1000 with nothing paid, Q12)."""
+    return status is not None and status >= OPEN_STATUS and not (status == PAID_STATUS and paid_cents == 0)
+
+
 def display_state_expression(today: date) -> ColumnElement[str]:
     """The display-state table over ``Invoice`` on the Berlin day ``today``, a bound parameter: overdue is a due day
     before it."""
