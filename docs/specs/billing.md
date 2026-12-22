@@ -1303,10 +1303,10 @@ billing services translate them; no endpoint catches one.
   per child" is one sum per child and section beside the rows; a voided row sorts like an active one, counts nothing
   and shows the balance before it - a voided lesson row takes its lesson's current day, start and subject, since a
   charge stores none. The payment badge joins with SF6-3's payment state._
-- **Top-up.** Positions "N x subject" per child, at the child's rate: the subject's part, quantity N (an N is 60
-  minutes), no date. The preview proposes the composition of the last top-up and shows the family's
-  `default_topup_cents` beside the sum; the maintainer changes it freely. The draft is created on the invoice path
-  above and carries **no credit**.
+- **Top-up.** Positions "N x subject" per child, at the child's rate valid on the invoice date - a repeated top-up's too
+  (decided 2026-12-21): the subject's part, quantity N (an N is 60 minutes), no date. The preview proposes the
+  composition of the last top-up and shows the family's `default_topup_cents` beside the sum; the maintainer changes it
+  freely. The draft is created on the invoice path above and carries **no credit**.
 - **The top-up request.** The preview and the create take `positions`, one per child and subject (a pair twice is a
   `422` of the request model): `student_id`, `subject` - a label of `GET /subjects` - and `minutes`: whole hours (a
   multiple of 60; 60 is "1 x"), quarter hours only in a remainder top-up (M6), whose total equals the account's minus
@@ -1557,9 +1557,6 @@ the full salutation (`Sehr geehrte Frau …`, `Sehr geehrter Herr …`):
 vielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:
 ```
 
-A top-up's head text is deferred to SFP: this one speaks of "Abrechnung der Nachhilfestunden", which SFP revisits
-for a top-up (M3).
-
 `HEAD_TEXT` - the markup the knotum API sends; approved with the template (M7):
 
 ```html
@@ -1572,10 +1569,18 @@ trial's contact without a salutation; a person's salutation the maintainer sees 
 _Amended 2026-11-25: the template of 2026-11-18 replaces "vielen Dank für Ihren Auftrag und das damit verbundene
 Vertrauen! …"._
 
+`TOPUP_HEAD_TEXT` - a top-up's head text instead of it, since a prepayment bills no lesson and has no period (M3,
+approved 2026-12-21); its salutation and markup are those of the head text above:
+
+```html
+{Vollanrede},<br>
+vielen Dank für Ihr Vertrauen. Hier ist die Rechnung über Ihre Vorauszahlung für die kommenden Nachhilfestunden:
+```
+
 ### Foot text
 
-One foot text for every invoice (decision K): the maintainer's template of 2026-11-18, raw.
-`bis zum [%ZAHLUNGSZIEL%]` is bold; the due date is the invoice date plus 14 days.
+One foot text for every invoice (decision K), a top-up's with one more line (below): the maintainer's template of
+2026-11-18, raw. `bis zum [%ZAHLUNGSZIEL%]` is bold; the due date is the invoice date plus 14 days.
 
 ```text
 Bitte überweisen Sie den Betrag bis zum [%ZAHLUNGSZIEL%] mit dem Verwendungszweck [%RECHNUNGSNUMMER%].
@@ -1606,8 +1611,8 @@ Mit freundlichen Grüßen<br>
 - _Amended 2026-11-25: `FOOT_TEXT` replaces `FOOT_TRANSFER` and `FOOT_PAYPAL`, and `PAYMENT_LINK` is gone
   (decision K)._
 
-`TOPUP_CREDIT_SENTENCE` - **pending approval**, deferred to SFP (M2): a proposal, not built before then; until
-then a top-up carries `FOOT_TEXT`. One more line in the foot text of a top-up, before `Bei Fragen …`:
+`TOPUP_CREDIT_SENTENCE` - approved 2026-12-21 (M2). A top-up's foot text is the one above with this line immediately
+before `Bei Fragen …`; the payment line and the closing stay as they are:
 
 ```html
 Der Rechnungsbetrag wird Ihrem Guthaben gutgeschrieben und mit den kommenden Unterrichtsstunden verrechnet.<br>
@@ -1624,6 +1629,16 @@ template's words stand here verbatim, the blocks hold no text, and SF6-8 does no
 [Sending](#sending) states M13's rule for it (the payer's e-mail labelled `invoices`, else its only e-mail).
 _Amended 2026-12-10. Amended 2026-12-13: approved (M13); was "The proposal is ... given by the maintainer" and
 "Until approved, the blocks hold no text"._
+
+`TOPUP_INVOICE_MAIL_OPENING` - the mail of a top-up opens with these two paragraphs, raw, approved 2026-12-21; the
+payment paragraph and the signature after them are those of `INVOICE_MAIL_TEXT`. It is copy for the sending template
+(SF6-8), not for the invoice builder:
+
+```text
+[%VOLLEANREDE%],
+
+vielen Dank für Ihr Vertrauen. Im Anhang finden Sie die Rechnung [%DOKUMENTENNUMMER%] über [%BETRAG%] für die Aufladung Ihres Guthabens.
+```
 
 ### Not set by the knotum API
 
@@ -3521,8 +3536,8 @@ day, and M13, M17 and M20 in a third; no M question is open.
 | Id | Point | Answer |
 |---|---|---|
 | M1 | The foot text the knotum API sets after its first line. | Approved: today's wording word for word (`FOOT_TRANSFER`, `FOOT_PAYPAL`). _Amended 2026-11-25: one foot text, the maintainer's template of 2026-11-18 word for word (`FOOT_TEXT`)._ |
-| M2 | The sentence about credit on a top-up. | Deferred to SFP: `TOPUP_CREDIT_SENTENCE` stays a proposal; until then a top-up carries today's foot text. |
-| M3 | The head text's raw template, and a top-up's head text. | Given: [Head text](#head-text) with `[%VOLLEANREDE%]`; a top-up uses the same head text, as today. _Amended 2026-11-25: the template of 2026-11-18; a top-up's head text is deferred to SFP, since this one speaks of "Abrechnung der Nachhilfestunden"._ |
+| M2 | The sentence about credit on a top-up. | Approved 2026-12-21: `TOPUP_CREDIT_SENTENCE` in a top-up's foot text, immediately before "Bei Fragen …"; every other invoice keeps `FOOT_TEXT`. _Was deferred to SFP._ |
+| M3 | The head text's raw template, and a top-up's head text. | Given: [Head text](#head-text) with `[%VOLLEANREDE%]`; a top-up uses the same head text, as today. _Amended 2026-11-25: the template of 2026-11-18; a top-up's head text is deferred to SFP, since this one speaks of "Abrechnung der Nachhilfestunden". Approved 2026-12-21: `TOPUP_HEAD_TEXT` for a top-up, and a mail opening of its own ([Invoice mail](#invoice-mail))._ |
 | M4 | The description of a top-up position. | Approved: `TOPUP_POSITION_DESCRIPTION`, and `TOPUP_POSITION_DESCRIPTION_WITH_NAME` for several children; today's top-ups carry none. |
 | M5 | How the knotum API gets its Graph token with a certificate. Signing the request needs `cryptography`, a new runtime dependency; Microsoft's own library (`msal`) brings its own HTTP client, past the guarded transport. | Approved: the token request goes through the guarded transport, signed with `pyjwt[crypto]`; the dependency is added with SF4-1. |
 | M6 | A remainder top-up whose amount is not a whole number of hours at the child's rate. | Approved: positions in quarter hours at each child's rate, described as any top-up. If none add up to the minus exactly, the close is refused and its answer shows it instead of rounding, and the maintainer settles it with an `adjustment`; SFP works the case out. _Amended 2026-12-10: wording, was "the helper blocks" (knotum Site's ask A-B25)._ |

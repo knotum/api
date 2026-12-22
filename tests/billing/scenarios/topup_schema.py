@@ -22,6 +22,11 @@ A top-up as the spec describes it, and as these files spell it out:
 - Without ``positions`` the preview proposes the last top-up's positions - child, subject, minutes - priced at today's
   rates; before the first top-up it proposes none, with a total of 0 and no invoice.
 - The invoice date and the delivery date are the draft's Berlin day; there is no delivery range (Q15).
+- The head text is ``TOPUP_HEAD_TEXT``, the foot text ``FOOT_TEXT`` with ``TOPUP_CREDIT_SENTENCE`` before
+  "Bei Fragen ..."; the other texts are a lessons invoice's.
+
+The maintainer settled the texts and the rate - the one valid on the invoice date, a repeated top-up's too - on
+2026-12-21. The files themselves and their remaining layout details still await the maintainer's sign-off.
 
 These models check the shape and that the parts agree - every key resolves, the positions are the request's or the
 proposal's, the hour rule holds, the total is the sum, the request carries the invoice -; they compute no expected

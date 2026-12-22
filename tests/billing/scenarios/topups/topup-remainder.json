@@ -51,8 +51,8 @@
       "delivery_from": "2026-12-16",
       "delivery_until": null,
       "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
-      "head_text": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
-      "foot_text": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+      "head_text": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Rechnung über Ihre Vorauszahlung für die kommenden Nachhilfestunden:",
+      "foot_text": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nDer Rechnungsbetrag wird Ihrem Guthaben gutgeschrieben und mit den kommenden Unterrichtsstunden verrechnet.<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
       "tax_text": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
       "time_to_pay_days": 14,
       "save_invoice": {
@@ -74,8 +74,8 @@
             "discount": 0,
             "taxText": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
             "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
-            "headText": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
-            "footText": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+            "headText": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Rechnung über Ihre Vorauszahlung für die kommenden Nachhilfestunden:",
+            "footText": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nDer Rechnungsbetrag wird Ihrem Guthaben gutgeschrieben und mit den kommenden Unterrichtsstunden verrechnet.<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
             "timeToPay": 14
           },
           "invoicePosSave": [
@@ -98,12 +98,5 @@
         }
       }
     }
-  },
-  "pending": [
-    {"field": "expected.invoice.head_text", "question": "Decide 2 of the PR (M3): a top-up's head text. Built as the spec holds it today: HEAD_TEXT, as for any invoice."},
-    {"field": "expected.invoice.save_invoice.body.invoice.headText", "question": "Decide 2 of the PR (M3): the same head text in the request."},
-    {"field": "expected.invoice.foot_text", "question": "Decide 2 of the PR (M2): TOPUP_CREDIT_SENTENCE is pending approval, so a top-up carries FOOT_TEXT unchanged."},
-    {"field": "expected.invoice.save_invoice.body.invoice.footText", "question": "Decide 2 of the PR (M2): the same foot text in the request."},
-    {"field": "expected.positions.*.quantity", "question": "Decide 3 of #450: the quantity's form on the wire. Proposed: the client's minimal form (1.25)."}
-  ]
+  }
 }
