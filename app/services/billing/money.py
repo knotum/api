@@ -29,10 +29,9 @@ def quantity(minutes: int) -> str:
 
 
 def hours_text(quarter_hours: int) -> str:
-    """Quarter hours as hours in an exact decimal string, with its sign: ``6`` is ``"1.5"``, ``-1`` is ``"-0.25"``,
-    ``0`` is ``"0"``."""
-    hours, quarters = divmod(abs(quarter_hours), QUARTER_HOURS_PER_HOUR)
-    return f"{'-' if quarter_hours < 0 else ''}{hours}{QUARTER_HOUR_DIGITS[quarters]}"
+    """Quarter hours, 0 or more, as hours in an exact decimal string: ``6`` is ``"1.5"``, ``0`` is ``"0"``."""
+    hours, quarters = divmod(quarter_hours, QUARTER_HOURS_PER_HOUR)
+    return f"{hours}{QUARTER_HOUR_DIGITS[quarters]}"
 
 
 def _require_quarter_hours(minutes: int) -> None:

@@ -1253,18 +1253,17 @@ billing services translate them; no endpoint catches one.
 - **Account.** One open account per payer (`uq_prepaid_account_payer_open`), covering every child the payer pays
   for. Its window is `[opened_on, closed_on)`. A new account for the same payer starts on or after the last
   `closed_on`.
-- **The account read.** `GET /prepaid-accounts` - a `Page`, newest `opened_on` first, then `id` - and
-  `GET /prepaid-accounts/{account_id}` answer `id`, `payer_id`, `payer_name` (decision AI), `opened_on`,
-  `closed_on`, `default_topup_cents`, `note`, `balance_cents` (the balance below: its entries from SFP-1a, its
-  charges from SFP-1b) and `students` - `id` and `name` of every student for whom `resolve_payer` answers the
-  account's payer now, ordered by name, then `id`: the children a top-up of the account accepts (knotum Site's ask
-  A-B27); from SFP-2b also `topup_pending` (a top-up of the account in state `pending`, `created` or
-  `unknown`: it carries no credit yet) and `low_credit` (the hint below, `false` on a closed account); from SFP-2c
-  `hours_left` (the balance in whole quarter hours rounded down at the rate of the hint, an exact decimal string
-  like a position's `quantity`; _proposed in SFP-2c's PR (#480): `null` at a rate of 0, and a negative balance is
-  floored too, so it shows the quarter hours that cover its minus (Decide 1)_). Filters:
-  `payer_id`, and from SFP-2b `low_credit`; the item and the filter select one expression, so they cannot disagree,
-  at a fixed number of statements per page. _Added 2026-12-10 (knotum Site's asks A-B21 and A-B27)._
+- **The account read.** `GET /prepaid-accounts` - a `Page`, newest `opened_on` first, then `id` - and `GET
+  /prepaid-accounts/{account_id}` answer `id`, `payer_id`, `payer_name` (decision AI), `opened_on`, `closed_on`,
+  `default_topup_cents`, `note`, `balance_cents` (the balance below: its entries from SFP-1a, its charges from SFP-1b)
+  and `students` - `id` and `name` of every student for whom `resolve_payer` answers the account's payer now, ordered by
+  name, then `id`: the children a top-up of the account accepts (knotum Site's ask A-B27); from SFP-2b also
+  `topup_pending` (a top-up of the account in state `pending`, `created` or `unknown`: it carries no credit yet) and
+  `low_credit` (the hint below, `false` on a closed account); from SFP-2c `hours_left` (the balance in whole quarter
+  hours rounded down at the rate of the hint, an exact decimal string like a position's `quantity`; `null` on a negative
+  balance - `balance_cents` is the exact debt - and at a rate of 0; at balance 0 it is `0`; decided 2026-12-21).
+  Filters: `payer_id`, and from SFP-2b `low_credit`; the item and the filter select one expression, so they cannot
+  disagree, at a fixed number of statements per page. _Added 2026-12-10 (knotum Site's asks A-B21 and A-B27)._
 - **Routing.** A lesson is prepaid when its payer has an account whose window contains the lesson's Berlin day.
 - **By hand or prepaid, never both** _(decided 2026-12-21)_. Opening an account for a payer billed by hand (PD5) is
   `payer_billed_by_hand`; marking a payer with an open account `prepaid_account_already_open`. Removing the mark is
@@ -3435,7 +3434,8 @@ route._
   _Built:_ `account_rate_cents` in `prepaid.py` is the one rate of `low_credit` and `hours_left`; both fields are exact
   decimal strings of hours, as a position's `quantity`; no migration.
   - _Acceptance criteria:_
-    - [x] A balance that is no whole quarter hour shows the quarter hours below it.
+    - [x] A balance that is no whole quarter hour shows the quarter hours below it; a negative balance shows no hours
+          (`null`), one of 0 shows `0` (_decided 2026-12-21_).
     - [x] No stored hour.
 
 ### Future considerations (P2)
@@ -3476,7 +3476,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-35 $ | A send happens only with the switch on, only for an unsent draft without `drift`, also after its refresh inside the send (M22), as ADR 0010's four steps under a row lock, sent once even for two clicks; its outcome is stored only while pending, also when a refresh issued the invoice meanwhile; `unknown` is resolved only by reconcile; `dry_run` sends nothing. | Integrations, DB | SF6-8 |
 | BIL-36 $ | The dunning level is what sevDesk reports, or nothing. | Integrations, DB | SF6-6 |
 | BIL-37 $ | An invoice written by hand (M19) is recorded only after sevDesk shows it, issued, for the payer's contact with the sum of its lessons' charges, and charges its lessons once; its refresh compares the sum only. | Integrations, DB | SF6-9 |
-| BIL-41 | `hours_left` is the balance divided by the highest rate valid today among the account's children, rounded down to whole quarter hours; nothing stores hours. | Unit, DB | SFP-2c |
+| BIL-41 | `hours_left` is the balance divided by the highest rate valid today among the account's children, rounded down to whole quarter hours, `null` on a negative balance; nothing stores hours. | Unit, DB | SFP-2c |
 | BIL-42 $ | A credit account's balance on its read equals its entries minus its charges; its `students` are exactly the students for whom `resolve_payer` answers its payer; a payer is billed by hand or has an open account, never both, also when the two writes race (`payer_billed_by_hand`, `prepaid_account_already_open`); `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
 | BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, or the same sum, changes nothing; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
 | BIL-44 $ | The invoice mail goes to the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient; without a recipient the send is refused before its pending state, stores nothing and sends nothing, and the preview warns of it while sending is on. | DB | SF6-8 |

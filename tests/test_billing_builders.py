@@ -86,17 +86,18 @@ def test_an_amount_off_rule_g_is_refused_never_rounded(refused: Callable[[], obj
         (8999, 3000, "2.75"),
         (4500, 3000, "1.5"),
         (749, 3000, "0"),
+        (1, 3000, "0"),
         (0, 3000, "0"),
-        (-1, 3000, "-0.25"),
-        (-3750, 3000, "-1.25"),
+        (-1, 3000, None),
+        (-4000, 3000, None),
         (1000, 0, None),
     ],
 )
 def test_hours_left_is_the_balance_in_quarter_hours_rounded_down(
     balance_cents: int, cents_per_hour: int, expected: str | None
 ):
-    """BIL-41, M20: never more hours than the balance pays - a minus shows the quarter hours that cover it - and no
-    hours at a rate of 0."""
+    """BIL-41, M20: never more hours than the balance pays, `0` at balance 0, and no hours on a negative balance or at
+    a rate of 0."""
     assert hours_left(balance_cents, cents_per_hour) == expected
 
 

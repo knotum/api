@@ -39,10 +39,10 @@ highest rate valid today among the children of its read (decision E, M11) - are 
 filter both select, so they cannot disagree.
 
 **Credit in hours** (SFP-2c, M20). ``hours_left`` is the balance at that same rate (``account_rate_cents``), in whole
-quarter hours rounded down - toward minus infinity, so a balance never shows more hours than it pays and a minus shows
-the quarter hours that cover it - computed at the read, never stored; the balance stays money (decision S). It is a
-count, not an amount: no amount is ever derived from it (money rule 3 concerns prices). At a rate of 0 no hours follow
-from a balance, and it is ``None``. A closed account is read like any other: it closed at balance 0.
+quarter hours rounded down, so a balance never shows more hours than it pays - computed at the read, never stored; the
+balance stays money (decision S). It is a count, not an amount: no amount is ever derived from it (money rule 3
+concerns prices). A minus is a debt in euros and no hours follow from a rate of 0: both are ``None``. A closed account
+is read like any other: it closed at balance 0.
 """
 
 import uuid
@@ -185,8 +185,9 @@ def low_credit(today: date, default_cents_per_hour: int) -> ColumnElement[bool]:
 
 def hours_left(balance: int, cents_per_hour: int) -> str | None:
     """The balance at the rate in whole quarter hours, rounded down, as hours in an exact decimal string (M20): 4000
-    cents at 4000 an hour are ``"1"``, 3999 are ``"0.75"``, -1 is ``"-0.25"``; ``None`` at a rate of 0."""
-    if cents_per_hour == 0:
+    cents at 4000 an hour are ``"1"``, 3999 are ``"0.75"``, 0 is ``"0"``; ``None`` for a negative balance and at a rate
+    of 0."""
+    if balance < 0 or cents_per_hour == 0:
         return None
     return hours_text(balance * QUARTER_HOURS_PER_HOUR // cents_per_hour)
 

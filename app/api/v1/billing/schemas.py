@@ -1833,10 +1833,10 @@ class PrepaidAccountResponse(ApiModel):
     `Europe/Berlin` among `students` (the default rate for a student without one, and without students). Never while a
     top-up is pending, never on a closed account. No threshold is stored."""
     hours_left: str | None
-    """The balance in hours at the rate `low_credit` uses, as an exact decimal string (`2`, `0.75`, `-1.25`): whole
-    quarter hours rounded down, so it never shows more than the balance pays, and a negative balance shows the quarter
-    hours that cover its minus. Computed at the request, never stored; `balance_cents` stays the account's money.
-    `null` when that rate is 0. A closed account shows `0` (`null` at a rate of 0): it closed at balance 0.
+    """The balance in hours at the rate `low_credit` uses, as an exact decimal string (`2`, `0.75`, `0`): whole
+    quarter hours rounded down, so it never shows more than the balance pays. `null` when the balance is negative - the
+    debt is `balance_cents`, in euros - or when that rate is 0. Computed at the request, never stored; `balance_cents`
+    stays the account's money. A closed account shows `0` (`null` at a rate of 0): it closed at balance 0.
     `low_credit` compares the balance, not these hours, so `1` can come with `low_credit` false."""
 
     @classmethod

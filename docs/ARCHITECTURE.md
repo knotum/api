@@ -743,9 +743,9 @@ payment page's client, in no role and never vouched.
 - **Credit in hours.** The account's rate (`account_rate_cents` in `prepaid.py`: the highest rate valid today among
   `paid_students`, the CRM's one rule of `students_paid_by`, or the default rate) is one SQL expression that
   `low_credit` compares with and the read selects beside the balance. `hours_left` (`hours_left` in `prepaid.py`) is the
-  balance at that rate in whole quarter hours, floored - a minus too - as an exact decimal string (`hours_text` in
-  `money.py`, the form of a position's `quantity`), `null` at a rate of 0; nothing stores it. An invoice item's
-  `hours_total` (`InvoiceRead.hours_total` in `invoices.py`) is a top-up's `topup_minutes` as such a string.
+  balance at that rate in whole quarter hours rounded down, as an exact decimal string (`hours_text` in `money.py`, the
+  form of a position's `quantity`), `null` on a negative balance and at a rate of 0; nothing stores it. An invoice
+  item's `hours_total` (`InvoiceRead.hours_total` in `invoices.py`) is a top-up's `topup_minutes` as such a string.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no
