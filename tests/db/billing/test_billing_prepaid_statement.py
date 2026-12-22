@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import (
     Invoice,
+    InvoiceKind,
     InvoiceState,
     Lesson,
     LessonCharge,
@@ -308,6 +309,47 @@ async def test_the_close_ends_the_window_today_or_after_a_lesson_of_today(
     closed = await prepaid.close_prepaid_account(session, account.id, today=today)
 
     assert closed.closed_on == closed_on
+
+
+@pytest.mark.parametrize(
+    ("state", "balance"),
+    [
+        *(pytest.param(state, 0, id=state.value) for state in InvoiceState),
+        pytest.param(InvoiceState.CREATED, 500, id="created, and a balance"),
+    ],
+)
+async def test_a_close_is_refused_while_a_topup_is_pending_created_or_unknown_and_by_no_other_state(
+    client: AsyncClient, session: AsyncSession, state: InvoiceState, balance: int
+):
+    """Decided 2026-12-21: at balance 0 an outstanding top-up refuses the close and nothing changes; one that is
+    issued, cancelled, failed or discarded does not. It is asked before the balance, which its credit changes."""
+    payer, _ = await _family(session, ("Student", "A"))
+    account = PrepaidAccount(payer_party_id=payer, opened_on=date(2026, 11, 1))
+    session.add(account)
+    await session.flush()
+    topup = _invoice(payer, None, date(2026, 11, 2))
+    topup.kind, topup.prepaid_account_id, topup.state = InvoiceKind.TOPUP, account.id, state
+    session.add(topup)
+    if balance:
+        session.add(
+            PrepaidEntry(
+                prepaid_account_id=account.id,
+                kind=PrepaidEntryKind.ADJUSTMENT,
+                amount_cents=balance,
+                effective_on=date(2026, 11, 1),
+                note="Synthetic",
+                **BY,
+            )
+        )
+    await session.flush()
+
+    response = await client.post(f"/prepaid-accounts/{account.id}/close")
+
+    outstanding = state.value in {"pending", "created", "unknown"}
+    assert (response.status_code, response.json().get("code")) == (
+        (409, "prepaid_account_topup_outstanding") if outstanding else (200, None)
+    )
+    assert ((await client.get(f"/prepaid-accounts/{account.id}")).json()["closed_on"] is None) is outstanding
 
 
 async def test_close_needs_balance_0_and_lessons_after_it_go_to_the_invoice(client: AsyncClient, session: AsyncSession):

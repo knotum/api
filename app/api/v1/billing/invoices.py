@@ -18,7 +18,7 @@ from app.services.billing.errors import (
     LessonChargedError,
     LessonNotFoundError,
     MixedPayersError,
-    PrepaidAccountNotSettledError,
+    PrepaidAccountClosedError,
     PreviewOutdatedError,
     SevdeskRefusedError,
     SevdeskUnavailableError,
@@ -300,7 +300,7 @@ async def discard_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Se
     responses=error_responses(
         InvoiceNotFoundError,
         InvoiceStateError,
-        PrepaidAccountNotSettledError,
+        PrepaidAccountClosedError,
         SevdeskUnavailableError,
         SevdeskRefusedError,
     ),
@@ -313,7 +313,7 @@ async def mark_invoice_cancelled(invoice_id: InvoiceId, session: DBSession, sevd
     cancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less
     than it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges
     change. A cancelled top-up's credit is voided; on a closed account, which stays at balance 0, that is
-    `prepaid_account_not_settled` and changes nothing."""
+    `prepaid_account_closed` and changes nothing."""
     await actions_service.mark_invoice_cancelled(session, sevdesk, invoice_id)
     return InvoiceResponse.from_model(await _read(session, invoice_id))
 
@@ -323,7 +323,7 @@ async def mark_invoice_cancelled(invoice_id: InvoiceId, session: DBSession, sevd
     responses=error_responses(
         InvoiceNotFoundError,
         InvoiceStateError,
-        PrepaidAccountNotSettledError,
+        PrepaidAccountClosedError,
         SevdeskUnavailableError,
         SevdeskRefusedError,
     ),
@@ -340,7 +340,7 @@ async def accept_sevdesk_amount(
     calls at once leave one active credit. Only reads sevDesk: up to three requests.
 
     An invoice that is no issued top-up, or one sevDesk does not know or no longer reports issued, is `invoice_state`,
-    and so is a sum of 0 or below; a closed account, which stays at balance 0, is `prepaid_account_not_settled`; a read
+    and so is a sum of 0 or below; a closed account, which stays at balance 0, is `prepaid_account_closed`; a read
     that fails or does not parse is `sevdesk_unavailable`, a refused configuration `sevdesk_refused`. Each changes
     nothing."""
     await actions_service.accept_sevdesk_amount(

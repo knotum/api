@@ -12964,7 +12964,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}/accept-sevdesk-amount": {
       "post": {
-        "description": "Accept the sum sevDesk shows for an issued top-up as its credit: the answer to `sevdesk_amount_differs`.\n\nReads the top-up from sevDesk first - the invoice and its positions, as a refresh does, without holding any lock\nwhile sevDesk answers - and stores what it read. Then, if the gross sum read differs from the active credit, the\ncredit is voided (the row stays) and one with the sum read is posted, in one transaction; the same sum changes\nnothing. Afterwards the top-up carries neither `drift` nor `sevdesk_amount_differs` and leaves `attention`. Two\ncalls at once leave one active credit. Only reads sevDesk: up to three requests.\n\nAn invoice that is no issued top-up, or one sevDesk does not know or no longer reports issued, is `invoice_state`,\nand so is a sum of 0 or below; a closed account, which stays at balance 0, is `prepaid_account_not_settled`; a read\nthat fails or does not parse is `sevdesk_unavailable`, a refused configuration `sevdesk_refused`. Each changes\nnothing.",
+        "description": "Accept the sum sevDesk shows for an issued top-up as its credit: the answer to `sevdesk_amount_differs`.\n\nReads the top-up from sevDesk first - the invoice and its positions, as a refresh does, without holding any lock\nwhile sevDesk answers - and stores what it read. Then, if the gross sum read differs from the active credit, the\ncredit is voided (the row stays) and one with the sum read is posted, in one transaction; the same sum changes\nnothing. Afterwards the top-up carries neither `drift` nor `sevdesk_amount_differs` and leaves `attention`. Two\ncalls at once leave one active credit. Only reads sevDesk: up to three requests.\n\nAn invoice that is no issued top-up, or one sevDesk does not know or no longer reports issued, is `invoice_state`,\nand so is a sum of 0 or below; a closed account, which stays at balance 0, is `prepaid_account_closed`; a read\nthat fails or does not parse is `sevdesk_unavailable`, a refused configuration `sevdesk_refused`. Each changes\nnothing.",
         "operationId": "billing_accept_sevdesk_amount",
         "parameters": [
           {
@@ -13064,10 +13064,10 @@
                       "detail": "The invoice's state does not allow this action"
                     }
                   },
-                  "prepaid_account_not_settled": {
+                  "prepaid_account_closed": {
                     "value": {
-                      "code": "prepaid_account_not_settled",
-                      "detail": "A credit account closes only at balance 0"
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
                     }
                   }
                 },
@@ -13076,7 +13076,7 @@
                 }
               }
             },
-            "description": "The invoice's state does not allow this action / A credit account closes only at balance 0"
+            "description": "The invoice's state does not allow this action / The credit account is closed"
           },
           "422": {
             "content": {
@@ -13314,7 +13314,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}/mark-cancelled": {
       "post": {
-        "description": "Record that an issued invoice was cancelled in sevDesk (Storno): `cancelled`, and its lessons are open again.\n\nOnly when the invoices of the sevDesk contact frozen on the invoice, read whole, hold exactly one cancellation\n(`SR`) that names the invoice as its origin and whose sum is the invoice's sum negated, to the cent. A partial\ncancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less\nthan it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges\nchange. A cancelled top-up's credit is voided; on a closed account, which stays at balance 0, that is\n`prepaid_account_not_settled` and changes nothing.",
+        "description": "Record that an issued invoice was cancelled in sevDesk (Storno): `cancelled`, and its lessons are open again.\n\nOnly when the invoices of the sevDesk contact frozen on the invoice, read whole, hold exactly one cancellation\n(`SR`) that names the invoice as its origin and whose sum is the invoice's sum negated, to the cent. A partial\ncancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less\nthan it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges\nchange. A cancelled top-up's credit is voided; on a closed account, which stays at balance 0, that is\n`prepaid_account_closed` and changes nothing.",
         "operationId": "billing_mark_invoice_cancelled",
         "parameters": [
           {
@@ -13414,10 +13414,10 @@
                       "detail": "The invoice's state does not allow this action"
                     }
                   },
-                  "prepaid_account_not_settled": {
+                  "prepaid_account_closed": {
                     "value": {
-                      "code": "prepaid_account_not_settled",
-                      "detail": "A credit account closes only at balance 0"
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
                     }
                   }
                 },
@@ -13426,7 +13426,7 @@
                 }
               }
             },
-            "description": "The invoice's state does not allow this action / A credit account closes only at balance 0"
+            "description": "The invoice's state does not allow this action / The credit account is closed"
           },
           "422": {
             "content": {
@@ -16757,7 +16757,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/close": {
       "post": {
-        "description": "Close a credit account at balance 0. While a lesson after today in `Europe/Berlin` is charged to it, the close\nis `prepaid_account_charged_ahead`: untick the lesson, or wait for its day. Any balance other than 0 is\n`prepaid_account_not_settled`: settle it with an adjustment or, a minus, with a top-up. `closed_on` becomes today -\ntomorrow if a lesson of today is charged - or the day the account opens, if that is later. From then on the\npayer's lessons go to the invoice, those found later inside the closed window included, and a new account may open\non or after `closed_on`. A closed account is answered as it is.",
+        "description": "Close a credit account at balance 0. While a lesson after today in `Europe/Berlin` is charged to it, the close\nis `prepaid_account_charged_ahead`: untick the lesson, or wait for its day. While a top-up of it is `pending`,\n`created` or `unknown`, it is `prepaid_account_topup_outstanding`: issue it in sevDesk and refresh it, discard it,\nor reconcile it; an issued, cancelled, failed or discarded one never blocks. Any balance other than 0 is\n`prepaid_account_not_settled`: settle it with an adjustment or, a minus, with a top-up. `closed_on` becomes today -\ntomorrow if a lesson of today is charged - or the day the account opens, if that is later. From then on the\npayer's lessons go to the invoice, those found later inside the closed window included, and a new account may open\non or after `closed_on`. A closed account is answered as it is.",
         "operationId": "billing_close_prepaid_account",
         "parameters": [
           {
@@ -16862,6 +16862,12 @@
                       "code": "prepaid_account_not_settled",
                       "detail": "A credit account closes only at balance 0"
                     }
+                  },
+                  "prepaid_account_topup_outstanding": {
+                    "value": {
+                      "code": "prepaid_account_topup_outstanding",
+                      "detail": "A top-up of the credit account is still outstanding"
+                    }
                   }
                 },
                 "schema": {
@@ -16869,7 +16875,7 @@
                 }
               }
             },
-            "description": "A lesson after today is charged to the credit account / A credit account closes only at balance 0"
+            "description": "A lesson after today is charged to the credit account / A top-up of the credit account is still outstanding / A credit account closes only at balance 0"
           },
           "422": {
             "content": {

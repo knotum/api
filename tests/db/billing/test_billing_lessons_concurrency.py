@@ -299,7 +299,8 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
     and the closed account stays at 0; a top-up's credit at issue (SFP-2b) posts nothing. A close that meets a write
     under way waits for it, reads what the write left and is `prepaid_account_not_settled` - or
     `prepaid_account_charged_ahead`, when the write moved the lesson past today at the same price. Before an untick, a
-    move or a void, the account holds the lesson's charge and an adjustment that settles it."""
+    move or a void, the account holds the lesson's charge and an adjustment that settles it. A credit commits with its
+    top-up's `issued`: the close that waited reads both, so the balance refuses it, not an outstanding top-up."""
     account_id, lesson_id = await _prepaid_lesson(db, students[0])
     entry_id = None
     if write in ("untick", "move", "void"):
@@ -314,7 +315,7 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
         async with db.session() as setup:
             topup = Invoice(
                 payer_party_id=students[0],
-                state=InvoiceState.ISSUED,
+                state=InvoiceState.ISSUED if first == "close" else InvoiceState.CREATED,
                 kind=InvoiceKind.TOPUP,
                 prepaid_account_id=account_id,
                 sevdesk_contact_id="1",
@@ -344,6 +345,7 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
         elif write == "credit":
             topup = await writing.get(Invoice, topup_id, with_for_update=True)
             assert topup is not None
+            topup.state = InvoiceState.ISSUED
             await prepaid.post_topup_credit(
                 writing, topup, amount_cents=500, effective_on=date(2026, 3, 2), **PRINCIPAL
             )
@@ -370,7 +372,7 @@ async def test_a_write_that_races_a_close_lands_before_it_or_finds_the_account_c
         assert not pending.done(), "the second waits for the first"
 
         await (closing if first == "close" else writing).commit()
-        if first == "close" and write != "tick":
+        if first == "close" and write not in ("tick", "credit"):
             with pytest.raises(PrepaidAccountClosedError):
                 await asyncio.wait_for(pending, timeout=10)
         elif first == "write":

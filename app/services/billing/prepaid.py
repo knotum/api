@@ -30,7 +30,7 @@ sevDesk issued the top-up, with sevDesk's gross sum and invoice date (``post_top
 ``rebook_topup_credit`` voids it and posts the sum a person accepted (``accept-sevdesk-amount``), and
 ``void_topup_credit`` voids it when the top-up was cancelled. Each holds the account ``FOR KEY SHARE`` as a tick does.
 A closed account takes no credit and gives none back: a refresh posts nothing and the top-up shows
-``sevdesk_amount_differs``; a rebook or a void that would change its balance is ``PrepaidAccountNotSettledError``.
+``sevdesk_amount_differs``; a rebook or a void that would change its balance is ``PrepaidAccountClosedError``.
 An entry is never deleted.
 
 **The hint.** ``topup_pending`` - a top-up of the account still without its credit: ``pending``, ``created`` or
@@ -83,6 +83,7 @@ from .errors import (
     PrepaidAccountNotFoundError,
     PrepaidAccountNotSettledError,
     PrepaidAccountStartsBeforeLastCloseError,
+    PrepaidAccountTopupOutstandingError,
     PrepaidEntryAlreadyVoidedError,
     PrepaidEntryNotFoundError,
     PrepaidEntryNotVoidableError,
@@ -101,7 +102,7 @@ REBOOKED_VOID_REASON = "sevdesk_amount_accepted"
 TOPUP_CANCELLED_VOID_REASON = "cancelled"
 """Why a top-up's credit was voided: sevDesk holds the cancellation that negates the top-up."""
 UNCREDITED_STATES = (InvoiceState.PENDING, InvoiceState.CREATED, InvoiceState.UNKNOWN)
-"""The states of a top-up that carries no credit yet but may still: ``topup_pending``."""
+"""The states of a top-up that carries no credit yet but may still: ``topup_pending``, and what refuses a close."""
 
 logger = get_logger(__name__)
 
@@ -545,9 +546,11 @@ async def void_adjustment(
 
 async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *, today: date) -> PrepaidAccount:
     """Close the account at balance 0 (decision S). An active charge on a lesson after the Berlin day ``today`` is
-    ``PrepaidAccountChargedAheadError`` - asked first, since unticking that lesson changes the balance -, a balance
-    other than 0 ``PrepaidAccountNotSettledError``, and an unknown id ``PrepaidAccountNotFoundError``. A closed account
-    is answered as it is.
+    ``PrepaidAccountChargedAheadError`` - asked first, since unticking that lesson changes the balance -, a top-up in
+    one of ``UNCREDITED_STATES`` ``PrepaidAccountTopupOutstandingError`` - asked before the balance, which its credit
+    changes -, a balance other than 0 ``PrepaidAccountNotSettledError``, and an unknown id
+    ``PrepaidAccountNotFoundError``. An issued, cancelled, failed or discarded top-up never blocks. A closed account is
+    answered as it is.
 
     ``closed_on`` is the first day after the window: ``today``, or ``opened_on`` if the account opens later, or
     tomorrow if a lesson of today is charged to it, so the window holds every lesson that counts on it, as
@@ -555,9 +558,11 @@ async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *,
     lessons go to the invoice, those found later inside the window included: a closed account routes nothing
     (``prepaid_windows``).
 
-    The account is taken ``FOR UPDATE`` first, and the last charged lesson and the balance are read in statements of
-    their own after it: a write that holds the account ``FOR KEY SHARE`` - a tick, a correction, an adjustment or its
-    void - commits before the close reads them, or waits for it and finds the account closed. A scalar subquery inside
+    The account is taken ``FOR UPDATE`` first, and the last charged lesson, the top-ups and the balance are read in
+    statements of their own after it: a write that holds the account ``FOR KEY SHARE`` - a tick, a correction, an
+    adjustment or its void, a top-up's credit at issue - or ``FOR NO KEY UPDATE`` - a top-up's create - commits before
+    the close reads them, or waits for it and finds the account closed. The credit commits with its top-up's
+    ``issued``, so the close reads both or neither. A scalar subquery inside
     the ``SELECT ... FOR UPDATE`` would read the snapshot from before the wait. Nothing here locks a lesson, so no tick
     deadlocks with it: the close settles nothing (``settle_account``) - a lesson still due a charge goes to the
     invoice."""
@@ -579,6 +584,8 @@ async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *,
     last_day = None if last_start is None else berlin_day(last_start)
     if last_day is not None and last_day > today:
         raise PrepaidAccountChargedAheadError(f"Credit account {account_id} holds a charge after {today}")
+    if await session.scalar(select(topup_pending()).where(PrepaidAccount.id == account_id)):
+        raise PrepaidAccountTopupOutstandingError(f"Credit account {account_id} has a top-up without its credit")
     balance = await session.scalar(select(balance_cents()).where(PrepaidAccount.id == account_id))
     if balance != 0:
         raise PrepaidAccountNotSettledError(f"Credit account {account_id} is not at balance 0")
@@ -734,7 +741,7 @@ async def rebook_topup_credit(
     """Make ``amount_cents`` - the gross sum a person's own read of sevDesk shows - the issued top-up's one active
     credit: an active credit of that sum changes nothing; another is voided (``REBOOKED_VOID_REASON``) and the sum
     posted, in one transaction. The caller holds the invoice ``FOR UPDATE``, so two rebooks run one after the other and
-    leave one active credit. A closed account is ``PrepaidAccountNotSettledError`` and a sum of 0 or below
+    leave one active credit. A closed account is ``PrepaidAccountClosedError`` and a sum of 0 or below
     ``InvoiceStateError``, both changing nothing. Return whether it rebooked."""
     assert invoice.kind is InvoiceKind.TOPUP and invoice.prepaid_account_id is not None
     active = await _active_credit(session, invoice.id)
@@ -742,7 +749,7 @@ async def rebook_topup_credit(
         return False
     account = (await hold_accounts(session, [invoice.prepaid_account_id]))[invoice.prepaid_account_id]
     if account.closed_on is not None:
-        raise PrepaidAccountNotSettledError(f"Credit account {invoice.prepaid_account_id} is closed")
+        raise PrepaidAccountClosedError(f"Credit account {invoice.prepaid_account_id} is closed")
     if amount_cents <= 0:
         raise InvoiceStateError("sevDesk's sum of the top-up is no credit")
     if active is not None:
@@ -768,14 +775,14 @@ async def rebook_topup_credit(
 async def void_topup_credit(session: AsyncSession, invoice: Invoice) -> None:
     """Void the active credit of a top-up sevDesk holds cancelled (``TOPUP_CANCELLED_VOID_REASON``); the row stays.
     The caller holds the invoice ``FOR UPDATE``. Without an active credit nothing changes; on a closed account a void
-    is ``PrepaidAccountNotSettledError``: it would leave the account off 0 (decision S)."""
+    is ``PrepaidAccountClosedError``: it would leave the account off 0 (decision S)."""
     assert invoice.kind is InvoiceKind.TOPUP and invoice.prepaid_account_id is not None
     active = await _active_credit(session, invoice.id)
     if active is None:
         return
     account = (await hold_accounts(session, [invoice.prepaid_account_id]))[invoice.prepaid_account_id]
     if account.closed_on is not None:
-        raise PrepaidAccountNotSettledError(f"Credit account {invoice.prepaid_account_id} is closed")
+        raise PrepaidAccountClosedError(f"Credit account {invoice.prepaid_account_id} is closed")
     active.voided_at = func.now()
     active.void_reason = TOPUP_CANCELLED_VOID_REASON
     await session.flush()

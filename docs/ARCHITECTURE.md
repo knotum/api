@@ -635,8 +635,7 @@ payment page's client, in no role and never vouched.
   `refresh_attempted_at`, a failed route read rolls back with the request. Discard (`created`) voids only after sevDesk's `404`;
   mark-cancelled (`issued`) only when the frozen contact's whole list holds exactly one `SR` whose `origin` is the
   invoice and whose `sumNet` negates the original's - the one action that changes an issued invoice's charges (money
-  rule 4), and a top-up's credit, which it voids (`void_topup_credit`; on a closed account
-  `prepaid_account_not_settled`).
+  rule 4), and a top-up's credit, which it voids (`void_topup_credit`; on a closed account `prepaid_account_closed`).
 - **Payer blocks and deferrals.** `GET /billing/billable-payers` (`list_payer_blocks` in `blocks.py`) groups the open
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so
@@ -687,24 +686,24 @@ payment page's client, in no role and never vouched.
   `charged_lesson_ids`; a closed account charges nothing. A lesson charged to an account is not open: no list, block,
   preview or create takes it.
 - **Statement, adjustments and close.** `GET /billing/prepaid-accounts/{account_id}/statement` (`prepaid_statement` in
-  `statement.py`) reads an account's entries and charges in one SQL statement - a `UNION ALL` ordered by day (an
-  entry's `effective_on`, a charge's lesson's Berlin day), credits first, then `created_at` and `id`, with the running
-  balance as a window sum that counts no voided row - and cuts them into sections at each active top-up, with the
-  carry-over, the lessons per child and the remainder. The sections are cut from every row and the voided ones dropped
-  after unless `include_voided`, so both views have the same sections: voided rows alone before the first top-up lead
-  its section. The golden statements in
-  `tests/billing/scenarios/statements/` pin it. `POST .../entries` (`add_adjustment`) posts an adjustment with its note,
-  `POST .../entries/{entry_id}/void` (`void_adjustment`) voids one - only an adjustment: a top-up's credit or a lesson's
-  charge is `prepaid_entry_not_voidable`; both hold the account `FOR KEY SHARE` like a tick and refuse a closed account
-  (`prepaid_account_closed`). `POST .../close` (`close_prepaid_account`) takes the account `FOR UPDATE`, reads its
-  last charged lesson and its balance in statements of their own after it - a subquery in the locking statement would
-  read the snapshot from before the wait -, refuses a lesson charged after today (`prepaid_account_charged_ahead`), then
-  any balance but 0 (`prepaid_account_not_settled`), and sets `closed_on` to the Berlin day - the next one if a lesson
-  of today is charged - or to `opened_on`, if that is later; it locks no lesson and settles nothing, so it cannot
-  deadlock with a tick.
-  `ck_prepaid_account_window` holds `closed_on` on or after `opened_on`. `just billing-backfill` opens credit accounts
-  from its columns `prepaid_opened_on` and `default_topup_cents`, with no opening balance (decision U); the lessons
-  an opening charges it reports as a count (`prepaid_charges`, `count_unsettled` in a dry run).
+  `statement.py`) reads an account's entries and charges in one SQL statement - a `UNION ALL` ordered by day (an entry's
+  `effective_on`, a charge's lesson's Berlin day), credits first, then `created_at` and `id`, with the running balance
+  as a window sum that counts no voided row - and cuts them into sections at each active top-up, with the carry-over,
+  the lessons per child and the remainder. The sections are cut from every row and the voided ones dropped after unless
+  `include_voided`, so both views have the same sections: voided rows alone before the first top-up lead its section.
+  The golden statements in `tests/billing/scenarios/statements/` pin it. `POST .../entries` (`add_adjustment`) posts an
+  adjustment with its note, `POST .../entries/{entry_id}/void` (`void_adjustment`) voids one - only an adjustment: a
+  top-up's credit or a lesson's charge is `prepaid_entry_not_voidable`; both hold the account `FOR KEY SHARE` like a
+  tick and refuse a closed account (`prepaid_account_closed`). `POST .../close` (`close_prepaid_account`) takes the
+  account `FOR UPDATE`, reads its last charged lesson, its top-ups and its balance in statements of their own after it -
+  a subquery in the locking statement would read the snapshot from before the wait -, refuses a lesson charged after
+  today (`prepaid_account_charged_ahead`), then a top-up in state `pending`, `created` or `unknown`
+  (`prepaid_account_topup_outstanding`), then any balance but 0 (`prepaid_account_not_settled`), and sets `closed_on` to
+  the Berlin day - the next one if a lesson of today is charged - or to `opened_on`, if that is later; it locks no
+  lesson and settles nothing, so it cannot deadlock with a tick. `ck_prepaid_account_window` holds `closed_on` on or
+  after `opened_on`. `just billing-backfill` opens credit accounts from its columns `prepaid_opened_on` and
+  `default_topup_cents`, with no opening balance (decision U); the lessons an opening charges it reports as a count
+  (`prepaid_charges`, `count_unsettled` in a dry run).
 - **Top-ups.** A top-up is an invoice of kind `topup` naming its credit account (`invoice.kind`,
   `invoice.prepaid_account_id`, `ck_invoice_topup_account`); it bills no lesson, so its positions are frozen in
   `billing.topup_position`, one per child and subject. `POST /billing/prepaid-accounts/{account_id}/topups/preview`
@@ -735,7 +734,7 @@ payment page's client, in no role and never vouched.
   /billing/invoices/{invoice_id}/accept-sevdesk-amount` (`accept_sevdesk_amount`) reads sevDesk first without a row
   lock, then locks the invoice, stores the read as a refresh does and rebooks with the gross sum read
   (`rebook_topup_credit`: void and post in one transaction; the same sum changes nothing; a closed account is
-  `prepaid_account_not_settled`, a sum of 0 or below `invoice_state`). An item's `unpaid_over_14_days`
+  `prepaid_account_closed`, a sum of 0 or below `invoice_state`). An item's `unpaid_over_14_days`
   (`unpaid_too_long_expression`) flags a top-up still owed more than 14 days after its invoice date - its active
   credit's `effective_on`, sevDesk's, else the draft's; the statement's top-up row carries it and its invoice's display
   state as the payment badge. The account read's `topup_pending` and `low_credit` (`topup_pending` and `low_credit` in

@@ -249,7 +249,7 @@ async def accept_sevdesk_amount(
     read shows, if it differs from the active credit. An invoice that is no issued top-up - before the read or once
     locked - and one sevDesk does not know or reports as no longer issued are ``invoice_state``; a read that fails or
     does not parse is ``sevdesk_unavailable`` (``sevdesk_refused`` for a refusal); a closed account is
-    ``prepaid_account_not_settled``. Each changes nothing."""
+    ``prepaid_account_closed``. Each changes nothing."""
     invoice = await session.get(Invoice, invoice_id)
     if invoice is None:
         raise InvoiceNotFoundError(f"Invoice {invoice_id} not found")
@@ -339,7 +339,7 @@ async def mark_invoice_cancelled(session: AsyncSession, connect: SevdeskConnect,
     """Record the cancellation of an issued invoice: ``cancelled``, its charges - a top-up's credit - voided, only when
     the frozen contact's complete invoice list holds exactly one ``SR`` whose ``origin`` is the invoice, and its
     ``sumNet`` negates the original's exactly. Anything else, a partial cancellation included, is ``invoice_state``; a
-    top-up's credit on a closed account is ``prepaid_account_not_settled``."""
+    top-up's credit on a closed account is ``prepaid_account_closed``."""
     invoice = await _locked(session, invoice_id)
     if invoice.state is not InvoiceState.ISSUED or invoice.sevdesk_invoice_id is None:
         raise InvoiceStateError(f"only an issued invoice is marked cancelled, not a {invoice.state} one")

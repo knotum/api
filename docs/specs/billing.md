@@ -1349,15 +1349,19 @@ billing services translate them; no endpoint catches one.
   (decision E) is flagged (`low_credit`), unless a top-up is pending (`topup_pending`) ([M11](#for-the-maintainer)).
   No threshold is stored.
 - **Closing** needs balance 0, checked under `FOR UPDATE`. A minus is settled by a remainder top-up first
-  ([M6](#for-the-maintainer)): positions in quarter hours at each child's rate. If no such positions add up to the
-  minus exactly, the close is refused and its answer shows it instead of rounding, and the maintainer settles the
-  minus with an `adjustment` (_amended 2026-12-09: was "the helper blocks"_). After closing, lessons on or after
-  `closed_on` - and lessons found later inside a closed window - go to the normal invoice. A close is
-  `prepaid_account_charged_ahead` while an active charge on the account lies on a lesson day after today in
-  `Europe/Berlin`: the maintainer unticks the lesson or waits for its day (decided 2026-12-21). It is asked before the
-  balance, which the untick changes. That no top-up draft and no unresolved creation is outstanding joins the
-  conditions with the top-ups (#477). `closed_on` is the Berlin day of the close, the day after it if a lesson of that
-  day is charged, or the day the account opens, if that is later; a close of a closed account answers it as it is.
+  ([M6](#for-the-maintainer)): positions in quarter hours at each child's rate. If no such positions add up to the minus
+  exactly, the close is refused and its answer shows it instead of rounding, and the maintainer settles the minus with
+  an `adjustment` (_amended 2026-12-09: was "the helper blocks"_). After closing, lessons on or after `closed_on` - and
+  lessons found later inside a closed window - go to the normal invoice. A close is `prepaid_account_charged_ahead`
+  while an active charge on the account lies on a lesson day after today in `Europe/Berlin`: the maintainer unticks the
+  lesson or waits for its day (decided 2026-12-21). It is asked before the balance, which the untick changes. While a
+  top-up of the account is `pending`, `created` or `unknown` - a draft in sevDesk or an unresolved creation - a close is
+  `prepaid_account_topup_outstanding` (decided 2026-12-21), asked before the balance, which the credit changes. An
+  `issued`, `cancelled`, `failed` or `discarded` top-up never blocks: its credit is posted in the transaction that marks
+  it `issued`. Should sevDesk issue a top-up after the close all the same, no balance changes and the top-up shows
+  `sevdesk_amount_differs` for the maintainer's review. `closed_on` is the Berlin day of the close, the day after it if
+  a lesson of that day is charged, or the day the account opens, if that is later; a close of a closed account answers
+  it as it is.
 - **A lesson the maintainer cancels** is not charged and nothing is paid back: the credit stays (decision M).
   Refunds, reopening an account and closing with credit left are v1.1.
 
@@ -1713,7 +1717,7 @@ Target shape, under `/api/v1/billing`, tag `billing`. R is `billing:read`, W is 
 | `GET /prepaid-accounts/{account_id}/statement` | R | SFP-1c | The statement in sections. |
 | `POST /prepaid-accounts/{account_id}/entries` | W | SFP-1c | An adjustment with its note. |
 | `POST /prepaid-accounts/{account_id}/entries/{entry_id}/void` | W | SFP-1c | Voids an adjustment. |
-| `POST /prepaid-accounts/{account_id}/close` | W | SFP-1c | Closes at balance 0. |
+| `POST /prepaid-accounts/{account_id}/close` | W | SFP-1c, SFP-2b | Closes at balance 0, with no lesson charged ahead and no top-up outstanding. |
 | `POST /prepaid-accounts/{account_id}/topups/preview` | R | SFP-2a | The planned top-up invoice for `positions` in minutes per child and subject, or the composition of the last top-up in whole hours. |
 | `POST /prepaid-accounts/{account_id}/topups` | W | SFP-2a | Creates the top-up draft on the invoice path. |
 | `POST /invoices/{invoice_id}/accept-sevdesk-amount` | W | SFP-2b | Reads the top-up from sevDesk, then rebooks its credit with the sum read if it differs. |
@@ -1736,7 +1740,7 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 | Category | Classes |
 |---|---|
 | `NotFoundError` (404) | `LessonNotFoundError`, `RateNotFoundError`, `CalendarEventNotFoundError`, `CalendarAliasNotFoundError`, `InvoiceNotFoundError`, `PrepaidAccountNotFoundError`, `PrepaidEntryNotFoundError`, `InvoiceNotPayableError` |
-| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PayerBilledByHandError` (SFP-1a), `InvoiceReconcileTooEarlyError` (SF6-2), `PrepaidAccountAlreadyOpenError`, `PrepaidAccountChargedAheadError` (SFP-1c), `PrepaidAccountClosedError` (SFP-1b), `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidEntryAlreadyVoidedError` |
+| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PayerBilledByHandError` (SFP-1a), `InvoiceReconcileTooEarlyError` (SF6-2), `PrepaidAccountAlreadyOpenError`, `PrepaidAccountChargedAheadError` (SFP-1c), `PrepaidAccountClosedError` (SFP-1b), `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidAccountTopupOutstandingError` (SFP-2b), `PrepaidEntryAlreadyVoidedError` |
 | `DomainValidationError` (422) | `DeferralNotAfterTodayError` (SF5-6), `SevdeskInvoiceNotRecordableError` (SF6-9, M19), `UnknownStudentError`, `RateNotQuarterHourError`, `LessonNotBillableError`, `CalendarEventNotAssignableError`, `MixedPayersError`, `InvoiceBlockedError`, `PrepaidEntryNotVoidableError`, `TopupAmountOutOfRangeError` |
 | `UpstreamError` (502; PD6) | `SevdeskUnavailableError`, `SevdeskRefusedError`, `CalendarUnavailableError` |
 
@@ -2779,13 +2783,15 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
   `prepaid.py` over `paid_students` (`app/services/crm/payers.py`); the statement's top-up row carries
   `invoice_display_state` (the payment badge) and `unpaid_over_14_days`. No column: `sevdesk_amount_differs`,
   `topup_pending`, `low_credit` and the 14-day flag are derived; the flag counts from the active credit's
-  `effective_on` - sevDesk's invoice date -, else from the draft's `invoice_date`. A refresh posts only on a read
-  that shows the top-up issued too: one reset to a draft in sevDesk posts nothing. Proposed in the slice's PR: `sevdesk_amount_differs`
-  compares the active credit with `sevdesk_gross_cents`, the sum the credit is posted with (§ 19 makes it equal to
-  `sevdesk_total_cents`), and a top-up without an active credit shows it too; a refresh on a closed account posts
-  nothing and flags the top-up (Decide 1); `accept-sevdesk-amount` and `mark-cancelled` on a closed account's top-up
-  are `prepaid_account_not_settled`, as #469's Decide 1 built (Decide 2); a gross sum of 0 or below posts nothing at a
-  refresh and is `invoice_state` for `accept-sevdesk-amount` (Decide 3).
+  `effective_on` - sevDesk's invoice date -, else from the draft's `invoice_date`. A refresh posts only on a read that
+  shows the top-up issued too: one reset to a draft in sevDesk posts nothing. Proposed in the slice's PR:
+  `sevdesk_amount_differs` compares the active credit with `sevdesk_gross_cents`, the sum the credit is posted with
+  (§ 19 makes it equal to `sevdesk_total_cents`), and a top-up without an active credit shows it too; a gross sum of 0 or
+  below posts nothing at a refresh and is `invoice_state` for `accept-sevdesk-amount` (the PR's open Decide). Decided
+  2026-12-21: a refresh on a closed account posts nothing and flags the top-up; `accept-sevdesk-amount` and
+  `mark-cancelled` that would change a closed account's balance are `prepaid_account_closed`; the close is
+  `prepaid_account_topup_outstanding` while a top-up is outstanding (`UNCREDITED_STATES`, the rule `topup_pending`
+  shows).
 - _Tests:_ BIL-32, BIL-33 (if it lands after SF6-5, M23), BIL-42, BIL-43.
 - _Acceptance criteria:_
   - [x] A refresh that sees status >= 200 posts one `topup` entry with sevDesk's gross sum and the invoice date; a
@@ -2801,6 +2807,9 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
         mark included; after `accept-sevdesk-amount` its list item carries neither `drift` nor
         `sevdesk_amount_differs` (_added 2026-12-10_).
   - [x] `mark-cancelled` on a top-up voids its credit.
+  - [x] A close is `prepaid_account_topup_outstanding` while a top-up is `pending`, `created` or `unknown`, a create or
+        a credit racing it included; issued, cancelled, failed and discarded top-ups do not block it; a rebook or a void
+        of a closed account's credit is `prepaid_account_closed` (_decided 2026-12-21_).
   - [x] Status 750 and 1000 show as a field (the statement's `invoice_display_state`: `paid`, `partly_paid`); a
         top-up unpaid for more than 14 days is flagged; a balance of one hour or less at the highest rate valid today
         among the account's children is flagged unless a top-up is pending; a closed account is never flagged; the
@@ -3283,10 +3292,9 @@ slice and SFP-2b lands second proves it (BIL-33), with a mutation probe._
   - [x] The ADR exists, amends ADR 0010 point 4 for scheduled sevDesk reads only, records decision AM (M24), says
         that the daily `REFRESH_AT` is the due time of a successor the handler stores - no schedule in the queue
         (ADR 0011 point 1) - and the index lists it. _ADR 0013, accepted by the maintainer on 2026-12-21._
-         - [x] Once SFP-2b exists - in whichever of the two lands second (M23): a run that sees a top-up issued posts
-        its
-        credit once, a second run posts nothing, and no run voids an entry; with the job's refresh skipping the
-        credit, a named test fails. _Proved by SFP-2b, which landed second._
+  - [x] Once SFP-2b exists - in whichever of the two lands second (M23): a run that sees a top-up issued posts its
+        credit once, a second run posts nothing, and no run voids an entry; with the job's refresh skipping the credit,
+        a named test fails. _Proved by SFP-2b, which landed second._
   - [x] Mutation probe: with the job calling reconcile on an `unknown` invoice, a named test fails.
 
 **SF6-6 - Dunning level.** _Needs SF6-3 and SP-SD2 (Q25)._

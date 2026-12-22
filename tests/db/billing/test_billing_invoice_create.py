@@ -54,7 +54,7 @@ from app.integrations.sevdesk.invoices import InvoiceDraft, euros, hours
 from app.integrations.sevdesk.models import SavedInvoice
 from app.integrations.transport import DEFAULT_TIMEOUT_SECONDS
 from app.main import app
-from app.services.billing import invoice_actions, invoices, lessons, payers
+from app.services.billing import invoice_actions, invoices, lessons, payers, prepaid
 from app.services.billing.berlin import berlin_midnight
 from app.services.billing.errors import InvoiceStateError
 from app.services.billing.sevdesk import sevdesk_connect
@@ -1304,6 +1304,53 @@ async def test_one_topup_preview_creates_one_draft_and_a_second_create_is_previe
     assert sorted(await _topups(db, account)) == sorted([*before, (first, 1)])
 
 
+@pytest.mark.parametrize("first", ["create", "close"])
+async def test_a_topup_create_that_races_a_close_refuses_it_or_finds_the_account_closed(
+    api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family, account: uuid.UUID, first: str
+):
+    """Decided 2026-12-21, in both orders at balance 0: the create holds the account while it reads the parts from
+    sevDesk; a close that meets it waits and reads the pending top-up it left. A create that meets a close under way
+    waits, finds the account closed, stores no top-up and sends none."""
+    body = {"positions": [{"student_id": str(family.student), "subject": "Mathe", "minutes": 120}]}
+    preview = (await api.post(f"/prepaid-accounts/{account}/topups/preview", json=body)).json()
+    reads_parts, answer_parts = asyncio.Event(), asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if first == "create" and request.url.path == "/api/v1/Part":
+            reads_parts.set()
+            await answer_parts.wait()
+        return fake(request)
+
+    app.dependency_overrides[get_sevdesk] = lambda: sevdesk_connect(_settings(), transport=httpx.MockTransport(handler))
+
+    async def create() -> httpx.Response:
+        return await api.post(
+            f"/prepaid-accounts/{account}/topups", json={**body, "fingerprint": preview["fingerprint"]}
+        )
+
+    if first == "create":
+        creating = asyncio.create_task(create())
+        await asyncio.wait_for(reads_parts.wait(), timeout=10)
+        closing = asyncio.create_task(api.post(f"/prepaid-accounts/{account}/close"))
+        await asyncio.sleep(0.5)
+        assert not closing.done(), "the close waits for the create"
+        answer_parts.set()
+        created, closed = await asyncio.wait_for(asyncio.gather(creating, closing), timeout=10)
+        assert (closed.status_code, closed.json()["code"]) == (409, "prepaid_account_topup_outstanding")
+        assert created.status_code == 201, created.text
+        assert await _topups(db, account) == [(InvoiceState.CREATED, 1)]
+        return
+
+    async with db.session() as holder:
+        await prepaid.close_prepaid_account(holder, account, today=date(2026, 12, 1))
+        creating = asyncio.create_task(create())
+        await asyncio.sleep(0.5)
+        assert not creating.done(), "the create waits for the close"
+    created = await asyncio.wait_for(creating, timeout=10)
+    assert (created.status_code, created.json()["code"]) == (409, "prepaid_account_closed")
+    assert (await _topups(db, account), fake.sent("POST")) == ([], [])
+
+
 async def test_a_topup_dry_run_answers_the_planned_draft_and_stores_and_sends_nothing(
     api: AsyncClient, db: Database, fake: FakeSevdesk, family: Family, account: uuid.UUID
 ):
@@ -1464,7 +1511,7 @@ async def test_a_topups_refresh_posts_its_credit_once_at_issue_with_sevdesks_gro
         (True, _issued_topup(gross="60"), 1, False, (200, None), [(6000, False)]),
         (True, _answer(FAILING), 1, False, (502, "sevdesk_unavailable"), [(6000, False)]),
         (True, _issued_topup(gross="58.001"), 1, False, (502, "sevdesk_unavailable"), [(6000, False)]),
-        (True, _issued_topup(gross="58"), 1, True, (409, "prepaid_account_not_settled"), [(6000, False)]),
+        (True, _issued_topup(gross="58"), 1, True, (409, "prepaid_account_closed"), [(6000, False)]),
         (False, _issued_topup(gross="58"), 1, False, (409, "invoice_state"), []),
     ],
     ids=["another sum", "two calls at once", "the credit's sum", "5xx", "unparsable", "closed account", "a draft"],
@@ -1507,7 +1554,7 @@ async def test_accept_sevdesk_amount_rebooks_the_credit_only_with_the_sum_its_ow
 
 @pytest.mark.parametrize(
     ("closed", "status", "state", "voided"),
-    [(False, (200, None), "cancelled", True), (True, (409, "prepaid_account_not_settled"), "issued", False)],
+    [(False, (200, None), "cancelled", True), (True, (409, "prepaid_account_closed"), "issued", False)],
     ids=["open account", "closed account"],
 )
 async def test_mark_cancelled_on_a_topup_voids_its_credit_unless_its_account_is_closed(
