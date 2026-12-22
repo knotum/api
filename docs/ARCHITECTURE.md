@@ -703,22 +703,23 @@ payment page's client, in no role and never vouched.
 - **Top-ups.** A top-up is an invoice of kind `topup` naming its credit account (`invoice.kind`,
   `invoice.prepaid_account_id`, `ck_invoice_topup_account`); it bills no lesson, so its positions are frozen in
   `billing.topup_position`, one per child and subject. `POST /billing/prepaid-accounts/{account_id}/topups/preview`
-  (`preview_topup` in `topups.py`, `billing:read`) plans it with `build_topup` in `builder.py` - the subject's part,
-  the minutes as hours, the child's rate on the draft's Berlin day (`rate_on`), no date, the description from
-  `texts.py` - and fingerprints it with the account; without `positions` it proposes the last top-up's rows that
-  sevDesk may hold (not `failed` or `discarded`) at today's rates (`last_topup`). It refuses a closed account
-  (`prepaid_account_not_settled`), a child outside `students_paid_by` (`mixed_payers`), and quarter hours outside a
-  remainder top-up or a total below 1 cent (`topup_amount_out_of_range`), and reports `no_sevdesk_contact` and
+  (`preview_topup` in `topups.py`, `billing:read`) plans it with `build_topup` in `builder.py` - the subject's part, the
+  minutes as hours, the child's rate on the draft's Berlin day (`rate_on`), no date, the texts of its own from
+  `texts.py` (`TOPUP_HEAD_TEXT`, `topup_foot_text`) - and fingerprints it with the account; without `positions` it
+  proposes the rows of the newest top-up that sevDesk may hold (not `failed` or `discarded`) and is no remainder top-up
+  (every position in whole hours) at today's rates (`last_topup`). It refuses a closed account
+  (`prepaid_account_closed`), a child outside `students_paid_by` (`mixed_payers`), and quarter hours outside a remainder
+  top-up or a total below 1 cent (`topup_amount_out_of_range`), and reports `no_sevdesk_contact` and
   `subject_without_part` as blockers before it reads sevDesk. `POST .../topups` (`create_topup`) is the create's path
   (`invoice_create.py`: `refuse_unsendable`, `save_draft`, `store_outcome`): it holds the account `FOR NO KEY UPDATE`
-  (`_hold_for_topup`: top-up creates of one account run one after the other, while ticks and adjustments run beside
-  them and a close waits) and each child (`hold_party`), repeats the preview, commits the `pending` invoice with its
+  (`_hold_for_topup`: top-up creates of one account run one after the other, while ticks and adjustments run beside them
+  and a close waits) and each child (`hold_party`), repeats the preview, commits the `pending` invoice with its
   positions, sends `saveInvoice` once and stores the outcome; it changes no balance. The fingerprint covers the
-  account's top-ups - their number, in every state, and the newest -, so one preview creates one top-up: a second
-  create with it is `preview_outdated` before any call. Reconcile and refresh compare a top-up's sevDesk positions
-  with its `topup_position` rows (`_sent_positions` in `invoice_actions.py`); the list carries `kind`,
-  `prepaid_account_id` and `topup_minutes` and filters by `kind`, the detail answers the rows as positions. A
-  position keeps its child from being deleted (`topup_position` in `EXTERNAL_LINKS`).
+  account's top-ups - their number, in every state, and the newest -, so one preview creates one top-up: a second create
+  with it is `preview_outdated` before any call. Reconcile and refresh compare a top-up's sevDesk positions with its
+  `topup_position` rows (`_sent_positions` in `invoice_actions.py`); the list carries `kind`, `prepaid_account_id` and
+  `topup_minutes` and filters by `kind`, the detail answers the rows as positions. A position keeps its child from being
+  deleted (`topup_position` in `EXTERNAL_LINKS`).
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no

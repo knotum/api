@@ -222,7 +222,7 @@ async def close_prepaid_account(account_id: AccountId, session: DBSession) -> Pr
 
 _TOPUP_ERRORS = (
     PrepaidAccountNotFoundError,
-    PrepaidAccountNotSettledError,
+    PrepaidAccountClosedError,
     MixedPayersError,
     TopupAmountOutOfRangeError,
 )
@@ -246,11 +246,12 @@ async def preview_topup(
     as hours, the child's rate valid today in Berlin, no date -, the sum beside the account's default top-up, the
     texts and a fingerprint - or its blockers, with no invoice. Stores nothing and changes no balance.
 
-    Without `positions` it proposes the last top-up's children, subjects and minutes at today's rates (`proposed`);
-    before the account's first top-up it proposes none, with a total of 0, and no error. `minutes` are whole hours;
-    quarter hours only when the total pays the account's minus exactly - else, or with a total below 1 cent,
+    Without `positions` it proposes the children, subjects and minutes of the last top-up in whole hours at today's
+    rates (`proposed`) - a remainder top-up in quarter hours is skipped; without one, as before the account's first
+    top-up, it proposes none, with a total of 0, and no error. `minutes` are whole hours; quarter hours only when the
+    total pays the account's minus exactly - else, or with a total below 1 cent,
     `topup_amount_out_of_range`. A child the account's payer does not pay for now - not among the account's `students`
-    - is `mixed_payers`. A closed account takes no top-up: `prepaid_account_not_settled`. Only a top-up without a
+    - is `mixed_payers`. A closed account takes no top-up: `prepaid_account_closed`. Only a top-up without a
     blocker reads sevDesk, for the parts' names: a read that fails is `sevdesk_unavailable`, a refused configuration
     `sevdesk_refused`."""
     preview = await topups_service.preview_topup(
@@ -299,14 +300,14 @@ async def create_topup(
 
     The preview is repeated: its errors answer as there, a blocker is `invoice_blocked`, and a top-up that would
     differ now - a rate, a part name, the payer's contact or the day changed, or a top-up of the account was stored
-    since, so a second create with one preview's fingerprint - is `preview_outdated`; none of them stores
-    or sends anything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly
-    once. The answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum
-    differs or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a reconcile
-    decides). In `dry_run` it answers `200` with the planned draft and stores nothing. The `Location` header of a `201`
-    points to the invoice. A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a refused
-    configuration - no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a database
-    that is not local - `sevdesk_refused`."""
+    since, so a second create with one preview's fingerprint - is `preview_outdated`; none of them stores or sends
+    anything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly once.
+    The answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum or number
+    of positions differs or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a
+    reconcile decides). In `dry_run` it answers `200` with the planned draft and stores nothing. The `Location` header
+    of a `201` points to the invoice. A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a
+    refused configuration - no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a
+    database that is not local - `sevdesk_refused`."""
     created = await topups_service.create_topup(
         database,
         sevdesk,

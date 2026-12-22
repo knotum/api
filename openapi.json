@@ -6689,7 +6689,7 @@
                 "type": "null"
               }
             ],
-            "description": "One per child and subject, at most 100; leave it out for the proposal: the last top-up's positions at today's\nrates."
+            "description": "One per child and subject, at most 100; leave it out for the proposal: the positions of the last top-up in\nwhole hours, at today's rates."
           }
         },
         "title": "TopupPreviewRequest",
@@ -6752,7 +6752,7 @@
             "type": "string"
           },
           "positions": {
-            "description": "What a create sends back with the fingerprint: one per child and subject, by the child's first name, then the\nsubject. Empty for the proposal before the first top-up.",
+            "description": "What a create sends back with the fingerprint: one per child and subject, by the child's first name, then the\nsubject. Empty for a proposal without a last top-up.",
             "items": {
               "$ref": "#/components/schemas/TopupPreviewPosition"
             },
@@ -6760,7 +6760,7 @@
             "type": "array"
           },
           "proposed": {
-            "description": "`true` when the request named no positions: `positions` is the proposal - the last top-up's children, subjects\nand minutes, priced at today's rates; none before the account's first top-up.",
+            "description": "`true` when the request named no positions: `positions` is the proposal - the children, subjects and\nminutes of the last top-up in whole hours, priced at today's rates; none without such a top-up.",
             "title": "Proposed",
             "type": "boolean"
           },
@@ -17268,7 +17268,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/topups": {
       "post": {
-        "description": "Create the sevDesk draft of a top-up with a preview's positions and fingerprint. The draft carries no credit:\nno balance changes until sevDesk issues it.\n\nThe preview is repeated: its errors answer as there, a blocker is `invoice_blocked`, and a top-up that would\ndiffer now - a rate, a part name, the payer's contact or the day changed, or a top-up of the account was stored\nsince, so a second create with one preview's fingerprint - is `preview_outdated`; none of them stores\nor sends anything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly\nonce. The answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum\ndiffers or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a reconcile\ndecides). In `dry_run` it answers `200` with the planned draft and stores nothing. The `Location` header of a `201`\npoints to the invoice. A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a refused\nconfiguration - no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a database\nthat is not local - `sevdesk_refused`.",
+        "description": "Create the sevDesk draft of a top-up with a preview's positions and fingerprint. The draft carries no credit:\nno balance changes until sevDesk issues it.\n\nThe preview is repeated: its errors answer as there, a blocker is `invoice_blocked`, and a top-up that would\ndiffer now - a rate, a part name, the payer's contact or the day changed, or a top-up of the account was stored\nsince, so a second create with one preview's fingerprint - is `preview_outdated`; none of them stores or sends\nanything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly once.\nThe answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum or number\nof positions differs or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a\nreconcile decides). In `dry_run` it answers `200` with the planned draft and stores nothing. The `Location` header\nof a `201` points to the invoice. A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a\nrefused configuration - no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a\ndatabase that is not local - `sevdesk_refused`.",
         "operationId": "billing_create_topup",
         "parameters": [
           {
@@ -17382,10 +17382,10 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "prepaid_account_not_settled": {
+                  "prepaid_account_closed": {
                     "value": {
-                      "code": "prepaid_account_not_settled",
-                      "detail": "A credit account closes only at balance 0"
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
                     }
                   },
                   "preview_outdated": {
@@ -17400,7 +17400,7 @@
                 }
               }
             },
-            "description": "A credit account closes only at balance 0 / The invoice would differ from its preview: preview it again"
+            "description": "The credit account is closed / The invoice would differ from its preview: preview it again"
           },
           "422": {
             "content": {
@@ -17488,7 +17488,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/topups/preview": {
       "post": {
-        "description": "Preview a top-up invoice for the account: one position per child and subject - the subject's part, the minutes\nas hours, the child's rate valid today in Berlin, no date -, the sum beside the account's default top-up, the\ntexts and a fingerprint - or its blockers, with no invoice. Stores nothing and changes no balance.\n\nWithout `positions` it proposes the last top-up's children, subjects and minutes at today's rates (`proposed`);\nbefore the account's first top-up it proposes none, with a total of 0, and no error. `minutes` are whole hours;\nquarter hours only when the total pays the account's minus exactly - else, or with a total below 1 cent,\n`topup_amount_out_of_range`. A child the account's payer does not pay for now - not among the account's `students`\n- is `mixed_payers`. A closed account takes no top-up: `prepaid_account_not_settled`. Only a top-up without a\nblocker reads sevDesk, for the parts' names: a read that fails is `sevdesk_unavailable`, a refused configuration\n`sevdesk_refused`.",
+        "description": "Preview a top-up invoice for the account: one position per child and subject - the subject's part, the minutes\nas hours, the child's rate valid today in Berlin, no date -, the sum beside the account's default top-up, the\ntexts and a fingerprint - or its blockers, with no invoice. Stores nothing and changes no balance.\n\nWithout `positions` it proposes the children, subjects and minutes of the last top-up in whole hours at today's\nrates (`proposed`) - a remainder top-up in quarter hours is skipped; without one, as before the account's first\ntop-up, it proposes none, with a total of 0, and no error. `minutes` are whole hours; quarter hours only when the\ntotal pays the account's minus exactly - else, or with a total below 1 cent,\n`topup_amount_out_of_range`. A child the account's payer does not pay for now - not among the account's `students`\n- is `mixed_payers`. A closed account takes no top-up: `prepaid_account_closed`. Only a top-up without a\nblocker reads sevDesk, for the parts' names: a read that fails is `sevdesk_unavailable`, a refused configuration\n`sevdesk_refused`.",
         "operationId": "billing_preview_topup",
         "parameters": [
           {
@@ -17592,10 +17592,10 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "prepaid_account_not_settled": {
+                  "prepaid_account_closed": {
                     "value": {
-                      "code": "prepaid_account_not_settled",
-                      "detail": "A credit account closes only at balance 0"
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
                     }
                   }
                 },
@@ -17604,7 +17604,7 @@
                 }
               }
             },
-            "description": "A credit account closes only at balance 0"
+            "description": "The credit account is closed"
           },
           "422": {
             "content": {

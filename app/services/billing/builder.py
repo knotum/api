@@ -9,8 +9,8 @@ maintainer's (2026-12-21, billing spec), each in one place: the positions' order
 delivery (``_delivery_range``) and the quantity's form (``money.QUARTER_HOUR_DIGITS``).
 
 A top-up (SFP-2a, decision T) is planned the same way from its requested positions - a child, a subject, the minutes -
-at each child's rate valid on the draft's Berlin day (``build_topup``); its positions' order is the proposal of
-Decide 1 of the golden top-ups' PR (#472, ``topup_order``).
+at each child's rate valid on the draft's Berlin day (``build_topup``), with a head text and a credit line of its own;
+its positions' order (``topup_order``) awaits the sign-off of the golden top-ups (#472).
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -281,7 +281,7 @@ def topup_price(position: TopupRequest, rates: Iterable[StudentRate], default_ce
 
 
 def topup_order(position: TopupRequest, first_names: Mapping[UUID, str]) -> tuple[str, str, str]:
-    """By the child's first name, then the subject's label (Decide 1 of #472, its proposal): the request's order and
+    """By the child's first name, then the subject's label (it awaits #472's sign-off): the request's order and
     the stored rows' alike, so a proposal comes back in the order its top-up was sent. The student id only orders two
     children with one first name."""
     return first_names[position.student_id], position.subject, str(position.student_id)
@@ -333,8 +333,8 @@ def build_topup(
         delivery_from=day,
         delivery_until=None,
         header=texts.DOCUMENT_TITLE,
-        head_text=texts.for_sevdesk(texts.HEAD_TEXT),
-        foot_text=texts.for_sevdesk(texts.FOOT_TEXT),
+        head_text=texts.for_sevdesk(texts.TOPUP_HEAD_TEXT),
+        foot_text=texts.for_sevdesk(texts.topup_foot_text()),
         tax_text=texts.TAX_TEXT,
         time_to_pay_days=TIME_TO_PAY_DAYS,
         positions=tuple(planned),

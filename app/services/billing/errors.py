@@ -31,8 +31,8 @@ class LessonChargedError(ConflictError):
 
 class PrepaidAccountClosedError(ConflictError):
     """The write would change what a closed credit account holds: an edit of a lesson charged on it that would void,
-    rebook or re-rate the charge. An account closes at balance 0 and stays there (billing spec, "Credit accounts",
-    decision S). Nothing was changed."""
+    rebook or re-rate the charge, an adjustment or the void of one, a top-up - at its preview already. An account closes
+    at balance 0 and stays there (billing spec, "Credit accounts", decision S). Nothing was changed."""
 
     message = "The credit account is closed"
 

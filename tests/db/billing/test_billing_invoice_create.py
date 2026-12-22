@@ -1105,8 +1105,10 @@ async def test_mark_cancelled_voids_only_on_one_cancellation_that_negates_the_in
 
 
 @pytest.fixture
-async def account(db: Database, family: Family) -> AsyncIterator[uuid.UUID]:
-    """The family's payer's committed credit account; afterwards its top-ups and the account are removed."""
+async def account(db: Database, family: Family, fake: FakeSevdesk) -> AsyncIterator[uuid.UUID]:
+    """The family's payer's committed credit account, and sevDesk's read-back of a top-up: 60.00 EUR on the one position
+    `_topup` sends. Afterwards the account's top-ups and the account are removed."""
+    _read_back(fake, sum_net="60", positions=["60"])
     async with db.session() as setup:
         opened = PrepaidAccount(payer_party_id=family.payer, opened_on=date(2026, 1, 1))
         setup.add(opened)
@@ -1123,7 +1125,8 @@ async def account(db: Database, family: Family) -> AsyncIterator[uuid.UUID]:
 
 
 async def _topup(api: AsyncClient, account: uuid.UUID, student: uuid.UUID) -> httpx.Response:
-    """Two hours of Mathe for ``student`` at the default rate: 6000 cents, as the fake reads back."""
+    """Two hours of Mathe for ``student`` at the default rate: one position of 6000 cents, as ``account`` has the fake
+    read back."""
     body = {"positions": [{"student_id": str(student), "subject": "Mathe", "minutes": 120}]}
     preview = (await api.post(f"/prepaid-accounts/{account}/topups/preview", json=body)).json()
     return await api.post(f"/prepaid-accounts/{account}/topups", json={**body, "fingerprint": preview["fingerprint"]})
@@ -1178,6 +1181,7 @@ async def test_a_topup_draft_commits_its_positions_before_the_call_and_changes_n
         0,
     )
     assert (created["state"], created["total_cents"], created["sevdesk_total_cents"]) == ("created", 6000, 6000)
+    assert created["drift"] is False
     assert response.headers["location"] == f"/api/v1/billing/invoices/{created['id']}"
     positions = (await api.get(f"/invoices/{created['id']}")).json()["positions"]
     assert [(p["lesson_id"], p["student_id"], p["starts_at"], p["minutes"], p["amount_cents"]) for p in positions] == [

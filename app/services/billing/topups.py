@@ -13,7 +13,9 @@ changes no balance: credit counts once sevDesk issued the invoice (SFP-2b).
   read's ``students`` (``students_paid_by``) is ``MixedPayersError``.
 - **The proposal.** Without ``positions`` the preview proposes the last top-up's - child, subject, minutes - priced
   at today's rates; before the first top-up none, with a total of 0 and no invoice. The last top-up is the account's
-  newest that sevDesk may hold: neither ``failed`` nor ``discarded``.
+  newest that sevDesk may hold - neither ``failed`` nor ``discarded``; a ``cancelled`` one counts - and whose positions
+  are all whole hours: a remainder top-up settled a minus once and is no composition to repeat (decided 2026-12-21).
+  Without such a one there is none.
 - **Blockers** are listed, never raised: a payer without a sevDesk contact, a subject without a part. Only a top-up
   without one reads sevDesk, for the parts' names (PD4), and is planned with its fingerprint (PD2).
 - **The create** is SF6-1's (``invoice_create.py``): it holds the account ``FOR NO KEY UPDATE`` (``_hold_for_topup``),
@@ -23,8 +25,7 @@ changes no balance: credit counts once sevDesk issued the invoice (SFP-2b).
   the first, or waiting for its lock - finds the first's row and is ``PreviewOutdatedError`` before any call. The lock
   serializes top-up creates of one account only: a tick, an adjustment and its void (``FOR KEY SHARE``) run beside
   it, and a close (``FOR UPDATE``) waits for it, or it finds the account closed.
-- **A closed account** takes no top-up: ``PrepaidAccountNotSettledError``, as an adjustment (the proposal of #469's
-  Decide 1; asked again in the SFP-2a PR).
+- **A closed account** takes no top-up: ``PrepaidAccountClosedError``, as an adjustment.
 
 No log line names a person, a contact, a sevDesk id or a sum.
 """
@@ -36,7 +37,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import Database
@@ -48,8 +49,8 @@ from .berlin import berlin_day
 from .errors import (
     InvoiceBlockedError,
     MixedPayersError,
+    PrepaidAccountClosedError,
     PrepaidAccountNotFoundError,
-    PrepaidAccountNotSettledError,
     PreviewOutdatedError,
     TopupAmountOutOfRangeError,
 )
@@ -122,12 +123,12 @@ async def preview_topup(
     now: datetime,
 ) -> TopupPreview:
     """Preview the top-up of ``positions`` - or, with ``None``, of the proposal - on the account at ``now``; reads
-    only. ``PrepaidAccountNotFoundError`` for an unknown account, ``PrepaidAccountNotSettledError`` for a closed one,
+    only. ``PrepaidAccountNotFoundError`` for an unknown account, ``PrepaidAccountClosedError`` for a closed one,
     then ``MixedPayersError`` and ``TopupAmountOutOfRangeError`` as the module says."""
     read = await prepaid_account_read(session, account_id)
     account = read.account
     if account.closed_on is not None:
-        raise PrepaidAccountNotSettledError(f"Credit account {account_id} is closed")
+        raise PrepaidAccountClosedError(f"Credit account {account_id} is closed")
     proposed = positions is None
     wanted = await last_topup(session, account_id) if positions is None else tuple(positions)
     students = {student.id: student.name for student in read.students}
@@ -251,11 +252,12 @@ async def create_topup(
 
 
 async def last_topup(session: AsyncSession, account_id: uuid.UUID) -> tuple[builder.TopupRequest, ...]:
-    """The positions of the account's newest top-up that sevDesk may hold - by creation, then id -, as requested;
-    none before its first."""
+    """The positions of the account's newest top-up that sevDesk may hold and that is no remainder top-up - every
+    position in whole hours -, by creation, then id, as requested; none without such a one."""
+    off_the_hour = exists().where(TopupPosition.invoice_id == Invoice.id, TopupPosition.minutes % MINUTES_PER_HOUR != 0)
     newest = (
         select(Invoice.id)
-        .where(Invoice.prepaid_account_id == account_id, Invoice.state.not_in(UNSENT_STATES))
+        .where(Invoice.prepaid_account_id == account_id, Invoice.state.not_in(UNSENT_STATES), ~off_the_hour)
         .order_by(Invoice.created_at.desc(), Invoice.id.desc())
         .limit(1)
         .scalar_subquery()

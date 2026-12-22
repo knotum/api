@@ -1467,8 +1467,8 @@ class TopupPreviewRequest(ApiModel):
     """Body of `POST /prepaid-accounts/{account_id}/topups/preview`: the positions, or none for the proposal."""
 
     positions: TopupPositions | None = None
-    """One per child and subject, at most 100; leave it out for the proposal: the last top-up's positions at today's
-    rates."""
+    """One per child and subject, at most 100; leave it out for the proposal: the positions of the last top-up in
+    whole hours, at today's rates."""
 
 
 class TopupCreateRequest(ApiModel):
@@ -1575,11 +1575,11 @@ class TopupPreviewResponse(ApiModel):
     payer_name: str
     """The payer's display name, as the CRM shows it."""
     proposed: bool
-    """`true` when the request named no positions: `positions` is the proposal - the last top-up's children, subjects
-    and minutes, priced at today's rates; none before the account's first top-up."""
+    """`true` when the request named no positions: `positions` is the proposal - the children, subjects and
+    minutes of the last top-up in whole hours, priced at today's rates; none without such a top-up."""
     positions: list[TopupPreviewPosition]
     """What a create sends back with the fingerprint: one per child and subject, by the child's first name, then the
-    subject. Empty for the proposal before the first top-up."""
+    subject. Empty for a proposal without a last top-up."""
     total_cents: int
     """The positions priced at today's rates, in cents; 0 without positions."""
     default_topup_cents: int

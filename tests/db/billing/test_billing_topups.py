@@ -104,13 +104,22 @@ async def _account(session: AsyncSession, payer: uuid.UUID, *, balance_cents: in
     return account.id
 
 
-@pytest.mark.parametrize("path", TOPUPS, ids=[path.stem for path in TOPUPS])
+@pytest.mark.parametrize(
+    ("path", "last_state"),
+    [
+        *(pytest.param(path, InvoiceState.CREATED, id=path.stem) for path in TOPUPS),
+        pytest.param(
+            TOPUPS[0].with_name("topup-proposal.json"), InvoiceState.CANCELLED, id="topup-proposal of a cancelled one"
+        ),
+    ],
+)
 async def test_the_preview_plans_a_golden_topup_exactly_and_the_create_sends_its_request(
-    session: AsyncSession, path: Path
+    session: AsyncSession, path: Path, last_state: InvoiceState
 ):
     """BIL-46 from SFP-2a: every field of ``expected`` but the notes - the positions, their order, descriptions,
     quantities, rates and amounts, the total, the default top-up, the texts and the date - and the ``saveInvoice``
-    request the planned top-up's draft sends. Without positions the preview proposes the last top-up's stored rows."""
+    request the planned top-up's draft sends. Without positions the preview proposes the last top-up's stored rows;
+    a cancelled one counts, a remainder top-up in quarter hours, a failed and a discarded one after it never do."""
     scenario = TopupScenario.model_validate_json(path.read_bytes())
     given = scenario.input
     payer, *kids = await _family(session, [student.firstname for student in given.students])
@@ -123,12 +132,12 @@ async def test_the_preview_plans_a_golden_topup_exactly_and_the_create_sends_its
         session, payer, balance_cents=given.account.balance_cents, default_topup_cents=given.account.default_topup_cents
     )
     if given.last_topup is not None:
-        await _last_topup(
-            session,
-            payer,
-            account,
-            [(students[p.student], p.subject, p.minutes, p.rate_cents_per_hour) for p in given.last_topup],
-        )
+        last = [(students[p.student], p.subject, p.minutes, p.rate_cents_per_hour) for p in given.last_topup]
+        await _stored_topup(session, payer, account, last, day=1, state=last_state)
+    # Newer than the last top-up, and the only ones where the scenario has none: none is proposed.
+    await _stored_topup(session, payer, account, [(kids[0], "Mathe", 60, 3000), (kids[0], "Physik", 75, 3000)], day=2)
+    for day, state in ((3, InvoiceState.FAILED), (4, InvoiceState.DISCARDED)):
+        await _stored_topup(session, payer, account, [(kids[0], "Mathe", 60, 3000)], day=day, state=state)
     parts = {subject: (part.id, part.name) for subject, part in given.sevdesk.parts.items()}
     fake = _parts(parts)
 
@@ -188,43 +197,47 @@ def _invoice_fields(planned: Any) -> dict[str, Any]:
     return {name: getattr(planned, name) for name in (*names, "time_to_pay_days")}
 
 
-async def _last_topup(
-    session: AsyncSession, payer: uuid.UUID, account: uuid.UUID, rows: list[tuple[uuid.UUID, str, int, int]]
+async def _stored_topup(
+    session: AsyncSession,
+    payer: uuid.UUID,
+    account: uuid.UUID,
+    rows: list[tuple[uuid.UUID, str, int, int]],
+    *,
+    day: int,
+    state: InvoiceState = InvoiceState.CREATED,
 ) -> None:
-    """A created top-up of the account with ``rows`` - child, subject, minutes, rate - as stored; a failed one after
-    it, which the proposal skips."""
-    for state, rows_of in [(InvoiceState.CREATED, rows), (InvoiceState.FAILED, rows[:1])]:
-        invoice = Invoice(
-            payer_party_id=payer,
-            kind=InvoiceKind.TOPUP,
-            prepaid_account_id=account,
-            state=state,
-            sevdesk_contact_id="21",
-            invoice_date=date(2026, 10, 1),
-            delivery_from=date(2026, 10, 1),
-            head_text="Synthetic head",
-            foot_text="Synthetic foot",
-            total_cents=sum(minutes // 15 * (rate // 4) for _, _, minutes, rate in rows_of),
-            principal_type="application",
-            principal_id="operator",
-            created_at=datetime(2026, 10, 1, tzinfo=UTC) if state is InvoiceState.CREATED else datetime.now(UTC),
+    """A top-up of the account from the October ``day`` with ``rows`` - child, subject, minutes, rate - as stored."""
+    invoice = Invoice(
+        payer_party_id=payer,
+        kind=InvoiceKind.TOPUP,
+        prepaid_account_id=account,
+        state=state,
+        sevdesk_contact_id="21",
+        invoice_date=date(2026, 10, day),
+        delivery_from=date(2026, 10, day),
+        head_text="Synthetic head",
+        foot_text="Synthetic foot",
+        total_cents=sum(minutes // 15 * (rate // 4) for _, _, minutes, rate in rows),
+        principal_type="application",
+        principal_id="operator",
+        created_at=datetime(2026, 10, day, tzinfo=UTC),
+    )
+    session.add(invoice)
+    await session.flush()
+    session.add_all(
+        TopupPosition(
+            invoice_id=invoice.id,
+            student_party_id=kid,
+            subject=subject,
+            part_name="Synthetic part",
+            minutes=minutes,
+            rate_cents_per_hour=rate,
+            amount_cents=minutes // 15 * (rate // 4),
+            description="Synthetic",
         )
-        session.add(invoice)
-        await session.flush()
-        session.add_all(
-            TopupPosition(
-                invoice_id=invoice.id,
-                student_party_id=kid,
-                subject=subject,
-                part_name="Synthetic part",
-                minutes=minutes,
-                rate_cents_per_hour=rate,
-                amount_cents=minutes // 15 * (rate // 4),
-                description="Synthetic",
-            )
-            for kid, subject, minutes, rate in rows_of
-        )
-        await session.flush()
+        for kid, subject, minutes, rate in rows
+    )
+    await session.flush()
 
 
 async def _sent(planned: Any, contact: int, contact_person: int, hour_unit: int) -> tuple[str, str, Any]:
@@ -314,7 +327,7 @@ async def _no_student(session: AsyncSession, account: uuid.UUID, kid: uuid.UUID)
         (_in_minus, {"minutes": 75}, 422, "topup_amount_out_of_range"),
         (_in_minus, {"minutes": 90}, 422, "topup_amount_out_of_range"),
         (_free_rate, {}, 422, "topup_amount_out_of_range"),
-        (_closed, {}, 409, "prepaid_account_not_settled"),
+        (_closed, {}, 409, "prepaid_account_closed"),
         (_second_payer, {}, 422, "mixed_payers"),
         (_other_family, {}, 422, "mixed_payers"),
         (_no_student, {}, 422, "mixed_payers"),

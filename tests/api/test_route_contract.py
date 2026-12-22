@@ -738,7 +738,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/topups/preview"): _billing(
         "topups.preview_topup",
         PREPAID_ACCOUNT_NOT_FOUND,
-        PREPAID_ACCOUNT_NOT_SETTLED,
+        PREPAID_ACCOUNT_CLOSED,
         (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", "The lessons belong to more than one payer"),
         TOPUP_AMOUNT_OUT_OF_RANGE,
         SEVDESK_UNAVAILABLE,
@@ -749,7 +749,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/topups"): _billing(
         "topups.create_topup",
         PREPAID_ACCOUNT_NOT_FOUND,
-        PREPAID_ACCOUNT_NOT_SETTLED,
+        PREPAID_ACCOUNT_CLOSED,
         (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", "The lessons belong to more than one payer"),
         TOPUP_AMOUNT_OUT_OF_RANGE,
         (
