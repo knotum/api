@@ -95,7 +95,7 @@ and [`bot-decoupling.md`](specs/bot-decoupling.md).
 | AUTH-21 $ | Break-glass: `bootstrap-admin` ensures an enabled admin for an existing person party and prints an invitation or reset that replaces earlier ones; `bootstrap-client` grants in both modes, prints a new secret once and refuses a client-only scope as delegated without a partial write. | DB |
 | AUTH-22 $ | Housekeeping deletes sessions and one-time tokens 30 days after `expires_at`, in a bounded batch that skips locked rows; a failing pass degrades the beat and leaves the other passes alone. | DB, workers |
 | AUTH-23 $ | Refresh tokens and client secrets are stored only as digests or hashes, never in plain text. | DB |
-| AUTH-25 $ | Every answer of a route whose response schema carries a plaintext secret - the success, an OAuth2 denial, an error, the catch-all 500 excepted (it carries no secret) - says `Cache-Control: no-store`; no other route's does; a response's `token`/`secret` string is typed `PlaintextSecret`. | Unit (API), DB |
+| AUTH-25 $ | Every answer of a route whose response schema carries a plaintext secret - the success, an OAuth2 denial, an error, the catch-all 500 excepted (it carries no secret) - says `Cache-Control: no-store`; this rule adds it to no other route; a response's `token`/`secret` string is typed `PlaintextSecret`. | Unit (API), DB |
 
 ### Data-protection guards
 
