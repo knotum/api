@@ -1378,8 +1378,9 @@ billing services translate them; no endpoint catches one.
   top-up of the account is `pending`, `created` or `unknown` - a draft in sevDesk or an unresolved creation - a close is
   `prepaid_account_topup_outstanding` (decided 2026-12-21), asked before the balance, which the credit changes. An
   `issued`, `cancelled`, `failed` or `discarded` top-up never blocks: its credit is posted in the transaction that marks
-  it `issued`. _Amended 2026-12-22:_ a credit that waits for `accept-sevdesk-amount` (above) does not block either,
-  and a closed account takes it no more. Should sevDesk issue a top-up after the close all the same, no balance changes
+  it `issued`. _Amended 2026-12-23 (the maintainer's decision):_ one whose credit waits for `accept-sevdesk-amount`
+  (above) does block, with the same code, since a closed account takes no credit - as long as sevDesk holds it, issued
+  and not cancelled, with a sum above 0. Should sevDesk issue a top-up after the close all the same, no balance changes
   and the top-up shows
   `sevdesk_amount_differs` for the maintainer's review. `closed_on` is the Berlin day of the close, the day after it if
   a lesson of that day is charged, or the day the account opens, if that is later; a close of a closed account answers
@@ -2834,7 +2835,8 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
         `sevdesk_amount_differs` (_added 2026-12-10_).
   - [x] `mark-cancelled` on a top-up voids its credit.
   - [x] A close is `prepaid_account_topup_outstanding` while a top-up is `pending`, `created` or `unknown`, a create or
-        a credit racing it included; issued, cancelled, failed and discarded top-ups do not block it; a rebook or a void
+        a credit racing it included, or issued with a credit that waits for `accept-sevdesk-amount` (_added
+        2026-12-23_); otherwise issued, cancelled, failed and discarded top-ups do not block it; a rebook or a void
         of a closed account's credit is `prepaid_account_closed` (_decided 2026-12-21_).
   - [x] Status 750 and 1000 show as a field (the statement's `invoice_display_state`: `paid`, `partly_paid`); a
         top-up unpaid for more than 14 days is flagged; a balance of one hour or less at the highest rate valid today

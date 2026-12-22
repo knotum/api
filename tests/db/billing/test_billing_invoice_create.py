@@ -1710,3 +1710,44 @@ async def test_an_accept_whose_read_is_older_than_the_stored_one_never_replaces_
 
     assert await _credits(db, account) == [(amount, ISSUED_ON, voided) for amount, voided in credits]
     assert (await api.get(f"/invoices/{invoice}")).json()["sevdesk_amount_differs"] is differs
+
+
+@pytest.mark.parametrize(
+    ("reads", "waits"),
+    [
+        ([_issued_topup(gross="0"), _issued_topup()], True),
+        ([_issued_topup(gross="0")], False),
+        ([CANCELLED_TOPUP], False),
+        ([_issued_topup(gross="0"), _issued_topup(), _answer(NOT_FOUND)], False),
+        ([_issued_topup(gross="0"), _reads(sumGross="60")], False),
+    ],
+    ids=["a sum after 0", "a sum of 0", "cancelled", "gone", "a draft again"],
+)
+async def test_a_close_is_refused_while_a_topups_credit_waits_for_accept_sevdesk_amount(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    account: uuid.UUID,
+    reads: list[Setup],
+    waits: bool,
+):
+    """Decided 2026-12-23: a closed account takes no credit, so one that `accept-sevdesk-amount` would book now refuses
+    the close, and the accept still books it; once booked and spent, the account closes. A top-up it would refuse - no
+    sum, cancelled, gone or a draft again - never holds the account open."""
+    invoice = (await _topup(api, account, family.student)).json()["id"]
+    sent = await _sent_topup(db, invoice)
+    for read in reads:
+        read(fake, sent)
+        assert (await api.post(f"/invoices/{invoice}/refresh")).status_code == 200
+
+    closed = await api.post(f"/prepaid-accounts/{account}/close")
+
+    if waits:
+        assert (closed.status_code, closed.json()["code"]) == (409, "prepaid_account_topup_outstanding")
+        assert (await api.post(f"/invoices/{invoice}/accept-sevdesk-amount")).status_code == 200
+        assert await _credits(db, account) == [(6000, ISSUED_ON, False)]
+        spent = {"amount_cents": -6000, "note": "synthetic"}
+        assert (await api.post(f"/prepaid-accounts/{account}/entries", json=spent)).status_code == 201
+        closed = await api.post(f"/prepaid-accounts/{account}/close")
+    assert closed.status_code == 200, closed.text

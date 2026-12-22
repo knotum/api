@@ -217,6 +217,21 @@ def amount_differs_expression() -> ColumnElement[bool]:
     )
 
 
+def credit_waits_expression() -> ColumnElement[bool]:
+    """Whether the ``Invoice`` of the query is an issued top-up without an active credit that ``accept-sevdesk-amount``
+    would book as last read: sevDesk still holds it, issued and not cancelled (``creditable``), with a gross sum above
+    0."""
+    return (
+        (Invoice.kind == InvoiceKind.TOPUP)
+        & (Invoice.state == InvoiceState.ISSUED)
+        & ~Invoice.sevdesk_missing
+        & (Invoice.sevdesk_status >= OPEN_STATUS)
+        & ~((Invoice.sevdesk_status == PAID_STATUS) & (Invoice.sevdesk_paid_cents == 0))
+        & (Invoice.sevdesk_gross_cents > 0)
+        & _active_credit(PrepaidEntry.id).is_(None)
+    )
+
+
 def unpaid_too_long_expression(today: date) -> ColumnElement[bool]:
     """Whether the ``Invoice`` of the query is a top-up still owed - display state ``open``, ``partly_paid`` or
     ``overdue`` - on the Berlin day ``today``, more than ``TOPUP_UNPAID_DAYS`` after its invoice date: sevDesk's, the

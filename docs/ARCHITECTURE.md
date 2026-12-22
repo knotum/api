@@ -703,8 +703,9 @@ payment page's client, in no role and never vouched.
   tick and refuse a closed account (`prepaid_account_closed`). `POST .../close` (`close_prepaid_account`) takes the
   account `FOR UPDATE`, reads its last charged lesson, its top-ups and its balance in statements of their own after it -
   a subquery in the locking statement would read the snapshot from before the wait -, refuses a lesson charged after
-  today (`prepaid_account_charged_ahead`), then a top-up in state `pending`, `created` or `unknown`
-  (`prepaid_account_topup_outstanding`), then any balance but 0 (`prepaid_account_not_settled`), and sets `closed_on` to
+  today (`prepaid_account_charged_ahead`), then a top-up in state `pending`, `created` or `unknown`, or issued
+  with a credit that waits for `accept-sevdesk-amount` (`credit_waits_expression` in `payment_state.py`;
+  `prepaid_account_topup_outstanding`), then any balance but 0 (`prepaid_account_not_settled`), and sets `closed_on` to
   the Berlin day - the next one if a lesson of today is charged - or to `opened_on`, if that is later; it locks no
   lesson and settles nothing, so it cannot deadlock with a tick. `ck_prepaid_account_window` holds `closed_on` on or
   after `opened_on`. `just billing-backfill` opens credit accounts from its columns `prepaid_opened_on` and
