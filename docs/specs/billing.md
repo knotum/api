@@ -1356,8 +1356,8 @@ billing services translate them; no endpoint catches one.
   (`sevdesk_refused` for a refusal) and changes nothing. It only reads sevDesk - up to three requests (identity,
   invoice, positions), each bounded by the transport's per-phase `DEFAULT_TIMEOUT_SECONDS`
   (`app/integrations/transport.py`) - so no outcome is unknown. _Amended 2026-12-10 (knotum Site's ask A-B23)._
-  _Amended 2026-12-22:_ a top-up that sevDesk reports cancelled is `invoice_state`, and so is a read that waited for the
-  row lock while a newer read with another sum was stored: an older sum never replaces a newer one.
+  _Amended 2026-12-22:_ a top-up that sevDesk reports cancelled is `invoice_state`, and so is a read that another
+  read, stored while it waited for the row lock, contradicts: an older sum never replaces a newer one.
   `mark-cancelled` voids the credit. Paid and partly paid (status 1000, 750) are a
   badge; a top-up unpaid for more than 14 days is flagged.
 - **Adjustment.** A manual entry with a sign and a mandatory note - the one way to correct a balance by hand
@@ -1378,7 +1378,9 @@ billing services translate them; no endpoint catches one.
   top-up of the account is `pending`, `created` or `unknown` - a draft in sevDesk or an unresolved creation - a close is
   `prepaid_account_topup_outstanding` (decided 2026-12-21), asked before the balance, which the credit changes. An
   `issued`, `cancelled`, `failed` or `discarded` top-up never blocks: its credit is posted in the transaction that marks
-  it `issued`. Should sevDesk issue a top-up after the close all the same, no balance changes and the top-up shows
+  it `issued`. _Amended 2026-12-22:_ a credit that waits for `accept-sevdesk-amount` (above) does not block either,
+  and a closed account takes it no more. Should sevDesk issue a top-up after the close all the same, no balance changes
+  and the top-up shows
   `sevdesk_amount_differs` for the maintainer's review. `closed_on` is the Berlin day of the close, the day after it if
   a lesson of that day is charged, or the day the account opens, if that is later; a close of a closed account answers
   it as it is.
@@ -3542,7 +3544,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-37 $ | An invoice written by hand (M19) is recorded only after sevDesk shows it, issued, for the payer's contact with the sum of its lessons' charges, and charges its lessons once; its refresh compares the sum only. | Integrations, DB | SF6-9 |
 | BIL-41 | `hours_left` is the balance divided by the highest rate valid today among the account's children, rounded down to whole quarter hours, `null` on a negative balance; nothing stores hours. | Unit, DB | SFP-2c |
 | BIL-42 $ | A credit account's balance on its read equals its own entries minus its own charges, also beside other accounts; its `students` are exactly the students for whom `resolve_payer` answers its payer; a payer is billed by hand or has an open account, never both, also when the two writes race (`payer_billed_by_hand`, `prepaid_account_already_open`); `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
-| BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, one older than the stored read, or the same sum changes nothing; a top-up cancelled in sevDesk gets no credit; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
+| BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, one that another read stored meanwhile contradicts, or the same sum changes nothing; a top-up cancelled in sevDesk gets no credit; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
 | BIL-44 $ | The invoice mail goes to the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient; without a recipient the send is refused before its pending state, stores nothing and sends nothing, and the preview warns of it while sending is on. | DB | SF6-8 |
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB | SF2-5b |
 | BIL-46 $ | Every golden scenario (`tests/billing/scenarios/`) loads and validates against its schema, and together they cover every case SF5-1 names; from SF5-2 the builders plan each scenario's invoice exactly - positions, descriptions, quantities, prices, amounts, texts, dates and total - and from SF6-1 the `saveInvoice` request equals its planned request. | Unit | SF5-1, SF5-2, SF6-1 |

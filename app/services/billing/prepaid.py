@@ -588,8 +588,9 @@ async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *,
     statements of their own after it: a write that holds the account ``FOR KEY SHARE`` - a tick, a correction, an
     adjustment or its void, a top-up's credit at issue - or ``FOR NO KEY UPDATE`` - a top-up's create - commits before
     the close reads them, or waits for it and finds the account closed. The credit commits with its top-up's
-    ``issued``, so the close reads both or neither. A scalar subquery inside
-    the ``SELECT ... FOR UPDATE`` would read the snapshot from before the wait. Nothing here locks a lesson, so no tick
+    ``issued``, so the close reads both or neither - except a credit that waits for ``accept-sevdesk-amount``, which the
+    close does not see: it is refused once the account is closed. A scalar subquery inside the ``SELECT ... FOR UPDATE``
+    would read the snapshot from before the wait. Nothing here locks a lesson, so no tick
     deadlocks with it: the close settles nothing (``settle_account``) - a lesson still due a charge goes to the
     invoice."""
     account = await session.scalar(

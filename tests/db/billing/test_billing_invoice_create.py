@@ -1644,13 +1644,20 @@ async def test_an_accept_that_waits_for_mark_cancelled_finds_the_topup_cancelled
 
 
 @pytest.mark.parametrize(
-    ("newer", "action", "credits", "differs"),
+    ("earlier", "newer", "action", "credits", "differs"),
     [
-        (_issued_topup(gross="65"), "accept-sevdesk-amount", [(6000, True), (6500, False)], False),
-        (_reads(status="1000", sumGross="58", paidAmount="0"), "refresh", [(6000, False)], True),
-        (_answer(NOT_FOUND), "refresh", [(6000, False)], False),
+        (_issued_topup(), _issued_topup(gross="65"), "accept-sevdesk-amount", [(6000, True), (6500, False)], False),
+        (
+            _issued_topup(),
+            _reads(status="1000", sumGross="58", paidAmount="0"),
+            "refresh",
+            [(6000, False)],
+            True,
+        ),
+        (_issued_topup(), _answer(NOT_FOUND), "refresh", [(6000, False)], False),
+        (_answer(NOT_FOUND), _answer(NOT_FOUND), "refresh", [(6000, False)], False),
     ],
-    ids=["another sum accepted", "cancelled", "404"],
+    ids=["another sum accepted", "cancelled", "404", "404 again"],
 )
 async def test_an_accept_whose_read_is_older_than_the_stored_one_never_replaces_the_newer_state(
     api: AsyncClient,
@@ -1658,6 +1665,7 @@ async def test_an_accept_whose_read_is_older_than_the_stored_one_never_replaces_
     fake: FakeSevdesk,
     family: Family,
     account: uuid.UUID,
+    earlier: Setup,
     newer: Setup,
     action: str,
     credits: list[tuple[int, bool]],
@@ -1667,8 +1675,9 @@ async def test_an_accept_whose_read_is_older_than_the_stored_one_never_replaces_
     the top-up cancelled or gone - is `invoice_state` once it holds the lock; the credit stays the newer one."""
     invoice = (await _topup(api, account, family.student)).json()["id"]
     sent = await _sent_topup(db, invoice)
-    _issued_topup()(fake, sent)
-    assert (await api.post(f"/invoices/{invoice}/refresh")).status_code == 200
+    for setup in (_issued_topup(), earlier):
+        setup(fake, sent)
+        assert (await api.post(f"/invoices/{invoice}/refresh")).status_code == 200
     _issued_topup(gross="58")(fake, sent)
     has_read, may_go_on = asyncio.Event(), asyncio.Event()
 

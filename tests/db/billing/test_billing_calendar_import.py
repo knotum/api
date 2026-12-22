@@ -608,28 +608,30 @@ async def test_an_appointment_replaced_at_its_start_gets_the_lesson_of_the_one_i
     assert len(await _lessons(session)) == 3
 
 
-async def test_a_series_moved_onto_its_own_starts_follows_whole(session: AsyncSession, fake: FakeGraph, run):
-    """Every occurrence moves to the start of the next one: each lesson follows once the one ahead of it has moved."""
+@pytest.mark.parametrize(
+    ("slots", "updated", "changed"),
+    [((1, 2, 3), 3, 0), ((3, 0, 1), 3, 0), ((1, 0, 2), 0, 2)],
+    ids=["each to the next", "the first behind the others", "two swap"],
+)
+async def test_lessons_moved_onto_each_others_starts_follow_once_the_start_is_free(
+    session: AsyncSession, fake: FakeGraph, run, slots: tuple[int, int, int], updated: int, changed: int
+):
+    """The three appointments move to ``slots`` - their own three starts and a free one behind them: each lesson follows
+    once the one at its new start has moved, however many of them wait for each other; two that swap their starts stay
+    where they are and are flagged."""
     await new_student(session, MAX)
-    first_read = fixture_events("g2-series-first-read")
+    first_read = sorted(fixture_events("g2-series-first-read"), key=lambda event: event["start"]["dateTime"])
     answer_view(fake, first_read)
     await run(*G2_DAYS, now=BEFORE_START)
-    before = {lesson.id: lesson.starts_at for lesson in await _lessons(session)}
-    week = dt.timedelta(days=7)
+    starts = [lesson.starts_at for lesson in await _lessons(session)]
+    targets = [[*starts, starts[-1] + dt.timedelta(weeks=1)][slot] for slot in slots]
 
-    answer_view(
-        fake,
-        [
-            moved(event, dt.datetime.fromisoformat(event["start"]["dateTime"][:19]).replace(tzinfo=dt.UTC) + week)
-            for event in first_read
-        ],
-    )
+    answer_view(fake, [moved(event, target) for event, target in zip(first_read, targets, strict=True)])
     counts = await run(*G2_DAYS, now=BEFORE_START)
 
-    assert (counts.lessons_updated, counts.changed) == (3, 0)
-    assert {lesson.id: lesson.starts_at for lesson in await _lessons(session)} == {
-        lesson: start + week for lesson, start in before.items()
-    }
+    assert (counts.lessons_updated, counts.changed) == (updated, changed)
+    followed = [(await _lesson_of(session, event["id"])).starts_at for event in first_read]
+    assert followed == (starts if changed else targets)
 
 
 # --- times off the minute ---

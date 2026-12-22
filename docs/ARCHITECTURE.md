@@ -731,16 +731,16 @@ payment page's client, in no role and never vouched.
   `topup_minutes` and filters by `kind`, the detail answers the rows as positions. A position keeps its child from being
   deleted (`topup_position` in `EXTERNAL_LINKS`).
 - **Credit at issue.** A refresh - the route's or the job's - of an issued top-up whose read shows it issued too (a
-  top-up reset to a draft or cancelled in sevDesk posts nothing: `creditable` in `payment_state.py`) posts its credit in the same transaction (`post_topup_credit` in
-  `prepaid.py`): one `topup` entry with sevDesk's gross sum and its invoice date (`PaymentRead.invoice_on`), `ON
-  CONFLICT DO NOTHING` on `uq_prepaid_entry_invoice_active`, so a second refresh posts nothing; only the refresh that turns the top-up `issued` posts, a later sum waits for
-  `accept-sevdesk-amount`; the account is held `FOR
-  KEY SHARE`, and a closed account or a sum of 0 or below posts nothing and warns. An issued top-up's refresh sets no
+  top-up reset to a draft or cancelled in sevDesk posts nothing: `creditable` in `payment_state.py`) posts its credit
+  in the same transaction (`post_topup_credit` in `prepaid.py`): one `topup` entry with sevDesk's gross sum and its
+  invoice date (`PaymentRead.invoice_on`), `ON CONFLICT DO NOTHING` on `uq_prepaid_entry_invoice_active`,
+  so a second refresh posts nothing; only the refresh that turns the top-up `issued` posts, a later sum waits for
+  `accept-sevdesk-amount`; the account is held `FOR KEY SHARE`, and a closed account or a sum of 0 or below posts nothing and warns. An issued top-up's refresh sets no
   `drift` (`_store_read`): `sevdesk_amount_differs` (`amount_differs_expression` in `payment_state.py`: an issued top-up
   whose active credit is not `sevdesk_gross_cents`, none included) takes its place in the item and in `attention`. `POST
   /billing/invoices/{invoice_id}/accept-sevdesk-amount` (`accept_sevdesk_amount`) reads sevDesk first without a row
-  lock, then locks the invoice, refuses a read that a newer stored one contradicts (`invoice_state`), stores the read as
-  a refresh does and rebooks with the gross sum read
+  lock, then locks the invoice, refuses a read that another one stored meanwhile contradicts
+  (`invoice_state`), stores the read as a refresh does and rebooks with the gross sum read
   (`rebook_topup_credit`: void and post in one transaction; the same sum changes nothing; a closed account is
   `prepaid_account_closed`, a sum of 0 or below `invoice_state`). An item's `unpaid_over_14_days`
   (`unpaid_too_long_expression`) flags a top-up still owed more than 14 days after its invoice date - its active
