@@ -736,7 +736,8 @@ payment page's client, in no role and never vouched.
   in the same transaction (`post_topup_credit` in `prepaid.py`): one `topup` entry with sevDesk's gross sum and its
   invoice date (`PaymentRead.invoice_on`), `ON CONFLICT DO NOTHING` on `uq_prepaid_entry_invoice_active`,
   so a second refresh posts nothing; only the refresh that turns the top-up `issued` posts, a later sum waits for
-  `accept-sevdesk-amount`; the account is held `FOR KEY SHARE`, and a closed account or a sum of 0 or below posts nothing and warns. An issued top-up's refresh sets no
+  `accept-sevdesk-amount`; the account is held `FOR KEY SHARE`, and a closed account or a sum of 0 or below
+  posts nothing and warns. An issued top-up's refresh sets no
   `drift` (`_store_read`): `sevdesk_amount_differs` (`amount_differs_expression` in `payment_state.py`: an issued top-up
   whose active credit is not `sevdesk_gross_cents`, none included) takes its place in the item and in `attention`. `POST
   /billing/invoices/{invoice_id}/accept-sevdesk-amount` (`accept_sevdesk_amount`) reads sevDesk first without a row

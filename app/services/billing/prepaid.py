@@ -110,7 +110,8 @@ REBOOKED_VOID_REASON = "sevdesk_amount_accepted"
 TOPUP_CANCELLED_VOID_REASON = "cancelled"
 """Why a top-up's credit was voided: sevDesk holds the cancellation that negates the top-up."""
 UNCREDITED_STATES = (InvoiceState.PENDING, InvoiceState.CREATED, InvoiceState.UNKNOWN)
-"""The states of a top-up that carries no credit yet but may still: ``topup_pending``, and what refuses a close."""
+"""The states of a top-up that carries no credit yet but may still: ``topup_pending``, and - beside
+``credit_waits_expression`` - what refuses a close."""
 
 logger = get_logger(__name__)
 

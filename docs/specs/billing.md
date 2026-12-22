@@ -1379,8 +1379,8 @@ billing services translate them; no endpoint catches one.
   `prepaid_account_topup_outstanding` (decided 2026-12-21), asked before the balance, which the credit changes. An
   `issued`, `cancelled`, `failed` or `discarded` top-up never blocks: its credit is posted in the transaction that marks
   it `issued`. _Amended 2026-12-23 (the maintainer's decision):_ one whose credit waits for `accept-sevdesk-amount`
-  (above) does block, with the same code, since a closed account takes no credit - as long as sevDesk holds it, issued
-  and not cancelled, with a sum above 0. Should sevDesk issue a top-up after the close all the same, no balance changes
+  (above) does block, with the same code, since a closed account takes no credit - as long as sevDesk holds it,
+  not cancelled, with a sum above 0; one reset to a draft there may be issued again and blocks too. Should sevDesk issue a top-up after the close all the same, no balance changes
   and the top-up shows
   `sevdesk_amount_differs` for the maintainer's review. `closed_on` is the Berlin day of the close, the day after it if
   a lesson of that day is charged, or the day the account opens, if that is later; a close of a closed account answers
@@ -2818,7 +2818,7 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
   2026-12-21: a refresh on a closed account posts nothing and flags the top-up; `accept-sevdesk-amount` and
   `mark-cancelled` that would change a closed account's balance are `prepaid_account_closed`; the close is
   `prepaid_account_topup_outstanding` while a top-up is outstanding (`UNCREDITED_STATES`, the rule `topup_pending`
-  shows).
+  shows; since 2026-12-23 also while a credit waits, `credit_waits_expression`).
 - _Tests:_ BIL-32, BIL-33 (if it lands after SF6-5, M23), BIL-42, BIL-43.
 - _Acceptance criteria:_
   - [x] A refresh that sees status >= 200 posts one `topup` entry with sevDesk's gross sum and the invoice date; a

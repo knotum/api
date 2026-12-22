@@ -1719,7 +1719,7 @@ async def test_an_accept_whose_read_is_older_than_the_stored_one_never_replaces_
         ([_issued_topup(gross="0")], False),
         ([CANCELLED_TOPUP], False),
         ([_issued_topup(gross="0"), _issued_topup(), _answer(NOT_FOUND)], False),
-        ([_issued_topup(gross="0"), _reads(sumGross="60")], False),
+        ([_issued_topup(gross="0"), _reads(sumGross="60")], True),
     ],
     ids=["a sum after 0", "a sum of 0", "cancelled", "gone", "a draft again"],
 )
@@ -1732,9 +1732,9 @@ async def test_a_close_is_refused_while_a_topups_credit_waits_for_accept_sevdesk
     reads: list[Setup],
     waits: bool,
 ):
-    """Decided 2026-12-23: a closed account takes no credit, so one that `accept-sevdesk-amount` would book now refuses
-    the close, and the accept still books it; once booked and spent, the account closes. A top-up it would refuse - no
-    sum, cancelled, gone or a draft again - never holds the account open."""
+    """Decided 2026-12-23: a closed account takes no credit, so one that `accept-sevdesk-amount` may still book refuses
+    the close - a top-up reset to a draft, which sevDesk may issue again, too; once booked and spent, the account
+    closes. A top-up without a sum, cancelled or gone never holds the account open."""
     invoice = (await _topup(api, account, family.student)).json()["id"]
     sent = await _sent_topup(db, invoice)
     for read in reads:
@@ -1745,6 +1745,7 @@ async def test_a_close_is_refused_while_a_topups_credit_waits_for_accept_sevdesk
 
     if waits:
         assert (closed.status_code, closed.json()["code"]) == (409, "prepaid_account_topup_outstanding")
+        _issued_topup()(fake, sent)
         assert (await api.post(f"/invoices/{invoice}/accept-sevdesk-amount")).status_code == 200
         assert await _credits(db, account) == [(6000, ISSUED_ON, False)]
         spent = {"amount_cents": -6000, "note": "synthetic"}
