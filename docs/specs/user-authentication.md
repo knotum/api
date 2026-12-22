@@ -449,7 +449,9 @@ waits for an account while it holds a session. A disabled or deleted account has
 of its own. `GET /auth/me` answers from the token alone, as before; every other route keeps trusting the access token for its 15 minutes.
 
 **Changing the password (decisions S and T).** `POST /auth/me/password` with `{current_password, new_password}`,
-`change_password` in [`self_service.py`](../../app/services/auth/self_service.py), in this order:
+`change_password` in [`self_service.py`](../../app/services/auth/self_service.py). A `current_password` of more than 128
+characters is a `validation_error` before anything is read, as at the login (`MAX_PASSWORD_LENGTH`; decided by the
+maintainer on 2026-12-23): it can be nobody's password, so it is neither verified nor counted. Then, in this order:
 
 1. The new password meets the policy, else `weak_password` - nothing is verified and nothing counted.
 2. Read the account without a lock.

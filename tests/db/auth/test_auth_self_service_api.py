@@ -11,6 +11,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthSettings, PasswordLogin, UserPrincipal, validate_access_token
+from app.core.auth.passwords import MAX_PASSWORD_LENGTH
 from app.core.db.models import UserActionToken, UserActionTokenPurpose, UserSession
 from app.services.auth import self_service
 from app.services.auth.results import SelfServiceDenial
@@ -123,6 +124,11 @@ async def test_a_wrong_current_password_counts_toward_the_login_lock_and_commits
     account = await make_login_account()
     caller = await _logged_in(token_api, login_client, password)
     threshold = auth_settings.login_lockout_threshold
+
+    # Longer than any password can be: refused as a request, neither verified nor counted nor echoed.
+    too_long = await _change(token_api, caller, "x" * (MAX_PASSWORD_LENGTH + 1))
+    assert (too_long.status_code, too_long.json()["code"]) == (422, "validation_error")
+    assert "x" * 20 not in too_long.text
 
     refused = [await _change(token_api, caller, "not the password") for _ in range(threshold)]
     # Locked now: the right password is refused too, and neither counted nor checked.
