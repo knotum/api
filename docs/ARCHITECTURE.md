@@ -567,10 +567,11 @@ payment page's client, in no role and never vouched.
   `customerInternalNote` (decision R) and names each position by its part's name (PD4). A second session stores the
   outcome only on a row still `pending`: `failed`, its charges voided, for a `4xx` or a refusal before sending,
   `created` with the read-back for a `2xx`, else `unknown` with the charges kept. The read-back sets `drift` unless
-  sevDesk's `sumNet`, the sum of its positions and the local total agree to the cent; a read-back that fails sets it
-  too. In `dry_run` the create answers `200` with the `PlannedDraft` - the planned invoice and the request - and stores
-  and sends nothing (PD10); a `201` carries the invoice's `Location`. `GET /billing/invoices` and `GET
-  /billing/invoices/{invoice_id}` (`invoices.py`, `billing:read`) read the stored invoices, newest invoice date first.
+  sevDesk holds as many positions as were sent and its `sumNet`, the sum of its positions and the local total agree to
+  the cent; a read-back that fails sets it too. In `dry_run` the create answers `200` with the `PlannedDraft` - the
+  planned invoice and the request - and stores and sends nothing (PD10); a `201` carries the invoice's `Location`. `GET
+  /billing/invoices` and `GET /billing/invoices/{invoice_id}` (`invoices.py`, `billing:read`) read the stored invoices,
+  newest invoice date first.
 - **Payer blocks and deferrals.** `GET /billing/billable-payers` (`list_payer_blocks` in `blocks.py`) groups the open
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so

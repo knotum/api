@@ -135,11 +135,11 @@ async def create_invoice(
     `lesson_charged`, and a selection that would make another invoice now - a changed rate, duration, payer, part
     name or day - `preview_outdated`; none of them stores or sends anything. Then the invoice and one charge per lesson
     are stored as `pending` before `saveInvoice` is sent, exactly once. The answer is `201` with the invoice in the
-    state the call proved: `created` - read back, `drift` set when sevDesk's sum differs from the one sent or could
-    not be read -, `failed` when sevDesk rejected the draft or it was never sent (the lessons are open again), or
-    `unknown` when the outcome is not proven (the lessons stay charged until a reconcile decides). In `dry_run` it
-    answers `200` with the planned draft and the request it would have sent, and stores nothing. The `Location` header
-    of a `201` points to the invoice.
+    state the call proved: `created` - read back, `drift` set when sevDesk's sum or number of positions differs
+    from what was sent or could not be read -, `failed` when sevDesk rejected the draft or it was never sent (the
+    lessons are open again), or `unknown` when the outcome is not proven (the lessons stay charged until a reconcile
+    decides). In `dry_run` it answers `200` with the planned draft and the request it would have sent, and stores
+    nothing. The `Location` header of a `201` points to the invoice.
 
     A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a configuration that is refused -
     no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a database that is not

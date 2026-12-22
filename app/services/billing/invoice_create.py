@@ -21,9 +21,10 @@ the ``Database`` and opens two short sessions of its own: one before the call, o
   voided. Everything else - a
   lost connection, a ``5xx``, an answer that cannot be read - is ``unknown``, and its charges stay active until a
   reconcile decides. The outcome is stored only on a row still ``pending``: one a reconcile resolved keeps its state.
-- **Read-back** (money rule 10). After a ``2xx`` the invoice and its positions are read back; the positions' sum must
-  equal ``total_cents`` to the cent and sevDesk's ``sumNet``. A difference, a refused listing or a read that fails
-  sets ``drift``: the sum is not proven, and nothing is corrected silently.
+- **Read-back** (money rule 10). After a ``2xx`` the invoice and its positions are read back; there must be as many
+  positions as the draft submitted, and their sum must equal ``total_cents`` to the cent and sevDesk's ``sumNet``. A
+  difference, a refused listing or a read that fails sets ``drift``: the draft is not proven, and nothing is
+  corrected silently.
 
 The draft carries what the preview planned, each position named by the part's name frozen at the preview (PD4), and
 never a ``customerInternalNote`` (decision R). No log line names a person, a contact or a sevDesk id.
@@ -294,13 +295,19 @@ async def _save(
         logger.warning("invoice_create_failed", invoice_id=str(invoice_id), error="PlannedRequest", status=None)
         return InvoiceState.FAILED
     sevdesk_invoice_id = saved.invoice.id
-    return _Created(sevdesk_invoice_id, await _read_back(client, sevdesk_invoice_id, invoice_id, total_cents))
+    read_back = await _read_back(
+        client, sevdesk_invoice_id, invoice_id, position_count=len(draft.positions), total_cents=total_cents
+    )
+    return _Created(sevdesk_invoice_id, read_back)
 
 
-async def _read_back(client: SevdeskApi, sevdesk_invoice_id: int, invoice_id: uuid.UUID, total_cents: int) -> _ReadBack:
-    """The created draft read back: the positions' sum against ``total_cents`` and sevDesk's ``sumNet`` (money rule
-    10). A read that fails, a draft that is not found, a refused listing or a position without its sum leaves the
-    sum unproven: ``drift``."""
+async def _read_back(
+    client: SevdeskApi, sevdesk_invoice_id: int, invoice_id: uuid.UUID, *, position_count: int, total_cents: int
+) -> _ReadBack:
+    """The created draft read back: the positions' number against ``position_count``, the number submitted, and their
+    sum against ``total_cents`` and sevDesk's ``sumNet`` (money rule 10). The number shows a lost or an added position
+    the sums cannot: one of 0 cents. A read that fails, a draft that is not found, a refused listing or a position
+    without its sum leaves the draft unproven: ``drift``."""
     try:
         invoice = await client.get_invoice(sevdesk_invoice_id)
         positions = await client.invoice_positions(sevdesk_invoice_id)
@@ -313,7 +320,12 @@ async def _read_back(client: SevdeskApi, sevdesk_invoice_id: int, invoice_id: uu
     sums = [position.sum_net_cents for position in positions]
     proven = None not in sums and invoice.sum_net_cents is not None
     positions_cents = sum(cents for cents in sums if cents is not None)
-    drift = not proven or positions_cents != total_cents or invoice.sum_net_cents != positions_cents
+    drift = (
+        not proven
+        or len(positions) != position_count
+        or positions_cents != total_cents
+        or invoice.sum_net_cents != positions_cents
+    )
     if drift:
         logger.warning("invoice_create_drift", invoice_id=str(invoice_id))
     return _ReadBack(sum_cents=invoice.sum_net_cents, status=invoice.status, number=invoice.invoice_number, drift=drift)

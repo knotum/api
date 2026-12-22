@@ -418,6 +418,8 @@ async def test_an_outdated_or_blocked_preview_stores_nothing_and_sends_nothing(
         ("60.01", ["30", "30.01"], True),
         ("60", ["30", "29.99"], True),
         ("60.01", ["30", "30"], True),
+        ("60", ["60"], True),
+        ("60", ["30", "30", "0"], True),
         (None, [], True),
     ],
     ids=[
@@ -425,6 +427,8 @@ async def test_an_outdated_or_blocked_preview_stores_nothing_and_sends_nothing(
         "sumNet and positions differ from the total",
         "positions differ from the total and sumNet",
         "sumNet differs from the positions and the total",
+        "a position fewer, the sums equal",
+        "a position of 0 more, the sums equal",
         "read fails",
     ],
 )
@@ -436,7 +440,8 @@ async def test_the_read_back_sum_equals_the_local_total_to_the_cent_or_sets_drif
     positions: list[str],
     drift: bool,
 ):
-    """Money rule 10 (S19): a difference of one cent, or a read-back that fails, flags the draft; it stays `created`."""
+    """Money rule 10 (S19): a difference of one cent, another number of positions than the two submitted, or a
+    read-back that fails flags the draft; it stays `created`. The number alone shows a position of 0 cents lost."""
     if sum_net is None:
         fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.ConnectError("synthetic: the read failed"))
     else:

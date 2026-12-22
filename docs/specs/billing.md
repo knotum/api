@@ -958,7 +958,9 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   transaction, so this route does not use it for its writes: the create service takes the `Database` and opens two
   short sessions with `Database.session()`, one before the call and one after.
 - **Read-back.** After a successful create the invoice and its positions are read back, and the sum of sevDesk's
-  positions is compared with `total_cents` to the cent. A difference sets `drift`; nothing is corrected silently.
+  positions is compared with `total_cents` to the cent, their number with the number submitted. A difference sets
+  `drift`; nothing is corrected silently. Fewer positions are drift also when the sums match, since a position of 0
+  cents (PD3) can be lost without a trace in them _(decided 2026-12-21)_; more are drift too, as a refresh has it.
   `getPositions` answers without `total` (Q18): a read-back that `invoice_positions` refuses, or positions whose
   sum differs from the invoice's `sumNet`, sets `drift` as well.
 - **The sevDesk request** follows today's invoices: `invoiceType` `RE`, `status` 100, `currency` `EUR`, the
@@ -2392,9 +2394,10 @@ write (`invoices.py`)._
         _The create locks its lessons before it repeats the preview, so a lesson charged before the create is
         `lesson_charged` too; `invoice_blocked` answers the other blockers._
   - [x] An outdated fingerprint is `preview_outdated`: nothing stored, nothing sent.
-  - [x] The request equals each scenario's planned request (SF5-1). _Against the scenarios as proposed: #450's
-        Decide 1 to 3 are open._
-  - [x] The read-back sum equals the local total to the cent; a difference sets `drift` (S19). _A read-back that
+  - [x] The request equals each scenario's planned request (SF5-1). _The scenarios' order, delivery
+        date and quantity form are decided (2026-12-21, #450)._
+  - [x] The read-back sum equals the local total to the cent; a difference sets `drift` (S19), and so do fewer
+        positions than submitted, also with equal sums _(decided 2026-12-21)_, and more. _A read-back that
         fails sets `drift` as well: the sum is not proven (money rule 10)._
   - [x] In `dry_run` the answer is `200` with a `PlannedDraft`; nothing is stored and nothing is sent (PD10).
   - [x] Mutation probes: without the commit before the call, with a retry, and with every non-`2xx` treated as
@@ -3315,7 +3318,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-47 $ | A lesson has at most one active charge (`uq_lesson_charge_active`), and a voided charge frees it (money rule 5). A lesson is open while it is billable, has ended and has no active charge; `GET /billable-lessons` lists every open lesson once, with its route (`invoice`, or `manual` for a payer billed by hand); a lesson with an active charge on an invoice cannot be edited (`lesson_charged`); the import never changes or deletes a lesson with a charge, a voided one included; a rate change touches no charge. | DB | SF5-3 |
 | BIL-48 $ | The invoice preview changes no row and reads sevDesk only for a selection without a blocker; the same state gives the same fingerprint, and a changed rate, duration, payer, sevDesk contact or part name another (money rule 2); every blocker of the closed list is reported at once with its lessons, `payer_changed` warns and blocks nothing, lessons of two payers are `mixed_payers`; a failed sevDesk read is `502 sevdesk_unavailable`, a refusal - no token, another account - `502 sevdesk_refused`, and neither stores anything; `SEVDESK__MODE=fake` answers from the fake client and sends nothing, and is refused with `SEVDESK__ACCOUNT=live`; the fake mode previews, creates and reads back in-process and sends nothing, and creates only on a local database (_proposed in SF6-1's PR_). | DB, Unit (integrations) | SF5-4 |
 | BIL-49 | An item of the calendar list carries the appointment's length as a lesson's minutes - `null` for an all-day entry and a length no lesson can have - and its lesson's student's name, `null` without a lesson, at a fixed number of statements per page. | DB | SF4-6 |
-| BIL-50 $ | Creating a draft commits its pending row and charges before `saveInvoice` leaves, sends it once and never again, and stores its outcome only on a row still `pending`: `failed` - charges voided - only for a `4xx` or a refusal before sending, `unknown` - charges kept - for anything else; two creates of one lesson charge it once, the other is `lesson_charged` before any call; a blocker or an outdated fingerprint - also one a change committed while the create waits for its lessons makes - stores and sends nothing, and so does a create that could not send its draft (no hour unit, no contact person), which is `sevdesk_refused`; the sum read back equals the local total to the cent, else `drift`; `dry_run` answers the planned draft and stores and sends nothing; only the create takes the `Database`. | DB, Unit | SF6-1 |
+| BIL-50 $ | Creating a draft commits its pending row and charges before `saveInvoice` leaves, sends it once and never again, and stores its outcome only on a row still `pending`: `failed` - charges voided - only for a `4xx` or a refusal before sending, `unknown` - charges kept - for anything else; two creates of one lesson charge it once, the other is `lesson_charged` before any call; a blocker or an outdated fingerprint - also one a change committed while the create waits for its lessons makes - stores and sends nothing, and so does a create that could not send its draft (no hour unit, no contact person), which is `sevdesk_refused`; the sum read back equals the local total to the cent and the number of positions the one submitted, else `drift`; `dry_run` answers the planned draft and stores and sends nothing; only the create takes the `Database`. | DB, Unit | SF6-1 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
 - **BIL-20 changes with SF6-8:** the client's writes are `saveInvoice` and the one send call; nothing cancels,
