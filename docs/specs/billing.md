@@ -925,8 +925,9 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   would have; it stores nothing (knotum Site's ask A-B5). With `lesson_id` it quotes an edit: what `PATCH
   /lessons/{lesson_id}` with these values would leave the lesson at, by the write's own rules
   ([Corrections](#credit-accounts)). The own rate is then read as the `PATCH` reads it - omitted it stays, `null` clears
-  it -, and a change the `PATCH` would refuse answers its error - except `lesson_already_exists`, which only the write
-  answers: a start at which the student already has a lesson is quoted; an unchanged charged lesson answers its frozen
+  it -, and a change the `PATCH` would refuse answers its error - except `lesson_already_exists` and, from SF2-8,
+  `lesson_not_started`, which only the write answers: a start at which the student already has a lesson is quoted, and
+  so is a `held` lesson moved ahead, with `holdable` `false`; an unchanged charged lesson answers its frozen
   price (_added 2026-12-21_). From SF2-8 it answers `holdable`: whether a lesson with the sent `starts_at` can be ticked
   at the request's time (decision AO). The amount shown in mockup A4 and in A2's "edit lesson" popover is this answer
   and is never sent back: an own rate (PD3) is the only override, set as a rate, never as an amount - PD3 rejected an

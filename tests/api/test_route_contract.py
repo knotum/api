@@ -192,6 +192,7 @@ NOT_QUARTER_HOUR: Error = (
     "rate_not_quarter_hour",
     "A rate must be at least 0 cents per hour and divisible by 4",
 )
+MIXED_PAYERS = "The lessons or positions do not all belong to the payer billed"
 NOT_STARTED = "A lesson can be held only from 30 minutes before its start"
 LESSON_NOT_STARTED: Error = (billing.LessonNotStartedError(INTERNAL), 422, "lesson_not_started", NOT_STARTED)
 LESSON_EXISTS: Error = (
@@ -625,7 +626,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/billing/invoices/preview"): _billing(
         "preview.preview_invoice",
         LESSON_NOT_FOUND,
-        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", "The lessons belong to more than one payer"),
+        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", MIXED_PAYERS),
         SEVDESK_UNAVAILABLE,
         SEVDESK_REFUSED,
         scope=Scope.BILLING_READ,
@@ -634,7 +635,7 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/api/v1/billing/invoices"): _billing(
         "invoice_create.create_invoice",
         LESSON_NOT_FOUND,
-        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", "The lessons belong to more than one payer"),
+        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", MIXED_PAYERS),
         (
             billing.InvoiceBlockedError(INTERNAL),
             422,
@@ -761,7 +762,7 @@ ROUTES: dict[tuple[str, str], Route] = {
         "topups.preview_topup",
         PREPAID_ACCOUNT_NOT_FOUND,
         PREPAID_ACCOUNT_CLOSED,
-        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", "The lessons belong to more than one payer"),
+        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", MIXED_PAYERS),
         TOPUP_AMOUNT_OUT_OF_RANGE,
         SEVDESK_UNAVAILABLE,
         SEVDESK_REFUSED,
@@ -772,7 +773,7 @@ ROUTES: dict[tuple[str, str], Route] = {
         "topups.create_topup",
         PREPAID_ACCOUNT_NOT_FOUND,
         PREPAID_ACCOUNT_CLOSED,
-        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", "The lessons belong to more than one payer"),
+        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", MIXED_PAYERS),
         TOPUP_AMOUNT_OUT_OF_RANGE,
         (
             billing.InvoiceBlockedError(INTERNAL),

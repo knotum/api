@@ -1167,9 +1167,10 @@ class InvoiceResponse(ApiModel):
     """sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the
     maintainer checks the draft in sevDesk. Never on an issued top-up: `sevdesk_amount_differs` takes its place."""
     sevdesk_amount_differs: bool
-    """An issued top-up whose credit differs from the gross sum sevDesk last reported - or that has no credit, its
-    account having closed before sevDesk issued it: `accept-sevdesk-amount` rebooks the credit with the sum sevDesk
-    shows. `false` for any other invoice."""
+    """An issued top-up whose credit differs from the gross sum sevDesk last reported, or that has no credit:
+    `accept-sevdesk-amount` books the sum sevDesk shows, except on a closed account. A top-up has none when sevDesk
+    reported it with a sum of 0 or cancelled at first - a cancelled one is settled with `mark-cancelled` -, or when its
+    account closed before the issue. `false` for any other invoice."""
     unpaid_over_14_days: bool
     """A top-up still owed - display state `open`, `partly_paid` or `overdue` - more than 14 days after its invoice
     date. `false` for any other invoice."""
@@ -1693,7 +1694,8 @@ class PayerBlockResponse(ApiModel):
     """The students of the block's lessons, by name."""
     lesson_ids: list[uuid.UUID]
     """IDs of the open lessons, by start: what `GET /billable-lessons?lesson_id=...` reads and
-    `POST /invoices/preview` previews."""
+    `POST /invoices/preview` previews. A block may hold more than the 100 lessons these take at once: read it in
+    parts, and bill one of the route `invoice` in parts too, each an invoice of its own."""
     lesson_count: int
     """The number of `lesson_ids`."""
     total_cents: int
@@ -1832,7 +1834,8 @@ class PrepaidAccountResponse(ApiModel):
     top-up of the account accepts. A student with a second payer is not listed."""
     topup_pending: bool
     """A top-up of the account carries no credit yet: one in state `pending`, `created` or `unknown`. Its credit is
-    posted once sevDesk issued it."""
+    posted by the refresh that first reads it issued with a sum; one that waits for `accept-sevdesk-amount` instead is
+    not counted here."""
     low_credit: bool
     """The hint to remind the family of a top-up: the balance is one hour or less at the highest rate valid today in
     `Europe/Berlin` among `students` (the default rate for a student without one, and without students). Never while a

@@ -389,7 +389,7 @@ async def test_lessons_of_two_payers_are_mixed_payers_and_an_unknown_lesson_is_n
 
     assert (mixed.status_code, mixed.json()) == (
         422,
-        {"detail": "The lessons belong to more than one payer", "code": "mixed_payers"},
+        {"detail": "The lessons or positions do not all belong to the payer billed", "code": "mixed_payers"},
     )
     assert (unknown.status_code, unknown.json()["code"]) == (404, "lesson_not_found")
     assert fake.sent() == []

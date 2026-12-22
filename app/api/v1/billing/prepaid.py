@@ -235,7 +235,9 @@ async def close_prepaid_account(
     """Close a credit account at balance 0. While a lesson after today in `Europe/Berlin` is charged to it, the close
     is `prepaid_account_charged_ahead`: untick the lesson, or wait for its day. While a top-up of it is `pending`,
     `created` or `unknown`, it is `prepaid_account_topup_outstanding`: issue it in sevDesk and refresh it, discard it,
-    or reconcile it; an issued, cancelled, failed or discarded one never blocks. Any balance other than 0 is
+    or reconcile it. So it is while the credit of an issued one waits for `accept-sevdesk-amount`: accept
+    it, or refresh the invoice if the accept is refused. Any other issued, cancelled, failed or discarded one never
+    blocks. Any balance other than 0 is
     `prepaid_account_not_settled`: settle it with an adjustment or, a minus, with a top-up. `closed_on` becomes today -
     tomorrow if a lesson of today is charged - or the day the account opens, if that is later. From then on the
     payer's lessons go to the invoice, those found later inside the closed window included, and a new account may open
