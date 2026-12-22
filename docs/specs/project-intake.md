@@ -7,10 +7,8 @@
 > Tests deleted on 2026-12-05 ([`test-budget.md`](test-budget.md), B1): `test_triage_workflow.py` is gone with no
 > replacement (a broken workflow fails CI by itself); the slices below name the files they had then.
 > Tracking: [#127](https://github.com/knotum/api/issues/127)
-> Platform arc (the knotum API first, then knotum Site and knotum Bot), same shape as
-> [`release-flow.md`](release-flow.md): written here because the knotum API is the first adopter; the **platform
-> contract** below is what the other repos copy.
 > This spec is also the decision record (no separate ADR).
+> **Amended 2026-12-18** — The [shared platform contract](https://github.com/knotum/workflows/blob/main/docs/specs/project-intake.md) moved beside its workflow.
 
 ## Problem statement
 
@@ -88,27 +86,10 @@ An item that is forgotten is simply missing from the board, and nothing notices.
 
 ## Platform contract
 
-Identical in every adopting repo:
+See [the current contract in knotum/workflows](https://github.com/knotum/workflows/blob/main/docs/specs/project-intake.md).
 
-- **Workflow:** the work is `triage.yml` in [`knotum/workflows`][workflows]: jobs `board`, `assign-author`
-  and `issue-type`, top-level `permissions: {}`, every action pinned by full SHA with a version comment
-  (Renovate keeps them current). Its workflow-level `env` holds `PROJECT_URL`
-  (`https://github.com/orgs/knotum/projects/1`) and `MODULE: ${{ vars.PROJECT_MODULE }}`.
-- **Caller:** `.github/workflows/triage.yml` in every repo - **identical in every repo**: the triggers of
-  decision E, top-level `permissions: {}`, one job that calls the shared workflow `@v1` with `secrets: inherit`
-  and grants `issues: write` and `pull-requests: write` (a called workflow only gets the permissions its caller
-  grants; decision D needs these two). The README of the shared repo has the file to copy.
-- **Repository variable `PROJECT_MODULE`:** the repo's option of the project field *Module* - `forge`, `site`,
-  `bot`. The only thing that differs between the repos.
-- **Project fields the workflow relies on, by name:** *Module* (single select) and *Iteration* (iteration).
-- **Org-level (existing):** variable `RELEASE_APP_CLIENT_ID`, secret `RELEASE_APP_PRIVATE_KEY`.
-- **App `knotum-automation`:** installed on the repo, with the organization permission *Projects: read and
-  write* accepted on the org installation.
-- **Hygiene for a trigger with secrets:** the workflow never checks out code and never interpolates event data into
-  a script. Values from the event (number, author login) reach `run:` steps through `env:` only. The shared
-  repo guards this with its tests ([`test_workflows.py`][workflows-tests]); each repo
-  guards that its `triage.yml` stays a caller - no steps of its own - with a test next to its other config tests
-  (knotum API: [`test_triage_workflow.py`](../../tests/test_triage_workflow.py)).
+The API keeps a [thin caller](../../.github/workflows/triage.yml). The decisions and probes here
+record its adoption. Historical names and board observations below describe those runs.
 
 ## Verified behavior
 
