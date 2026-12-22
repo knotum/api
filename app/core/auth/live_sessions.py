@@ -1,7 +1,8 @@
 """Which sessions are live: neither revoked nor expired (user-authentication spec, decision L).
 
 An access token is trusted without asking the database, so it outlives its session by up to its own lifetime. The
-self-service guard is the one exception: ``require_password_login`` in ``dependencies.py`` asks ``is_live_session``.
+self-service is the one exception: ``require_password_login`` in ``dependencies.py`` asks ``is_live_session``, and its
+writes ask again with the row locked (``app/services/auth/self_service.py``).
 """
 
 import uuid

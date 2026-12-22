@@ -440,11 +440,13 @@ neither revoked nor expired. If not, the answer is the `401` of an invalid token
 `Invalid authentication credentials`, `WWW-Authenticate`; log reason `session_ended`): a dead session is a failed
 authentication, not a missing right (`403`), and a client treats it like an expired token - it refreshes, gets
 `invalid_grant` and logs the person out. The guard runs before the route, so a dead session is neither verified nor
-counted nor audited. The two writes ask again after locking the account row. A password change, a reset, a disabling,
-the end of a session under `/me/sessions` and `DELETE /auth/users/{user_id}/sessions` take the same lock before they
-end sessions, so a request that waited for one of them finds its session ended, changes nothing and is the same `401`.
-A disabled or deleted account has no live session and so needs no error of its own. `GET /auth/me` answers from the
-token alone, as before; every other route keeps trusting the access token for its 15 minutes.
+counted nor audited. The two writes ask again with the account row and then the session row locked, by the clock after
+the wait for the account. A password change, a reset, a disabling, the end of a session under `/me/sessions` and
+`DELETE /auth/users/{user_id}/sessions` hold the account's lock when they end sessions, a logout and a reused refresh
+token the session's. So a write whose session ends while it runs changes nothing and is the same `401` (log reason
+included), and a logout that comes later waits for the write. The lock order is account, session, client secret; no path
+waits for an account while it holds a session. A disabled or deleted account has no live session and so needs no error
+of its own. `GET /auth/me` answers from the token alone, as before; every other route keeps trusting the access token for its 15 minutes.
 
 **Changing the password (decisions S and T).** `POST /auth/me/password` with `{current_password, new_password}`,
 `change_password` in [`self_service.py`](../../app/services/auth/self_service.py), in this order:
@@ -455,14 +457,14 @@ token alone, as before; every other route keeps trusting the access token for it
    `dummy_password_hash()`, write `password.change_denied`, return `invalid_current_password`. The counter does not
    move.
 4. Verify the current password before the row lock, as the login does.
-5. Lock the row and ask for the caller's live session again: if it ended meanwhile, the answer is the `401`, whether
-   the password was right or wrong, and nothing is counted. A status, lock or hash that changed since step 2 is the
-   same `invalid_current_password`, and the verification counts for nothing. A wrong password counts exactly like a wrong login (`count_failed_login` in
-   [`accounts.py`](../../app/services/auth/accounts.py)): `failed_login_count` rises, from
-   `login_lockout_threshold` on `locked_until` is set, and `password.change_denied` is written - all returned, not
+5. Lock the account row and the caller's session row: if the session is no longer live, the answer is the `401`,
+   whether the password was right or wrong, and nothing is counted. A lock or hash that changed since step 2 is the same
+   `invalid_current_password`, and the verification counts for nothing. A wrong password counts exactly like a wrong
+   login (`count_failed_login` in [`accounts.py`](../../app/services/auth/accounts.py)): `failed_login_count` rises,
+   from `login_lockout_threshold` on `locked_until` is set, and `password.change_denied` is written - all returned, not
    raised, so they commit.
-6. Only now hash the new password - under the lock, on a real change only - so that every refusal above costs exactly
-   one verification whether the password was right or wrong, and its timing tells nothing. Store the hash, clear
+6. Only now hash the new password - under the lock, on a real change only - so that every refusal of steps 3 to 5 costs
+   exactly one verification whether the password was right or wrong, and its timing tells nothing. Store the hash, clear
    counter and lock, write `password.set` ("Changed the password by user:<id>."), revoke every
    other live session (`password_change`, one `session.revoked` entry when there was one) and invalidate the
    account's unused invitations and resets (`PASSWORD_PURPOSES`). The caller's session stays and keeps refreshing;
@@ -914,9 +916,9 @@ exchange, Discord links, the retirement of the grant engine and the change signa
   `password_reset_expire_hours` drops to 1.
 - **P1-2 - Self-service** ([Self-service](#self-service-p1-2), [#158](https://github.com/knotum/api/issues/158)).
   - _Technique:_ `require_user`, `require_password_login`, `require_password_login_scopes` and `PasswordCaller` in
-    `app/core/auth/`, with `live_sessions.py` (`live_sessions_of`, `is_live_session`); `change_password`, `list_own_sessions` and `revoke_own_session` in
-    `app/services/auth/self_service.py`; `count_failed_login` moves from `tokens.py` to `accounts.py`;
-    `revoke_sessions` takes `except_session_id`; `SessionRevokedReason.PASSWORD_CHANGE`,
+    `app/core/auth/`, with `live_sessions.py` (`live_sessions_of`, `is_live_session`); `change_password`,
+    `list_own_sessions` and `revoke_own_session` in `app/services/auth/self_service.py`; `count_failed_login` moves from
+    `tokens.py` to `accounts.py`; `revoke_sessions` takes `except_session_id`; `SessionRevokedReason.PASSWORD_CHANGE`,
     `AuditEventType.PASSWORD_CHANGE_DENIED`, `UserSessionNotFoundError`, `INVALID_CURRENT_PASSWORD`; the three
     routes in [`me.py`](../../app/api/v1/auth/me.py) with `PasswordChangeRequest` and `UserSessionListItem`. No
     migration: `revoked_reason` and `event_type` are text.

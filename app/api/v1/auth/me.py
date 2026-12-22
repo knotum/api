@@ -4,12 +4,13 @@ and sessions (user-authentication spec, "Self-service")."""
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Path, status
+from fastapi import APIRouter, Path, Request, status
 from fastapi.responses import JSONResponse
 
 from app.api.v1.common import DBSession, Page, PageQuery, error_responses
 from app.core.auth import Principal
 from app.core.auth.dependencies import AuthConfig, require_scopes
+from app.core.logging import bind_request_log_context
 from app.services.auth import self_service
 from app.services.auth.errors import UserSessionNotFoundError, WeakPasswordError
 from app.services.auth.results import SelfServiceDenial
@@ -46,7 +47,7 @@ async def get_me(principal: AnyPrincipal) -> MeResponse:
     responses=error_responses(INVALID_CURRENT_PASSWORD, WeakPasswordError),
 )
 async def change_my_password(
-    request: PasswordChangeRequest, session: DBSession, settings: AuthConfig, caller: AccountOwner
+    request: Request, body: PasswordChangeRequest, session: DBSession, settings: AuthConfig, caller: AccountOwner
 ) -> JSONResponse | None:
     """Change the caller's password; it needs the current one and a token from a password login.
 
@@ -59,11 +60,10 @@ async def change_my_password(
         session,
         settings,
         caller=caller,
-        current_password=request.current_password,
-        new_password=request.new_password,
+        current_password=body.current_password,
+        new_password=body.new_password,
     )
-    # Returned, not raised: the counted failure and its audit entry must commit.
-    return _DENIALS[denial].response() if denial is not None else None
+    return _refuse(request, denial) if denial is not None else None
 
 
 @router.get("/me/sessions")
@@ -86,11 +86,21 @@ async def list_my_sessions(params: PageQuery, session: DBSession, caller: Accoun
     response_model=None,
     responses=error_responses(UserSessionNotFoundError),
 )
-async def revoke_my_session(session_id: SessionId, session: DBSession, caller: AccountOwner) -> JSONResponse | None:
+async def revoke_my_session(
+    request: Request, session_id: SessionId, session: DBSession, caller: AccountOwner
+) -> JSONResponse | None:
     """End one of the caller's live sessions, the current one included, so its refresh token stops working.
 
     Its access tokens are refused here at once - a `401` on every route of the caller's password and sessions - and
     live out their short lifetime elsewhere. A session of another person answers like an unknown one.
     """
     denial = await self_service.revoke_own_session(session, caller=caller, session_id=session_id)
-    return _DENIALS[denial].response() if denial is not None else None
+    return _refuse(request, denial) if denial is not None else None
+
+
+def _refuse(request: Request, denial: SelfServiceDenial) -> JSONResponse:
+    """Answer a refused write. Returned, not raised: a counted failure and its audit entry must commit."""
+    if denial is SelfServiceDenial.SESSION_ENDED:
+        # The guard's reason for the same answer: the session ended a moment later.
+        bind_request_log_context(request, auth_reason="session_ended")
+    return _DENIALS[denial].response()

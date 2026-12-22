@@ -40,6 +40,7 @@ from app.services.auth.errors import (
     UserSessionNotFoundError,
     WeakPasswordError,
 )
+from app.services.auth.results import SelfServiceDenial
 from app.services.billing import errors as billing
 from app.services.calendar.errors import MailboxAlreadyExistsError, MailboxNotFoundError
 from app.services.crm import errors as crm
@@ -616,6 +617,12 @@ def _operations() -> dict[tuple[str, str], dict[str, Any]]:
     }
 
 
+@pytest.fixture(autouse=True)
+def live_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The caller's session is live: without a database the self-service guard cannot ask for it."""
+    monkeypatch.setattr(auth_dependencies, "is_live_session", _answers(True))
+
+
 @pytest.mark.parametrize("key", sorted(ROUTES.keys() | (_app_routes() - HIDDEN)), ids=" ".join)
 async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(key: tuple[str, str], monkeypatch):
     method, template = key
@@ -643,14 +650,20 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
             assert (response.status_code, response.json()) == (403, FORBIDDEN)
 
         if route.person_only:
-            monkeypatch.setattr(auth_dependencies, "is_live_session", _answers(False))
-            response = await client.request(method, path, json=route.json, headers=_caller(route))
-            assert (response.status_code, response.json()) == (
-                401,
-                {"detail": "Invalid authentication credentials", "code": "unauthorized"},
-            )
-            assert response.headers["www-authenticate"] == _challenge(route)
-            monkeypatch.setattr(auth_dependencies, "is_live_session", _answers(True))
+            # The session has ended before the request, then while it runs: one answer.
+            answers = []
+            with monkeypatch.context() as patch:
+                patch.setattr(auth_dependencies, "is_live_session", _answers(False))
+                answers.append(await client.request(method, path, json=route.json, headers=_caller(route)))
+            if route.stub is not None:
+                monkeypatch.setattr(route.stub, _answers(SelfServiceDenial.SESSION_ENDED))
+                answers.append(await client.request(method, path, json=route.json, headers=_caller(route)))
+            for response in answers:
+                assert (response.status_code, response.json()) == (
+                    401,
+                    {"detail": "Invalid authentication credentials", "code": "unauthorized"},
+                )
+                assert response.headers["www-authenticate"] == _challenge(route)
 
         if route.stub is not None:
             monkeypatch.setattr(route.stub, _raises(HTTPException(status_code=418)))
