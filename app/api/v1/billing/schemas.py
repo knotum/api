@@ -91,10 +91,6 @@ def _in_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-Instant = Annotated[AwareDatetime, AfterValidator(_in_utc)]
-"""An instant with its offset, read in UTC; one a datetime cannot hold in UTC is a `422`, not a 500."""
-
-
 def _whole_minute(value: datetime) -> datetime:
     """A start on the minute: one with seconds would escape `uq_lesson_student_start` - `16:00:30` beside `16:00`."""
     if not is_on_the_minute(value):
@@ -500,6 +496,10 @@ class LessonQuote(ApiModel):
     route: LessonRoute
     """The path the lesson would take, not being charged: `prepaid` when the payer's open credit account was opened on
     or before the lesson's day in `Europe/Berlin`, else `manual` when the payer is billed by hand, else `invoice`."""
+    holdable: bool
+    """Whether a lesson with the sent `starts_at` can be `held` at the request's time: it starts at most 30 minutes
+    later, exactly 30 minutes included, or has started. While `false`, a write that would leave it `held` is
+    `lesson_not_started`."""
 
     @classmethod
     def from_model(cls, quote: Quote) -> Self:
@@ -510,6 +510,7 @@ class LessonQuote(ApiModel):
             payer_id=quote.payer_id,
             payer_name=quote.payer_name,
             route=quote.route,
+            holdable=quote.holdable,
         )
 
 

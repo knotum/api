@@ -11,11 +11,12 @@ from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, assert_never
+from typing import Any, assert_never, overload
 
 from sqlalchemy import ColumnElement, Interval, func, select, type_coerce, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.db.integrity import violated_constraint
 from app.core.db.models import (
@@ -47,7 +48,8 @@ _UNIQUE_START = "uq_lesson_student_start"
 
 HELD_WINDOW = timedelta(minutes=30)
 """How long before its start a lesson may be ticked (billing spec, decision AO, SF2-8): a person's write that leaves a
-lesson ``held`` while its start is further ahead of the request's time is ``LessonNotStartedError``. Every route that
+lesson ``held`` while its start is further ahead of the request's time is ``LessonNotStartedError``. ``is_holdable`` is
+the one rule: of that refusal, of the list's filter ``holdable`` and of the quote's ``holdable``. Every route that
 writes a lesson for a person passes the request's time as ``now`` to ``create_lesson`` and ``update_lesson``;
 ``now=None`` skips the check, for the writers that never tick ahead (the import, ``assign_event``, ``seed-demo``)."""
 
@@ -162,6 +164,8 @@ class Quote:
     student has several (ambiguous)."""
     payer_name: str | None
     route: LessonRoute
+    holdable: bool
+    """Whether the lesson could be ticked at the request's time (``is_holdable``)."""
 
 
 async def quote_lesson(
@@ -173,9 +177,11 @@ async def quote_lesson(
     rate_cents_per_hour: int | None | Unset = UNSET,
     lesson_id: uuid.UUID | None = None,
     default_cents_per_hour: int,
+    now: datetime,
 ) -> Quote:
     """Quote a lesson of the student at ``starts_at`` for ``minutes``, with its own rate if given: the price, payer
-    and route a lesson added now would have, through the functions of the read and the preview. Reads only.
+    and route a lesson added now would have, through the functions of the read and the preview, and whether it could be
+    ticked at ``now``, the request's time. Reads only.
 
     With ``lesson_id``, what ``update_lesson`` with these fields would leave that lesson at, through the write's own
     rules (``_changed``, ``_reprices``, ``_resolves_payer``, ``price_after_edit``): ``UNSET`` keeps the stored own rate,
@@ -225,6 +231,7 @@ async def quote_lesson(
         payer_id=payer_id,
         payer_name=names.get(payer_id) if payer_id is not None else None,
         route=payers.route_lesson(payer_id, berlin_day(starts_at), await payers.route_marks(session, [payer_id])),
+        holdable=is_holdable(starts_at, now),
     )
 
 
@@ -246,7 +253,7 @@ async def list_lessons(
     billable: bool | None = None,
     ended: bool | None = None,
     confirmed: bool | None = None,
-    starts_before: datetime | None = None,
+    holdable: bool | None = None,
     now: datetime | None = None,
 ) -> tuple[list[Lesson], int]:
     """Return one page of lessons by start, plus the size of the filtered set (``lesson_filters``).
@@ -262,7 +269,7 @@ async def list_lessons(
         billable=billable,
         ended=ended,
         confirmed=confirmed,
-        starts_before=starts_before,
+        holdable=holdable,
         now=now,
     )
     total = await session.scalar(select(func.count()).select_from(Lesson).where(*filters))
@@ -282,16 +289,16 @@ def lesson_filters(
     billable: bool | None = None,
     ended: bool | None = None,
     confirmed: bool | None = None,
-    starts_before: datetime | None = None,
+    holdable: bool | None = None,
     now: datetime | None = None,
 ) -> list[ColumnElement[bool]]:
     """The conditions of ``GET /lessons``' filters; ``None`` filters nothing.
 
     ``from_day`` and ``to_day`` are Berlin days, both included. ``ended`` compares a lesson's end with ``now``, the
     request's time: a lesson that ends at ``now`` has ended. ``payer_id`` is the stored payer (PD1).
-    ``ended=True, confirmed=False`` is "not confirmed yet" (decision AA). ``starts_before`` keeps the lessons that
-    start at that instant or earlier: with ``now + HELD_WINDOW`` and ``confirmed=False`` it lists the lessons that may
-    be ticked and nobody decided (decision AO).
+    ``ended=True, confirmed=False`` is "not confirmed yet" (decision AA). ``holdable`` keeps the lessons whose start
+    lets them be ticked at ``now`` (``True``, ``is_holdable``) or not yet (``False``), whatever their status; with
+    ``confirmed=False`` it lists the lessons that may be ticked and nobody decided (decision AO).
     """
     filters: list[ColumnElement[bool]] = []
     if from_day is not None:
@@ -312,8 +319,11 @@ def lesson_filters(
         filters.append(lesson_end() <= now if ended else lesson_end() > now)
     if confirmed is not None:
         filters.append(Lesson.confirmed_at.is_not(None) if confirmed else Lesson.confirmed_at.is_(None))
-    if starts_before is not None:
-        filters.append(Lesson.starts_at <= starts_before)
+    if holdable is not None:
+        if now is None:
+            raise ValueError("holdable needs the request's time")
+        may_be_held = is_holdable(Lesson.starts_at, now)
+        filters.append(may_be_held if holdable else ~may_be_held)
     return filters
 
 
@@ -652,12 +662,22 @@ def minutes_before(starts_at: datetime, cancelled_at: datetime | None) -> int | 
     return (starts_at.astimezone(UTC) - cancelled_at.astimezone(UTC)) // timedelta(minutes=1)
 
 
+@overload
+def is_holdable(starts_at: datetime, now: datetime) -> bool: ...
+@overload
+def is_holdable(starts_at: InstrumentedAttribute[datetime], now: datetime) -> ColumnElement[bool]: ...
+def is_holdable(starts_at: datetime | InstrumentedAttribute[datetime], now: datetime) -> bool | ColumnElement[bool]:
+    """Whether a lesson that starts at ``starts_at`` may be ticked at ``now`` (decision AO): it starts at most
+    ``HELD_WINDOW`` later, exactly that included, or has started. One comparison for a datetime and for the column."""
+    return starts_at <= now + HELD_WINDOW
+
+
 def require_started(status: LessonStatus, starts_at: datetime, *, now: datetime | None) -> None:
     """Refuse a lesson that would be ``held`` while it starts more than ``HELD_WINDOW`` after ``now`` (decision AO):
-    a lesson is ticked once it is about to start, not ahead. A lesson that starts exactly ``HELD_WINDOW`` later may be
-    ticked. ``None`` checks nothing: only a person's write passes the request's time - the import never ticks, and a
-    cancellation is never refused for its time."""
-    if now is not None and status == LessonStatus.HELD and starts_at - now > HELD_WINDOW:
+    a lesson is ticked once it is about to start, not ahead (``is_holdable``). ``None`` checks nothing: only a
+    person's write passes the request's time - the import never ticks, and a cancellation is never refused for its
+    time."""
+    if now is not None and status == LessonStatus.HELD and not is_holdable(starts_at, now):
         raise LessonNotStartedError("held more than HELD_WINDOW before the start")
 
 

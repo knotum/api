@@ -391,15 +391,15 @@ Lessons are central data: the knotum API knows which lessons took place, for who
 writes `billing:write`, and the payment-request lookup `billing:payment:read` - an `application` grant of the
 payment page's client, in no role and never vouched.
 
-- **A lesson's life.** A lesson starts `planned`; the tick (`PATCH /billing/lessons/{lesson_id}`, `status: held`)
-  makes it billable. Entering a status sets its default `billable` - only `held` is billable by itself, a
-  `cancelled` one only after the maintainer switches it on - and a `billable` sent along wins; `billable` on a
-  `planned` or `not_held` lesson is `lesson_not_billable` (`billable_after` in `lessons.py`), so
-  `ck_lesson_billable_status` never answers. A `PATCH` locks the lesson first. A lesson is `held` only from
-  `HELD_WINDOW` (30 minutes) before its start (decision AO): `POST` and `PATCH` pass the request's time as `now`,
-  and `require_started` answers a write that would leave a later lesson `held` with `lesson_not_started` before
-  anything is stored or charged; the cancellation route, the import, `assign_event` and `seed-demo` pass none. `starts_before` on
-  `GET /billing/lessons` lists the lessons starting at that instant or earlier.
+- **A lesson's life.** A lesson starts `planned`; the tick (`PATCH /billing/lessons/{lesson_id}`, `status: held`) makes
+  it billable. Entering a status sets its default `billable` - only `held` is billable by itself, a `cancelled` one only
+  after the maintainer switches it on - and a `billable` sent along wins; `billable` on a `planned` or `not_held` lesson
+  is `lesson_not_billable` (`billable_after` in `lessons.py`), so `ck_lesson_billable_status` never answers. A `PATCH`
+  locks the lesson first. A lesson is `held` only from `HELD_WINDOW` (30 minutes) before its start (decision AO): `POST`
+  and `PATCH` pass the request's time as `now`, and `require_started` answers a write that would leave a later lesson
+  `held` with `lesson_not_started` before anything is stored or charged; the cancellation route, the import,
+  `assign_event` and `seed-demo` pass none. `is_holdable` is that one comparison: `holdable` on `GET /billing/lessons`
+  filters by it and the quote answers it, both at the request's time, so no client knows the window.
 - **Cancellations.** `PUT /billing/lessons/{lesson_id}/cancellation` records who cancelled, when and through which
   channel, and an optional closed `reason` only on a `cancelled` lesson, with the status and `billable` in one write
   (`record_cancellation` in `lessons.py`); `billable` is only what is sent. `CancellationRequest` checks the table of
@@ -557,11 +557,11 @@ payment page's client, in no role and never vouched.
   `own_rate_cents_per_hour` - what the writes' `rate_cents_per_hour` sets -, the route - the path the lesson takes while
   it has no active charge; a charged lesson's `invoice_id` or `prepaid_account_id` says where it was billed - and the
   active charge's `invoice_id` or `prepaid_account_id`. `POST /billing/lessons/quote` (`quote_lesson`, `billing:read`)
-  prices a lesson not yet added the same way, with the payer the CRM resolves now and its route - with `lesson_id`, what
-  `update_lesson` would leave that lesson at, by the write's own rules (`_reprices`, `price_after_edit` in
-  `prepaid.py`); the cancellation preview takes the lesson read's amount. None of them stores anything or calls sevDesk.
-  `GET /billing/subjects` pages the labels of `part_ids` - the configuration the preview checks `subject_without_part`
-  against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
+  prices a lesson not yet added the same way, with the payer the CRM resolves now, its route and whether it could be
+  ticked now (`holdable`) - with `lesson_id`, what `update_lesson` would leave that lesson at, by the write's own rules
+  (`_reprices`, `price_after_edit` in `prepaid.py`); the cancellation preview takes the lesson read's amount. None of
+  them stores anything or calls sevDesk. `GET /billing/subjects` pages the labels of `part_ids` - the configuration the
+  preview checks `subject_without_part` against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its
   one writer, called by the import job and the refresh job for every configured run and by `POST

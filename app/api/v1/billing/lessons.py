@@ -48,7 +48,7 @@ async def list_lessons(params: LessonListQuery, session: DBSession, settings: Bi
         billable=params.billable,
         ended=params.ended,
         confirmed=params.confirmed,
-        starts_before=params.starts_before,
+        holdable=params.holdable,
         now=datetime.now(UTC),
     )
     reads = await lessons_service.lesson_reads(
@@ -195,8 +195,9 @@ async def preview_cancellation(
 )
 async def quote_lesson(request: LessonQuoteRequest, session: DBSession, settings: BillingConfig) -> LessonQuote:
     """What a lesson would have, were it added now: its rate with its source, its amount, the payer as the CRM
-    resolves it now and its route - through the rules of the lesson reads and the invoice preview. Stores nothing
-    and calls no sevDesk. The amount is shown, never sent back: an own rate is the only override.
+    resolves it now, its route - through the rules of the lesson reads and the invoice preview - and whether it could
+    be `held` now. Stores nothing and calls no sevDesk. The amount is shown, never sent back: an own rate is the only
+    override.
 
     With `lesson_id` it answers what `PATCH /lessons/{lesson_id}` with the same values would leave that lesson at: a
     lesson charged to a credit account keeps the charge's rate for new minutes and takes the rate valid now for a new
@@ -205,6 +206,9 @@ async def quote_lesson(request: LessonQuoteRequest, session: DBSession, settings
     answers the price frozen on its charge. Only `lesson_already_exists` is the `PATCH`'s alone: a start at which the
     student already has a lesson is quoted."""
     quote = await lessons_service.quote_lesson(
-        session, default_cents_per_hour=settings.default_rate_cents_per_hour, **request.model_dump()
+        session,
+        default_cents_per_hour=settings.default_rate_cents_per_hour,
+        now=datetime.now(UTC),
+        **request.model_dump(),
     )
     return LessonQuote.from_model(quote)
