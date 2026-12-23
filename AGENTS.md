@@ -16,7 +16,7 @@ commands, conventions and working rules; the _why_ lives in [`docs/`](docs/). "T
 | call another system | [`app/integrations/AGENTS.md`](app/integrations/AGENTS.md); the layer in `ARCHITECTURE.md` |
 | touch the database | [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md); schemas `core`, `ext`, `auth`, `system`, `billing`, `calendar` |
 | add or change an endpoint | [`api-conventions.md`](docs/specs/api-conventions.md), ADR 0006 |
-| pick up, open or hand back work | [shared workflow][workflow]: issues, the board, a PR's open questions |
+| pick up, open or hand back work | [shared workflow][workflow]: issues, their status, a PR's open questions |
 | brief an agent or write a handoff | [agent work guide][agent-work] |
 | need the services' `UNSET` sentinel | `app/core/unset.py` |
 | write a test | [`docs/testing.md`](docs/testing.md): the contract a test guards, and its layer; `tests/`: `api/`, `auth/`, `db/` (Postgres, `@pytest.mark.db`; `db/crm/`, `db/auth/`, `db/billing/`, `db/jobs/`, `db/calendar/`), `workers/`, `scripts/`, `integrations/` (`httpx.MockTransport`), `contract/` (`@pytest.mark.contract`, sevDesk trial only) |
@@ -138,8 +138,8 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 - **The plan lives in specs** (`docs/specs/`): a larger arc starts with its spec, code follows; one PR per slice,
   ticking its own boxes; a lasting decision goes into the spec or an ADR.
 - Follow the [shared workflow][workflow]. Work only on Tasks the maintainer assigned in the session.
-  When starting a task, mark it _In progress_ if it is on the board and still _Todo_. Stack unblocked tasks and
-  restack after merges.
+  The issue status counts, the project only mirrors it: a linked draft PR sets _In progress_; set it on the issue
+  by hand when starting a task without a PR. Stack unblocked tasks and restack after merges.
   The maintainer sets priority, marks PRs ready for review, merges and closes Features.
 - Keep open questions under _Decisions_ in the draft PR with `needs-answers`. Flag choices about money,
   legal texts or what families see for the maintainer. Start every agent comment with `<!-- agent -->` under the shared login.

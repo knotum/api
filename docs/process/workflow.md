@@ -6,9 +6,9 @@ See the [shared workflow guide](https://github.com/knotum/.github/blob/main/docs
 
 [Read this section in the shared guide](https://github.com/knotum/.github/blob/main/docs/workflow.md#issues).
 
-## The board
+## Status
 
-[Read this section in the shared guide](https://github.com/knotum/.github/blob/main/docs/workflow.md#the-board).
+[Read this section in the shared guide](https://github.com/knotum/.github/blob/main/docs/workflow.md#status).
 
 ## Flow
 
