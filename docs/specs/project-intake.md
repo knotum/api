@@ -1,4 +1,4 @@
-# Spec: Project intake (issues and PRs land on the board with module, assignee and the iteration they closed in)
+# Spec: Project intake (issues and PRs land on the board with module and the iteration they closed in, PRs with an assignee)
 
 > Status: In progress - P0-0, P0-1 (#128) and P0-1a (#130) done and live in the knotum API since 2026-09-20; P0-2
 > half done (knotum Bot has the caller since 2026-09-21, knotum/bot#11; knotum Site since 2026-09-21,
@@ -9,6 +9,13 @@
 > Tracking: [#127](https://github.com/knotum/api/issues/127)
 > This spec is also the decision record (no separate ADR).
 > **Amended 2026-12-18** — The [shared platform contract](https://github.com/knotum/workflows/blob/main/docs/specs/project-intake.md) moved beside its workflow.
+> It defines the current behavior; this file keeps the decisions, the rollout and the probes.
+> **Amended 2026-12-23** — Only a PR gets its author as assignee, a new issue no longer does (decision G). This takes
+> effect here once [knotum/workflows#38](https://github.com/knotum/workflows/issues/38) is done and the pin in
+> [`triage.yml`](../../.github/workflows/triage.yml) includes it; until then issues are still assigned. The issue
+> status is authoritative and the project mirrors it
+> ([shared guide](https://github.com/knotum/.github/blob/main/docs/workflow.md#status)). The probes and ticked criteria
+> below record the behavior of their time.
 
 ## Problem statement
 
@@ -36,7 +43,8 @@ An item that is forgotten is simply missing from the board, and nothing notices.
 ## Goals
 
 1. **Every issue and every PR lands on the board** without a manual step, in all three platform repos.
-2. **An item nobody is assigned to gets its author as assignee.** An assignee set on purpose is never touched.
+2. **A PR nobody is assigned to gets its author as assignee.** An assignee set on purpose is never touched, and a new
+   issue stays unassigned.
 3. **Every item has its Module.** The repo's module is set on intake; a Module set on purpose is never touched.
    Which module a repo stands for is configuration, not code.
 4. **A closed issue or PR sits in the iteration it closed in.**
@@ -50,10 +58,10 @@ An item that is forgotten is simply missing from the board, and nothing notices.
 
 ## Non-goals
 
-- **Setting the other project fields** (Status, Priority, Effort). The project's built-in *Item added to
-  project* workflow already sets the status; the rest is planning, not intake. Module and the iteration of a
-  closed item are the exceptions because they are not judgements: one follows from the repo, the other from the
-  calendar.
+- **Setting the other project fields** (Status, Priority, Effort). An issue's status belongs to the issue and the
+  project mirrors it; a PR gets its status from the project's built-in *Item added to project* workflow. The rest is
+  planning, not intake. Module and the iteration of a closed item are the exceptions because they are not judgements:
+  one follows from the repo, the other from the calendar.
 - **Iteration planning.** Which iteration an *open* item is planned for stays a manual decision.
 - **Setting labels, reviewers, milestones or the issue type.** Which type an issue has is a judgement; the
   workflow only points out that it is missing (decision L).
@@ -75,13 +83,13 @@ An item that is forgotten is simply missing from the board, and nothing notices.
 | **B - Adding** | [`actions/add-to-project`](https://github.com/actions/add-to-project) (GitHub's own action, pinned by SHA), pointed at the project URL. | Maintained by GitHub, one input besides the token. Adding an item that is already on the board is a no-op, so it can run next to the built-in workflow. |
 | **C - Token for the board** | An installation token of the org App **`knotum-automation`**, minted with `actions/create-github-app-token` and narrowed to `permission-organization-projects: write` plus read on issues and pull requests (the action resolves the item it adds). Credentials are the existing org variable `RELEASE_APP_CLIENT_ID` and org secret `RELEASE_APP_PRIVATE_KEY`. | `GITHUB_TOKEN` cannot reach an org project at all. The App, its key and both names already exist in every platform repo. This widens the App's role - see *Trade-offs accepted*; decision E in `release-flow.md` is amended accordingly. |
 | **D - Token for the assignment** | The workflow's own `GITHUB_TOKEN` with `issues: write` and `pull-requests: write` on that job only; top-level `permissions: {}`. | Assigning is a repo-level write; it needs neither the App nor a secret. |
-| **E - Triggers** | `issues` and `pull_request`, each with `opened`, `reopened` and `closed`. | `pull_request` runs the workflow from the PR's merge commit and has the secret for a PR from a branch of the repo; a PR from a fork gets no secret and no triage - nobody is expected to fork, and such a PR does not need the board. Until 2026-12-02 this was `pull_request_target`, which has the secret for forks too; since then GitHub blocks it on public repos by default, and every run ended in a startup failure. An issue transferred into a repo arrives as `opened`. `reopened` is the cheap second chance for an item whose first run failed. `closed` drives decisions K and L; `assign-author` skips it. |
+| **E - Triggers** | `issues` and `pull_request`, each with `opened`, `reopened` and `closed`. | `pull_request` runs the workflow from the PR's merge commit and has the secret for a PR from a branch of the repo; a PR from a fork gets no secret and no triage - nobody is expected to fork, and such a PR does not need the board. Until 2026-12-02 this was `pull_request_target`, which has the secret for forks too; since then GitHub blocks it on public repos by default, and every run ended in a startup failure. An issue transferred into a repo arrives as `opened`. `reopened` is the cheap second chance for an item whose first run failed. `closed` drives decisions K and L; `assign-author` skips it and, by decision G, every `issues` event. |
 | **F - What is added** | Everything, including bot-authored PRs (release PR, Renovate). | That is what the board holds today: release PR #117 and five Dependabot PRs are on it. Merged items move to *Done* and are auto-archived by the project's built-in workflows, so they do not pile up. |
-| **G - Who is assigned** | The author, if and only if the item has **no assignee at the moment the job runs** and the author is a user (not a bot) who can be assigned in that repo. Anything else: do nothing, stay green. | "Nobody assigned" is read from the API at run time, not from the event payload, so an assignee picked while creating the item or seconds after it always wins. Assignability is checked first (`GET /repos/{owner}/{repo}/assignees/{login}`), so an outside contributor does not produce a failed run. |
+| **G - Who is assigned** | On a **PR** only: the author, if and only if it has **no assignee at the moment the job runs** and the author is a user (not a bot) who can be assigned in that repo. Anything else: do nothing, stay green. | "Nobody assigned" is read from the API at run time, not from the event payload, so an assignee picked while creating the item or seconds after it always wins. Assignability is checked first (`GET /repos/{owner}/{repo}/assignees/{login}`), so an outside contributor does not produce a failed run. Issues are left out (decided 2026-12-23, live with knotum/workflows#38): GitHub moves an assigned issue from *Backlog* to *Todo*, and a new issue stays in *Backlog* until the maintainer plans it. |
 | **H - Built-in auto-add** | Switched **off** once `triage.yml` is proven in the repo it covers. *Auto-add sub-issues to project* stays on. | One mechanism per concern; a second, plan-limited one that covers a single repo is a trap for the next person who wonders why one repo behaves differently. *Auto-add sub-issues* is a different concern and not plan-limited: it follows the parent issue, not the repo. It covers what `triage.yml` cannot see - an existing issue that is attached to an epic later (no `opened` event), and sub-issues in repos without the workflow - and adding twice is a no-op. Its one gap: an item that reaches the board only this way gets no Module. |
 | **I - Not a gate** | `triage.yml` is never added to the required checks of the `main` ruleset. | A GitHub API hiccup must not block a merge. A red run is visible in the Actions tab and costs one click on the board. |
 | **J - Module** | The `board` job sets the project's single-select field **Module** to the repo's module, **only when the field is empty**. The module is the **repository variable `PROJECT_MODULE`** (knotum API: `forge`), given by option *name*; project, field and option ids are looked up at run time from the item the action returns. An unset variable or a name the project does not know fails the run. | Same rule as for the assignee: a value chosen by hand wins, e.g. a forge issue that really belongs to `core`. A name survives a recreated field; an opaque option id does not. A repository variable instead of a line in the file, because the file is about to move into the shared platform repo: a caller's workflow-level `env` is **not** passed on to a called workflow, while GitHub's own advice for values shared across workflows is the `vars` context. With the variable the file has no repo-specific line at all (goal 6). The price is configuration that no diff shows - which is why a missing or wrong value must be a red run, not an item without a Module. |
-| **K - Iteration** | When an **issue or a PR is closed** - whatever the reason: merged or not, completed or not planned - the `board` job sets the project's **Iteration** field to the current iteration: the one whose `startDate <= today < startDate + duration`, with *today* taken in `Europe/Berlin`. It **replaces** an existing value. If no iteration covers today (a gap, or none planned), the run leaves the field alone, prints a notice and stays green. | Unlike Module and assignee this is not a default but a fact: the iteration an item closed in. Something planned for iteration 12 that closes in 13 belongs to 13. Every close reason counts - the board moves the item to *Done* just the same, and a rule with exceptions would need someone to remember them. Berlin time, because the iterations are planned in it: a PR merged at 00:30 belongs to the day the maintainer saw on the clock. A gap between iterations is a legitimate state, not an error. (The first version only listened to closed PRs; the first live test, #129, showed that issues were the missing half.) |
+| **K - Iteration** | When an **issue or a PR is closed** - whatever the reason: merged or not, completed or not planned - the `board` job sets the project's **Iteration** field to the current iteration: the one whose `startDate <= today < startDate + duration`, with *today* taken in `Europe/Berlin`. It **replaces** an existing value. If no iteration covers today (a gap, or none planned), the run leaves the field alone, prints a notice and stays green. | Unlike Module and assignee this is not a default but a fact: the iteration an item closed in. Something planned for iteration 12 that closes in 13 belongs to 13. Every close reason counts, because a rule with exceptions would need someone to remember them. Berlin time, because the iterations are planned in it: a PR merged at 00:30 belongs to the day the maintainer saw on the clock. A gap between iterations is a legitimate state, not an error. (The first version only listened to closed PRs; the first live test, #129, showed that issues were the missing half.) |
 | **L - Missing issue type** | When an **issue** is closed and has no issue type at that moment, the `issue-type` job posts one comment asking for it. The comment carries a hidden marker, so closing the same issue again does not ask twice. It uses `GITHUB_TOKEN` (`issues: write`), reads the type at run time and never sets a type itself. | The type cannot be made mandatory and cannot be derived. Closing is the last moment somebody looks at the issue anyway, and a comment reaches author and assignee as a notification without blocking anything. On close rather than on open, because an issue is often filed in a hurry and typed later - asking at once would be noise. |
 
 ## Platform contract
@@ -183,7 +191,8 @@ Checked on 2026-09-20 against the live org (read-only API calls).
   by an issue in that repo. (Written before the shared platform repo existed, when the copy would have been the
   whole workflow.)
 - *Acceptance criteria:*
-  - [ ] The first two live criteria of P0-1 hold in knotum Site (Module `site`) and in knotum Bot (Module `bot`).
+  - [ ] The first two live criteria of P0-1 hold in knotum Site (Module `site`) and in knotum Bot (Module `bot`);
+        once decision G is live, a new issue stays unassigned.
         *(knotum Bot: the caller is on `main` since knotum/bot#11, 2026-09-21, with `PROJECT_MODULE` = `bot`; its
         merge was the first run - "Module is already set to "bot"", "Moved into "Iteration 13"". A new issue and
         a new PR there are the remaining live test. knotum Site: the caller is on `main` since knotum/site#130,
