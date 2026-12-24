@@ -58,8 +58,15 @@ ValidFrom = Annotated[
     Path(description="The day the rate takes effect; it holds until the next rate's day.", examples=["2026-09-01"]),
 ]
 
+AccountId = Annotated[
+    uuid.UUID,
+    Path(description="ID of the credit account.", examples=["6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"]),
+]
+
 # Where a created lesson can be read: the target of the `Location` header of `POST /lessons`.
 LESSON_LOCATION = "/api/v1/billing/lessons/{lesson_id}"
+# Where an opened credit account can be read: the target of the `Location` header of `POST /prepaid-accounts`.
+PREPAID_ACCOUNT_LOCATION = "/api/v1/billing/prepaid-accounts/{account_id}"
 
 
 class LessonListParams(PageParams):
@@ -122,6 +129,17 @@ class PayerBlockListParams(PageParams):
 
 
 type PayerBlockListQuery = Annotated[PayerBlockListParams, Query()]
+
+
+class PrepaidAccountListParams(PageParams):
+    """Filters of `GET /prepaid-accounts`. A payer without an account is an empty page."""
+
+    payer_id: uuid.UUID | None = Field(
+        None, description="Only the accounts of this payer's party, closed ones included."
+    )
+
+
+type PrepaidAccountListQuery = Annotated[PrepaidAccountListParams, Query()]
 
 # A billing write that stores who made it (`billing.payer_deferral`): the guard, and the principal it admits.
 BillingWriter = Annotated[Principal, require_scopes(Scope.BILLING_WRITE)]

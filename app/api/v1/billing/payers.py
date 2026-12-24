@@ -9,6 +9,7 @@ from app.services.billing.errors import (
     DeferralNotAfterTodayError,
     LessonChargedError,
     LessonNotFoundError,
+    PrepaidAccountAlreadyOpenError,
     SevdeskContactAlreadyLinkedError,
 )
 from app.services.crm.errors import PartyNotFoundError
@@ -85,12 +86,14 @@ async def delete_sevdesk_contact(party_id: PartyId, session: DBSession) -> None:
 @router.put(
     "/parties/{party_id}/manual-billing",
     dependencies=[require_scopes(Scope.BILLING_WRITE)],
-    responses=error_responses(PartyNotFoundError),
+    responses=error_responses(PartyNotFoundError, PrepaidAccountAlreadyOpenError),
 )
 async def put_manual_billing(
     party_id: PartyId, request: ManualBillingPutRequest, session: DBSession
 ) -> ManualBillingResponse:
-    """Mark the party as a payer billed by hand: their lessons never reach a draft. Idempotent."""
+    """Mark the party as a payer billed by hand: their lessons never reach a draft. Idempotent.
+
+    A payer with an open credit account is `prepaid_account_already_open`: its lessons are settled to the account."""
     return ManualBillingResponse.from_model(
         await payers_service.put_manual_payer(session, party_id, **request.model_dump())
     )

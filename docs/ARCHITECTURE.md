@@ -51,9 +51,9 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
     models with their `from_model` mappers (see [CRM](#crm)).
   - `billing/` - `lessons.py` (the lesson routes), `rates.py` (a student's rates), `payers.py` (payers, sevDesk contact
     links, manual billing, deferrals), `calendar.py` (the calendar import, its occurrences and the aliases),
-    `invoices.py` (the open lessons and the preview), `blocks.py` (the payer blocks and their summary), `subjects.py`
-    (the subject labels with a sevDesk part), `sync_status.py` (how current billing's copies are), `params.py`,
-    `schemas.py` (see [Billing](#billing)).
+    `invoices.py` (the open lessons and the preview), `blocks.py` (the payer blocks and their summary), `prepaid.py`
+    (the credit accounts), `subjects.py` (the subject labels with a sevDesk part), `sync_status.py` (how current
+    billing's copies are), `params.py`, `schemas.py` (see [Billing](#billing)).
   - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
 - **`app/services/auth/`** - the auth services, same shape as the CRM's: `clients.py`, `scopes.py` (grants
   per mode, `resolve_token_scopes`), `secrets.py` (client secrets), `tokens.py` (the four grants),
@@ -63,22 +63,24 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `audit.py`, `results.py`, `errors.py`. Imports only `app.core` and itself: never the API or another domain.
 - **`app/services/crm/`** - the CRM services (function modules, `session` first, no commits, no `app.api` imports):
   `parties.py` (`PARTY_GRAPH`, `load_party`, `saved`, list, delete), `persons.py`, `companies.py`, `roles.py`,
-  `contact_infos.py`, `relations.py`, `subjects.py`, `payers.py` (`resolve_payer` and its batch `resolve_payers`, reads
-  for billing), `names.py` (`display_name`, the one naming rule, and `display_names`, billing's batch read), `inputs.py`
-  (enums, input dataclasses and `normalize_contact_value`, shared with the API), `errors.py` (the error catalog).
-  Imports no other domain.
+  `contact_infos.py`, `relations.py`, `subjects.py`, `payers.py` (`resolve_payer`, its batch `resolve_payers` and
+  `students_paid_by`, the same rule from the payer's side - reads for billing), `names.py` (`display_name`, the one
+  naming rule, and `display_names`, billing's batch read), `inputs.py` (enums, input dataclasses and
+  `normalize_contact_value`, shared with the API), `errors.py` (the error catalog). Imports no other domain.
 - **`app/services/billing/`** - the billing services, in the CRM's shape: `lessons.py` (with the lesson read and the
   quote), `rates.py`, `payers.py` (the payer of a lesson, the one writer of `ext.sevdesk_contact`, of
-  `billing.manual_payer` and of `billing.payer_deferral`, and `route_lesson`), `students.py` (the student check),
-  `locks.py` (`hold_party`, the party lock every write takes before a row names a party), `calendar_rules.py` (what a
-  calendar occurrence is; pure), `calendar.py` (the import), `calendar_aliases.py`, `jobs.py` (billing's job handlers:
-  `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of
-  `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`,
-  `require_not_charged`, `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the open lessons),
-  `preview.py` (the invoice preview and `lesson_findings`), `blocks.py` (the payer blocks, their state and summary),
-  `sevdesk.py` (sevDesk for billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and
-  `builder.py` (the planned invoice; pure), `errors.py` (the error catalog). Imports only `app.core`,
-  `app.integrations`, the CRM services, `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
+  `billing.manual_payer` and of `billing.payer_deferral`, and `route_lesson`, the one route rule), `students.py` (the
+  student check), `locks.py` (`hold_party`, the party lock every write takes before a row names a party;
+  `lock_payer_mode`), `calendar_rules.py` (what a calendar occurrence is; pure), `calendar.py` (the import),
+  `calendar_aliases.py`, `jobs.py` (billing's job handlers: `billing.import_calendar`,
+  `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of `billing.sync_state`, and
+  `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`, `require_not_charged`,
+  `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the open lessons), `preview.py` (the invoice
+  preview and `lesson_findings`), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit
+  accounts, `prepaid_windows` and `open_prepaid_account`), `sevdesk.py` (sevDesk for billing), `texts.py` (every
+  family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned invoice; pure), `errors.py` (the
+  error catalog). Imports only `app.core`, `app.integrations`, the CRM services, `app/services/jobs/` and itself;
+  `AGENTS.md` beside them holds the money rules.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
@@ -420,11 +422,14 @@ payment page's client, in no role and never vouched.
   contact id is stored as given, nothing is looked up in sevDesk, and one `INSERT ... ON CONFLICT DO NOTHING`
   decides a link, so a contact linked elsewhere is `sevdesk_contact_already_linked` also for racing requests. A
   contact id is accepted only in its canonical form (a positive integer without leading zeros), so one contact
-  cannot be linked twice under two spellings.
+  cannot be linked twice under two spellings. A payer with an open credit account cannot be marked as billed by hand
+  (`prepaid_account_already_open`); the `DELETE` is never refused.
 - **Party locks.** Every billing write holds each party it names - the student, the payer, the party of a link or
   a mark - with `hold_party` (`locks.py`, `FOR KEY SHARE`) before it writes, so a concurrent party delete either
   makes it wait and find no party (a domain error) or waits for it and answers `party_in_use`, never a 500. The
-  lock blocks nothing else: neither another billing write nor any other CRM write on the party.
+  lock blocks nothing else: neither another billing write nor any other CRM write on the party. The two writes that
+  exclude each other, the manual mark and the opening of a credit account, take `lock_payer_mode` instead (`FOR NO KEY
+  UPDATE`): they take turns with each other and with the CRM's writes on that party, and still with no `hold_party`.
 - **Reading the CRM.** Whether a party is a student is read through the CRM's `load_party` (`require_student` in
   `students.py`): a party without the student role is `unknown_student`; a party in a path that does not exist is the
   CRM's `party_not_found`, one named in a body `unknown_student`.
@@ -503,20 +508,23 @@ payment page's client, in no role and never vouched.
   write. `GET /billing/billable-lessons` (`list_billable_lessons` in `invoices.py`) pages the open lessons by start:
   billable, ended and without an active charge (`is_open`), filtered by the stored `payer_id` and by a repeatable
   `lesson_id` (at most `MAX_PAGE_LIMIT` ids, a block's rows - one without a payer too). Each comes as its lesson read:
-  `route_lesson` in `payers.py` answers `manual` when the stored payer is billed by hand (PD5), else `invoice`.
+  `route_lesson` in `payers.py` answers `prepaid` when the window of the stored payer's open credit account holds the
+  lesson's Berlin day (decision S), else `manual` when the stored payer is billed by hand (PD5), else `invoice`.
 - **Prices on the reads.** Every `LessonResponse` - the lesson routes, the calendar assignment and the open lessons - is
   built by `lesson_reads` in `lessons.py` at a fixed number of statements per page: occurrences, the names of the
-  students and stored payers (`display_names`), the students' rates (`student_rates` in `rates.py`), the payers' manual
-  marks (`manual_payers`) and the active charges with their frozen price (`active_charges`). A lesson with an active
-  charge shows the charge's rate, source and amount (decisions F and O, money rule 2); every other lesson is priced by
-  `builder.price` - `amount_cents` over `resolve_rate`, the function `build_invoice` prices a position with - at the
-  request's time and `BILLING__DEFAULT_RATE_CENTS_PER_HOUR` (decision AL). The read carries `rate_cents_per_hour` with
-  its `rate_source` and `amount_cents`, the lesson's own rate apart as `own_rate_cents_per_hour` - what the writes'
-  `rate_cents_per_hour` sets -, the route and the active charge's `invoice_id` (`prepaid_account_id` stays `null` until
-  SFP-1a). `POST /billing/lessons/quote` (`quote_lesson`, `billing:read`) prices a lesson not yet added the same way,
-  with the payer the CRM resolves now and its route; the cancellation preview takes the lesson read's amount. None of
-  them stores anything or calls sevDesk. `GET /billing/subjects` pages the labels of `part_ids` - the configuration the
-  preview checks `subject_without_part` against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
+  students and stored payers (`display_names`), the students' rates (`student_rates` in `rates.py`), the payers' route
+  marks (`route_marks`: the manual marks and the open accounts' windows) and the active charges with their frozen price
+  (`active_charges`). A lesson with an active charge shows the charge's rate, source and amount (decisions F and O,
+  money rule 2); every other lesson is priced by `builder.price` - `amount_cents` over `resolve_rate`, the function
+  `build_invoice` prices a position with - at the request's time and `BILLING__DEFAULT_RATE_CENTS_PER_HOUR` (decision
+  AL). The read carries `rate_cents_per_hour` with its `rate_source` and `amount_cents`, the lesson's own rate apart as
+  `own_rate_cents_per_hour` - what the writes' `rate_cents_per_hour` sets -, the route - the path the lesson takes while
+  it has no active charge; a charged lesson's `invoice_id` or `prepaid_account_id` says where it was billed - and the
+  active charge's `invoice_id` (`prepaid_account_id` is the active charge's account, `null` until SFP-1b brings the
+  prepaid charge). `POST /billing/lessons/quote` (`quote_lesson`, `billing:read`) prices a lesson not yet added the same
+  way, with the payer the CRM resolves now and its route; the cancellation preview takes the lesson read's amount. None
+  of them stores anything or calls sevDesk. `GET /billing/subjects` pages the labels of `part_ids` - the configuration
+  the preview checks `subject_without_part` against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its one
   writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
@@ -536,18 +544,17 @@ payment page's client, in no role and never vouched.
   `sevdesk_refused`, every other integration error of a read `sevdesk_unavailable` (`502`, `UpstreamError`); the log
   line holds the error's class and status only. No endpoint names an integration error (architecture test).
 - **Invoice preview.** `POST /billing/invoices/preview` (`preview_invoice` in `preview.py`, `billing:read`) takes the
-  ids of one payer's lessons (1 to 100, each once) and stores nothing. Lessons of two stored payers are
-  `mixed_payers`, an unknown id `lesson_not_found`. It reports every blocker of the closed list at once
-  (`PreviewBlocker`: `lesson_not_open`, `lesson_not_ended`, `payer_ambiguous` - the CRM resolves several payers now -,
-  `payer_missing`, `no_sevdesk_contact`, `manual_payer`, `prepaid_payer` from SFP-1a, `subject_without_part`), each
-  with its lessons, and the warning `payer_changed` (`PreviewWarning`: a stored payer the CRM no longer resolves),
-  which blocks nothing. It shares its rules with the billable-lessons list: `active_charge` and `lesson_end`, the
-  predicates of `is_open`, split into `lesson_not_open` and `lesson_not_ended`, and `route_lesson` for
-  `manual_payer`. Only without a blocker does it read sevDesk - the parts, for their names (PD4); a configured
-  part sevDesk does not list is `sevdesk_unavailable` - and plan the invoice with `build_invoice` at the request's
-  time; its `fingerprint` (SHA-256 over the canonical JSON of `FINGERPRINT_VERSION`, the payer, its sevDesk contact
-  id and the whole `PlannedInvoice`) is what the create will compare (PD2). A blocked preview has no invoice and no
-  fingerprint.
+  ids of one payer's lessons (1 to 100, each once) and stores nothing. Lessons of two stored payers are `mixed_payers`,
+  an unknown id `lesson_not_found`. It reports every blocker of the closed list at once (`PreviewBlocker`:
+  `lesson_not_open`, `lesson_not_ended`, `payer_ambiguous` - the CRM resolves several payers now -, `payer_missing`,
+  `no_sevdesk_contact`, `manual_payer`, `prepaid_payer`, `subject_without_part`), each with its lessons, and the warning
+  `payer_changed` (`PreviewWarning`: a stored payer the CRM no longer resolves), which blocks nothing. It shares its
+  rules with the billable-lessons list: `active_charge` and `lesson_end`, the predicates of `is_open`, split into
+  `lesson_not_open` and `lesson_not_ended`, and `route_lesson` for `manual_payer` and `prepaid_payer`. Only without a
+  blocker does it read sevDesk - the parts, for their names (PD4); a configured part sevDesk does not list is
+  `sevdesk_unavailable` - and plan the invoice with `build_invoice` at the request's time; its `fingerprint` (SHA-256
+  over the canonical JSON of `FINGERPRINT_VERSION`, the payer, its sevDesk contact id and the whole `PlannedInvoice`) is
+  what the create will compare (PD2). A blocked preview has no invoice and no fingerprint.
 - **Payer blocks and deferrals.** `GET /billing/billable-payers` (`list_payer_blocks` in `blocks.py`) groups the open
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so
@@ -557,14 +564,28 @@ payment page's client, in no role and never vouched.
   not started of the block's students, `until_next_lesson` that day, at the earliest tomorrow, and `null` without a
   payer. The state follows decision AN, in this order: a route other than `invoice` is `blocked`, deferred or not; an
   active deferral (`is_active`: up to the Berlin day before `until`) makes the block `deferred`, its blockers still
-  listed; a blocker makes it `blocked`; else it is `ready`. `prepaid_account_id` stays `null` until SFP-1a. Every block
-  is built before a page is cut - the filter `state` needs them all - at a fixed number of statements. `GET
-  /billing/billable-payers/summary` (`block_summary`) sums the blocks by state and counts the lessons not confirmed yet
-  (`lesson_filters` in `lessons.py`, as `GET /lessons` has them). `PUT`/`DELETE /billing/parties/{party_id}/deferral`
-  (`put_deferral`, `delete_deferral` in `payers.py`) set, move or release a payer's deferral: `until` after the Berlin
-  day of the request, else `deferral_not_after_today`; one upsert that writes nothing for the same day; the `DELETE` is
-  idempotent. The row keeps the party from being deleted (`payer_deferral` in `EXTERNAL_LINKS`). The preview and the
-  create never read it.
+  listed; a blocker makes it `blocked`; else it is `ready`. A `prepaid` block's `prepaid_account_id` is the open account
+  whose window routed its lessons, carried on their reads (`routed_account_id` in `LessonRead`), `null` on the other
+  routes. Every block is built before a page is cut - the filter `state` needs them all - at a fixed number of
+  statements. `GET /billing/billable-payers/summary` (`block_summary`) sums the blocks by state and counts the lessons
+  not confirmed yet (`lesson_filters` in `lessons.py`, as `GET /lessons` has them). `PUT`/`DELETE
+  /billing/parties/{party_id}/deferral` (`put_deferral`, `delete_deferral` in `payers.py`) set, move or release a
+  payer's deferral: `until` after the Berlin day of the request, else `deferral_not_after_today`; one upsert that writes
+  nothing for the same day; the `DELETE` is idempotent. The row keeps the party from being deleted (`payer_deferral` in
+  `EXTERNAL_LINKS`). The preview and the create never read it.
+- **Credit accounts.** `billing.prepaid_account` holds a payer's credit account (decision S), `billing.prepaid_entry`
+  its credits - a `topup` naming its invoice or an `adjustment` with its note (PD12); no column stores a balance.
+  `POST /billing/prepaid-accounts` (`open_prepaid_account` in `prepaid.py`) opens one at balance 0 (decision U): it
+  takes the insert's table lock first, as the backfill locks the table before a party, locks the payer
+  (`lock_payer_mode`), refuses one billed by hand (`payer_billed_by_hand`), locks the payer's accounts
+  `FOR UPDATE` and refuses an `opened_on` before the last `closed_on`
+  (`prepaid_account_starts_before_last_close`); `uq_prepaid_account_payer_open` decides a second open account
+  (`prepaid_account_already_open`, translated from the index in a SAVEPOINT). `GET` lists them newest `opened_on`
+  first (filter `payer_id`) and reads one, `PATCH` changes the default top-up and the note; each read carries the
+  balance (`balance_cents`: the active entries, summed in SQL) and the students `students_paid_by` answers for the
+  payer, at a fixed number of statements per page. `prepaid_windows` is what `route_lesson` reads: an open account's
+  window from `opened_on` on; a closed account routes nothing. The account keeps the party from being deleted
+  (`prepaid_account` in `EXTERNAL_LINKS`).
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no
@@ -599,14 +620,16 @@ payment page's client, in no role and never vouched.
   (`plan_mapping`), and every problem is reported by line and reason code; without `--apply` the check reads one
   snapshot (`REPEATABLE READ`) in a transaction that is rolled back; with it, the whole file is checked and written in
   one `SERIALIZABLE` transaction or nothing (`Database.session(isolation_level=...)`). An API write committed between
-  check and write that collides with what the apply writes - a party row both `saved`, a key its insert meets, a payer
-  deleted under its foreign key - fails the run ("run it again"), caught by the snapshot's write conflicts; one that
-  collides with nothing ends as if it had come right after the run, and nothing is overwritten. `SERIALIZABLE` adds the
-  protection against a second backfill at the same time. It only adds - a row that contradicts the database is a
-  problem, never an update - so a second run changes no row. The output holds counts, line numbers and reason codes,
-  never an id, a cell, the path or the database URL - a failure prints its error code or class, never its message;
-  before it connects, it prints the smallest and the largest rate of the file in euros per hour (`Mapping.lines`). The
-  payer already stored on a lesson (PD1) is not touched.
+  check and write that collides with what the apply writes - a party row both `saved` or the run locks for a mark, a key
+  its insert meets, a payer deleted under its foreign key - fails the run ("run it again"), caught by the snapshot's
+  write conflicts; one that collides with nothing ends as if it had come right after the run, and nothing is
+  overwritten. `SERIALIZABLE` adds the protection against a second backfill at the same time, and a table lock on
+  `billing.prepaid_account` taken before the snapshot makes an account opened meanwhile wait, since the snapshot would
+  not show it, and the run wait for one being opened. It only adds - a row that contradicts the database is a problem,
+  never an update - so a second run changes no row. The output holds counts, line numbers and reason codes, never an id,
+  a cell, the path or the database URL - a failure prints its error code or class, never its message; before it
+  connects, it prints the smallest and the largest rate of the file in euros per hour (`Mapping.lines`). The payer
+  already stored on a lesson (PD1) is not touched.
 - **Errors.** The catalog is closed (the spec's "Error catalog"); its classes live in `app/services/billing/errors.py`
   and are pinned per route by `tests/api/test_route_contract.py`.
 

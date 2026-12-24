@@ -1,5 +1,6 @@
 """Who pays for a lesson (billing spec, decision I and PD1), where its invoice goes (decision J), who is billed by
-hand (PD5) - and so the route a lesson takes (``route_lesson``) - and whose block is deferred (decision AB).
+hand (PD5) or from a credit account (decision S) - and so the route a lesson takes (``route_lesson``, the one route
+rule) - and whose block is deferred (decision AB).
 
 The payer is the CRM's (``resolve_payer``) and is stored on a lesson when it becomes billable, so a later change of
 ``pays_for`` leaves the lesson with the payer it had; ``lessons.py`` decides when, this module what. It is the one
@@ -9,7 +10,7 @@ A contact id is stored as given: nothing here calls sevDesk, and no message repe
 
 import enum
 import uuid
-from collections.abc import Collection, Set
+from collections.abc import Collection, Mapping, Set
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -23,24 +24,57 @@ from app.services.crm.payers import PayerResolution, resolve_payer
 
 from . import charges
 from .berlin import berlin_day
-from .errors import DeferralNotAfterTodayError, LessonNotFoundError, SevdeskContactAlreadyLinkedError
-from .locks import hold_party
+from .errors import (
+    DeferralNotAfterTodayError,
+    LessonNotFoundError,
+    PrepaidAccountAlreadyOpenError,
+    SevdeskContactAlreadyLinkedError,
+)
+from .locks import hold_party, lock_payer_mode
+from .prepaid import PrepaidWindow, prepaid_windows
 
 
 class LessonRoute(enum.StrEnum):
-    """How a lesson is billed."""
+    """The path a lesson without an active charge takes; a charged lesson's charge says where it was billed."""
 
     INVOICE = "invoice"
     """On an invoice the knotum API creates in sevDesk."""
     MANUAL = "manual"
     """By hand: its payer is billed by hand (PD5), so it never reaches a draft."""
+    PREPAID = "prepaid"
+    """From its payer's credit account (decision S): settled to the account, not invoiced."""
 
 
-def route_lesson(payer_id: uuid.UUID | None, manual_payers: Set[uuid.UUID]) -> LessonRoute:
-    """The route of a lesson whose payer is ``payer_id`` - the stored one (PD1), or for a quote the CRM's now:
-    ``manual`` when ``manual_payers`` holds it, else ``invoice`` - also without a payer, which the preview blocks
-    (``payer_missing``). Pure: the caller reads the marks (``manual_payers``)."""
-    if payer_id is not None and payer_id in manual_payers:
+@dataclass(frozen=True, slots=True)
+class RouteMarks:
+    """What ``route_lesson`` reads about the payers: who is billed by hand, and the window of each open credit
+    account."""
+
+    manual: Set[uuid.UUID]
+    prepaid: Mapping[uuid.UUID, PrepaidWindow]
+
+
+async def route_marks(session: AsyncSession, payer_ids: Collection[uuid.UUID | None]) -> RouteMarks:
+    """The marks of the parties among ``payer_ids``, in two statements; ``None`` is no party."""
+    wanted = {payer_id for payer_id in payer_ids if payer_id is not None}
+    return RouteMarks(await manual_payers(session, wanted), await prepaid_windows(session, wanted))
+
+
+def route_lesson(payer_id: uuid.UUID | None, day: date, marks: RouteMarks) -> LessonRoute:
+    """The route of a lesson on the Berlin day ``day`` whose payer is ``payer_id`` - the stored one (PD1), or for a
+    quote the CRM's now: ``prepaid`` when the window of the payer's open credit account holds the day, else
+    ``manual`` when the payer is billed by hand, else ``invoice`` - also without a payer, which the preview blocks
+    (``payer_missing``). Pure: the caller reads the marks (``route_marks``).
+
+    No payer has both: each write refuses the other's (``put_manual_payer``, ``open_prepaid_account``). Should the
+    database hold both all the same, the account wins: neither route reaches a draft, and what is settled to the
+    account stays a charge in the knotum API that can be voided."""
+    if payer_id is None:
+        return LessonRoute.INVOICE
+    window = marks.prepaid.get(payer_id)
+    if window is not None and window.holds(day):
+        return LessonRoute.PREPAID
+    if payer_id in marks.manual:
         return LessonRoute.MANUAL
     return LessonRoute.INVOICE
 
@@ -173,8 +207,15 @@ async def unlink_sevdesk_contact(session: AsyncSession, party_id: uuid.UUID) -> 
 
 
 async def put_manual_payer(session: AsyncSession, party_id: uuid.UUID, *, note: str | None = None) -> ManualPayer:
-    """Mark the party as billed by hand, or replace the note of its mark. The same note again changes nothing."""
-    await _require_party(session, party_id)
+    """Mark the party as billed by hand, or replace the note of its mark. The same note again changes nothing.
+
+    A payer with an open credit account is ``PrepaidAccountAlreadyOpenError``: its lessons are settled to the account,
+    so a payer is one or the other. The party is locked against a racing open (``lock_payer_mode``) before the
+    accounts are read."""
+    if not await lock_payer_mode(session, party_id):
+        raise PartyNotFoundError(f"No party with id {party_id}")
+    if await prepaid_windows(session, [party_id]):
+        raise PrepaidAccountAlreadyOpenError(f"Party {party_id} has an open credit account")
 
     mark = insert(ManualPayer).values(party_id=party_id, note=note)
     written = (
@@ -196,7 +237,7 @@ async def put_manual_payer(session: AsyncSession, party_id: uuid.UUID, *, note: 
 
 
 async def delete_manual_payer(session: AsyncSession, party_id: uuid.UUID) -> None:
-    """Unmark the party; a party that is not marked is left as it is."""
+    """Unmark the party; a party that is not marked is left as it is. Never refused: the way to a credit account."""
     await _require_party(session, party_id)
     await session.execute(delete(ManualPayer).where(ManualPayer.party_id == party_id))
 

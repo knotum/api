@@ -13,7 +13,8 @@ in any order, and a row per student - or several: a fact given in more than one 
   payer_party_id       the party id of who pays for the student; the student's own id means "pays for themselves"
                        and writes no relation. It must be the student's one payer: the CRM holds it, or none.
   sevdesk_contact_id   the payer's sevDesk contact id: a positive integer, no leading zero; stored as given
-  manual_billing       `true` or `false`: the payer is billed by hand; `false` for a marked payer is a problem
+  manual_billing       `true` or `false`: the payer is billed by hand; `false` for a marked payer is a problem, and
+                       so is `true` for one with an open credit account
   rate_cents_per_hour  the student's own rate, rule G: divisible by 4
   rate_valid_from      its day, `YYYY-MM-DD`; a rate and its day come together. A day that has a rate keeps it.
 
@@ -40,7 +41,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +53,7 @@ from app.core.errors import DomainError
 from app.integrations.sevdesk.invoices import euros
 from app.services.billing import payers, rates
 from app.services.billing.errors import RateNotQuarterHourError, UnknownStudentError
+from app.services.billing.prepaid import prepaid_windows
 from app.services.billing.students import require_student
 from app.services.crm import relations
 from app.services.crm.errors import PartyNotFoundError
@@ -72,7 +74,9 @@ _CONTACT_ID: TypeAdapter[str] = TypeAdapter(SevdeskContactId)  # the API's rule:
 _CENTS = re.compile(r"[0-9]{1,10}", re.ASCII)
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 _MAX_CENTS = 2**31 - 1
-_SERIALIZATION_FAILURE = "40001"
+_DATA_CHANGED = {"40001", "40P01"}
+"""The SQLSTATEs of a run another transaction got in the way of: a serialization failure and, as a safety net, a
+deadlock."""
 _FAILED = "billing-backfill failed, nothing written"
 
 
@@ -284,6 +288,8 @@ class _Stored:
     contact_of: dict[uuid.UUID, str]
     party_of: dict[str, uuid.UUID]
     marked: set[uuid.UUID]
+    prepaid: set[uuid.UUID]
+    """The payers with an open credit account."""
     rates: dict[tuple[uuid.UUID, date], int]
 
     @classmethod
@@ -302,6 +308,7 @@ class _Stored:
             contact_of=contact_of,
             party_of={contact_id: party_id for party_id, contact_id in contact_of.items()},
             marked=set(marked),
+            prepaid=set(await prepaid_windows(session, payer_ids)),
             rates={(student_id, day): cents for student_id, day, cents in stored_rates},
         )
 
@@ -375,7 +382,7 @@ def _check(
             problems.append(Problem(row.line, Reason.CONTACT_CONFLICT))
         if contact is not None and payer != stored.party_of.get(contact, payer):
             problems.append(Problem(row.line, Reason.CONTACT_CONFLICT))
-        if row.manual_billing is False and payer in stored.marked:
+        if (row.manual_billing is False and payer in stored.marked) or (row.manual_billing and payer in stored.prepaid):
             problems.append(Problem(row.line, Reason.MANUAL_BILLING_CONFLICT))
     if row.rate is not None:
         day, cents = row.rate
@@ -431,10 +438,14 @@ async def billing_backfill(file: str, *, apply: bool) -> None:
 
     A dry run reads one snapshot (``REPEATABLE READ``) in a transaction that is rolled back. ``--apply`` checks and
     writes in one ``SERIALIZABLE`` transaction. Another write committed between its check and its write that collides
-    with what it writes - a party row both update, a key its insert meets, a payer deleted under its foreign key -
-    fails the whole run ("run it again"); one that collides with nothing ends as if it had come right after the run,
-    and nothing is overwritten. ``SERIALIZABLE`` adds a second backfill at the same time: one of the two fails. A
-    failure prints its code or its class, never its message: those name ids, cells and the URL.
+    with what it writes - a party row it updates or locks for a mark, a key its insert meets, a payer deleted under
+    its foreign key - fails the whole run ("run it again"); one that collides with nothing ends as if it had come
+    right after the run, and nothing is overwritten. ``SERIALIZABLE`` adds a second backfill at the same
+    time: one of the two fails. A credit account is the one row a mark must not meet and no constraint would catch -
+    the snapshot does not show one opened after it was taken -, so ``--apply`` first locks the accounts against
+    writes: it waits for an open that is under way and then sees its account, and a later open waits for the run and
+    then sees its mark. A failure prints its code or its class, never its message: those name ids, cells and
+    the URL.
     """
     try:
         mapping = read_mapping(file)
@@ -449,13 +460,15 @@ async def billing_backfill(file: str, *, apply: bool) -> None:
         raise SystemExit("billing-backfill refused: the database settings cannot be read") from None
     try:
         async with db.session(write=apply, isolation_level="SERIALIZABLE" if apply else "REPEATABLE READ") as session:
+            if apply:  # before the first read, which takes the snapshot, and before any party lock, as an open does
+                await session.execute(text("LOCK TABLE billing.prepaid_account IN SHARE MODE"))
             plan = await plan_mapping(session, mapping)
             if apply and not plan.problems:
                 await write_plan(session, plan)
     except DomainError as exc:
         raise SystemExit(f"{_FAILED}: {exc.code}") from None
     except SQLAlchemyError as exc:
-        if getattr(getattr(exc, "orig", None), "sqlstate", None) == _SERIALIZATION_FAILURE:
+        if getattr(getattr(exc, "orig", None), "sqlstate", None) in _DATA_CHANGED:
             raise SystemExit(f"{_FAILED}: the data changed during the run; run it again") from None
         raise SystemExit(f"{_FAILED}: {type(exc).__name__}") from None
     except OSError as exc:  # connecting: the message names the host and the port

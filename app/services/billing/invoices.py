@@ -1,7 +1,8 @@
 """Open lessons (billing spec, "Pricing, charges and invoices", "Open lessons per payer", decision O).
 
 A lesson is open while it is billable, has ended and has no active charge (``A lesson's life``). Which way it is
-billed is ``route_lesson``'s answer (``payers.py``): by invoice, or by hand when its stored payer is marked so (PD5).
+billed is ``route_lesson``'s answer (``payers.py``): from its stored payer's open credit account when the account's
+window holds its Berlin day (decision S), else by hand when the payer is marked so (PD5), else by invoice.
 "Billed" is never stored: it is an active charge in ``billing.lesson_charge``.
 """
 

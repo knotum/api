@@ -138,3 +138,31 @@ class DeferralNotAfterTodayError(DomainValidationError):
     day it was read is never refused."""
 
     message = "A deferral must end on a day after today"
+
+
+class PrepaidAccountNotFoundError(NotFoundError):
+    """No credit account exists for the requested account_id."""
+
+    message = "Credit account not found"
+
+
+class PrepaidAccountAlreadyOpenError(ConflictError):
+    """The payer has an open credit account already: one payer has one open account at a time
+    (``uq_prepaid_account_payer_open``), and none is marked as billed by hand while it has one (billing spec, "Credit
+    accounts")."""
+
+    message = "The payer already has an open credit account"
+
+
+class PayerBilledByHandError(ConflictError):
+    """A credit account would open for a payer marked as billed by hand (PD5): a payer is one or the other (billing
+    spec, "Credit accounts"). Clearing the mark first is always possible."""
+
+    message = "The payer is billed by hand"
+
+
+class PrepaidAccountStartsBeforeLastCloseError(ConflictError):
+    """A new credit account would open before the day the payer's last account closed: a new account starts on or
+    after the last ``closed_on``, so no two windows overlap (billing spec, "Credit accounts")."""
+
+    message = "A new credit account must start on or after the day the last one closed"

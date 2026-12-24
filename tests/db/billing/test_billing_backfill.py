@@ -31,14 +31,15 @@ from app.core.db.models import (
     PartyRelation,
     PartyRelationType,
     PreferredMeetingTool,
+    PrepaidAccount,
     Rate,
     SevdeskContact,
     Student,
 )
 from app.core.db.models.base import Base
 from app.core.db.models.schemata import get_schemata
-from app.services.billing import payers, rates
-from app.services.billing.errors import SevdeskContactAlreadyLinkedError
+from app.services.billing import payers, prepaid, rates
+from app.services.billing.errors import PayerBilledByHandError, SevdeskContactAlreadyLinkedError
 from app.services.crm import companies, parties, persons, relations, roles
 from app.services.crm.errors import PartyInUseError
 from app.services.crm.inputs import StudentRoleData
@@ -359,6 +360,11 @@ async def _unmarked_in_the_file_marked_in_the_database(session: AsyncSession, fa
     return [_row(family.student, family.parent, manual_billing="false")], ["line 4: manual_billing_conflict"]
 
 
+async def _marked_in_the_file_with_an_open_account(session: AsyncSession, family: Family):
+    await prepaid.open_prepaid_account(session, family.parent, opened_on=DAY)
+    return [_row(family.student, family.parent, manual_billing="true")], ["line 4: manual_billing_conflict"]
+
+
 async def _two_marks_in_the_file(session: AsyncSession, family: Family):
     return [_row(family.self_payer, family.self_payer, manual_billing="false")], [
         "line 3: manual_billing_conflict",
@@ -389,6 +395,7 @@ async def _malformed_cell(session: AsyncSession, family: Family):
         _two_contacts_in_the_file,
         _one_contact_for_two_payers,
         _unmarked_in_the_file_marked_in_the_database,
+        _marked_in_the_file_with_an_open_account,
         _two_marks_in_the_file,
         _malformed_cell,
     ],
@@ -668,12 +675,13 @@ async def _payer_already_held(session: AsyncSession, world: RaceWorld) -> None:
     await relations.put_relation(session, world.payer, PartyRelationType.PAYS_FOR, world.student)
 
 
-async def test_a_second_payer_for_a_self_payer_of_the_file_ends_as_if_it_came_after_the_run(
+async def test_a_second_payer_for_a_self_payer_the_file_marks_makes_the_apply_write_nothing(
     own_database: Database, monkeypatch, tmp_path: Path
 ):
-    """The file says S pays for themselves and is billed by hand: the apply writes the mark, no relation, so the
-    second payer collides with nothing. Both stay - as if Q's `pays_for` had come right after the run."""
-    world, run = await _race(
+    """The file says S pays for themselves and is billed by hand: the apply writes the mark, no relation. The mark
+    locks S's party row (`lock_payer_mode`), which the second payer's `saved` updated: a second run sees Q's
+    `pays_for`."""
+    _, run = await _race(
         own_database,
         monkeypatch,
         tmp_path,
@@ -681,14 +689,8 @@ async def test_a_second_payer_for_a_self_payer_of_the_file_ends_as_if_it_came_af
         _second_payer_committed,
     )
 
-    assert run.code is None
-    async with own_database.session(write=False) as look:
-        assert await _race_state(look) == {
-            "pays_for": [(world.other, world.student)],
-            "contacts": [],
-            "manual": [world.student],
-            "rates": [],
-        }
+    assert run.code == DATA_CHANGED
+    assert run.after_the_run == run.after_the_other
 
 
 async def test_a_second_payer_while_the_file_repeats_the_held_one_ends_as_if_it_came_after_the_run(
@@ -785,3 +787,76 @@ async def test_a_delete_of_a_checked_student_waits_for_the_apply(own_database: D
         await deletes[0]
     async with own_database.session(write=False) as look:
         assert list(await look.execute(select(Rate.student_party_id, Rate.cents_per_hour))) == [(student, CENTS)]
+
+
+async def _marked_payer_file(own_database: Database, monkeypatch, tmp_path: Path) -> tuple[uuid.UUID, Path]:
+    """A committed person whom the file, ready to apply, marks as billed by hand."""
+    async with own_database.session() as setup:
+        payer = await _person(setup, "P")
+    cells = _row(payer, payer, manual_billing="true")
+    path = tmp_path / "mapping.csv"
+    path.write_text(f"{','.join(COLUMNS)}\n{','.join(str(cells.get(column, '')) for column in COLUMNS)}\n")
+    url = own_database.engine.url.render_as_string(hide_password=False)
+    monkeypatch.setattr(billing_backfill, "get_settings", lambda: SimpleNamespace(db=SimpleNamespace(url=url)))
+    return payer, path
+
+
+async def _marks_and_accounts(database: Database) -> tuple[int | None, int | None]:
+    async with database.session(write=False) as look:
+        return (
+            await look.scalar(select(func.count()).select_from(ManualPayer)),
+            await look.scalar(select(func.count()).select_from(PrepaidAccount)),
+        )
+
+
+async def test_an_account_opened_between_the_check_and_the_mark_never_ends_beside_it(
+    own_database: Database, monkeypatch, tmp_path: Path
+):
+    """The apply's snapshot cannot show an account opened after it, so the apply locks the accounts first: an open
+    waits with no lock on the payer, the run goes through, and the open then finds the mark."""
+    payer, path = await _marked_payer_file(own_database, monkeypatch, tmp_path)
+    write_plan = billing_backfill.write_plan
+    opens: list[asyncio.Task[None]] = []
+
+    async def open_account() -> None:
+        async with own_database.session() as elsewhere:
+            await prepaid.open_prepaid_account(elsewhere, payer, opened_on=DAY)
+
+    async def write_while_an_open_waits(session: AsyncSession, plan: Any) -> None:
+        opens.append(asyncio.create_task(open_account()))
+        await asyncio.sleep(0.5)
+        assert not opens[0].done(), "the open waits for the apply's table lock"
+        await write_plan(session, plan)
+
+    monkeypatch.setattr(billing_backfill, "write_plan", write_while_an_open_waits)
+
+    await billing_backfill.billing_backfill(str(path), apply=True)
+
+    with pytest.raises(PayerBilledByHandError):
+        await opens[0]
+    assert await _marks_and_accounts(own_database) == (1, 0)
+
+
+async def test_an_account_opened_while_the_apply_starts_is_a_problem_of_its_row(
+    own_database: Database, monkeypatch, capsys, tmp_path: Path
+):
+    """The apply waits for an open under way before its first read takes the snapshot, so its check sees the account.
+    With the table lock below that read it would mark the payer beside the account."""
+    payer, path = await _marked_payer_file(own_database, monkeypatch, tmp_path)
+
+    async def apply() -> object:
+        try:
+            await billing_backfill.billing_backfill(str(path), apply=True)
+        except SystemExit as exc:
+            return exc.code
+        return None
+
+    async with own_database.session() as opening:
+        await prepaid.open_prepaid_account(opening, payer, opened_on=DAY)
+        run = asyncio.create_task(apply())
+        await asyncio.sleep(0.5)
+        assert not run.done(), "the apply waits for the open"
+
+    assert await run == "billing-backfill refused: 1 problems; nothing written"
+    assert "line 2: manual_billing_conflict" in capsys.readouterr().out.splitlines()
+    assert await _marks_and_accounts(own_database) == (0, 1)

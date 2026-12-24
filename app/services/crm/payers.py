@@ -1,4 +1,5 @@
-"""Who pays for a party: the CRM's answer from its ``pays_for`` relations (billing spec, decision I).
+"""Who pays for a party, and for whom a payer pays: the CRM's answers from its ``pays_for`` relations (billing spec,
+decision I). ``students_paid_by`` is ``resolve_payer`` read from the payer's side, so the two agree.
 
 A read: it writes nothing and takes no lock. Billing stores what it answers on a lesson (PD1); the CRM keeps no
 payer of its own.
@@ -9,10 +10,11 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import Exists, exists, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 
-from app.core.db.models import Party, PartyRelation, PartyRelationType
+from app.core.db.models import Party, PartyRelation, PartyRelationType, Student
 
 from .errors import PartyNotFoundError
 
@@ -62,6 +64,40 @@ async def resolve_payers(session: AsyncSession, student_ids: Iterable[uuid.UUID]
     for student_id, payer_id in relations:
         payers[student_id].append(payer_id)
     return {student_id: _resolution(student_id, payers[student_id]) for student_id in wanted}
+
+
+async def students_paid_by(session: AsyncSession, payer_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+    """Return, for each party among ``payer_ids``, the students whose payer ``resolve_payer`` answers it is, in one
+    statement for any number of payers: the students it ``pays_for`` that no other party pays for, and the party
+    itself when it holds the student role and no party pays for it. A payer without any maps to an empty list; the
+    order is the caller's. The parties are the caller's, so none is looked up."""
+    wanted = set(payer_ids)
+    if not wanted:
+        return {}
+    other = aliased(PartyRelation)
+
+    def paid_by_another(
+        student_id: InstrumentedAttribute[uuid.UUID], payer_id: InstrumentedAttribute[uuid.UUID] | None = None
+    ) -> Exists:
+        """A ``pays_for`` names the student - one other than ``payer_id``'s, or any."""
+        conditions = [other.to_party_id == student_id, other.type == PartyRelationType.PAYS_FOR]
+        if payer_id is not None:
+            conditions.append(other.from_party_id != payer_id)
+        return exists().where(*conditions)
+
+    paid_for = select(PartyRelation.from_party_id, PartyRelation.to_party_id).where(
+        PartyRelation.from_party_id.in_(wanted),
+        PartyRelation.type == PartyRelationType.PAYS_FOR,
+        exists().where(Student.person_id == PartyRelation.to_party_id),
+        ~paid_by_another(PartyRelation.to_party_id, PartyRelation.from_party_id),
+    )
+    own = select(Student.person_id, Student.person_id).where(
+        Student.person_id.in_(wanted), ~paid_by_another(Student.person_id)
+    )
+    students: dict[uuid.UUID, list[uuid.UUID]] = {payer_id: [] for payer_id in wanted}
+    for payer_id, student_id in await session.execute(union_all(paid_for, own)):
+        students[payer_id].append(student_id)
+    return students
 
 
 def _resolution(student_id: uuid.UUID, payer_ids: Sequence[uuid.UUID]) -> PayerResolution:

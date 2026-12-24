@@ -1,4 +1,4 @@
-"""Run two overlapping transactions and check the second one waits (the committed-data tests of auth)."""
+"""Run two overlapping transactions and check the second one waits (the committed-data tests of auth and billing)."""
 
 import asyncio
 from collections.abc import Callable, Coroutine

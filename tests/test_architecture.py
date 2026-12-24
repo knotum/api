@@ -364,11 +364,13 @@ def test_the_contact_link_lookup_covers_every_unique_key_of_its_table():
         "app/services/billing/money.py",
         "app/services/billing/builder.py",
         "app/services/billing/preview.py",
+        "app/services/billing/prepaid.py",
     ],
 )
 def test_a_money_module_holds_no_float(path: str):
     """BIL-16, money rule 1: an amount is ``int`` cents - the lookup's open amount from ``Money``, the builders' and
-    the preview's from rule G - with no ``float``, no float literal and no true division in the module."""
+    the preview's from rule G, a credit account's balance summed in SQL - with no ``float``, no float literal and no
+    true division in the module."""
     (source,) = _sources(path)
     tree = ast.parse(source.read_text())
     found = _mentions(tree, {"float"})
