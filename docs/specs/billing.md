@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -2717,16 +2717,16 @@ Needed before the release that lets SF2-7's write leave._
   `billing:read`).
 - _Tests:_ BIL-3, BIL-24, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] Every row of the table is accepted and every combination off it is a `422` that stores nothing (one
+  - [x] Every row of the table is accepted and every combination off it is a `422` that stores nothing (one
         parametrised test); the database refuses the same through `ck_lesson_cancellation`.
-  - [ ] A family cancellation without `cancelled_at` is accepted, and its `minutes_before` is `null`.
-  - [ ] Recording a cancellation never makes a lesson billable unless `billable` is sent `true`; a `cancelled` one
+  - [x] A family cancellation without `cancelled_at` is accepted, and its `minutes_before` is `null`.
+  - [x] Recording a cancellation never makes a lesson billable unless `billable` is sent `true`; a `cancelled` one
         made billable stores its payer (PD1).
-  - [ ] A status set through `PATCH` clears the details; a `billable` sent alone keeps them.
+  - [x] A status set through `PATCH` clears the details; a `billable` sent alone keeps them.
   - [ ] A lesson with an active charge on an invoice is `lesson_charged` (from SF5-3 on).
-  - [ ] `minutes_before` is exact in whole minutes across both clock changes, negative after the start, and the
+  - [x] `minutes_before` is exact in whole minutes across both clock changes, negative after the start, and the
         preview stores nothing.
-  - [ ] Mutation probe: with the `billable` default flipped to `true`, a named test fails.
+  - [x] Mutation probe: with the `billable` default flipped to `true`, a named test fails.
 
 **SF2-5b - The cancellation's reason.** _Added 2026-12-12 (knotum Site's ask A-B29). Needs SF2-5; SF2-4 and SF2-5
 do not wait for it._ As M21 decides it (approved 2026-12-13, as amended on 2026-12-12):

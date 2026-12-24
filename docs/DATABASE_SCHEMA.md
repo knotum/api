@@ -321,6 +321,8 @@ amount is a whole cent.
 
 ```sql
 billing.lesson_status = ('planned', 'held', 'cancelled', 'not_held')
+billing.cancellation_kind = ('family', 'maintainer', 'no_show')
+billing.cancellation_channel = ('whatsapp', 'phone', 'email')
 
 -- billing.rate  (a student's own rate from a day on)
 id UUID PRIMARY KEY DEFAULT uuid4
@@ -344,6 +346,9 @@ payer_party_id UUID NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- stored
 calendar_event_id UUID NULL UNIQUE REFERENCES billing.calendar_event(id) ON DELETE RESTRICT  -- NULL when added by hand
 note TEXT NULL
 confirmed_at TIMESTAMPTZ NULL              -- when a person first decided the outcome; NULL while planned or undecided
+cancellation_kind cancellation_kind NULL   -- who cancelled; ck_lesson_cancellation: the table of "Cancellations"
+cancelled_at TIMESTAMPTZ NULL              -- when it reached the maintainer: required for maintainer, none for no_show
+cancellation_channel cancellation_channel NULL  -- how it came; never for no_show, never without a kind
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE (student_party_id, starts_at)  -- uq_lesson_student_start
 INDEX (payer_party_id)                -- ix_lesson_payer_party_id

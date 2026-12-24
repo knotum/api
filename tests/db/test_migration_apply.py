@@ -373,6 +373,32 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             "ck_lesson_billable_status",
             id="billable planned lesson",
         ),
+        # The cancellation table (decision AC): one row per way off it.
+        *(
+            pytest.param(
+                _lesson("2026-11-06 15:00+00", f"status, {columns}", f"60, {values}"),
+                "ck_lesson_cancellation",
+                id=name,
+            )
+            for name, columns, values in [
+                ("family on a held lesson", "cancellation_kind", "'held', 'family'"),
+                ("maintainer without a time", "cancellation_kind", "'not_held', 'maintainer'"),
+                (
+                    "maintainer on a cancelled lesson",
+                    "cancellation_kind, cancelled_at",
+                    "'cancelled', 'maintainer', now()",
+                ),
+                ("no-show with a time", "cancellation_kind, cancelled_at", "'cancelled', 'no_show', now()"),
+                (
+                    "no-show with a channel",
+                    "cancellation_kind, cancellation_channel",
+                    "'cancelled', 'no_show', 'phone'",
+                ),
+                ("no-show not held", "cancellation_kind", "'not_held', 'no_show'"),
+                ("a time without a kind", "cancelled_at", "'cancelled', now()"),
+                ("a channel without a kind", "cancellation_channel", "'cancelled', 'email'"),
+            ]
+        ),
         # RESTRICT: a party keeps its lessons, rates, paid lessons, mark and aliases; an occurrence its lesson.
         pytest.param(f"DELETE FROM core.party WHERE id = '{_PARTY_ID}'", "lesson_student_party_id_fkey", id="student"),
         pytest.param(
@@ -593,6 +619,18 @@ _ROUND_TRIPS = [
         INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
         INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable)
             VALUES (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'held', true);
+        """,
+    ),
+    _RoundTrip(
+        "0024_billing_lesson_cancellation",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status)
+            VALUES (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'not_held');
+        """,
+        after="""
+        UPDATE billing.lesson
+            SET cancellation_kind = 'maintainer', cancelled_at = '2026-11-01 17:30+00', cancellation_channel = 'phone';
         """,
     ),
 ]
