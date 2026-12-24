@@ -50,6 +50,7 @@ pytestmark = pytest.mark.db
 
 IMPORT = "/calendar/import"
 EVENTS = "/calendar/events"
+SYNC_STATUS = "/sync-status"
 G2_RANGE = {"first_day": "2026-11-23", "last_day": "2026-12-13"}
 DAY = dt.date(2026, 12, 2)
 ONE_DAY = {"first_day": DAY.isoformat(), "last_day": DAY.isoformat()}
@@ -105,20 +106,23 @@ async def _waiting(api: AsyncClient, fake: FakeGraph, session: AsyncSession) -> 
 # --- import ---
 
 
-async def test_the_import_answers_with_counts_only_and_logs_no_name(
+async def test_the_import_and_the_sync_status_answer_with_counts_only_and_log_no_name(
     api: AsyncClient, fake: FakeGraph, session: AsyncSession, restore_logging, capsys, caplog
 ):
+    """A successful import is the calendar's last sync; a failing one changes nothing there (BIL-27)."""
     configure_logging(LoggingSettings(level=LogLevel.DEBUG, format=LogFormat.JSON))
     capsys.readouterr()
     await new_student(session, MAX)
     answer_view(fake, [*fixture_events("g2-series-first-read"), graph_event("waiting", "Mathe mit Student Z", START)])
+    never = (await api.get(SYNC_STATUS)).json()
 
     response = await api.post(IMPORT, json=G2_RANGE)
+    synced = await api.get(SYNC_STATUS)
     fake.on("GET", VIEW_PATH, answer("g6-mailbox-outside-scope"))
     failed = await api.post(IMPORT, json=G2_RANGE)
+    after_failure = await api.get(SYNC_STATUS)
 
-    assert response.status_code == 200
-    assert response.json() == {
+    counts = {
         "occurrences": 4,
         "lessons_created": 3,
         "lessons_updated": 0,
@@ -127,10 +131,27 @@ async def test_the_import_answers_with_counts_only_and_logs_no_name(
         "unassigned": 1,
         "deleted": 0,
     }
+    assert response.status_code == 200
+    assert response.json() == counts
     assert (failed.status_code, failed.json()) == (502, UNAVAILABLE)
+    assert never == {
+        source: {"source": source, "succeeded_at": None, "attempted_at": None, "failure": None, "counts": None}
+        for source in ("calendar_import", "invoice_refresh")
+    }
+    calendar_import = synced.json()["calendar_import"]
+    assert calendar_import == {
+        "source": "calendar_import",
+        "succeeded_at": calendar_import["attempted_at"],
+        "attempted_at": calendar_import["attempted_at"],
+        "failure": None,
+        "counts": counts,
+    }
+    assert calendar_import["attempted_at"] is not None
+    assert synced.json()["invoice_refresh"] == never["invoice_refresh"]
+    assert after_failure.json() == synced.json()
     output = capsys.readouterr().out + caplog.text
     assert '"calendar_imported"' in output and '"calendar_unavailable"' in output
-    for text in (response.text, failed.text, output):
+    for text in (response.text, failed.text, synced.text, output):
         for name in ("Max", "Mustermann", "Student Z", "Mathematik", "Mathe mit"):
             assert name not in text
 

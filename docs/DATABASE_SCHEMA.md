@@ -10,8 +10,8 @@ under `app/core/db/models/` - keep it in sync when models change.
 - `ext` - links from external system identifiers to a `core.party`
 - `auth` - OAuth2 application clients, secrets, scope grants per mode, user accounts (stored roles, sessions, one-time tokens), and the auth audit trail
 - `system` - internal runtime state (background-worker liveness heartbeats, the knotum API's own job queue)
-- `billing` - lessons, students' rates, payers billed by hand, calendar aliases and the lesson calendar's
-  occurrences ([billing spec](specs/billing.md))
+- `billing` - lessons, students' rates, payers billed by hand, calendar aliases, the lesson calendar's
+  occurrences and how current billing's copies are ([billing spec](specs/billing.md))
 - `calendar` - the lesson mailboxes whose events get their category
   ([calendar-categories spec](specs/calendar-categories.md))
 
@@ -314,10 +314,10 @@ UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_d
 
 ## Billing Schema
 
-Lessons, the rates they are billed at, who pays for them, the names the lesson calendar uses for students and its
-occurrences as the import last saw them ([billing spec](specs/billing.md)). Every reference to a party is
-`ON DELETE RESTRICT`. Rule G holds in the database: cents per hour are divisible by 4 and minutes by 15, so every
-amount is a whole cent.
+Lessons, the rates they are billed at, who pays for them, the names the lesson calendar uses for students, its
+occurrences as the import last saw them, and how current the import is ([billing spec](specs/billing.md)). Every
+reference to a party is `ON DELETE RESTRICT`. Rule G holds in the database: cents per hour are divisible by 4 and
+minutes by 15, so every amount is a whole cent.
 
 ```sql
 billing.lesson_status = ('planned', 'held', 'cancelled', 'not_held')
@@ -385,6 +385,14 @@ CHECK (title_name IS NULL
        OR (NOT dismissed AND reason IS NOT NULL AND reason IN ('duration', 'unmatched', 'ambiguous')))
                                           -- ck_calendar_event_title_name
 INDEX (starts_at)                         -- ix_calendar_event_starts_at
+
+-- billing.sync_state  (how current one of billing's copies is; the source is the key, there is no id)
+source TEXT PRIMARY KEY                   -- ck_sync_state_source: 'calendar_import' or 'invoice_refresh'
+succeeded_at TIMESTAMPTZ NULL             -- the last run that read everything
+attempted_at TIMESTAMPTZ NOT NULL         -- the last run, whatever its outcome
+failure TEXT NULL                         -- the failing run's code (SyncFailure); NULL after a success; never a message
+counts JSONB NULL                         -- the last successful run's counts: the import's ImportCounts
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 ```
 
 `lesson.payer_party_id` is the CRM's payer at the moment the lesson became billable, so a later change of `pays_for`

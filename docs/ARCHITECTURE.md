@@ -51,7 +51,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
     models with their `from_model` mappers (see [CRM](#crm)).
   - `billing/` - `lessons.py` (the lesson routes), `rates.py` (a student's rates), `payers.py` (payers, sevDesk
     contact links, manual billing), `calendar.py` (the calendar import, its occurrences and the aliases),
-    `params.py`, `schemas.py` (see
+    `sync_status.py` (how current billing's copies are), `params.py`, `schemas.py` (see
     [Billing](#billing)).
   - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
 - **`app/services/auth/`** - the auth services, same shape as the CRM's: `clients.py`, `scopes.py` (grants
@@ -70,7 +70,9 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   payer of a lesson, the one writer of `ext.sevdesk_contact` and of `billing.manual_payer`), `students.py` (the
   student check), `locks.py` (`hold_party`, the party lock every write takes before a row names a party),
   `calendar_rules.py` (what a calendar occurrence is; pure), `calendar.py` (the import), `calendar_aliases.py`,
-  `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services and itself.
+  `jobs.py` (billing's job kinds and handlers: `billing.import_calendar`), `sync_state.py` (`record_sync`, the one
+  writer of `billing.sync_state`, and `sync_status`), `errors.py` (the error catalog). Imports only `app.core`,
+  `app.integrations`, the CRM services, `app/services/jobs/` and itself.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
@@ -101,7 +103,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
 
 `app/integrations/` is the only place the knotum API calls another system; its rules for agents are in
 [`app/integrations/AGENTS.md`](../app/integrations/AGENTS.md). Services call it synchronously - in a request:
-write a pending row, commit, call, record the outcome; or in a job's handler (the calendar's kinds), which holds no
+write a pending row, commit, call, record the outcome; or in a job's handler (the calendar's kinds, billing's
+import), which holds no
 transaction across a call and repeats a write only after a read that would have found its effect
 ([ADR 0011](decisions/0011-integration-jobs-and-graph-notifications.md), point 4). The one other caller is the jobs
 worker's reports (`post_alert`), which keep no row of their own: the job is their trace.
@@ -248,14 +251,17 @@ A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` ser
   cut-off as `HandlerTimeout`, also when the handler swallows it. After a job it looks again at once; idle, every
   `POLL_INTERVAL` (5 s). Each queue call commits in its own transaction under `QUEUE_CALL_TIMEOUT` (30 s), apart from
   what the handler writes. `HANDLERS` holds `calendar.tag_event` (`tag_event`), `calendar.sync` (`sync`),
-  `calendar.ensure_mailbox` (`ensure_mailbox`) and `calendar.renew_subscription` (`renew_subscription`); a kind
-  without a handler waits. A handler never blocks the event loop, lets `CancelledError` propagate and is safe to
-  repeat (the `Handler` protocol in `app/services/jobs/handler.py`).
+  `calendar.ensure_mailbox` (`ensure_mailbox`), `calendar.renew_subscription` (`renew_subscription`) and
+  `billing.import_calendar` (`import_calendar_job`, see [Billing](#billing)); a kind without a handler waits. A
+  handler never blocks the event loop, lets `CancelledError` propagate and is safe to repeat (the `Handler` protocol
+  in `app/services/jobs/handler.py`).
 - **Start.** Once its beat task runs and before its first claim, the worker stores `calendar.ensure_mailbox` for
   every mailbox, active or not, in one transaction under `QUEUE_CALL_TIMEOUT` - one statement per `ENQUEUE_CHUNK`
   (1000) mailboxes (`store_start_jobs`, `ensure_every_mailbox`): a subscription that ran out while the worker was down
   is created again, and a slow database at the start never makes the first beat late. One pending job per mailbox
-  (decision C), so a restart while those jobs wait stores nothing new. A failing call is logged as
+  (decision C), so a restart while those jobs wait stores nothing new. In the same transaction it stores
+  `billing.import_calendar` while `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set (`store_import`), due at once: an
+  import chain a database error ended starts again. A failing call is logged as
   `jobs_start_jobs_failed` by its class, degrades no beat, and the loop starts all the same - the mailbox routes and
   the lifecycle notifications store the job too.
 - **Unknown kind** (decision G): a job whose kind has no handler is deferred by `RETRY_CAP` (1 h), its attempt
@@ -266,7 +272,8 @@ A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` ser
   never raises: a failing post is logged as `job_report_failed` by its class and changes nothing about the job or
   the beat.
 - **Reported findings.** A handler that succeeds with a finding returns its label instead of `None` (decision P:
-  `ExceptionCategoryChanged`, `ExceptionCategoryUnchecked`; the sync's `UnusableEventIds`). The worker records the
+  `ExceptionCategoryChanged`, `ExceptionCategoryUnchecked`; the sync's `UnusableEventIds`; billing's import
+  `CalendarImportFailing`). The worker records the
   success first, then `report_finding` logs `job_reported` and posts `knotum API job reported: <kind> <id> (<label>)`
   once, through the same guarded path and deadline as `report_failed` - also when another claim holds the job by then,
   since that run finds the effect and reports nothing. A label must fully match `REPORT_LABEL` (one ASCII word, a
@@ -436,6 +443,19 @@ payment page's client, in no role and never vouched.
   `title_name` is kept only for the reasons that wait for an assignment (`ck_calendar_event_title_name`) and is
   cleared on assign and dismiss; occurrences without a lesson are deleted 90 Berlin days after their start, with the
   next import. No log line holds a title or a name.
+- **The import as a job.** `billing.import_calendar` (`import_calendar_job` in `jobs.py`, decision AE) imports 28
+  Berlin days back to 63 ahead (`IMPORT_DAYS_BEFORE`, `IMPORT_DAYS_AFTER`) on its own session and, in the
+  transaction of its result, stores its successor `IMPORT_INTERVAL` (15 min) later under the fixed key
+  `lesson-calendar`: one pending import at a time. A calendar that cannot be read is no failed job: the failure's
+  code goes into `billing.sync_state` in a session of its own, the successor is stored, and an outage's first failing
+  run returns the finding `CalendarImportFailing` (at most once: a crash before the post loses it). A
+  database error raises and the queue retries it; the worker's next start stores the import again. Without
+  `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` the start stores none and a stored one ends without a successor.
+- **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
+  the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its one
+  writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
+  route run rolls back and records nothing); a run that started before the recorded success changes nothing.
+  `GET /billing/sync-status` answers both sources, one that never ran with `null` times; no message, id or name.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no

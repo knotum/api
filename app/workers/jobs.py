@@ -15,16 +15,17 @@ A line names a job by its id and kind. A handler's error is logged and stored by
 message, its traceback and the payload may carry what the logs exclude.
 
 **Reports.** A handler that succeeds with a finding returns its label (decision P: ``ExceptionCategoryChanged``,
-``ExceptionCategoryUnchecked``; the sync's ``UnusableEventIds``). The worker records the success first and then posts
-the label once, through the same guarded path as a failed job's report (``report_finding``, ``report_failed``): the
-worker stays the one place that posts an alert, and an alert carries a job's kind, id and a label, nothing of the
-job's data (ADR 0011, point 7). A label must be a word of ``REPORT_LABEL``; any other text is refused
-(``job_label_refused``), never posted or logged.
+``ExceptionCategoryUnchecked``; the sync's ``UnusableEventIds``; billing's import ``CalendarImportFailing``). The worker
+records the success first and then posts the label once, through the same guarded path as a failed job's report
+(``report_finding``, ``report_failed``): the worker stays the one place that posts an alert, and an alert carries a
+job's kind, id and a label, nothing of the job's data (ADR 0011, point 7). A label must be a word of
+``REPORT_LABEL``; any other text is refused (``job_label_refused``), never posted or logged.
 The report is at most once: a stop, a crash, a ``HandlerTimeout`` or a ``succeed`` that fails before it leaves the
 finding unreported.
 
 **Start.** Once its beat task runs and before its first claim, the worker stores ``calendar.ensure_mailbox`` for every
-mailbox (``store_start_jobs``): a subscription that ran out while it was down is created again. A slow database at the
+mailbox, and ``billing.import_calendar`` while the lesson calendar is configured (``store_start_jobs``): a subscription
+that ran out while it was down is created again, and the import's chain starts again. A slow database at the
 start thus never makes the first beat late; a failing call is logged by its class and the loop starts all the same.
 
 While a handler runs, its log lines carry the job's id (``job_id``, bound with structlog's context variables in the
@@ -61,6 +62,7 @@ from app.core.db import Database
 from app.core.db.models import JobStatus, WorkerCycleStatus
 from app.core.logging import configure_logging, get_logger
 from app.integrations.alerts.client import post_alert
+from app.services.billing.jobs import IMPORT_CALENDAR, import_calendar_job, store_import
 from app.services.calendar.jobs import ENSURE_MAILBOX, RENEW_SUBSCRIPTION, SYNC, TAG_EVENT
 from app.services.calendar.subscriptions import ensure_every_mailbox, ensure_mailbox, renew_subscription
 from app.services.calendar.sync import sync
@@ -89,6 +91,7 @@ HANDLERS: dict[str, Handler] = {
     SYNC: sync,
     ENSURE_MAILBOX: ensure_mailbox,
     RENEW_SUBSCRIPTION: renew_subscription,
+    IMPORT_CALENDAR: import_calendar_job,
 }
 
 logger = get_logger(__name__)
@@ -433,18 +436,22 @@ async def _wait(stop: asyncio.Event, interval: timedelta) -> None:
 
 
 async def store_start_jobs(context: JobContext, cadence: Cadence = CADENCE) -> None:
-    """Store ``calendar.ensure_mailbox`` for every mailbox, active or not, once at the worker's start - after its beat
-    task started, before its first claim - in one transaction under ``queue_call_timeout``: a subscription that ran
-    out while the worker was down is created again. Never raises: a failure is logged by its class, and the loop
-    starts all the same - the mailbox routes and the lifecycle notifications store the job too, and the next start
-    tries again. It degrades no beat."""
+    """Store ``calendar.ensure_mailbox`` for every mailbox, active or not, and ``billing.import_calendar`` while the
+    lesson calendar is configured, once at the worker's start - after its beat task started, before its first claim -
+    in one transaction under ``queue_call_timeout``: a subscription that ran out while the worker was down is created
+    again, and an import chain a database error ended starts again. Never raises: a failure is logged by its class,
+    and the loop starts all the same - the mailbox routes and the lifecycle notifications store their job too, and the
+    next start tries again. It degrades no beat."""
     try:
         async with _queue_session(context, cadence) as session:
             mailboxes = await ensure_every_mailbox(session)
+            imports = await store_import(session, context.settings)
     except Exception as exc:
         logger.error("jobs_start_jobs_failed", error=type(exc).__name__)
         return
     logger.info("jobs_start_jobs_stored", kind=ENSURE_MAILBOX, mailboxes=mailboxes)
+    if imports:
+        logger.info("jobs_start_jobs_stored", kind=IMPORT_CALENDAR)
 
 
 async def _serve() -> None:

@@ -103,7 +103,7 @@ CROSSINGS: dict[str, tuple[str, ...]] = {
         ),
         pytest.param(
             ("app/services/billing",),
-            ("app.core", "app.integrations", "app.services.crm", "app.services.billing"),
+            ("app.core", "app.integrations", "app.services.crm", "app.services.jobs", "app.services.billing"),
             id="billing-services",
         ),
         # The billing services translate integration errors; an endpoint does not even name one (billing spec,
