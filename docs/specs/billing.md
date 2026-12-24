@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -787,7 +787,8 @@ _Added 2026-12-09 (roadmap deviation 4, decisions AC and AD; decision M unchange
   row reads `cancellation.kind` `family` with `status` `cancelled`. Mockup B4 records the full details.
 - **Taking it back.** Setting the status through `PATCH /lessons/{lesson_id}` - a tick, `planned` - clears the
   details; a `billable` sent alone keeps them (goodwill switched later).
-- **What a read shows.** `LessonResponse.cancellation`: kind, `cancelled_at`, channel and `minutes_before` - the
+- **What a read shows.** `LessonResponse.cancellation`: kind, `cancelled_at`, channel, the reason (SF2-5b), `notice`
+  and `suggest_billable` (SF2-6), and `minutes_before` - the
   whole minutes from `cancelled_at` to the start, negative when the cancellation came after it; `null` for a
   `no_show` and for a family cancellation recorded without a time.
 - **Before saving.** `POST /lessons/{lesson_id}/cancellation/preview` takes `kind` and `cancelled_at` and answers
@@ -796,8 +797,9 @@ _Added 2026-12-09 (roadmap deviation 4, decisions AC and AD; decision M unchange
 - **The 24-hour suggestion** (SF2-6, M12). The preview and the read carry `notice` (`late` when `minutes_before` is
   below 1440, `in_time` from 1440 on) and
   `suggest_billable` (`true` for a late family cancellation and for a no-show, `false` for one in time and for a
-  maintainer's cancellation). Without a time, `minutes_before`, `notice` and the suggestion are `null`: the status
-  the maintainer chose is the record. A suggestion is never stored and never sets `billable`; decision M stays: a
+  maintainer's cancellation). For a family cancellation without a time, `minutes_before`, `notice` and the
+  suggestion are `null`: the status the maintainer chose is the record; a no-show has no time and no `notice`, and
+  suggests billable. A suggestion is never stored and never sets `billable`; decision M stays: a
   late cancellation or a no-show is never billable by itself, and what the maintainer sends is what is stored.
 - **The calendar.** A recorded `cancelled` stores the `Abgesagt` job; every other cancellation writes nothing to the
   calendar ([`Abgesagt` in the calendar](#abgesagt-in-the-calendar)). Deleting the appointment of a cancelled
@@ -2761,11 +2763,11 @@ proposed):
   never stored.
 - _Tests:_ BIL-25.
 - _Acceptance criteria:_
-  - [ ] The boundary: 1439 minutes is `late`, 1440 `in_time` (one test each), across both clock changes.
-  - [ ] A no-show suggests billable; a family cancellation without a time suggests nothing.
-  - [ ] No write reads the suggestion: `billable` stays what was sent (test that records a late cancellation
+  - [x] The boundary: 1439 minutes is `late`, 1440 `in_time` (one test each), across both clock changes.
+  - [x] A no-show suggests billable; a family cancellation without a time suggests nothing.
+  - [x] No write reads the suggestion: `billable` stays what was sent (test that records a late cancellation
         without `billable`).
-  - [ ] Mutation probe: with `<=` for `<`, a named test fails.
+  - [x] Mutation probe: with `<=` for `<`, a named test fails.
 
 **SF2-7 - `Abgesagt` in the calendar.** _Needs SF2-5 and SF4-4 (billing's first job). Its write leaves only once
 SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE` is `live`. As M27 decides it
@@ -3150,7 +3152,7 @@ get a mutation probe.
 | BIL-22 $ | A person's decision stamps `confirmed_at`, `planned` clears it, the import never sets it; "not confirmed yet" lists exactly the ended lessons nobody decided. | DB | SF2-4 |
 | BIL-23 | A lesson read carries its stored payer, its planned time, its calendar state and the names the CRM shows, at a fixed number of statements per page. | DB | SF2-4 |
 | BIL-24 $ | A cancellation's kind, status, time and channel agree, in the request and in the database; recording one never makes a lesson billable unless sent; a status set through `PATCH` clears it; `minutes_before` is exact. | Unit, DB | SF2-5 |
-| BIL-25 $ | The 24-hour suggestion has its boundary at 1440 minutes (1440 is in time), suggests billable for a no-show, nothing without a time, and is never stored and never sets `billable`. | Unit | SF2-6 |
+| BIL-25 $ | The 24-hour suggestion has its boundary at 1440 minutes (1440 is in time), suggests billable for a no-show, nothing for a family cancellation without a time, and is never stored and never sets `billable`. | Unit, DB | SF2-6 |
 | BIL-26 $ | `Abgesagt` is stored only for a recorded `cancelled` lesson with an occurrence; the job reads first, only adds, keeps the other categories, writes at most once, only on the confirmed calendar's path, writes nothing in `dry_run`; the import does not flag its own lesson for it, and flags a cancellation taken back until it agrees or is dismissed. | Integrations, DB | SF2-7 |
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers | SF4-4, SF6-5 |
 | BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision. | DB | SF4-5 |
