@@ -48,7 +48,8 @@ async def import_calendar(
     A new occurrence becomes a `planned` lesson, a `cancelled` one for a late cancellation, or none: a phone call, an
     all-day entry or a first meeting is kept with its reason and not listed; any other occurrence without a lesson
     waits for an assignment. An untouched lesson - `planned`, no note, no own rate, at the start and length of its
-    occurrence as last seen - goes when its occurrence vanishes before the lesson starts, and follows a moved, resized
+    occurrence as last seen, which was not cancelled -
+    goes when its occurrence vanishes before the lesson starts, and follows a moved, resized
     or cancelled appointment only while the title rules still give this student and this subject. Otherwise the lesson
     never changes and its occurrence is flagged `changed`; a vanished one is flagged `vanished` too, and only marked
     `vanished` for a `not_held` lesson. Only the import that first misses an appointment removes its lesson. Importing

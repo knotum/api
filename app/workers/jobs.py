@@ -62,7 +62,13 @@ from app.core.db import Database
 from app.core.db.models import JobStatus, WorkerCycleStatus
 from app.core.logging import configure_logging, get_logger
 from app.integrations.alerts.client import post_alert
-from app.services.billing.jobs import IMPORT_CALENDAR, import_calendar_job, store_import
+from app.services.billing.jobs import (
+    IMPORT_CALENDAR,
+    MARK_CANCELLED_CATEGORY,
+    import_calendar_job,
+    mark_cancelled_category,
+    store_import,
+)
 from app.services.calendar.jobs import ENSURE_MAILBOX, RENEW_SUBSCRIPTION, SYNC, TAG_EVENT
 from app.services.calendar.subscriptions import ensure_every_mailbox, ensure_mailbox, renew_subscription
 from app.services.calendar.sync import sync
@@ -92,6 +98,7 @@ HANDLERS: dict[str, Handler] = {
     ENSURE_MAILBOX: ensure_mailbox,
     RENEW_SUBSCRIPTION: renew_subscription,
     IMPORT_CALENDAR: import_calendar_job,
+    MARK_CANCELLED_CATEGORY: mark_cancelled_category,
 }
 
 logger = get_logger(__name__)

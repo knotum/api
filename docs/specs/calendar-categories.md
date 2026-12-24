@@ -7,6 +7,11 @@
 > Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
 > live in `tests/api/test_route_contract.py`, one row per route, and the token grants in
 > `tests/api/test_auth_token_grants.py`; the slices below name the files they had then.
+> **Amended 2026-12-16:** billing sets `Abgesagt` on the appointment of a lesson whose late cancellation or no-show the
+> maintainer records - a single event or an occurrence of a series - through its own job on the lesson calendar
+> ([`billing.md`](billing.md), decision AD, SF2-7). Goal 3, the non-goals "Setting `Abgesagt`" and "Touching an
+> occurrence or an exception of a series", and CAL-1 and CAL-2 hold for this arc's tagging, not for billing's job;
+> decision N leaves an event with a category alone, so the write's echo changes nothing.
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar

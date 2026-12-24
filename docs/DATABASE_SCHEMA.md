@@ -374,7 +374,7 @@ starts_at TIMESTAMPTZ NOT NULL
 ends_at TIMESTAMPTZ NOT NULL
 title_subject TEXT NULL                   -- the text before " mit "
 title_name TEXT NULL                      -- the text after " mit ": a name, kept only while waiting (PD13)
-cancelled BOOLEAN NOT NULL
+cancelled BOOLEAN NOT NULL                -- as last seen; set by taking a cancellation back until the next import
 reason TEXT NULL                          -- ck_calendar_event_reason: a NoLessonReason; NULL while the rules give a lesson
 dismissed BOOLEAN NOT NULL DEFAULT false  -- acknowledged by the maintainer (a dismiss, or the assignment)
 changed BOOLEAN NOT NULL DEFAULT false    -- the maintainer has to look: differs from its lesson, or got none

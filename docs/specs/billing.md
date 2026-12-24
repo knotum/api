@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF3-1, SF3-2, SF4-1 to SF4-5 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -117,6 +117,14 @@
 > `invoiceNumber` filter lists exactly the invoice that carries the number - and moves to
 > [Decided](#decided-formerly-open-questions) and [Verified behavior](#verified-behavior); the release that carries
 > SF-PAY no longer waits.
+> **Amended 2026-12-16 (SF2-7):** slip - `MARK_CANCELLED_CATEGORY` lives in `lessons.py` beside `record_cancellation`,
+> which stores it, and `jobs.py` imports it with its handler: `jobs.py` imports `lessons.py` through the import, so the
+> kind in `jobs.py` would be an import cycle. M27's ADR is [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md),
+> accepted by the maintainer on 2026-12-21, and scoped to this write: the categories of an event in the lesson
+> calendar of `GRAPH__MAILBOX`. `set_lesson_event_categories` refuses an `etag` until SP-2 showed Graph honours
+> `If-Match`, so the parameter cannot be passed by mistake. Slip, found in review: a dismiss or an assignment made
+> before the cancellation would have silenced the taken-back flag, so taking a cancellation back clears the
+> acknowledgment of a cancelled occurrence (`update_lesson`).
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -338,7 +346,7 @@ are in the design sections below.
 | `ImportCounts` (`app/services/billing/calendar.py`), `CalendarImportResponse` | reuse | Stored as JSONB in `billing.sync_state.counts` and returned by `GET /sync-status`: counts only, no names. |
 | `LATE_CANCELLATION_CATEGORY` (`app/services/billing/calendar_rules.py`) | reuse | The category billing writes is the one the import reads. |
 | `GraphClient` (`app/integrations/graph/client.py`): `get_event`, `set_categories`, `_require_mailbox_row`, `_event_segment`, `EVENT_TEMPLATE` | reuse | Untouched: they stay a mailbox row's and mailbox-wide, so `test_billing_s_client_reaches_no_event` (`test_billing_s_client_reaches_nothing_but_its_calendar` after the test-budget stack) keeps holding. |
-| `GraphClient` (`app/integrations/graph/client.py`): the lesson-calendar client's event paths | change | SF2-7 adds `lesson_event_categories` and `set_lesson_event_categories` on the calendar-scoped `CALENDAR_EVENT_TEMPLATE` (`/users/{mailbox}/calendars/{calendar_id}/events/{event_id}`) under `_require_lesson_calendar` - the guard and template `calendar-week.md`'s CW-3 brings for the same client; whichever slice lands first adds them. A calendar-scoped path cannot reach another calendar of the mailbox. |
+| `GraphClient` (`app/integrations/graph/client.py`): the lesson-calendar client's event paths | change | SF2-7 adds `lesson_event_categories` and `set_lesson_event_categories` on the calendar-scoped `CALENDAR_EVENT_TEMPLATE` (`/users/{mailbox}/calendars/{calendar_id}/events/{event_id}`) under `_require_lesson_calendar` - the guard and template `calendar-week.md`'s CW-3 brings for the same client; whichever slice lands first adds them. The path names the confirmed calendar; its ids come from that calendar's `calendarView` (whether Graph refuses an id of another calendar on it is a check of SP-CAL2's run). |
 | `DEFAULT_CALENDAR_CATEGORIES` with `Abgesagt` as `manual` (`app/core/config.py`) | reuse | No rule of the calendar arc sets it; billing's write is no rule. |
 | `HANDLERS`, `store_start_jobs`, `REPORT_LABEL` (`app/workers/jobs.py`) | change | Register `billing.import_calendar`, `billing.mark_cancelled_category` and `billing.refresh_invoices`; the start stores the two recurring ones. `REPORT_LABEL` as it is: the findings `CalendarImportFailing` and `InvoiceRefreshFailing` match it. |
 | `enqueue`, `enqueue_many`, `NewJob` (`app/services/jobs/queue.py`), `Handler`, `JobContext` (`app/services/jobs/handler.py`) | reuse | A running job is no dedupe conflict, so a handler stores its successor under its own key - the pattern of `renew_subscription`. Billing's handlers open their own sessions and are idempotent. |
@@ -359,7 +367,7 @@ are in the design sections below.
 | `resolve_payer` (`app/services/crm/payers.py`), `lesson_payer` (`app/services/billing/payers.py`), `Page`, `PageParams` (`app/api/v1/common/pagination.py`) | reuse | Blocks group by the stored payer; a block's `next_lesson_on` looks at its students' lessons, since a `planned` lesson stores no payer. Lists keep the page shape and `DEFAULT_PAGE_LIMIT` (50). |
 | `app/services/billing/payers.py`, `ContactInfo` (`type`, `value`, `label`; `app/core/db/models/core/contact_info.py`) | change, reuse | `payers.py` gains `INVOICE_EMAIL_LABEL` (`"invoices"`) and `invoice_recipient(session, payer_party_id)`, which reads the payer's e-mail contact infos as the CRM stores them (SF6-8, M13); `registration.md`'s take-over writes the label from the same constant (its decision EE), and its RG-6 or SF6-8, whichever lands first, adds it. The label stays the CRM's free-text field: no new column. _Added 2026-12-10 (knotum Site's ask A-R12)._ |
 | `app/cli/seed_demo.py` (`just seed-demo`) | change | Writes a late family cancellation, a no-show (SF2-5) and a deferral (SF5-6). |
-| [ADR 0010](../decisions/0010-outbound-integrations.md), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) | reuse | Sending and `Abgesagt` follow ADR 0010 points 2-3 and ADR 0011 point 4; the Exchange grant `Abgesagt` writes under is ADR 0011 point 5's (M27), which a new ADR records. ADR 0011 already amends ADR 0010 point 4 for the knotum API's own integration work as jobs, written for Microsoft Graph; the maintainer approved that grant for scheduled sevDesk reads (M17), and a new ADR written with SF6-5 records it. The PDF route against ADR 0010 point 1 is decision AM (M24). |
+| [ADR 0010](../decisions/0010-outbound-integrations.md), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) | reuse | Sending and `Abgesagt` follow ADR 0010 points 2-3 and ADR 0011 point 4; the Exchange grant `Abgesagt` writes under is ADR 0011 point 5's (M27), which [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) records. ADR 0011 already amends ADR 0010 point 4 for the knotum API's own integration work as jobs, written for Microsoft Graph; the maintainer approved that grant for scheduled sevDesk reads (M17), and a new ADR written with SF6-5 records it. The PDF route against ADR 0010 point 1 is decision AM (M24). |
 | [`AGENTS.md`](../../AGENTS.md) ("Data and secrets", the `just worker-jobs` sentence) | change | It reasons that only a `calendar.*` job calls Microsoft Graph, so an agent never runs the worker against a database that holds a mailbox. From SF4-4 a `billing.*` job calls Graph whenever `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set, from SF6-5 sevDesk too; SF4-4 and SF6-5 amend the sentence. |
 | [`PROJECT.md`](../PROJECT.md) (roadmap item 3, the Billing target in "Where we are", "Draft" in "Words we use") | change | Item 3 says billing "creates invoice drafts" and names "the portal's admin area"; the Billing target says "creates invoice drafts in sevDesk"; "Draft" says "Sending stays a human step in sevDesk" (knotum Site's ask A-B25; _amended 2026-12-10_). The sketch changes first (`AGENTS.md`), in this amendment's PR: drafts, then sending; payment state read on a schedule; knotum Site's hosted admin app. The Portal item, "Later" and the "What the knotum API owns" row stay as they are (the maintainer's call). |
 | `docs/testing.md` (the test-budget stack, open PRs, e.g. `test/test-budget-db-billing`) | change | Rows BIL-22 to BIL-37 and BIL-41 to BIL-45 (BIL-38 to BIL-40 are `registration.md`'s); BIL-9 and BIL-20 change ([Test contract](#test-contract)). It exists only on that stack; each slice adds its rows once the stack is merged. |
@@ -647,7 +655,7 @@ What happens to an occurrence, first match wins:
 - **Idempotent.** An occurrence is upserted by `external_id`; importing the same range twice changes nothing.
 - **A lesson nobody touched follows the calendar** - while the title rules still give that student and subject. A
   lesson is untouched while it is `planned`, carries no note and no own rate, and has the start and length of its
-  occurrence as last seen; it follows a move, a resize or a cancellation, and it goes when its occurrence vanishes
+  occurrence as last seen, that occurrence not cancelled (decided 2026-12-21); it follows a move, a resize or a cancellation, and it goes when its occurrence vanishes
   before the lesson starts, whatever the title said (decision AF; _amended 2026-12-09_). An appointment moved to a start or end off the whole minute gives no lesson, so its
   lesson does not follow and the occurrence is flagged `changed`. Only an occurrence that starts inside the imported
   range can vanish. An appointment cancelled early is deleted from the calendar and so never shows.
@@ -736,8 +744,8 @@ answer is not `flags` (its CS-1, billing code). _Added 2026-12-10._
 _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the lesson calendar.
 
 - **When.** A cancellation recorded with status `cancelled` - a late family cancellation or a no-show - stores the
-  job `MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"` with the lesson's id as payload and dedupe key,
-  in the transaction of the cancellation. A lesson without an occurrence (added by hand) stores none.
+  job `MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"` (in `lessons.py`) with the lesson's id as payload
+  and dedupe key, in the transaction of the cancellation. A lesson without an occurrence (added by hand) stores none.
 - **The handler** (`mark_cancelled_category` in `app/services/billing/jobs.py`) reads first and finds its own effect
   (ADR 0011 point 4): it loads the lesson and stops if it is no longer `cancelled` or has no occurrence; it reads the
   event's categories through the lesson-calendar client (`lesson_event_categories`) and stops if the event is gone
@@ -747,15 +755,26 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   the write sends the read's `@odata.etag`, and a `412` raises, so the retry reads again. A repeat reads again, so
   it never writes twice. A write with an unknown outcome raises; the retry is its reconcile.
 - **Nothing is removed.** A cancellation taken back leaves the category, and the maintainer removes it in Outlook.
-  Until then the import flags the lesson: a touched lesson that is `planned` or `held` while its occurrence is
-  cancelled is flagged `changed` at every import until the status or the category agrees, or the maintainer
-  dismisses it - a dismiss acknowledges the cancelled occurrence as it is, until it changes again (as for any
-  acknowledged occurrence). Today `_check` compares an occurrence only with its last-seen state (`differs`), so
-  without this rule the occurrence the job marked, unchanged at the next import, would never be flagged.
+  Until then the import flags the lesson: one that is `planned` - also as the import made it - or `held` while its
+  occurrence is cancelled (decided 2026-12-21) is not cancelled again and is flagged `changed` at every import,
+  unless the maintainer dismissed it after the take-back - a dismiss acknowledges the cancelled occurrence as it
+  is, until it changes again (as for any acknowledged occurrence). Once the status or the category agrees, no
+  import raises the flag again; one already raised waits for a dismiss. Taking the cancellation back ends an
+  acknowledgment made before it - an assignment, an earlier dismiss: `update_lesson` clears `dismissed` of the
+  occurrence and stores it as cancelled, from `cancelled` and `not_held` alike, since the category may be there
+  before an import has seen it (set by the job, also when its write's outcome stayed unknown, or by hand in
+  `dry_run`). If the next import finds no category, the calendar agrees and nothing is flagged. The job does the
+  same after its write if the cancellation was taken back meanwhile (`abgesagt_written`). _Amended 2026-12-22
+  (review)._
+  _Known limits:_ a category set and a cancellation taken back while an import is reading the calendar (seconds, at
+  most the client's deadline) is still read as a new cancellation by the import after it, and so is one written
+  with an unknown outcome when an import ran in between. The lesson is then `cancelled` and not billable, unflagged
+  but unconfirmed. And a cancellation taken back and recorded again before the next import is flagged once although
+  nothing differs.
 - **An occurrence of a series** is written like a single event: the `PATCH` on its id makes it an exception, as the
   maintainer's own marking does. Whether Graph does exactly that through the app's grant is Q29 and Q30 (SP-CAL2),
-  and using that grant for the write is M27, recorded in a new ADR the maintainer accepts before the merge; the
-  release that lets the write leave waits for Q29, Q30 and that ADR.
+  and using that grant for the write is M27, recorded in [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md)
+  (accepted 2026-12-21); the release that lets the write leave waits for Q29 and Q30.
 - **The categories arc sees it.** The lesson calendar is the mailbox's default calendar (calendar-categories
   decision T), so the write comes back to that arc as a notification and a delta item. Its tagging then reads an
   event that carries a category, which decision N leaves alone, and decision P's exception checks run only around
@@ -767,12 +786,16 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   happen later: the category only mirrors the lesson.
 - **The import agrees.** A difference in the cancellation alone, toward the status of a lesson that is already
   `cancelled`, is no difference: `_check` flags nothing for it, so the write does not flag its own lesson `changed`.
+  Nor is the category's absence toward a `planned` or `held` lesson whose cancellation was taken back.
   Any other difference - start, end, subject, a vanishing - is judged as before.
 - **The client.** Billing's lesson-calendar client - the named calendar confirmed by `verify_calendar` for
   `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` - reaches an event only on the calendar-scoped path
   `/users/{mailbox}/calendars/{calendar_id}/events/{event_id}` (`CALENDAR_EVENT_TEMPLATE`, under
   `_require_lesson_calendar`, shared with `calendar-week.md`'s CW-3); billing's code calls only
-  `lesson_event_categories` and `set_lesson_event_categories` of it. The mailbox-row
+  `lesson_event_categories` and `set_lesson_event_categories` of it. The path names the confirmed calendar; its ids
+  come from that calendar's `calendarView`. Whether Graph refuses an id of another calendar of the mailbox on it, and
+  whether an occurrence keeps its id once the `PATCH` makes it an exception, are checks of SP-CAL2's run. The
+  mailbox-row
   methods (`get_event`, `set_categories`, subscriptions, the category list, the delta) keep `_require_mailbox_row`
   untouched.
 
@@ -2780,12 +2803,11 @@ proposed):
   - [x] Mutation probe: with `<=` for `<`, a named test fails.
 
 **SF2-7 - `Abgesagt` in the calendar.** _Needs SF2-5 and SF4-4 (billing's first job). Its write leaves only once
-SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE` is `live`. As M27 decides it
-(approved 2026-12-13, as proposed), its PR carries the new ADR on the lesson mailbox's grant as `Proposed` unless
-`calendar-week.md`'s CW-3 brought it first, and the maintainer accepts that ADR before the merge._
+SP-CAL2 answered Q29 and Q30 and `GRAPH__MODE` is `live`. Its PR carries M27's ADR on the lesson mailbox's grant,
+[ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md), accepted by the maintainer on 2026-12-21._
 
-- _Technique:_ `MARK_CANCELLED_CATEGORY` and `mark_cancelled_category` in `app/services/billing/jobs.py`, registered
-  in `HANDLERS`; `record_cancellation` stores the job for a `cancelled` lesson with an occurrence
+- _Technique:_ `MARK_CANCELLED_CATEGORY` (in `app/services/billing/lessons.py`, amended 2026-12-16) and
+  `mark_cancelled_category` in `app/services/billing/jobs.py`, registered in `HANDLERS`; `record_cancellation` stores the job for a `cancelled` lesson with an occurrence
   ([`Abgesagt` in the calendar](#abgesagt-in-the-calendar)). `GraphClient`: `lesson_event_categories(event_id)` -
   the categories and `@odata.etag`, or `None` on a `404` - and `set_lesson_event_categories(event_id, categories,
   *, etag=None)`, both on `CALENDAR_EVENT_TEMPLATE` under `_require_lesson_calendar`; whichever of SF2-7 and
@@ -2801,24 +2823,27 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   test-budget stack) stays unchanged.
 - _Tests:_ BIL-10, BIL-26, CAL-7, CAL-8, CAL-18.
 - _Acceptance criteria:_
-  - [ ] A recorded `cancelled` with an occurrence stores one job; a `not_held` one, and a lesson added by hand,
+  - [x] A recorded `cancelled` with an occurrence stores one job; a `not_held` one, and a lesson added by hand,
         store none.
-  - [ ] The handler adds `Abgesagt` once and keeps the other categories; with `Abgesagt` present, a vanished event,
+  - [x] The handler adds `Abgesagt` once and keeps the other categories; with `Abgesagt` present, a vanished event,
         or a lesson no longer `cancelled`, it sends nothing (one test each, mock transport).
-  - [ ] A write with an unknown outcome raises and is not repeated by the client; the retry reads first and writes
+  - [x] A write with an unknown outcome raises and is not repeated by the client; the retry reads first and writes
         nothing once the category is there.
-  - [ ] In `dry_run` nothing is sent, no successor is stored, and the planned write is logged without an id or
+  - [x] In `dry_run` nothing is sent, no successor is stored, and the planned write is logged without an id or
         title.
-  - [ ] An import after the write flags nothing for the cancelled lesson. A cancellation taken back - the lesson
-        set to `held` while its occurrence keeps `Abgesagt` - is flagged at the next import and at every one after,
-        until the category goes or the maintainer dismisses it (one test each).
-  - [ ] `lesson_event_categories` and `set_lesson_event_categories` reach only the confirmed calendar's event path,
+  - [x] An import after the write flags nothing for the cancelled lesson. A cancellation taken back - the lesson
+        set to `held` or `planned` while its occurrence keeps `Abgesagt` - is flagged at the next import and at every one after,
+        until the category goes or the maintainer dismisses it after the take-back - an assignment or a dismissed
+        move from before the cancellation does not silence it (one test each). No import cancels it again, neither
+        when its appointment moves nor when it was taken back before an import saw the category, during the job's
+        write included. Without the category nothing is flagged.
+  - [x] `lesson_event_categories` and `set_lesson_event_categories` reach only the confirmed calendar's event path,
         and of an event only its categories; billing's code calls no other lesson-calendar method that writes; the
         client still reaches no subscription, category list, delta or mailbox-wide event path.
-  - [ ] Mutation probe: with the handler writing without reading first, a named test fails.
-  - [ ] If this PR carries M27's ADR, it is `Proposed`, amends ADR 0010 point 9 for writes to the lesson mailbox
+  - [x] Mutation probe: with the handler writing without reading first, a named test fails.
+  - [x] M27's ADR (0012, accepted 2026-12-21) amends ADR 0010 point 9 for category writes to the lesson mailbox
         only, and the decisions index lists it.
-  - [ ] `calendar-categories.md`'s status block gains, with the merge date, the line "> **Amended YYYY-MM-DD:**
+  - [x] `calendar-categories.md`'s status block gains, with the merge date, the line "> **Amended YYYY-MM-DD:**
         billing sets `Abgesagt` on the appointment of a lesson whose late cancellation or no-show the maintainer
         records - a single event or an occurrence of a series - through its own job on the lesson calendar
         ([`billing.md`](billing.md), decision AD, SF2-7). Goal 3, the non-goals "Setting `Abgesagt`" and "Touching
@@ -3166,7 +3191,7 @@ get a mutation probe.
 | BIL-23 | A lesson read carries its stored payer, its planned time, its calendar state and the names the CRM shows, at a fixed number of statements per page. | DB | SF2-4 |
 | BIL-24 $ | A cancellation's kind, status, time and channel agree, in the request and in the database; recording one never makes a lesson billable unless sent; a status set through `PATCH` clears it; `minutes_before` is exact. | Unit, DB | SF2-5 |
 | BIL-25 $ | The 24-hour suggestion has its boundary at 1440 minutes (1440 is in time), suggests billable for a no-show, nothing for a family cancellation without a time, and is never stored and never sets `billable`. | Unit, DB | SF2-6 |
-| BIL-26 $ | `Abgesagt` is stored only for a recorded `cancelled` lesson with an occurrence; the job reads first, only adds, keeps the other categories, writes at most once, only on the confirmed calendar's path, writes nothing in `dry_run`; the import does not flag its own lesson for it, and flags a cancellation taken back until it agrees or is dismissed. | Integrations, DB | SF2-7 |
+| BIL-26 $ | `Abgesagt` is stored only for a recorded `cancelled` lesson with an occurrence; the job reads first, only adds, keeps the other categories, writes at most once, only on the confirmed calendar's path, writes nothing in `dry_run`; the import does not flag its own lesson for it, and flags a cancellation taken back, never reversing it, until it agrees or is dismissed. | Integrations, DB | SF2-7 |
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers | SF4-4, SF6-5 |
 | BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision; a flagged vanishing clears only by a dismiss; a lesson that outlived its appointment is not removed. | DB | SF4-5 |
 | BIL-29 $ | Amounts on lesson reads, lists and the quote equal the preview's to the cent; none of them stores anything or calls sevDesk. | DB | SF5-5 |
@@ -3303,7 +3328,7 @@ day, and M13, M17 and M20 in a third; no M question is open.
 | M24 | Is the PDF route within ADR 0010 point 1 ("no route that passes a request through")? | Approved 2026-12-13, as proposed: yes, as decision AM: the route takes billing's own invoice id, the service builds the one read, and nothing is stored; the new ADR of M17 records it. If Q24 shows that the PDF needs `render` (a write), the route is asked again. Reason: deviating from an ADR is asked first, and knotum Site asked for the exception explicitly. |
 | M25 | Does turning `BILLING__SEND_INVOICES` on wait for a second factor on the admin login (knotum Site's ask A-U4)? | Approved 2026-12-13, as proposed: yes - SF6-8 may merge, but the maintainer turns sending on only after A-U4 is answered; SF6-8's _For the maintainer_ names it. Reason: the admin is public behind one password (the roadmap's decision "Hosting"), and a send reaches families and cannot be undone. |
 | M26 | Is the command-line stage (SF-CLI) still wanted? | Approved 2026-12-13, as proposed: deferred - the admin app reads the same routes, and the slices added on 2026-12-09 do not wait for SF7. Reason: one client fewer to keep; the maintainer can bill from the admin app. |
-| M27 | The Exchange grant for writes to the lesson calendar of `GRAPH__MAILBOX`: billing's `Abgesagt` (SF2-7), and later `calendar-week.md`'s offers and `calendar-series.md`'s series. ADR 0010 point 9 says every feature adds its own Exchange RBAC role assignment; ADR 0011 point 5 holds `Application Calendars.ReadWrite` on the group scope, written for the category of an event. | Approved 2026-12-13, as proposed: use ADR 0011 point 5's grant with `GRAPH__MAILBOX` a member of the group, and let the first slice that writes to the lesson mailbox (SF2-7, or `calendar-week.md`'s CW-3 if it lands first) write a new ADR saying so, as `Proposed`, for the maintainer to accept before the merge. Reason: the same role on the same scope - the role cannot be narrowed to categories or to creating events - and an accepted ADR's body never changes; deviating from an ADR is asked first. Q30 stays the fact question whether the grant reaches that calendar. |
+| M27 | The Exchange grant for writes to the lesson calendar of `GRAPH__MAILBOX`: billing's `Abgesagt` (SF2-7), and later `calendar-week.md`'s offers and `calendar-series.md`'s series. ADR 0010 point 9 says every feature adds its own Exchange RBAC role assignment; ADR 0011 point 5 holds `Application Calendars.ReadWrite` on the group scope, written for the category of an event. | Approved 2026-12-13, as proposed: use ADR 0011 point 5's grant with `GRAPH__MAILBOX` a member of the group, and let the first slice that writes to the lesson mailbox (SF2-7, or `calendar-week.md`'s CW-3 if it lands first) write a new ADR saying so, as `Proposed`, for the maintainer to accept before the merge. Reason: the same role on the same scope - the role cannot be narrowed to categories or to creating events - and an accepted ADR's body never changes; deviating from an ADR is asked first. Q30 stays the fact question whether the grant reaches that calendar. _ADR 0012 (SF2-7) is accepted, 2026-12-21, for an event's categories only; creating, moving or deleting events needs its own decision._ |
 | M28 | The upper bound of a top-up's total. Decision T leaves the amount free on every top-up, and `TopupAmountOutOfRangeError` names no bounds. _Added 2026-12-10._ | Answered 2026-12-13: no upper bound - a top-up's total has its lower bound only, 1 cent (SFP-2a). _Amended 2026-12-13: the proposal was "500 000 cents, the bounds of `default_topup_cents`"; the maintainer saw no need for a bound._ |
 
 ### Recorded, not resolved
@@ -3347,7 +3372,7 @@ No slice waits for a merge: dependent PRs form a stack ([`AGENTS.md`](../../AGEN
 | **SF2-5b** | SF2-5 | _Added 2026-12-12 (knotum Site's ask A-B29)._ M21 is approved (2026-12-13); SF2-4 and SF2-5 ship without it. |
 | **SF2-6** | SF2-5 | _Added 2026-12-09._ M12 is approved (2026-12-13). |
 | **SF4-4**, **SF4-5** | SF4-3; SF4-5 also SF4-4 and SF2-4 | _Added 2026-12-09._ Can start at once. |
-| **SF2-7** | SF2-5, SF4-4 | _Added 2026-12-09._ Its write leaves only after SP-CAL2 (Q29, Q30) and the maintainer's acceptance of M27's ADR (M27 approved 2026-12-13), in `live`; its merge waits for that acceptance if it carries the ADR. |
+| **SF2-7** | SF2-5, SF4-4 | _Added 2026-12-09._ Its write leaves only after SP-CAL2 (Q29, Q30), in `live`; M27's ADR 0012 is accepted (2026-12-21). |
 | **SP-CAL2** | SF4-1 | _Added 2026-12-09._ Extends calendar-categories' SP-2 step; can be written at once, ideally before the maintainer runs SP-2, so one run answers both; the maintainer runs it before the release of SF2-7's write. |
 | **SF5-5**, **SF5-6** | SF5-4 and SF2-4; each the one before | _Added 2026-12-09._ |
 | **SF6-3**, **SF6-4** | SF6-2 and SF-PAY; SF6-4 also SF6-3 and SF5-5 | _Added 2026-12-09._ |

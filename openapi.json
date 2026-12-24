@@ -590,7 +590,7 @@
         "description": "An occurrence of the lesson calendar that waits for an assignment, or differs from its lesson.",
         "properties": {
           "cancelled": {
-            "description": "Cancelled in the calendar or by the late-cancellation category.",
+            "description": "Cancelled in the calendar or by the late-cancellation category; also `true` from taking its lesson's\ncancellation back until the next import reads the calendar.",
             "title": "Cancelled",
             "type": "boolean"
           },
@@ -8478,7 +8478,7 @@
     },
     "/api/v1/billing/calendar/import": {
       "post": {
-        "description": "Import the lesson calendar for a range of Berlin days: the calendar proposes, a person confirms.\n\nA new occurrence becomes a `planned` lesson, a `cancelled` one for a late cancellation, or none: a phone call, an\nall-day entry or a first meeting is kept with its reason and not listed; any other occurrence without a lesson\nwaits for an assignment. An untouched lesson - `planned`, no note, no own rate, at the start and length of its\noccurrence as last seen - goes when its occurrence vanishes before the lesson starts, and follows a moved, resized\nor cancelled appointment only while the title rules still give this student and this subject. Otherwise the lesson\nnever changes and its occurrence is flagged `changed`; a vanished one is flagged `vanished` too, and only marked\n`vanished` for a `not_held` lesson. Only the import that first misses an appointment removes its lesson. Importing\nan unchanged range again changes nothing. Answers with counts only; a calendar that cannot be read is\n`calendar_unavailable`, and nothing is imported. A successful import counts as the calendar's last sync (`GET\n/sync-status`); a failing one changes nothing there - the import job runs by itself every 15 minutes and records an\noutage.",
+        "description": "Import the lesson calendar for a range of Berlin days: the calendar proposes, a person confirms.\n\nA new occurrence becomes a `planned` lesson, a `cancelled` one for a late cancellation, or none: a phone call, an\nall-day entry or a first meeting is kept with its reason and not listed; any other occurrence without a lesson\nwaits for an assignment. An untouched lesson - `planned`, no note, no own rate, at the start and length of its\noccurrence as last seen, which was not cancelled -\ngoes when its occurrence vanishes before the lesson starts, and follows a moved, resized\nor cancelled appointment only while the title rules still give this student and this subject. Otherwise the lesson\nnever changes and its occurrence is flagged `changed`; a vanished one is flagged `vanished` too, and only marked\n`vanished` for a `not_held` lesson. Only the import that first misses an appointment removes its lesson. Importing\nan unchanged range again changes nothing. Answers with counts only; a calendar that cannot be read is\n`calendar_unavailable`, and nothing is imported. A successful import counts as the calendar's last sync (`GET\n/sync-status`); a failing one changes nothing there - the import job runs by itself every 15 minutes and records an\noutage.",
         "operationId": "billing_import_calendar",
         "requestBody": {
           "content": {
@@ -9319,7 +9319,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/cancellation": {
       "put": {
-        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself. Recording the same cancellation again changes nothing; setting the status through\n`PATCH` takes it back.",
+        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself. Recording the same cancellation again changes nothing; setting the status through\n`PATCH` takes it back.\n\nA `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly\nafter and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation\nback leaves the category, which is removed in Outlook. Until then the calendar import flags the lesson,\nset to `held` or to `planned`, and never cancels it again; dismissing the event acknowledges it.",
         "operationId": "billing_record_cancellation",
         "parameters": [
           {

@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, assert_never
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Interval, func, select, type_coerce
+from sqlalchemy import ColumnElement, Interval, func, select, type_coerce, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from app.core.db.models import (
 from app.core.unset import UNSET, Unset
 from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.names import display_names
+from app.services.jobs import queue
 
 from . import payers
 from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError, UnknownStudentError
@@ -202,6 +203,14 @@ async def create_lesson(
 # The columns of a recorded cancellation (decision AC): a status set through `update_lesson` clears them all.
 CANCELLATION_DETAILS = ("cancellation_kind", "cancelled_at", "cancellation_channel", "cancellation_reason")
 
+_TAKING_BACK = frozenset({LessonStatus.PLANNED, LessonStatus.HELD})
+"""The statuses that take a cancellation back - from ``cancelled`` or ``not_held`` - while ``Abgesagt`` may stay."""
+
+MARK_CANCELLED_CATEGORY = "billing.mark_cancelled_category"
+"""The job that adds ``Abgesagt`` to the appointment of a lesson recorded ``cancelled`` (decision AD); its payload and
+key are the lesson's id. Its handler, ``mark_cancelled_category``, is in ``jobs.py``, which imports this module: the
+kind lives here, beside the one write that stores it."""
+
 
 async def update_lesson(
     session: AsyncSession,
@@ -228,6 +237,12 @@ async def update_lesson(
     confirms a lesson that ends up in another status than ``planned`` - also when the value equals the stored one,
     since deciding to keep it is a decision. A lesson that ends up ``planned`` is unconfirmed, whoever moves it. The
     import never passes ``decided``.
+
+    A ``cancelled`` or ``not_held`` lesson set to ``planned`` or ``held`` takes its cancellation back. Its occurrence is
+    then stored as cancelled and what was acknowledged of it ends (``dismissed`` cleared), whatever an import has seen:
+    the job, or the maintainer, may have set ``Abgesagt`` since. The next import reads the calendar: with the category
+    it flags the occurrence, until it goes or the maintainer dismisses it, and never cancels the lesson again; without
+    it the calendar agrees (billing spec, "``Abgesagt`` in the calendar").
     """
     lesson = await _get_lesson_for_update(session, lesson_id)
     if student_id is not None and student_id != lesson.student_party_id:
@@ -270,9 +285,12 @@ async def update_lesson(
             billable=changes.get("billable", lesson.billable),
         )
 
+    taken_back = lesson.status not in _TAKING_BACK and changes.get("status") in _TAKING_BACK
     async with _unique_start(session):
         for name, value in changes.items():
             setattr(lesson, name, value)
+    if taken_back:
+        await _keep_taken_back(session, lesson)
 
     await session.refresh(lesson)
     return lesson
@@ -293,7 +311,11 @@ async def record_cancellation(
     "Cancellations"). A person's decision, so it confirms the lesson (decision AA). ``billable`` is what was sent:
     a late cancellation or a no-show is never billable by itself (decision M); a billable one stores its payer (PD1).
     ``reason`` is stored as sent, so a request without one clears it (M21); nothing reads it to decide anything.
-    Idempotent: the same request again changes nothing.
+    Idempotent: the same request again changes nothing in the lesson.
+
+    A ``cancelled`` lesson with an occurrence stores ``MARK_CANCELLED_CATEGORY`` in the same transaction, one pending
+    job per lesson: its handler adds ``Abgesagt`` to the appointment, reading first (billing spec, "``Abgesagt`` in the
+    calendar"). Every other cancellation, and a lesson added by hand, writes nothing to the calendar.
 
     The combination is the caller's to check against the table (``CancellationRequest``); the database refuses one
     off it (``ck_lesson_cancellation``, ``ck_lesson_cancellation_reason``).
@@ -305,6 +327,9 @@ async def record_cancellation(
             setattr(lesson, name, value)
         await session.flush()
         await session.refresh(lesson)
+    if lesson.status is LessonStatus.CANCELLED and lesson.calendar_event_id is not None:
+        key = str(lesson.id)
+        await queue.enqueue(session, MARK_CANCELLED_CATEGORY, {"lesson_id": key}, dedupe_key=key)
     return lesson
 
 
@@ -404,6 +429,30 @@ def _berlin_day(instant: datetime) -> date:
 def berlin_midnight(day: date) -> datetime:
     """The instant ``day`` begins in Berlin. Midnight exists on every day: the clocks change at 2 and 3 a.m."""
     return datetime.combine(day, time(), tzinfo=BILLING_TIME_ZONE)
+
+
+async def abgesagt_written(session: AsyncSession, lesson_id: uuid.UUID) -> None:
+    """The calendar carries ``Abgesagt`` for this lesson now. If its cancellation was taken back while the job wrote, an
+    import may have found the calendar without the category since, so the next one would read it as new."""
+    try:
+        lesson = await _get_lesson_for_update(session, lesson_id)
+    except LessonNotFoundError:
+        return
+    if lesson.status in _TAKING_BACK:
+        await _keep_taken_back(session, lesson)
+
+
+async def _keep_taken_back(session: AsyncSession, lesson: Lesson) -> None:
+    """Store the occurrence of a lesson whose cancellation was taken back as cancelled, whether or not the calendar
+    carries ``Abgesagt``: the import must not read it as a new cancellation. An acknowledgment made before - an
+    assignment, a dismissed change - must not silence it."""
+    if lesson.calendar_event_id is None:
+        return
+    await session.execute(
+        update(CalendarEvent)
+        .where(CalendarEvent.id == lesson.calendar_event_id)
+        .values(dismissed=False, cancelled=True)
+    )
 
 
 async def _get_lesson_for_update(session: AsyncSession, lesson_id: uuid.UUID) -> Lesson:

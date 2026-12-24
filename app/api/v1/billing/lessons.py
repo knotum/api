@@ -103,7 +103,12 @@ async def record_cancellation(lesson_id: LessonId, request: CancellationRequest,
     """Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and
     `billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is
     never billable by itself. Recording the same cancellation again changes nothing; setting the status through
-    `PATCH` takes it back."""
+    `PATCH` takes it back.
+
+    A `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly
+    after and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation
+    back leaves the category, which is removed in Outlook. Until then the calendar import flags the lesson,
+    set to `held` or to `planned`, and never cancels it again; dismissing the event acknowledges it."""
     lesson = await lessons_service.record_cancellation(session, lesson_id, **request.model_dump())
     return LessonResponse.from_model(await lessons_service.lesson_read(session, lesson))
 
