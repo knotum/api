@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote. SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -253,7 +253,7 @@ it left to the spec, each with its reason; a row marked **pending approval** wai
 | **AK - A send is explicit and once** | `POST /invoices/{invoice_id}/send` sends one draft - state `created` - with ADR 0010's four steps on the invoice's send state ([Sending](#sending)), under a row lock, so two clicks send once; it is refused while `BILLING__SEND_INVOICES` is off, and the summary says whether it is on. "Create all" is one create per ready block, then one send per invoice. | A send reaches a family and cannot be undone (decision Q). _Added 2026-12-09 (roadmap deviation 2)._ |
 | **AM - The PDF is no pass-through** | `GET /invoices/{invoice_id}/pdf` reads one document of one of billing's own invoices: the service builds the request from the stored `sevdesk_invoice_id`, the caller passes nothing on to sevDesk, and the answer is never stored. The new ADR of M17 records it; if Q24 shows that the PDF needs `render` (a write), the route is asked again (M24). | ADR 0010 point 1 rules out a route that passes a request through; this route takes billing's invoice id, not a sevDesk request. Reading it as within the ADR is the maintainer's call, since deviating from an ADR is asked first; the maintainer approved it (M24). _Added 2026-12-09 (knotum Site's ask A-B12)._ |
 | **AN - A block's state** | A block is `ready` (route `invoice`, no blocker, no active deferral), `deferred` (an active deferral; its blockers still listed) or `blocked` (any blocker of the closed list, or route `manual` or `prepaid`). The summary counts blocks, not lessons, and its ready numbers hold only `ready` blocks. | The numbers above the blocks and "Create all" must not count a block the create would refuse; the API owns that rule, not the screen. _Added 2026-12-09._ |
-| **AL - Prices before the preview** | Lesson reads and the quote show the amount the preview would freeze, through the same `resolve_rate` and the one formula, read at the time of the request; the preview is what freezes it (decision F). | The screens show a price on every row and compute nothing; one formula keeps the row and the invoice equal to the cent. _Added 2026-12-09._ |
+| **AL - Prices before the preview** | Lesson reads and the quote show the amount the preview would freeze, through the same `resolve_rate` and the one formula, read at the time of the request; the preview is what freezes it (decision F). A lesson with an active charge shows the rate, the source and the amount its charge froze, whatever rate came later _(decided 2026-12-21)_. | The screens show a price on every row and compute nothing; one formula keeps the row and the invoice equal to the cent. _Added 2026-12-09._ |
 
 ### Proposed with SF0
 
@@ -2926,17 +2926,24 @@ SP-CAL2 answered Q29 and Q30 and `GRAPH__MODE` is `live`. Its PR carries M27's A
   (`billing:read`, answering the payer with its name) and `GET /subjects` (`billing:read`, the keys of
   `SEVDESK__PART_IDS` as a `Page`) in `app/api/v1/billing/lessons.py` and a new `subjects.py`.
 - _Tests that change:_ the registries of the billing route tests gain the two routes (`_required_scope` learns the
-  quote, a `POST` under `billing:read`).
+  quote, a `POST` under `billing:read`). _Built (2026-12-16) on the files of B2 and B6: the two rows, the quote's
+  `SCOPE_EXCEPTIONS` entry and a refused body in `tests/api/test_route_contract.py`; the lesson reads' expected
+  answers gain the new fields._
 - _Tests:_ BIL-1, BIL-29.
 - _Acceptance criteria:_
-  - [ ] For every scenario of SF5-1 the amounts on the lesson read, the list and the quote equal the preview's to
+  - [x] For every scenario of SF5-1 the amounts on the lesson read, the list and the quote equal the preview's to
         the cent.
-  - [ ] The quote and the reads change no row and call no sevDesk (mock transport sees nothing).
-  - [ ] An own rate gives `rate_source` `lesson`; a student's rate `student`; else `default`.
-  - [ ] `GET /subjects` lists exactly the configured labels.
-  - [ ] `lesson_id` answers exactly the open lessons among its ids - those of a block without a payer included - and
+  - [x] The quote and the reads change no row and call no sevDesk (mock transport sees nothing).
+  - [x] An own rate gives `rate_source` `lesson`; a student's rate `student`; else `default`.
+  - [x] A lesson with an active charge reads its charge's rate, source and amount, also after its student's rate
+        changed; `own_rate_cents_per_hour` is the lesson's own rate, which the writes set as `rate_cents_per_hour`,
+        apart from the price shown. _Decided 2026-12-21._
+  - [x] `GET /subjects` lists exactly the configured labels.
+  - [x] `lesson_id` answers exactly the open lessons among its ids - those of a block without a payer included - and
         101 ids are `422`.
-  - [ ] Mutation probe: with the student's rate resolved before the lesson's own rate, a named test fails.
+  - [x] Mutation probe: with the student's rate resolved before the lesson's own rate, a named test fails
+        (`test_the_builders_plan_a_golden_scenario_exactly[lesson-own-rate]`; BIL-29's rows compare with the preview,
+        which shares `resolve_rate`, so they cannot see it).
 
 **SF5-6 - Payer blocks and deferrals.** _Needs SF5-5._
 
@@ -3213,7 +3220,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-26 $ | `Abgesagt` is stored only for a recorded `cancelled` lesson with an occurrence; the job reads first, only adds, keeps the other categories, writes at most once, only on the confirmed calendar's path, writes nothing in `dry_run`; the import does not flag its own lesson for it, and flags a cancellation taken back, never reversing it, until it agrees or is dismissed. | Integrations, DB | SF2-7 |
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers | SF4-4, SF6-5 |
 | BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision; a flagged vanishing clears only by a dismiss; a lesson that outlived its appointment is not removed. | DB | SF4-5 |
-| BIL-29 $ | Amounts on lesson reads, lists and the quote equal the preview's to the cent; none of them stores anything or calls sevDesk. | DB | SF5-5 |
+| BIL-29 $ | Amounts on lesson reads, lists and the quote equal the preview's to the cent, and a lesson with an active charge shows the price its charge froze; none of them stores anything or calls sevDesk. | DB | SF5-5 |
 | BIL-30 $ | Every open lesson is in one block; the sums and the summary agree with the lessons, and the ready numbers hold no blocked block; a deferral groups, never blocks a create, and ends on its day; a block without a payer is never deferred, and a `PUT` with `until_next_lesson` on the Berlin day it was read is never refused; a deferred party cannot be deleted. | DB | SF5-6 |
 | BIL-31 $ | A refresh stores the payment state sevDesk reported, through `Money`; the display state follows its table; a failed or unparsable read stores nothing. | Integrations, DB | SF6-3 |
 | BIL-32 | Each view of the invoice list returns exactly its display states and flags, newest first, and `attention` no final invoice and no accepted top-up; the summary equals the views, and its open sum counts a part payment's rest. | DB | SF6-4, SF6-5, SF6-8, SFP-2b |

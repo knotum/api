@@ -130,17 +130,25 @@ async def test_a_lesson_charged_on_an_invoice_cannot_be_edited_until_its_charge_
     assert passed.status_code == 200, passed.text
 
 
-async def test_a_rate_set_again_or_deleted_changes_no_charge(
+async def test_a_rate_set_again_or_deleted_changes_no_charge_and_the_lesson_read_keeps_the_charges_price(
     client: AsyncClient, session: AsyncSession, student: uuid.UUID
 ):
-    """Money rule 2: the rate is frozen on the charge; a later rate change touches none (SF2-3)."""
+    """Money rule 2: the rate is frozen on the charge; a later rate change touches none (SF2-3), and the lesson's read
+    shows the charge's rate, source, amount and invoice, not the price the rate would give now (SF5-5)."""
     day = (_TODAY - timedelta(days=30)).date().isoformat()
     assert (await client.put(f"/students/{student}/rates/{day}", json={"cents_per_hour": 3000})).status_code == 200
     lesson = await _lesson(client, student, _days_ago(2), status="held")
-    await charge(session, uuid.UUID(lesson["id"]), rate_cents_per_hour=3000)
+    charged = await charge(session, uuid.UUID(lesson["id"]), rate_cents_per_hour=3000)
     before = await _row(session, "lesson_charge", "lesson_id", lesson["id"])
 
     assert (await client.put(f"/students/{student}/rates/{day}", json={"cents_per_hour": 4000})).status_code == 200
+    read = (await client.get(f"/lessons/{lesson['id']}")).json()
     assert (await client.delete(f"/students/{student}/rates/{day}")).status_code == 204
 
     assert await _row(session, "lesson_charge", "lesson_id", lesson["id"]) == before
+    assert (read["rate_cents_per_hour"], read["rate_source"], read["amount_cents"], read["invoice_id"]) == (
+        3000,
+        "student",
+        3000,
+        str(charged.invoice_id),
+    )

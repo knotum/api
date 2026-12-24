@@ -51,7 +51,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
     models with their `from_model` mappers (see [CRM](#crm)).
   - `billing/` - `lessons.py` (the lesson routes), `rates.py` (a student's rates), `payers.py` (payers, sevDesk
     contact links, manual billing), `calendar.py` (the calendar import, its occurrences and the aliases),
-    `invoices.py` (the open lessons), `sync_status.py` (how current billing's copies are), `params.py`, `schemas.py`
+    `invoices.py` (the open lessons and the preview), `subjects.py` (the subject labels with a sevDesk part),
+    `sync_status.py` (how current billing's copies are), `params.py`, `schemas.py`
     (see
     [Billing](#billing)).
   - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
@@ -67,16 +68,17 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   read for billing), `names.py` (`display_name`, the one naming rule, and `display_names`, billing's batch read),
   `inputs.py` (enums, input dataclasses and `normalize_contact_value`, shared with the API),
   `errors.py` (the error catalog). Imports no other domain.
-- **`app/services/billing/`** - the billing services, in the CRM's shape: `lessons.py`, `rates.py`, `payers.py` (the
-  payer of a lesson, the one writer of `ext.sevdesk_contact` and of `billing.manual_payer`), `students.py` (the
-  student check), `locks.py` (`hold_party`, the party lock every write takes before a row names a party),
-  `calendar_rules.py` (what a calendar occurrence is; pure), `calendar.py` (the import), `calendar_aliases.py`,
-  `jobs.py` (billing's job handlers: `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py`
-  (`record_sync`, the one writer of `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges
-  allow: `active_charge`, `require_not_charged`, `with_charge_history`), `invoices.py` (`route_lesson`, the open
-  lessons), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned
-  invoice; pure), `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
-  `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
+- **`app/services/billing/`** - the billing services, in the CRM's shape: `lessons.py` (with the lesson read and the
+  quote), `rates.py`, `payers.py` (the payer of a lesson, the one writer of `ext.sevdesk_contact` and of
+  `billing.manual_payer`, and `route_lesson`), `students.py` (the student check), `locks.py` (`hold_party`, the party
+  lock every write takes before a row names a party), `calendar_rules.py` (what a calendar occurrence is; pure),
+  `calendar.py` (the import), `calendar_aliases.py`, `jobs.py` (billing's job handlers: `billing.import_calendar`,
+  `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of `billing.sync_state`, and
+  `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`, `require_not_charged`,
+  `with_charge_history`, `active_charges`), `invoices.py` (`is_open`, the open lessons), `preview.py` (the invoice
+  preview), `sevdesk.py` (sevDesk for billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py`
+  and `builder.py` (the planned invoice; pure), `errors.py` (the error catalog). Imports only `app.core`,
+  `app.integrations`, the CRM services, `app/services/jobs/` and itself; `AGENTS.md` beside them holds the money rules.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
@@ -489,26 +491,40 @@ payment page's client, in no role and never vouched.
 - **Charges and open lessons.** A charge (`billing.lesson_charge`) is the frozen price of one lesson on an invoice
   position (`billing.invoice`, decision O): minutes, rate, amount, description and part name as sent. "Billed" is
   derived and never stored: a lesson is billed while it has an active charge (`voided_at` NULL), and
-  `uq_lesson_charge_active` allows one at most. A correction voids and books anew, a voided charge frees the lesson,
-  and no charge is ever deleted. `lesson_charge.lesson_id` is `RESTRICT`, so a lesson with charge history stays, and
-  the import treats such a lesson as touched (`with_charge_history`). A lesson with an active charge on an invoice
-  cannot be edited: `update_lesson` (behind `PATCH /billing/lessons/{lesson_id}` and the cancellation route) and
+  `uq_lesson_charge_active` allows one at most. A correction voids and books anew, a voided charge frees the lesson, and
+  no charge is ever deleted. `lesson_charge.lesson_id` is `RESTRICT`, so a lesson with charge history stays, and the
+  import treats such a lesson as touched (`with_charge_history`). A lesson with an active charge on an invoice cannot be
+  edited: `update_lesson` (behind `PATCH /billing/lessons/{lesson_id}` and the cancellation route) and
   `resolve_lesson_payer` check it after locking the lesson `FOR UPDATE` (`require_not_charged`) and answer
   `lesson_charged`. A charge's insert takes `FOR KEY SHARE` on its lesson, so none appears between the check and the
   write. `GET /billing/billable-lessons` (`list_billable_lessons` in `invoices.py`) pages the open lessons by start:
-  billable, ended and without an active charge (`is_open`). Each comes as its lesson read with its route:
-  `route_lesson` answers `manual` when the stored payer is billed by hand (PD5), else `invoice`.
+  billable, ended and without an active charge (`is_open`), filtered by the stored `payer_id` and by a repeatable
+  `lesson_id` (at most `MAX_PAGE_LIMIT` ids, a block's rows - one without a payer too). Each comes as its lesson read:
+  `route_lesson` in `payers.py` answers `manual` when the stored payer is billed by hand (PD5), else `invoice`.
+- **Prices on the reads.** Every `LessonResponse` - the lesson routes, the calendar assignment and the open lessons - is
+  built by `lesson_reads` in `lessons.py` at a fixed number of statements per page: occurrences, the names of the
+  students and stored payers (`display_names`), the students' rates (`student_rates` in `rates.py`), the payers' manual
+  marks (`manual_payers`) and the active charges with their frozen price (`active_charges`). A lesson with an active
+  charge shows the charge's rate, source and amount (decisions F and O, money rule 2); every other lesson is priced by
+  `builder.price` - `amount_cents` over `resolve_rate`, the function `build_invoice` prices a position with - at the
+  request's time and `BILLING__DEFAULT_RATE_CENTS_PER_HOUR` (decision AL). The read carries `rate_cents_per_hour` with
+  its `rate_source` and `amount_cents`, the lesson's own rate apart as `own_rate_cents_per_hour` - what the writes'
+  `rate_cents_per_hour` sets -, the route and the active charge's `invoice_id` (`prepaid_account_id` stays `null` until
+  SFP-1a). `POST /billing/lessons/quote` (`quote_lesson`, `billing:read`) prices a lesson not yet added the same way,
+  with the payer the CRM resolves now and its route; the cancellation preview takes the lesson read's amount. None of
+  them stores anything or calls sevDesk. `GET /billing/subjects` pages the labels of `part_ids` - the configuration the
+  preview checks `subject_without_part` against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its one
   writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
   route run rolls back and records nothing); a run that started before the recorded success changes nothing.
   `GET /billing/sync-status` answers both sources, one that never ran with `null` times; no message, id or name.
-- **The planned invoice.** `build_invoice` in `builder.py` plans one payer's selection from plain data and a moment
-  the caller passes (`as_of`), with Berlin days from `berlin.py`: one position per lesson, priced by `resolve_rate` (the lesson's own rate, the
-  student's valid on the lesson's Berlin day, the default) and `amount_cents` in `money.py`, its description from
-  `texts.py` with the Berlin start and end, the child's first name only when the invoice holds several children;
-  the delivery days and the invoice date are Berlin days. It reads no session, no integration and no clock; the
-  golden scenarios of `tests/billing/scenarios/` pin its output.
+- **The planned invoice.** `build_invoice` in `builder.py` plans one payer's selection from plain data and a moment the
+  caller passes (`as_of`), with Berlin days from `berlin.py`: one position per lesson, priced by `price` -
+  `resolve_rate` (the lesson's own rate, the student's valid on the lesson's Berlin day, the default) and `amount_cents`
+  in `money.py` -, its description from `texts.py` with the Berlin start and end, the child's first name only when the
+  invoice holds several children; the delivery days and the invoice date are Berlin days. It reads no session, no
+  integration and no clock; the golden scenarios of `tests/billing/scenarios/` pin its output.
 - **sevDesk for billing.** `get_sevdesk` in `app/api/v1/billing/params.py` is the one place the billing services get
   sevDesk, through `sevdesk_connect` in `sevdesk.py`: the fake client in `SEVDESK__MODE=fake`, else the real one,
   which refuses without a token - so a missing token selects nothing - and confirms the account on every connect.
