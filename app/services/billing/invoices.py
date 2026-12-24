@@ -36,6 +36,7 @@ from .berlin import berlin_day
 from .charges import active_charge
 from .errors import InvoiceNotFoundError
 from .lessons import LessonRead, lesson_end, lesson_reads
+from .money import quantity
 from .payment_state import (
     OWED,
     DisplayState,
@@ -147,6 +148,12 @@ class InvoiceRead:
     """An issued top-up whose active credit differs from sevDesk's gross sum (``amount_differs_expression``)."""
     unpaid_over_14_days: bool
     """A top-up still owed more than 14 days after its invoice date (``unpaid_too_long_expression``)."""
+
+    @property
+    def hours_total(self) -> str | None:
+        """A top-up's hours from its positions - ``topup_minutes`` / 60 as an exact decimal string (``quantity``,
+        SFP-2c); ``None`` for a lessons invoice."""
+        return None if self.topup_minutes is None else quantity(self.topup_minutes)
 
 
 _LESSON_COUNT = select(func.count()).where(LessonCharge.invoice_id == Invoice.id).correlate(Invoice).scalar_subquery()

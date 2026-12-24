@@ -1,6 +1,6 @@
 """The invoice's texts are the spec's and the builders plan only what an invoice may hold (BIL-46); the create sends
 each golden scenario's planned request (BIL-46, SF6-1); an amount is what sevDesk computes from the wire (BIL-16) and
-nothing is rounded (BIL-2)."""
+nothing is rounded (BIL-2); a credit account's hours are its balance rounded down to quarter hours (BIL-41)."""
 
 import json
 import re
@@ -22,6 +22,7 @@ from app.services.billing.berlin import BILLING_TIME_ZONE
 from app.services.billing.builder import BillableLesson, Part, StudentRate, build_invoice
 from app.services.billing.invoice_create import invoice_draft
 from app.services.billing.money import amount_cents, quantity
+from app.services.billing.prepaid import hours_left
 from tests.billing.scenarios.schema import Scenario
 from tests.billing.scenarios.test_billing_scenarios import SCENARIOS
 from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, objects
@@ -76,6 +77,28 @@ def test_an_amount_off_rule_g_is_refused_never_rounded(refused: Callable[[], obj
     """BIL-2, money rule 3: off the quarter hour the formula would floor, so it refuses."""
     with pytest.raises(ValueError):
         refused()
+
+
+@pytest.mark.parametrize(
+    ("balance_cents", "cents_per_hour", "expected"),
+    [
+        (9000, 3000, "3"),
+        (8999, 3000, "2.75"),
+        (4500, 3000, "1.5"),
+        (749, 3000, "0"),
+        (1, 3000, "0"),
+        (0, 3000, "0"),
+        (-1, 3000, None),
+        (-4000, 3000, None),
+        (1000, 0, None),
+    ],
+)
+def test_hours_left_is_the_balance_in_quarter_hours_rounded_down(
+    balance_cents: int, cents_per_hour: int, expected: str | None
+):
+    """BIL-41, M20: never more hours than the balance pays, `0` at balance 0, and no hours on a negative balance or at
+    a rate of 0."""
+    assert hours_left(balance_cents, cents_per_hour) == expected
 
 
 @pytest.mark.parametrize("path", SCENARIOS, ids=[path.stem for path in SCENARIOS])

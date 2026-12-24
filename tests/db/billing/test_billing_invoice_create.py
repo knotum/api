@@ -1184,6 +1184,7 @@ async def test_a_topup_draft_commits_its_positions_before_the_call_and_changes_n
         120,
         0,
     )
+    assert created["hours_total"] == "2"
     assert (created["state"], created["total_cents"], created["sevdesk_total_cents"]) == ("created", 6000, 6000)
     assert created["drift"] is False
     assert response.headers["location"] == f"/api/v1/billing/invoices/{created['id']}"

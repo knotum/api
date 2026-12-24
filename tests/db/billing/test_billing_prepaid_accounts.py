@@ -48,6 +48,7 @@ FIELDS = {
     "students",
     "topup_pending",
     "low_credit",
+    "hours_left",
 }
 
 
@@ -524,25 +525,29 @@ TODAY_RATE, FUTURE_RATE = date(2020, 1, 1), date(2999, 1, 1)
 
 
 @pytest.mark.parametrize(
-    ("balance", "rates", "pending", "closed", "flagged"),
+    ("balance", "rates", "pending", "closed", "flagged", "hours"),
     [
-        (4000, [(3000, TODAY_RATE), (4000, TODAY_RATE)], False, False, True),
-        (4001, [(3000, TODAY_RATE), (4000, TODAY_RATE)], False, False, False),
-        (3000, [(8000, FUTURE_RATE)], False, False, True),
-        (3001, [], False, False, False),
-        (-500, [(3000, TODAY_RATE)], True, False, False),
-        (0, [(3000, TODAY_RATE)], False, True, False),
+        (4000, [(3000, TODAY_RATE), (4000, TODAY_RATE)], False, False, True, "1"),
+        (4001, [(3000, TODAY_RATE), (4000, TODAY_RATE)], False, False, False, "1"),
+        (3999, [(3000, TODAY_RATE), (4000, TODAY_RATE)], False, False, True, "0.75"),
+        (3000, [(8000, FUTURE_RATE)], False, False, True, "1"),
+        (3001, [], False, False, False, "1"),
+        (-500, [(3000, TODAY_RATE)], True, False, False, None),
+        (0, [(3000, TODAY_RATE)], False, True, False, "0"),
+        (1000, [(0, TODAY_RATE)], False, False, False, None),
     ],
     ids=[
         "one hour at the highest rate",
         "a cent more",
+        "a cent less: the quarter hours below",
         "a rate from the future: the default",
         "no student: the default",
-        "a top-up pending",
+        "a top-up pending, a minus",
         "closed",
+        "a rate of 0",
     ],
 )
-async def test_low_credit_is_one_hour_or_less_at_the_highest_rate_today_and_its_filter_agrees(
+async def test_low_credit_and_hours_left_follow_the_highest_rate_today_and_the_filter_agrees(
     client: AsyncClient,
     session: AsyncSession,
     balance: int,
@@ -550,10 +555,12 @@ async def test_low_credit_is_one_hour_or_less_at_the_highest_rate_today_and_its_
     pending: bool,
     closed: bool,
     flagged: bool,
+    hours: str | None,
 ):
     """BIL-42 (SFP-2b), M11: the balance against one hour at the highest rate valid today among the account's
     students - the default of 3000 cents without one -, never while a top-up carries no credit yet, never on a closed
-    account; the filter returns exactly the flagged accounts."""
+    account; the filter returns exactly the flagged accounts. BIL-41 (SFP-2c), M20: `hours_left` is the balance at
+    that rate in whole quarter hours rounded down, `null` on a minus."""
     children = [await _student(session, f"Low {n}") for n in range(len(rates))]
     session.add_all(
         Rate(student_party_id=child, cents_per_hour=c, valid_from=d)
@@ -606,4 +613,5 @@ async def test_low_credit_is_one_hour_or_less_at_the_highest_rate_today_and_its_
     }
 
     assert (read["balance_cents"], read["topup_pending"], read["low_credit"]) == (balance, pending, flagged)
+    assert read["hours_left"] == hours
     assert filtered == {"true": [str(account.id)] if flagged else [], "false": [] if flagged else [str(account.id)]}

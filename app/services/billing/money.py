@@ -25,8 +25,13 @@ def amount_cents(minutes: int, cents_per_hour: int) -> int:
 def quantity(minutes: int) -> str:
     """A position's quantity, ``minutes / 60`` hours, as an exact decimal string (decision H): ``90`` is ``"1.5"``."""
     _require_quarter_hours(minutes)
-    hours, quarter_hours = divmod(minutes // MINUTES_PER_QUARTER_HOUR, QUARTER_HOURS_PER_HOUR)
-    return f"{hours}{QUARTER_HOUR_DIGITS[quarter_hours]}"
+    return hours_text(minutes // MINUTES_PER_QUARTER_HOUR)
+
+
+def hours_text(quarter_hours: int) -> str:
+    """Quarter hours, 0 or more, as hours in an exact decimal string: ``6`` is ``"1.5"``, ``0`` is ``"0"``."""
+    hours, quarters = divmod(quarter_hours, QUARTER_HOURS_PER_HOUR)
+    return f"{hours}{QUARTER_HOUR_DIGITS[quarters]}"
 
 
 def _require_quarter_hours(minutes: int) -> None:
