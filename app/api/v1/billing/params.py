@@ -6,7 +6,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import Depends, Path, Query
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.api.v1.common import PageParams
 from app.api.v1.common.pagination import MAX_PAGE_LIMIT, MAX_SEARCH_LENGTH
@@ -71,6 +71,14 @@ ValidFrom = Annotated[
 AccountId = Annotated[
     uuid.UUID,
     Path(description="ID of the credit account.", examples=["6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"]),
+]
+
+EntryId = Annotated[
+    uuid.UUID,
+    Path(
+        description="ID of the credit entry, as the statement shows it.",
+        examples=["0c6d1e7a-3b5f-4d2e-8a9c-7e1f3b5d9a2c"],
+    ),
 ]
 
 # Where a created lesson can be read: the target of the `Location` header of `POST /lessons`.
@@ -176,6 +184,19 @@ class InvoiceListParams(PageParams):
 
 
 type InvoiceListQuery = Annotated[InvoiceListParams, Query()]
+
+
+class PrepaidStatementParams(BaseModel):
+    """Options of `GET /prepaid-accounts/{account_id}/statement`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    include_voided: bool = Field(
+        False, description="Also show the voided rows, each with the balance before it; they change no sum."
+    )
+
+
+type PrepaidStatementQuery = Annotated[PrepaidStatementParams, Query()]
 
 
 # The database itself, for the one route whose service opens its sessions: the create commits its pending row before

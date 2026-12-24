@@ -365,6 +365,7 @@ def test_the_contact_link_lookup_covers_every_unique_key_of_its_table():
         "app/services/billing/builder.py",
         "app/services/billing/preview.py",
         "app/services/billing/prepaid.py",
+        "app/services/billing/statement.py",
         "app/services/billing/invoice_create.py",
         "app/services/billing/invoice_actions.py",
         "app/services/billing/payment_state.py",

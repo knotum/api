@@ -23,6 +23,8 @@ from app.core.db.models import (
     LessonStatus,
     ManualPayer,
     PayerDeferral,
+    PrepaidEntry,
+    PrepaidEntryKind,
     Rate,
     RateSource,
     SevdeskContact,
@@ -49,6 +51,7 @@ from app.services.billing.payment_requests import PaymentRequestState, PaymentSt
 from app.services.billing.payment_state import DisplayState
 from app.services.billing.prepaid import AccountStudent, PrepaidAccountRead
 from app.services.billing.preview import Finding, InvoicePreview, PreviewBlocker, PreviewWarning
+from app.services.billing.statement import ChildLessons, Statement, StatementRow, StatementRowKind, StatementSection
 from app.services.billing.sync_state import SyncStatus
 from app.services.crm.inputs import require_storable_text
 
@@ -58,6 +61,8 @@ MAX_LESSON_MINUTES = 24 * 60
 # A Postgres INTEGER; a larger value could not be bound. Rule G for a rate (divisible by 4) is the service's, so a
 # lesson's own rate answers `rate_not_quarter_hour` like a student's rate does.
 MAX_CENTS_PER_HOUR = 2**31 - 1
+# A credit entry's amount is an INTEGER column.
+MAX_ENTRY_CENTS = 2**31 - 1
 # One import reads at most this many days (billing spec, "Calendar import"): a quarter covers any
 # catch-up, a longer range is most likely a typo, and it keeps one Graph read within its page and time limits.
 MAX_IMPORT_DAYS = 92
@@ -90,6 +95,12 @@ def _names_something(value: str) -> str:
 
 
 # Plain assignments inline the constraints at the field; a PEP 695 alias would become its own schema.
+def _not_zero(cents: int) -> int:
+    if cents == 0:
+        raise ValueError("an adjustment is not 0")
+    return cents
+
+
 SubjectLabel = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
@@ -118,6 +129,11 @@ Minutes = Annotated[int, Field(gt=0, le=MAX_LESSON_MINUTES, multiple_of=15, exam
 CentsPerHour = Annotated[int, Field(strict=True, ge=0, le=MAX_CENTS_PER_HOUR, examples=[3000])]
 # The bounds of `ck_prepaid_account_default_topup_cents`: 1 cent to 5000 EUR.
 TopupCents = Annotated[int, Field(strict=True, ge=1, le=500000, examples=[10000])]
+AdjustmentCents = Annotated[
+    int,
+    Field(strict=True, ge=-MAX_ENTRY_CENTS, le=MAX_ENTRY_CENTS, examples=[-1500]),
+    AfterValidator(_not_zero),
+]
 CalendarName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
@@ -1558,3 +1574,201 @@ class PrepaidSettlementResponse(PrepaidAccountResponse):
     @classmethod
     def from_settlement(cls, read: PrepaidAccountRead, charged_lesson_ids: Sequence[uuid.UUID]) -> Self:
         return cls(**dict(PrepaidAccountResponse.from_model(read)), charged_lesson_ids=list(charged_lesson_ids))
+
+
+class PrepaidAdjustmentRequest(ApiModel):
+    """Body of `POST /prepaid-accounts/{account_id}/entries`: an adjustment, the one way to correct a balance by hand.
+    A top-up invoice written by hand in sevDesk is entered as an adjustment that names it in the note."""
+
+    amount_cents: AdjustmentCents
+    """The correction in cents, with its sign: positive credits the account, negative debits it; never 0."""
+    note: Note
+    """Why the balance is corrected; mandatory."""
+    effective_on: date | None = None
+    """The day in `Europe/Berlin` the adjustment counts from, which places it in the statement; leaving it out takes
+    today."""
+
+
+class PrepaidEntryVoidRequest(ApiModel):
+    """Body of `POST /prepaid-accounts/{account_id}/entries/{entry_id}/void`."""
+
+    reason: Note
+    """Why the adjustment is voided; stored on it and shown with the voided rows of the statement."""
+
+
+class PrepaidEntryResponse(ApiModel):
+    """A credit entry of an account: a top-up's credit or an adjustment. It is never deleted; a void stops it
+    counting and the row stays."""
+
+    id: uuid.UUID
+    """ID of the credit entry."""
+    account_id: uuid.UUID
+    """ID of its credit account."""
+    kind: PrepaidEntryKind
+    """`topup`: the credit of a top-up invoice; `adjustment`: a correction by hand with its note."""
+    amount_cents: int
+    """The credit in cents: above 0 for a top-up, either sign for an adjustment."""
+    effective_on: date
+    """The day in `Europe/Berlin` the entry counts from."""
+    invoice_id: uuid.UUID | None
+    """The top-up invoice; `null` for an adjustment."""
+    note: str | None
+    """An adjustment's note."""
+    created_at: datetime
+    """When the entry was posted."""
+    voided_at: datetime | None
+    """When the entry stopped counting; `null` while it counts."""
+    void_reason: str | None
+    """Why it was voided."""
+
+    @classmethod
+    def from_model(cls, entry: PrepaidEntry) -> Self:
+        return cls(
+            id=entry.id,
+            account_id=entry.prepaid_account_id,
+            kind=entry.kind,
+            amount_cents=entry.amount_cents,
+            effective_on=entry.effective_on,
+            invoice_id=entry.invoice_id,
+            note=entry.note,
+            created_at=entry.created_at,
+            voided_at=entry.voided_at,
+            void_reason=entry.void_reason,
+        )
+
+
+class PrepaidStatementRow(ApiModel):
+    """One row of a statement: a credit entry or a lesson's charge, with the balance after it."""
+
+    kind: StatementRowKind
+    """`topup`, `adjustment` or `lesson`."""
+    id: uuid.UUID
+    """ID of the credit entry, or of the lesson's charge. An adjustment's is the `entry_id` its void takes."""
+    day: date
+    """The day in `Europe/Berlin` that places the row: an entry's `effective_on`, a lesson's day. A voided lesson
+    row takes its lesson's current day, start and subject: a charge stores none; it counts nothing."""
+    amount_cents: int
+    """Signed: a credit entry's amount as posted, a lesson's charge negated."""
+    balance_cents: int
+    """The running balance after the row. A voided row counts nothing: its balance is the one before it."""
+    created_at: datetime
+    """When the row was posted; it orders the rows of one day after their kind."""
+    voided_at: datetime | None
+    """When the row stopped counting; `null` while it counts. Voided rows show only with `include_voided`."""
+    void_reason: str | None
+    """Why it was voided."""
+    note: str | None
+    """An adjustment's note."""
+    invoice_id: uuid.UUID | None
+    """A top-up's invoice."""
+    invoice_number: str | None
+    """A top-up's sevDesk invoice number, once sevDesk gave it one."""
+    lesson_id: uuid.UUID | None
+    """A lesson row's lesson."""
+    student_id: uuid.UUID | None
+    """A lesson row's student, as charged."""
+    student_name: str | None
+    """The student's display name, as the CRM shows it."""
+    subject: str | None
+    """A lesson row's subject label."""
+    starts_at: datetime | None
+    """When the lesson starts."""
+    minutes: int | None
+    """The minutes charged."""
+    rate_cents_per_hour: int | None
+    """The rate charged, frozen at the charge."""
+
+    @classmethod
+    def from_model(cls, row: StatementRow) -> Self:
+        return cls(
+            kind=row.kind,
+            id=row.id,
+            day=row.day,
+            amount_cents=row.amount_cents,
+            balance_cents=row.balance_cents,
+            created_at=row.created_at,
+            voided_at=row.voided_at,
+            void_reason=row.void_reason,
+            note=row.note,
+            invoice_id=row.invoice_id,
+            invoice_number=row.invoice_number,
+            lesson_id=row.lesson_id,
+            student_id=row.student_id,
+            student_name=row.student_name,
+            subject=row.subject,
+            starts_at=row.starts_at,
+            minutes=row.minutes,
+            rate_cents_per_hour=row.rate_cents_per_hour,
+        )
+
+
+class PrepaidStatementChild(ApiModel):
+    """One child's lessons in a section: the active charges only."""
+
+    student_id: uuid.UUID
+    """ID of the student's party."""
+    student_name: str
+    """The student's display name, as the CRM shows it."""
+    lesson_count: int
+    """How many lessons were charged."""
+    minutes: int
+    """Their minutes."""
+    amount_cents: int
+    """What they cost, in cents (positive)."""
+
+    @classmethod
+    def from_model(cls, child: ChildLessons) -> Self:
+        return cls(
+            student_id=child.student_id,
+            student_name=child.student_name,
+            lesson_count=child.lesson_count,
+            minutes=child.minutes,
+            amount_cents=child.amount_cents,
+        )
+
+
+class PrepaidStatementSection(ApiModel):
+    """A section of a statement: started by a top-up, or the rows before the first one."""
+
+    carry_over_cents: int
+    """The balance before the section: the remainder of the one before, negative included; 0 for the first."""
+    topup: PrepaidStatementRow | None
+    """The top-up that starts the section; `null` for the rows before the first top-up when one of them is active. A
+    voided top-up starts no section."""
+    rows: list[PrepaidStatementRow]
+    """The section's other rows: by day, credits before lessons on the same day, then by when they were posted. The
+    first section's may begin with voided rows that come before its top-up."""
+    children: list[PrepaidStatementChild]
+    """The lessons per child in this section, by name: the same with and without voided rows."""
+    remainder_cents: int
+    """The balance after the section's last row: the next section's carry-over."""
+
+    @classmethod
+    def from_model(cls, section: StatementSection) -> Self:
+        return cls(
+            carry_over_cents=section.carry_over_cents,
+            topup=None if section.topup is None else PrepaidStatementRow.from_model(section.topup),
+            rows=[PrepaidStatementRow.from_model(row) for row in section.rows],
+            children=[PrepaidStatementChild.from_model(child) for child in section.children],
+            remainder_cents=section.remainder_cents,
+        )
+
+
+class PrepaidStatementResponse(ApiModel):
+    """A credit account's statement: its rows with a running balance, in sections started by each top-up. Computed at
+    the request; nothing of it is stored."""
+
+    account_id: uuid.UUID
+    """ID of the credit account."""
+    balance_cents: int
+    """The balance after the last row: the account's balance, as its read shows it."""
+    sections: list[PrepaidStatementSection]
+    """Oldest first; empty for an account without rows."""
+
+    @classmethod
+    def from_model(cls, statement: Statement) -> Self:
+        return cls(
+            account_id=statement.account.id,
+            balance_cents=statement.balance_cents,
+            sections=[PrepaidStatementSection.from_model(section) for section in statement.sections],
+        )
