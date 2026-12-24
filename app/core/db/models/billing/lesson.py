@@ -39,6 +39,15 @@ class CancellationChannel(enum.StrEnum):
     EMAIL = "email"
 
 
+class CancellationReason(enum.StrEnum):
+    """The reason given for a family's late cancellation or a no-show (decision AC, M21): closed and optional, never
+    free text and never a health value. Nothing computes with it."""
+
+    EMERGENCY = "emergency"
+    SCHOOL = "school"
+    OTHER = "other"
+
+
 # The table of the billing spec's "Cancellations", which ``CancellationRequest`` checks first: a kind only on a
 # cancelled or not_held lesson; no_show only cancelled and without time or channel; maintainer only not_held and with
 # a time; no time and no channel without a kind.
@@ -49,6 +58,13 @@ CK_LESSON_CANCELLATION = (
     " OR (cancellation_kind = 'maintainer' AND status = 'not_held' AND cancelled_at IS NOT NULL)"
     " OR (cancellation_kind = 'no_show' AND status = 'cancelled' AND cancelled_at IS NULL"
     " AND cancellation_channel IS NULL))"
+)
+
+
+# A reason only on a cancelled lesson with a kind (M21); `ck_lesson_cancellation` keeps the maintainer's kind off a
+# cancelled lesson. `IS NOT NULL` is explicit: a comparison with a missing kind is NULL, which a CHECK lets through.
+CK_LESSON_CANCELLATION_REASON = (
+    "cancellation_reason IS NULL OR (status = 'cancelled' AND cancellation_kind IS NOT NULL)"
 )
 
 
@@ -74,6 +90,7 @@ class Lesson(TimestampMixin, BillingBase):
         ),
         CheckConstraint("NOT billable OR status IN ('held', 'cancelled')", name="ck_lesson_billable_status"),
         CheckConstraint(CK_LESSON_CANCELLATION, name="ck_lesson_cancellation"),
+        CheckConstraint(CK_LESSON_CANCELLATION_REASON, name="ck_lesson_cancellation_reason"),
         # The delete guard asks for a party's lessons as payer, as it does for the student (uq_lesson_student_start).
         Index("ix_lesson_payer_party_id", "payer_party_id"),
     )
@@ -137,3 +154,8 @@ class Lesson(TimestampMixin, BillingBase):
         nullable=True,
     )
     """Through which channel the cancellation came; optional, never for a ``no_show``."""
+    cancellation_reason: Mapped[CancellationReason | None] = mapped_column(
+        Enum(CancellationReason, name="cancellation_reason", schema="billing", values_callable=_enum_values),
+        nullable=True,
+    )
+    """The reason given for a ``cancelled`` lesson, as sent (M21); cleared with the other details."""

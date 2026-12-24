@@ -323,6 +323,7 @@ amount is a whole cent.
 billing.lesson_status = ('planned', 'held', 'cancelled', 'not_held')
 billing.cancellation_kind = ('family', 'maintainer', 'no_show')
 billing.cancellation_channel = ('whatsapp', 'phone', 'email')
+billing.cancellation_reason = ('emergency', 'school', 'other')
 
 -- billing.rate  (a student's own rate from a day on)
 id UUID PRIMARY KEY DEFAULT uuid4
@@ -349,6 +350,7 @@ confirmed_at TIMESTAMPTZ NULL              -- when a person first decided the ou
 cancellation_kind cancellation_kind NULL   -- who cancelled; ck_lesson_cancellation: the table of "Cancellations"
 cancelled_at TIMESTAMPTZ NULL              -- when it reached the maintainer: required for maintainer, none for no_show
 cancellation_channel cancellation_channel NULL  -- how it came; never for no_show, never without a kind
+cancellation_reason cancellation_reason NULL    -- ck_lesson_cancellation_reason: only cancelled, with a kind
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE (student_party_id, starts_at)  -- uq_lesson_student_start
 INDEX (payer_party_id)                -- ix_lesson_payer_party_id
