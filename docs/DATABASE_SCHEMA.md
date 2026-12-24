@@ -343,6 +343,7 @@ rate_cents_per_hour INTEGER NULL           -- the lesson's own rate; ck_lesson_q
 payer_party_id UUID NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- stored when the lesson becomes billable
 calendar_event_id UUID NULL UNIQUE REFERENCES billing.calendar_event(id) ON DELETE RESTRICT  -- NULL when added by hand
 note TEXT NULL
+confirmed_at TIMESTAMPTZ NULL              -- when a person first decided the outcome; NULL while planned or undecided
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE (student_party_id, starts_at)  -- uq_lesson_student_start
 INDEX (payer_party_id)                -- ix_lesson_payer_party_id

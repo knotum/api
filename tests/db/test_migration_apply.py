@@ -587,6 +587,14 @@ _ROUND_TRIPS = [
     ),
     _RoundTrip("0021_system_job", after=_JOB_SEED),
     _RoundTrip("0022_calendar_mailbox", after=_MAILBOX_SEED),
+    _RoundTrip(
+        "0023_billing_lesson_confirmed",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable)
+            VALUES (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'held', true);
+        """,
+    ),
 ]
 
 
@@ -779,6 +787,38 @@ def test_renaming_the_bot_client_carries_every_child_and_audits_both_ways(migrat
     assert _rows(migration_db_url, _CLIENT_CHILDREN) == _bot_children("skillbot")
     assert _rows(migration_db_url, _DISCORD_LINKS) == seeded_links
     assert _rows(migration_db_url, _AUDIT)[2:] == [_audit_row("Renamed application client knotum-bot to skillbot.")]
+
+
+# One lesson of every kind 0023 meets, each changed at its own time.
+_LESSON_KINDS = f"""
+INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+INSERT INTO billing.lesson (id, student_party_id, subject, starts_at, minutes, status, billable, updated_at) VALUES
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-02 15:00+00', 60, 'planned', false, '2026-11-02 09:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-03 15:00+00', 60, 'held', true, '2026-11-03 18:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-04 15:00+00', 60, 'held', false, '2026-11-04 18:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-05 15:00+00', 60, 'cancelled', true, '2026-11-05 18:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-06 15:00+00', 60, 'cancelled', false, '2026-11-06 18:00+00'),
+    (gen_random_uuid(), '{_PARTY_ID}', 'Mathe', '2026-11-07 15:00+00', 60, 'not_held', false, '2026-11-07 18:00+00');
+"""
+
+
+def test_the_confirmation_backfill_stamps_what_a_person_decided_and_leaves_an_imported_cancellation(
+    migration_db_url: str,
+) -> None:
+    _alembic(migration_db_url, "upgrade", _previous("0023_billing_lesson_confirmed"))
+    _execute(migration_db_url, _LESSON_KINDS)
+
+    _alembic(migration_db_url, "upgrade", "0023_billing_lesson_confirmed")
+
+    stamps = "SELECT status::text, billable, confirmed_at = updated_at FROM billing.lesson ORDER BY starts_at"
+    assert _rows(migration_db_url, stamps) == [
+        ("planned", False, None),
+        ("held", True, True),
+        ("held", False, True),
+        ("cancelled", True, True),
+        ("cancelled", False, None),
+        ("not_held", False, True),
+    ]
 
 
 _STRAY_TABLE = "CREATE TABLE {}.stray (id integer PRIMARY KEY)"

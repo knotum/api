@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF3-1, SF3-2, SF4-1 to SF4-3 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -330,7 +330,7 @@ are in the design sections below.
 | Existing | Verdict | What and why |
 |---|---|---|
 | `Lesson` (`app/core/db/models/billing/lesson.py`), table `billing.lesson` | change | Gains `confirmed_at` (SF2-4) and the three cancellation columns with `ck_lesson_cancellation` (SF2-5); `cancellation_reason` with `ck_lesson_cancellation_reason` (SF2-5b, M21). `LessonStatus` stays: a cancellation's kind is a column, not a status, so nothing that reads `status` changes. |
-| `create_lesson`, `update_lesson`, `list_lessons`, `billable_after` (`app/services/billing/lessons.py`) | change | A keyword `decided` stamps and clears `confirmed_at`: the person routes pass it, the import's calls never do - `_propose` and `_check` in `calendar.py` call `update_lesson(..., status=LessonStatus.CANCELLED)`, so a stamp keyed on the status would confirm what the import cancels (SF2-4). A status change clears the cancellation details; new filters; `record_cancellation` joins this module, so SFP-1b's `WRITES` registry covers it. |
+| `create_lesson`, `update_lesson`, `list_lessons`, `billable_after` (`app/services/billing/lessons.py`) | change | A keyword `decided` stamps `confirmed_at`, and setting `planned` clears it whoever calls: the person routes pass it, the import's calls never do - `_propose` and `_check` in `calendar.py` call `update_lesson(..., status=LessonStatus.CANCELLED)`, so a stamp keyed on the status would confirm what the import cancels (SF2-4). A status change clears the cancellation details; new filters; `record_cancellation` joins this module, so SFP-1b's `WRITES` registry covers it. |
 | `LessonResponse`, `LessonCreateRequest`, `LessonUpdateRequest` (`app/api/v1/billing/schemas.py`), `LessonListParams` (`app/api/v1/billing/params.py`) | change | Payer, end, planned time, calendar state, names, prices and cancellation on the response; `status` on create; filters `ended`, `confirmed`, `payer_id`, `billable`. `payer_id` is the stored payer, which `_resolves_payer` drops from a lesson that is not billable, so it is `null` on every `planned` lesson. The lesson routes keep their paths. |
 | `import_calendar`, `assign_event`, `_take`, `_vanished`, `_check` (`app/services/billing/calendar.py`) | change | `_vanished` gains `now` and keeps a started lesson (decision AF). `_check` changes twice (SF2-7): a cancellation that appears on a `cancelled` lesson is no difference, and a touched `planned` or `held` lesson whose occurrence is cancelled is flagged until it agrees or is dismissed - today `_check` returns before comparing anything when the occurrence did not change (`differs`), so a cancellation taken back would never show. `import_calendar` keeps its signature: the job calls it as the route does. |
 | `POST /calendar/import` (route `import_calendar` in `app/api/v1/billing/calendar.py`), `CalendarImportRequest`, `MAX_IMPORT_DAYS` | change | The route stays for a range of the maintainer's choice and records a successful run in `billing.sync_state` (SF4-4). A failing route run records nothing: `CalendarUnavailableError` rolls back the request's `DBSession`; the job records failures in a session of its own. |
@@ -2685,23 +2685,23 @@ Needed before the release that lets SF2-7's write leave._
   `_person_display_name` in `app/api/v1/crm/schemas.py` - the CRM's sync `from_model` mappers call it - and the
   async batch read `display_names(session, party_ids)` billing uses. One query per page for names, not one per row.
 - _Tests that change:_ `NOT_AGGREGATE_WRITES` in `tests/db/crm/test_crm_write_services.py` gains
-  `names.display_names`; `test_the_list_refuses_days_without_a_utc_midnight_and_unknown_parameters` in
-  `tests/db/billing/test_billing_lessons_api.py`, whose unknown parameter must not be one of the new filters.
+  `names.display_names`; the `list-unknown-parameter` row in `tests/test_billing_requests.py`, whose unknown
+  parameter must not be one of the new filters (`from_` is none).
 - _Tests:_ BIL-3, BIL-22, BIL-23, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] A tick, a status, `billable` and `POST /lessons` with `held` stamp `confirmed_at`; `planned` clears it; an
+  - [x] A tick, a status, `billable` and `POST /lessons` with `held` stamp `confirmed_at`; `planned` clears it; an
         import that creates, follows or cancels a lesson, and an assignment of an occurrence whose appointment is
         cancelled, never set it (DB tests).
-  - [ ] `ended=true&confirmed=false` returns exactly the past `planned` lessons and the imported `cancelled` ones
+  - [x] `ended=true&confirmed=false` returns exactly the past `planned` lessons and the imported `cancelled` ones
         nobody decided - one that ended a minute ago included, one that ends in a minute not; its `total` is the
         count.
-  - [ ] The revision's backfill leaves a `cancelled` lesson that is not billable unconfirmed and stamps the others;
+  - [x] The revision's backfill leaves a `cancelled` lesson that is not billable unconfirmed and stamps the others;
         upgrade, downgrade by one and upgrade again pass.
-  - [ ] A lesson's `calendar_state` follows its occurrence's flags; `planned_minutes` is the occurrence's length as
+  - [x] A lesson's `calendar_state` follows its occurrence's flags; `planned_minutes` is the occurrence's length as
         last seen.
-  - [ ] Names equal what `GET /crm/parties/{party_id}` shows; a page of 50 lessons costs a fixed number of
+  - [x] Names equal what `GET /crm/parties/{party_id}` shows; a page of 50 lessons costs a fixed number of
         statements (statement count test).
-  - [ ] Mutation probe: with the import's `update_lesson` call passing `decided=True`, a named test fails.
+  - [x] Mutation probe: with the import's `update_lesson` call passing `decided=True`, a named test fails.
 
 **SF2-5 - Cancellation details.** _Needs SF2-4._
 

@@ -61,6 +61,8 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-19 $ | The backfill is a dry run unless `--apply`; one bad row refuses the whole file; `--apply` checks and writes in one `SERIALIZABLE` transaction, a dry run reads one `REPEATABLE READ` snapshot; it prints counts, the rate span and a refused row's line and reason, never a name. | Unit, DB |
 | BIL-20 $ | Drafts only: the sevDesk client's one write is `saveInvoice`; nothing sends, enshrines, cancels or books. | Unit |
 | BIL-21 $ | A lesson is stored in UTC and counted by its Berlin day, across both clock changes. | DB |
+| BIL-22 $ | A person's decision stamps `confirmed_at`, `planned` clears it, the import never sets it; "not confirmed yet" lists exactly the ended lessons nobody decided. | DB |
+| BIL-23 | A lesson read carries its stored payer, its planned time, its calendar state and the names the CRM shows, at a fixed number of statements per page. | DB |
 
 The money rules of the slices not yet built (SF5 and later: one active charge, an issued invoice is immutable, no
 stored balance) get their rows with the slice that builds them, before its first test.
