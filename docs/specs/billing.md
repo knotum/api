@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote. SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule. SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -257,7 +257,7 @@ it left to the spec, each with its reason; a row marked **pending approval** wai
 | **AJ - Sync state** | `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - when a run last succeeded, when one last ran and, while it fails, a stable failure code, independent of class names (decided 2026-12-21). | The screens' "Abgeglichen" and "Stand" say how current billing's copy of the calendar and of sevDesk is: billing's own state, the same for every device; the queue stays closed to routes (ADR 0011). _Added 2026-12-09._ |
 | **AK - A send is explicit and once** | `POST /invoices/{invoice_id}/send` sends one draft - state `created` - with ADR 0010's four steps on the invoice's send state ([Sending](#sending)), under a row lock, so two clicks send once; it is refused while `BILLING__SEND_INVOICES` is off, and the summary says whether it is on. "Create all" is one create per ready block, then one send per invoice. | A send reaches a family and cannot be undone (decision Q). _Added 2026-12-09 (roadmap deviation 2)._ |
 | **AM - The PDF is no pass-through** | `GET /invoices/{invoice_id}/pdf` reads one document of one of billing's own invoices: the service builds the request from the stored `sevdesk_invoice_id`, the caller passes nothing on to sevDesk, and the answer is never stored. The new ADR of M17 records it; if Q24 shows that the PDF needs `render` (a write), the route is asked again (M24). | ADR 0010 point 1 rules out a route that passes a request through; this route takes billing's invoice id, not a sevDesk request. Reading it as within the ADR is the maintainer's call, since deviating from an ADR is asked first; the maintainer approved it (M24). _Added 2026-12-09 (knotum Site's ask A-B12)._ |
-| **AN - A block's state** | A block is `ready` (route `invoice`, no blocker, no active deferral), `deferred` (an active deferral; its blockers still listed) or `blocked` (any blocker of the closed list, or route `manual` or `prepaid`). The summary counts blocks, not lessons, and its ready numbers hold only `ready` blocks. | The numbers above the blocks and "Create all" must not count a block the create would refuse; the API owns that rule, not the screen. _Added 2026-12-09._ |
+| **AN - A block's state** | A block is `ready` (route `invoice`, no blocker, no active deferral), `deferred` (route `invoice` with an active deferral, its blockers still listed) or `blocked` (route `manual` or `prepaid`, or any blocker of the closed list without an active deferral). The summary counts blocks, not lessons, and its ready numbers hold only `ready` blocks. | The numbers above the blocks and "Create all" must not count a block the create would refuse; the API owns that rule, not the screen. _Added 2026-12-09; a deferred block with a blocker is `deferred` (decided 2026-12-21)._ |
 | **AL - Prices before the preview** | Lesson reads and the quote show the amount the preview would freeze, through the same `resolve_rate` and the one formula, read at the time of the request; the preview is what freezes it (decision F). A lesson with an active charge shows the rate, the source and the amount its charge froze, whatever rate came later _(decided 2026-12-21)_. | The screens show a price on every row and compute nothing; one formula keeps the row and the invoice equal to the cent. _Added 2026-12-09._ |
 
 ### Proposed with SF0
@@ -892,12 +892,12 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
 - **Summary.** `GET /billable-payers/summary`: `ready_count` and `ready_total_cents` over `ready` blocks only,
   `deferred_count`, `deferred_total_cents`, `blocked_count`, and `unconfirmed_count` (decision AA) - the numbers above
   the blocks. Every count counts blocks - one block is one invoice - except `unconfirmed_count`, which counts lessons.
-- **Deferral.** `PUT /parties/{party_id}/deferral` with `until`, a Berlin day after today (else
-  `deferral_not_after_today`), sets or moves it; `DELETE` removes it and is idempotent. From `until` on the deferral
-  is inactive: the blocks ignore it, and `PUT` replaces it. The row stays until a `DELETE` or a `PUT`; like every
-  billing reference to a party it keeps the party from being deleted (PD9), and the delete guard names it
-  (`payer_deferral`), so one `DELETE` releases it. A block without a payer is never `deferred` (decision AB): the
-  admin app defers a block by its `payer_id`, and that block has none.
+- **Deferral.** `PUT /parties/{party_id}/deferral` with `until`, any Berlin day after today (else
+  `deferral_not_after_today`) with no upper bound _(decided 2026-12-21)_, sets or moves it; `DELETE` removes it and is
+  idempotent. From `until` on the deferral is inactive: the blocks ignore it, and `PUT` replaces it. The row stays until
+  a `DELETE` or a `PUT`; like every billing reference to a party it keeps the party from being deleted (PD9), and the
+  delete guard names it (`payer_deferral`), so one `DELETE` releases it. A block without a payer is never `deferred`
+  (decision AB): the admin app defers a block by its `payer_id`, and that block has none.
 - **Creating.** "Create invoice" for a block is the preview and the create with the block's lesson ids (PD2); picking
   some is the same call with fewer; the rest stays open, and the maintainer may defer the payer. "Create all" is one
   create per `ready` block.
@@ -2992,26 +2992,37 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
 - _Tests that change:_ `BILLING_ROWS` in `tests/db/crm/test_crm_party_delete_api.py` gains `payer_deferral`;
   `test_the_billing_party_references_are_lesson_and_rate_and_restrict` in `tests/db/models/test_billing_models.py`
   gains `payer_deferral.payer_party_id`; the registries of the billing route tests gain the four routes and the
-  new error.
+  new error. _Built (2026-12-16) on the files of B2 and B6: the four rows, the error's catalog entry and a refused
+  body in `tests/api/test_route_contract.py`, `LINKS` in `tests/db/crm/test_crm_party_delete_api.py`; besides,
+  `NOT_AGGREGATE_WRITES` in `tests/db/crm/test_crm_write_services.py` gains `payers.resolve_payers`, the batch read
+  the blocks need for a fixed number of statements, and the migration tests and `tests/db/billing/test_seed_demo.py`
+  gain their rows for the new table and the seeded deferral._
 - _Tests:_ BIL-6, BIL-30, CRM-10, MIG-1 to MIG-4.
 - _Acceptance criteria:_
-  - [ ] Every open lesson is in exactly one block; `total_cents` equals the sum of its lessons' amounts, and
+  - [x] Every open lesson is in exactly one block; `total_cents` equals the sum of its lessons' amounts, and
         `lesson_ids` lists them.
-  - [ ] A block with any blocker, or on route `manual` or `prepaid`, is `blocked`; the summary's ready numbers
-        exclude it and count blocks; the summary equals the blocks' sums and counts.
-  - [ ] `next_lesson_on` is the next `planned` lesson of the block's students, also when none of them has a stored
+  - [x] A block on route `manual` or `prepaid` is `blocked`, deferred or not. On route `invoice` a block with any
+        blocker is `blocked`, unless its payer's deferral is active: then it is `deferred`, its blockers still listed.
+        The summary's ready numbers exclude both and count blocks; the summary equals the blocks' sums and counts.
+        _Amended (decided 2026-12-21): was "A block with any blocker, or on route `manual` or `prepaid`, is
+        `blocked`"._
+  - [x] `next_lesson_on` is the next `planned` lesson of the block's students, also when none of them has a stored
         payer (a test with a planned future lesson), and `null` without one; `until_next_lesson` is `next_lesson_on`,
         or tomorrow when that is today in Berlin, `null` without a next lesson or a payer, and a `PUT` with it on the
         Berlin day it was read is never `deferral_not_after_today`.
-  - [ ] A block without a payer is never `deferred`.
-  - [ ] A `prepaid` block names its payer's open account, every other block `null` (with SFP-1a).
-  - [ ] A deferral makes its block `deferred` until the day before `until` and lets it go on that day, in Berlin
+  - [x] A block without a payer is never `deferred`.
+  - [ ] A `prepaid` block names its payer's open account, every other block `null` (with SFP-1a). _Half built: every
+        block answers `null`, since neither the route `prepaid` nor the accounts exist before SFP-1a, which lands
+        second and ticks this box._
+  - [x] A deferral makes its block `deferred` until the day before `until` and lets it go on that day, in Berlin
         time; a new open lesson joins the deferred block.
-  - [ ] A deferral changes no preview and no create (test: the same fingerprint with and without it).
-  - [ ] `until` not after today is `deferral_not_after_today`; `DELETE` twice answers `204` twice.
-  - [ ] A party with a deferral cannot be deleted (`409 party_in_use`, naming `payer_deferral`); after its `DELETE`
+  - [x] A deferral changes no preview and no create (test: the same fingerprint with and without it). _The create is
+        SF6-1's; it compares this fingerprint._
+  - [x] `until` not after today is `deferral_not_after_today`; `DELETE` twice answers `204` twice.
+  - [x] A party with a deferral cannot be deleted (`409 party_in_use`, naming `payer_deferral`); after its `DELETE`
         it can.
-  - [ ] Mutation probe: with `until` compared by `<=`, a named test fails.
+  - [x] Mutation probe: with `until` compared by `<=`, a named test fails
+        (`test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_lets_it_go_on_that_day[until]`).
 
 **SF6-3 - Payment state.** _Needs SF6-2 and SF-PAY (the invoice's type and `paidAmount` on `Invoice`)._
 
@@ -3255,7 +3266,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers | SF4-4, SF6-5 |
 | BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision; a flagged vanishing clears only by a dismiss; a lesson that outlived its appointment is not removed. | DB | SF4-5 |
 | BIL-29 $ | Amounts on lesson reads, lists and the quote equal the preview's to the cent, and a lesson with an active charge shows the price its charge froze; none of them stores anything or calls sevDesk. | DB | SF5-5 |
-| BIL-30 $ | Every open lesson is in one block; the sums and the summary agree with the lessons, and the ready numbers hold no blocked block; a deferral groups, never blocks a create, and ends on its day; a block without a payer is never deferred, and a `PUT` with `until_next_lesson` on the Berlin day it was read is never refused; a deferred party cannot be deleted. | DB | SF5-6 |
+| BIL-30 $ | Every open lesson is in one block; the sums and the summary agree with the lessons, and the ready numbers hold no blocked block; a deferral groups, never blocks a create, and ends on its day; a block without a payer is never deferred, and a `PUT` with `until_next_lesson` on the Berlin day it was read is never refused; a deferred party cannot be deleted; the blocks at a fixed number of statements per page. | DB | SF5-6 |
 | BIL-31 $ | A refresh stores the payment state sevDesk reported, through `Money`; the display state follows its table; a failed or unparsable read stores nothing. | Integrations, DB | SF6-3 |
 | BIL-32 | Each view of the invoice list returns exactly its display states and flags, newest first, and `attention` no final invoice and no accepted top-up; the summary equals the views, and its open sum counts a part payment's rest. | DB | SF6-4, SF6-5, SF6-8, SFP-2b |
 | BIL-33 $ | The scheduled refresh never reconciles, discards, marks cancelled or voids - a `404` only flags; it posts a top-up's credit only as any refresh does (M23). | DB | SF6-5, SFP-2b |

@@ -130,3 +130,11 @@ class MixedPayersError(DomainValidationError):
     one payer's. The message names no party."""
 
     message = "The lessons belong to more than one payer"
+
+
+class DeferralNotAfterTodayError(DomainValidationError):
+    """A deferral's ``until`` is not after the Berlin day of the request (billing spec, decision AB): a block is held
+    back until a day to come. A block's ``until_next_lesson`` is at the earliest tomorrow, so a ``PUT`` with it on the
+    day it was read is never refused."""
+
+    message = "A deferral must end on a day after today"

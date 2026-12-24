@@ -315,9 +315,9 @@ UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_d
 
 ## Billing Schema
 
-Lessons, the rates they are billed at, who pays for them, the names the lesson calendar uses for students, its
-occurrences as the import last saw them, how current the import is, and the invoices with the charges of their
-lessons ([billing spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the
+Lessons, the rates they are billed at, who pays for them and whose block is deferred, the names the lesson calendar
+uses for students, its occurrences as the import last saw them, how current the import is, and the invoices with the
+charges of their lessons ([billing spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the
 database for lessons, rates and charges: cents per hour are divisible by 4 and minutes by 15, so every amount is a
 whole cent.
 
@@ -362,6 +362,13 @@ INDEX (payer_party_id)                -- ix_lesson_payer_party_id
 -- billing.manual_payer  (a payer billed by hand; the party is the key, there is no id)
 party_id UUID PRIMARY KEY REFERENCES core.party(id) ON DELETE RESTRICT
 note TEXT NULL
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+
+-- billing.payer_deferral  (a payer's block held back until a Berlin day; the party is the key, there is no id)
+payer_party_id UUID PRIMARY KEY REFERENCES core.party(id) ON DELETE RESTRICT
+until DATE NOT NULL                       -- the Berlin day the block is ready again; inactive from then on
+principal_type TEXT NOT NULL              -- who set it, as in auth.auth_audit_log
+principal_id TEXT NOT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 
 -- billing.calendar_alias  (a name as written in the lesson calendar, mapped to a student)
