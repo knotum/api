@@ -422,6 +422,35 @@ def test_only_the_invoice_create_takes_the_database_every_other_billing_endpoint
     assert found == OWN_SESSIONS
 
 
+SEVDESK_WRITES = {"save_invoice"}
+"""The sevDesk client's writes: ``saveInvoice``, which creates a draft (decision B; SF6-8 adds the send call)."""
+REFUSED_SEVDESK_CALLS = {"send", "enshrine", "cancel", "book", "remind", "delete"}
+"""Words no method name of the client holds (``bookkeeping_version`` reads)."""
+
+
+def test_the_sevdesk_client_writes_drafts_only_and_no_billing_service_reaches_past_it():
+    """BIL-20: the client's one write is ``saveInvoice``; no method sends, enshrines, cancels, books, reminds or
+    deletes, and no billing service touches the client's raw ``http``, which the spike alone uses."""
+    tree = ast.parse((APP / "integrations" / "sevdesk" / "client.py").read_text())
+    [client] = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "SevdeskClient"]
+    methods = [node for node in client.body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+    writers = {
+        method.name
+        for method in methods
+        for node in ast.walk(method)
+        if isinstance(node, ast.Attribute) and node.attr == "write"
+    }
+    refused = [method.name for method in methods if REFUSED_SEVDESK_CALLS & set(method.name.split("_"))]
+    raw = [
+        f"{_relative(path)}:{node.lineno}"
+        for path in _sources("app/services/billing")
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.Attribute) and node.attr == "http"
+    ]
+
+    assert (writers, refused, raw) == (SEVDESK_WRITES, [], [])
+
+
 SEVDESK_CONTACT_WRITER = "app/services/billing/payers.py"
 # The table named in SQL text: qualified by its schema, quoted or not, or right after a keyword that writes or reads.
 SEVDESK_CONTACT_IN_TEXT = re.compile(

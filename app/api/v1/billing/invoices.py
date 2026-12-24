@@ -4,12 +4,15 @@ from fastapi import APIRouter, Response, status
 
 from app.api.v1.common import DBSession, Page, PageQuery, error_responses
 from app.core.auth import Scope, require_scopes
+from app.services.billing import invoice_actions as actions_service
 from app.services.billing import invoice_create as create_service
 from app.services.billing import invoices as invoices_service
 from app.services.billing import preview as preview_service
 from app.services.billing.errors import (
     InvoiceBlockedError,
     InvoiceNotFoundError,
+    InvoiceReconcileTooEarlyError,
+    InvoiceStateError,
     LessonChargedError,
     LessonNotFoundError,
     MixedPayersError,
@@ -32,6 +35,7 @@ from .schemas import (
     InvoiceCreateRequest,
     InvoicePreviewRequest,
     InvoicePreviewResponse,
+    InvoiceRefreshResponse,
     InvoiceResponse,
     LessonResponse,
     PlannedDraftResponse,
@@ -177,3 +181,74 @@ async def list_invoices(params: PageQuery, session: DBSession) -> Page[InvoiceRe
 async def get_invoice(invoice_id: InvoiceId, session: DBSession) -> InvoiceResponse:
     """One invoice with its state, number, sums and drift, as stored. Calls no sevDesk."""
     return InvoiceResponse.from_model(await invoices_service.get_invoice(session, invoice_id))
+
+
+# The four actions on a stored invoice (billing spec, "Invoice states"): each reads sevDesk before it changes anything,
+# and a read that fails changes nothing.
+_ACTION_ERRORS = error_responses(InvoiceNotFoundError, InvoiceStateError, SevdeskUnavailableError, SevdeskRefusedError)
+_RECONCILE_ERRORS = error_responses(
+    InvoiceNotFoundError,
+    InvoiceStateError,
+    InvoiceReconcileTooEarlyError,
+    SevdeskUnavailableError,
+    SevdeskRefusedError,
+)
+
+
+@router.post(
+    "/invoices/{invoice_id}/reconcile", dependencies=[require_scopes(Scope.BILLING_WRITE)], responses=_RECONCILE_ERRORS
+)
+async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceResponse:
+    """Resolve a `pending` or `unknown` invoice: is its draft in sevDesk?
+
+    Reads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for
+    invoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice
+    names. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;
+    none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is.
+    A `pending` invoice stored less than three minutes ago (its create may still be running) and an `unknown` one
+    stored less than 15 minutes ago (sevDesk may still be saving its draft) are `invoice_reconcile_too_early`: try
+    later. Any other state is `invoice_state`. A sevDesk read that fails or lists less than it counts is
+    `sevdesk_unavailable` and changes nothing."""
+    return InvoiceResponse.from_model(await actions_service.reconcile_invoice(session, sevdesk, invoice_id))
+
+
+@router.post(
+    "/invoices/{invoice_id}/refresh", dependencies=[require_scopes(Scope.BILLING_WRITE)], responses=_ACTION_ERRORS
+)
+async def refresh_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceRefreshResponse:
+    """Read a draft or an issued invoice from sevDesk: its status, number, positions and sums.
+
+    A draft sevDesk reports issued (status 200 or more) becomes `issued`. `drift` is set when the sum or the positions
+    differ from what was sent, and `differences` names which; it is cleared when they agree again. A refresh never
+    changes a lesson's charge. An invoice without a sevDesk draft, and one sevDesk does not know - a draft deleted
+    there, which `discard` then records - are `invoice_state`; a sevDesk read that fails is `sevdesk_unavailable` and
+    stores nothing."""
+    return InvoiceRefreshResponse.from_model(await actions_service.refresh_invoice(session, sevdesk, invoice_id))
+
+
+@router.post(
+    "/invoices/{invoice_id}/discard", dependencies=[require_scopes(Scope.BILLING_WRITE)], responses=_ACTION_ERRORS
+)
+async def discard_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceResponse:
+    """Record that a draft was deleted in sevDesk: `discarded`, and its lessons are open again.
+
+    Only after sevDesk answers that the draft does not exist. A draft that still exists, and any invoice that is no
+    draft - an issued one, whatever sevDesk says - are `invoice_state`; a sevDesk read that fails is
+    `sevdesk_unavailable`. Neither changes a charge."""
+    return InvoiceResponse.from_model(await actions_service.discard_invoice(session, sevdesk, invoice_id))
+
+
+@router.post(
+    "/invoices/{invoice_id}/mark-cancelled",
+    dependencies=[require_scopes(Scope.BILLING_WRITE)],
+    responses=_ACTION_ERRORS,
+)
+async def mark_invoice_cancelled(invoice_id: InvoiceId, session: DBSession, sevdesk: Sevdesk) -> InvoiceResponse:
+    """Record that an issued invoice was cancelled in sevDesk (Storno): `cancelled`, and its lessons are open again.
+
+    Only when the invoices of the sevDesk contact frozen on the invoice, read whole, hold exactly one cancellation
+    (`SR`) that names the invoice as its origin and whose sum is the invoice's sum negated, to the cent. A partial
+    cancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less
+    than it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges
+    change."""
+    return InvoiceResponse.from_model(await actions_service.mark_invoice_cancelled(session, sevdesk, invoice_id))

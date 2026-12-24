@@ -187,7 +187,9 @@ class SevdeskClient:
         return await self._get_one(InvoiceSequence, "/SevSequence/Factory/getByType", params)
 
     async def get_invoice(self, invoice_id: int) -> Invoice | None:
-        return await self._get_by_id(Invoice, "/Invoice", invoice_id)
+        """The invoice, or ``None`` exactly when sevDesk answers ``404`` - how it answers for a draft deleted in its UI
+        (Q17); an answer without the invoice is an ``UnexpectedResponseError``, so ``None`` proves it is gone."""
+        return await self._get_by_id(Invoice, "/Invoice", invoice_id, missing_when_empty=False)
 
     async def invoice_positions(self, invoice_id: int) -> list[InvoicePosition]:
         """Every position of the invoice, read in one page of ``POSITIONS_LIMIT``: ``getPositions`` ignores
@@ -204,14 +206,15 @@ class SevdeskClient:
             raise UnexpectedResponseError(f"sevdesk {where}: a position of another invoice")
         return positions
 
-    async def find_invoices(self, customer_internal_note: str) -> list[Invoice]:
-        """The invoices whose ``customerInternalNote`` equals the given one: the reconcile's lookup.
-
-        Whether sevDesk filters by that field is a spike question, so the result is filtered here as well.
-        """
-        params = {"customerInternalNote": customer_internal_note}
+    async def contact_invoices(self, contact_id: int) -> list[Invoice]:
+        """Every invoice of the contact - each status and type, cancellations included - read whole: a listing that
+        ends short of its ``total`` is refused (``_get_all``; Q10), and so is one that holds another contact's
+        invoice."""
+        params = {"contact[id]": contact_id, "contact[objectName]": "Contact"}
         invoices = await self._get_all(Invoice, "/Invoice", params)
-        return [invoice for invoice in invoices if invoice.customer_internal_note == customer_internal_note]
+        if any(invoice.contact.id != contact_id for invoice in invoices):
+            raise UnexpectedResponseError(f"sevdesk {_get('/Invoice')}: an invoice of another contact")
+        return invoices
 
     async def invoices_by_number(self, invoice_number: str) -> list[Invoice]:
         """The invoices sevDesk lists for ``invoiceNumber``, the filter as sevDesk documents it - every one it
@@ -249,10 +252,12 @@ class SevdeskClient:
     async def _get_list[M: SevdeskModel](self, model: type[M], path: str, params: Params | None = None) -> list[M]:
         return _many(model, await self._read(path, params), _get(path))
 
-    async def _get_by_id[M: SevdeskObject](self, model: type[M], collection: str, object_id: int) -> M | None:
-        """The object with ``object_id``, or ``None`` if sevDesk knows no such id (a 404 or an empty list); any
-        other rejection, a 401 among them, is raised. An answer with more than one object, or another one, is an
-        ``UnexpectedResponseError``: it must not pass for the object asked for."""
+    async def _get_by_id[M: SevdeskObject](
+        self, model: type[M], collection: str, object_id: int, *, missing_when_empty: bool = True
+    ) -> M | None:
+        """The object with ``object_id``, or ``None`` if sevDesk knows no such id (a 404, or an empty list unless
+        ``missing_when_empty`` is off); any other rejection, a 401 among them, is raised. An answer with more than one
+        object, or another one, is an ``UnexpectedResponseError``: it must not pass for the object asked for."""
         path = f"{collection}/{object_id}"
         try:
             found = await self._get_list(model, path)
@@ -260,23 +265,29 @@ class SevdeskClient:
             if exc.status == 404:
                 return None
             raise
-        if len(found) > 1 or any(item.id != object_id for item in found):
+        if len(found) > 1 or any(item.id != object_id for item in found) or not (found or missing_when_empty):
             raise UnexpectedResponseError(f"sevdesk {_get(path)}: the answer is not the object asked for")
         return found[0] if found else None
 
     async def _get_all[M: SevdeskObject](self, model: type[M], path: str, params: Params | None = None) -> list[M]:
         """Every page of a listing, complete or refused: pages of ``PAGE_LIMIT`` until sevDesk's ``total`` is read.
 
-        A page longer than the limit, an object seen twice, more than ``MAX_PAGES`` pages or a listing that ends
-        short of its ``total`` is an ``UnexpectedResponseError``: an incomplete list must not pass for a whole one.
+        A page longer than the limit, an object seen twice, a ``total`` that changes between pages, more than
+        ``MAX_PAGES`` pages or a listing that ends short of its ``total`` is an ``UnexpectedResponseError``: an
+        incomplete list must not pass for a whole one.
         Whether sevDesk reports ``total`` on every listing is a spike check.
         """
         where = _get(path)
         items: list[M] = []
         seen: set[int] = set()
+        first_total: int | None = None
         for _ in range(MAX_PAGES):
             page_params = {**(params or {}), "limit": PAGE_LIMIT, "offset": len(items), "countAll": True}
             total, page = _page(model, await self._reply(path, page_params), where)
+            if first_total is None:
+                first_total = total
+            elif total != first_total:
+                raise UnexpectedResponseError(f"sevdesk {where}: the total changed between pages")
             if len(page) > PAGE_LIMIT:
                 raise UnexpectedResponseError(f"sevdesk {where}: a page longer than {PAGE_LIMIT}")
             ids = {item.id for item in page}

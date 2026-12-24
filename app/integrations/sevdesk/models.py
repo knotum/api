@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal, DecimalException, Inexact, localcontext
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
 from pydantic.alias_generators import to_camel
 
 
@@ -129,6 +129,10 @@ class Invoice(SevdeskObject):
     paid_amount_cents: Money | None = Field(default=None, alias="paidAmount")
     """What has been paid; sevDesk sends it as a JSON number (Q14), which ``Reply.json`` reads as a ``Decimal``."""
     customer_internal_note: str | None = None
+    origin: ObjectRef | None = None
+    """What a cancellation (``SR``) cancels: the original invoice (Q12); ``None`` on an ``RE``."""
+    created: AwareDatetime | None = Field(default=None, alias="create")
+    """When sevDesk created the invoice: how a reconcile tells a draft of the create from an older one."""
     foot_text: str | None = Field(default=None, repr=False)
     sev_client: ObjectRef | None = None
 
@@ -144,6 +148,8 @@ class InvoicePosition(SevdeskObject):
     tax_rate: Decimal | None = None
     position_number: int | None = None
     name: str | None = Field(default=None, repr=False)
+    text: str | None = Field(default=None, repr=False)
+    """The position's description: the lesson's day and time, as sent (``PositionDraft.text``)."""
 
 
 class SavedInvoice(SevdeskModel):

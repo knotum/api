@@ -1711,6 +1711,15 @@
         "title": "InvoiceCreateRequest",
         "type": "object"
       },
+      "InvoiceDifference": {
+        "description": "What a refresh found to differ from the invoice as the knotum API sent it (``drift``).",
+        "enum": [
+          "sum",
+          "positions"
+        ],
+        "title": "InvoiceDifference",
+        "type": "string"
+      },
       "InvoicePreviewRequest": {
         "description": "Body of `POST /invoices/preview`: the lessons of one payer for one invoice - a block's `lesson_ids`, or some\nof them.",
         "properties": {
@@ -1819,6 +1828,29 @@
           "fingerprint"
         ],
         "title": "InvoicePreviewResponse",
+        "type": "object"
+      },
+      "InvoiceRefreshResponse": {
+        "description": "An invoice as a refresh read it from sevDesk, and what differs from what the knotum API sent.",
+        "properties": {
+          "differences": {
+            "description": "What differs: `sum` - sevDesk's `sumNet` is not `total_cents`, or its positions' sums do not add up to it -\nand `positions` - the positions differ from the lessons charged in number, quantity, price or description. Empty\nwhen the draft is as it was sent.",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceDifference"
+            },
+            "title": "Differences",
+            "type": "array"
+          },
+          "invoice": {
+            "$ref": "#/components/schemas/InvoiceResponse",
+            "description": "The invoice as stored after the refresh: `issued` once sevDesk reports it so, `drift` set exactly when\n`differences` is not empty."
+          }
+        },
+        "required": [
+          "invoice",
+          "differences"
+        ],
+        "title": "InvoiceRefreshResponse",
         "type": "object"
       },
       "InvoiceRefreshStatus": {
@@ -10991,6 +11023,700 @@
           }
         ],
         "summary": "Get Invoice",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices/{invoice_id}/discard": {
+      "post": {
+        "description": "Record that a draft was deleted in sevDesk: `discarded`, and its lessons are open again.\n\nOnly after sevDesk answers that the draft does not exist. A draft that still exists, and any invoice that is no\ndraft - an issued one, whatever sevDesk says - are `invoice_state`; a sevDesk read that fails is\n`sevdesk_unavailable`. Neither changes a charge.",
+        "operationId": "billing_discard_invoice",
+        "parameters": [
+          {
+            "description": "ID of the invoice.",
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the invoice.",
+              "examples": [
+                "6f0b2d4c-8e1a-4c3b-9d5f-1a3c5e7f9b2d"
+              ],
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_not_found": {
+                    "value": {
+                      "code": "invoice_not_found",
+                      "detail": "Invoice not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invoice not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_state": {
+                    "value": {
+                      "code": "invoice_state",
+                      "detail": "The invoice's state does not allow this action"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The invoice's state does not allow this action"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Discard Invoice",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices/{invoice_id}/mark-cancelled": {
+      "post": {
+        "description": "Record that an issued invoice was cancelled in sevDesk (Storno): `cancelled`, and its lessons are open again.\n\nOnly when the invoices of the sevDesk contact frozen on the invoice, read whole, hold exactly one cancellation\n(`SR`) that names the invoice as its origin and whose sum is the invoice's sum negated, to the cent. A partial\ncancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less\nthan it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges\nchange.",
+        "operationId": "billing_mark_invoice_cancelled",
+        "parameters": [
+          {
+            "description": "ID of the invoice.",
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the invoice.",
+              "examples": [
+                "6f0b2d4c-8e1a-4c3b-9d5f-1a3c5e7f9b2d"
+              ],
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_not_found": {
+                    "value": {
+                      "code": "invoice_not_found",
+                      "detail": "Invoice not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invoice not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_state": {
+                    "value": {
+                      "code": "invoice_state",
+                      "detail": "The invoice's state does not allow this action"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The invoice's state does not allow this action"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Mark Invoice Cancelled",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices/{invoice_id}/reconcile": {
+      "post": {
+        "description": "Resolve a `pending` or `unknown` invoice: is its draft in sevDesk?\n\nReads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for\ninvoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice\nnames. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;\nnone at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is.\nA `pending` invoice stored less than three minutes ago (its create may still be running) and an `unknown` one\nstored less than 15 minutes ago (sevDesk may still be saving its draft) are `invoice_reconcile_too_early`: try\nlater. Any other state is `invoice_state`. A sevDesk read that fails or lists less than it counts is\n`sevdesk_unavailable` and changes nothing.",
+        "operationId": "billing_reconcile_invoice",
+        "parameters": [
+          {
+            "description": "ID of the invoice.",
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the invoice.",
+              "examples": [
+                "6f0b2d4c-8e1a-4c3b-9d5f-1a3c5e7f9b2d"
+              ],
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_not_found": {
+                    "value": {
+                      "code": "invoice_not_found",
+                      "detail": "Invoice not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invoice not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_reconcile_too_early": {
+                    "value": {
+                      "code": "invoice_reconcile_too_early",
+                      "detail": "The invoice cannot be reconciled yet: sevDesk may still be saving its draft"
+                    }
+                  },
+                  "invoice_state": {
+                    "value": {
+                      "code": "invoice_state",
+                      "detail": "The invoice's state does not allow this action"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The invoice's state does not allow this action / The invoice cannot be reconciled yet: sevDesk may still be saving its draft"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Reconcile Invoice",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/invoices/{invoice_id}/refresh": {
+      "post": {
+        "description": "Read a draft or an issued invoice from sevDesk: its status, number, positions and sums.\n\nA draft sevDesk reports issued (status 200 or more) becomes `issued`. `drift` is set when the sum or the positions\ndiffer from what was sent, and `differences` names which; it is cleared when they agree again. A refresh never\nchanges a lesson's charge. An invoice without a sevDesk draft, and one sevDesk does not know - a draft deleted\nthere, which `discard` then records - are `invoice_state`; a sevDesk read that fails is `sevdesk_unavailable` and\nstores nothing.",
+        "operationId": "billing_refresh_invoice",
+        "parameters": [
+          {
+            "description": "ID of the invoice.",
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the invoice.",
+              "examples": [
+                "6f0b2d4c-8e1a-4c3b-9d5f-1a3c5e7f9b2d"
+              ],
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceRefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_not_found": {
+                    "value": {
+                      "code": "invoice_not_found",
+                      "detail": "Invoice not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invoice not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_state": {
+                    "value": {
+                      "code": "invoice_state",
+                      "detail": "The invoice's state does not allow this action"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The invoice's state does not allow this action"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Refresh Invoice",
         "tags": [
           "billing"
         ]

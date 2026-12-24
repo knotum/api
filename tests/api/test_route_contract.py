@@ -209,6 +209,19 @@ SEVDESK_UNAVAILABLE: Error = (
     "sevdesk_unavailable",
     "sevDesk could not be read",
 )
+INVOICE_NOT_FOUND: Error = (billing.InvoiceNotFoundError(INTERNAL), 404, "invoice_not_found", "Invoice not found")
+INVOICE_STATE: Error = (
+    billing.InvoiceStateError(INTERNAL),
+    409,
+    "invoice_state",
+    "The invoice's state does not allow this action",
+)
+RECONCILE_TOO_EARLY: Error = (
+    billing.InvoiceReconcileTooEarlyError(INTERNAL),
+    409,
+    "invoice_reconcile_too_early",
+    "The invoice cannot be reconciled yet: sevDesk may still be saving its draft",
+)
 SEVDESK_REFUSED: Error = (
     billing.SevdeskRefusedError(INTERNAL),
     502,
@@ -615,9 +628,25 @@ ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/api/v1/billing/invoices"): Route(Scope.BILLING_READ),
     ("GET", "/api/v1/billing/invoices/{invoice_id}"): _billing(
         "invoices.get_invoice",
-        (billing.InvoiceNotFoundError(INTERNAL), 404, "invoice_not_found", "Invoice not found"),
+        INVOICE_NOT_FOUND,
         scope=Scope.BILLING_READ,
     ),
+    **{
+        ("POST", f"/api/v1/billing/invoices/{{invoice_id}}/{action}"): _billing(
+            f"invoice_actions.{stub}",
+            INVOICE_NOT_FOUND,
+            INVOICE_STATE,
+            *extra,
+            SEVDESK_UNAVAILABLE,
+            SEVDESK_REFUSED,
+        )
+        for action, stub, extra in [
+            ("reconcile", "reconcile_invoice", [RECONCILE_TOO_EARLY]),
+            ("refresh", "refresh_invoice", []),
+            ("discard", "discard_invoice", []),
+            ("mark-cancelled", "mark_invoice_cancelled", []),
+        ]
+    },
     ("GET", "/api/v1/billing/sync-status"): Route(Scope.BILLING_READ),
     ("GET", "/api/v1/billing/prepaid-accounts"): Route(Scope.BILLING_READ),
     ("POST", "/api/v1/billing/prepaid-accounts"): _billing(
@@ -911,7 +940,8 @@ BILLING_SPEC_CATALOG = {
     "InvoiceNotFoundError", "PrepaidAccountNotFoundError", "PrepaidEntryNotFoundError",
     "LessonAlreadyExistsError", "LessonChargedError", "CalendarAliasAlreadyExistsError",
     "CalendarEventAlreadyAssignedError", "SevdeskContactAlreadyLinkedError", "PreviewOutdatedError",
-    "InvoiceStateError", "PayerBilledByHandError", "PrepaidAccountAlreadyOpenError", "PrepaidAccountNotSettledError",
+    "InvoiceStateError", "PayerBilledByHandError", "InvoiceReconcileTooEarlyError",
+    "PrepaidAccountAlreadyOpenError", "PrepaidAccountNotSettledError",
     "PrepaidAccountStartsBeforeLastCloseError", "PrepaidEntryAlreadyVoidedError",
     "UnknownStudentError", "RateNotQuarterHourError", "LessonNotBillableError", "CalendarEventNotAssignableError",
     "MixedPayersError", "InvoiceBlockedError", "PrepaidEntryNotVoidableError", "TopupAmountOutOfRangeError",
