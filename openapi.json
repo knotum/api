@@ -2427,6 +2427,7 @@
         "description": "Why an occurrence is no lesson: ``calendar_event.reason``.",
         "enum": [
           "all_day",
+          "tentative",
           "phone",
           "first_meeting",
           "no_title_pattern",
