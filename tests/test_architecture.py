@@ -365,6 +365,7 @@ def test_the_contact_link_lookup_covers_every_unique_key_of_its_table():
         "app/services/billing/builder.py",
         "app/services/billing/preview.py",
         "app/services/billing/prepaid.py",
+        "app/services/billing/invoice_create.py",
     ],
 )
 def test_a_money_module_holds_no_float(path: str):
@@ -386,6 +387,39 @@ def test_a_money_module_holds_no_float(path: str):
     ]
 
     assert found == []
+
+
+OWN_SESSIONS = {"app/api/v1/billing/invoices.py": {"create_invoice"}}
+"""The billing endpoints whose service opens its own sessions: the create commits its pending row before the sevDesk
+call and stores the outcome after it (billing spec, SF6-1)."""
+DATABASE_NAMES = {"BillingDatabase", "Database", "get_database"}
+
+
+def test_only_the_invoice_create_takes_the_database_every_other_billing_endpoint_the_request_session():
+    """BIL-50, money rule 8: the request's ``DBSession`` is one transaction that commits after the endpoint returns,
+    so an endpoint that calls sevDesk on it would send before its pending row is committed."""
+    found: dict[str, set[str]] = {}
+    for path in _sources("app/api/v1/billing"):
+        tree = ast.parse(path.read_text())
+        imported = {
+            alias.asname or alias.name: alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+        }
+        for endpoint in _endpoints(tree):
+            # Every name in the parameters' annotations and defaults, under the name it was imported as: the alias,
+            # or the type or its dependency spelled out (`Annotated[Database, Depends(get_database)]`).
+            named = {
+                imported.get(name, name)
+                for node in ast.walk(endpoint.args)
+                if isinstance(node, ast.Name | ast.Attribute)
+                for name in [node.id if isinstance(node, ast.Name) else node.attr]
+            }
+            if named & DATABASE_NAMES:
+                found.setdefault(_relative(path), set()).add(endpoint.name)
+
+    assert found == OWN_SESSIONS
 
 
 SEVDESK_CONTACT_WRITER = "app/services/billing/payers.py"

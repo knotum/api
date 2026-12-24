@@ -424,7 +424,7 @@ sevdesk_invoice_id TEXT NULL              -- uq_invoice_sevdesk_invoice_id
 sevdesk_number TEXT NULL                  -- final once issued
 sevdesk_status INTEGER NULL
 sevdesk_total_cents INTEGER NULL          -- the sum as sevDesk last reported it
-drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's sum differs from total_cents
+drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's sum or its positions differ from what was sent
 refreshed_at TIMESTAMPTZ NULL
 principal_type TEXT NOT NULL              -- who created it, as in auth.auth_audit_log
 principal_id TEXT NOT NULL

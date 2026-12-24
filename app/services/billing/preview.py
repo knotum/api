@@ -87,6 +87,8 @@ class InvoicePreview:
     payer_id: uuid.UUID | None
     """The lessons' stored payer; ``None`` when none of them has one."""
     payer_name: str | None
+    sevdesk_contact_id: str | None
+    """The payer's sevDesk contact, as the fingerprint covers it; ``None`` without one."""
     blockers: tuple[Finding[PreviewBlocker], ...]
     warnings: tuple[Finding[PreviewWarning], ...]
     invoice: builder.PlannedInvoice | None
@@ -137,6 +139,7 @@ async def preview_invoice(
         lesson_ids=tuple(lesson.id for lesson in lessons),
         payer_id=payer_id,
         payer_name=names.get(payer_id) if payer_id is not None else None,
+        sevdesk_contact_id=contact_id,
         blockers=findings(blockers),
         warnings=findings(warnings),
         invoice=None,
@@ -160,6 +163,7 @@ async def preview_invoice(
         lesson_ids=preview.lesson_ids,
         payer_id=payer_id,
         payer_name=preview.payer_name,
+        sevdesk_contact_id=contact_id,
         blockers=(),
         warnings=preview.warnings,
         invoice=invoice,

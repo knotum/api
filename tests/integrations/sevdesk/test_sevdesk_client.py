@@ -27,6 +27,7 @@ from tests.integrations.sevdesk.fake_sevdesk import (
     documented,
     objects,
     page,
+    recorded,
 )
 
 PART = {"id": "31", "objectName": "Part", "name": "Maths", "price": "30", "taxRate": "0.0", "status": "100"}
@@ -102,12 +103,13 @@ READS = [
     ),
     # A single object, not a list of one: sevDesk answers either way.
     _read("invoice", lambda c: c.get_invoice(501), "/Invoice/501", objects(INVOICE), {}, 501),
+    # One page as long as sevDesk allows: `getPositions` answers no `total` (Q18).
     _read(
         "invoice positions",
         lambda c: c.invoice_positions(501),
         "/Invoice/501/getPositions",
-        page([POSITION]),
-        LISTING,
+        httpx.Response(200, json={"objects": [POSITION], "total": None}),
+        {"limit": "1000"},
         [601],
     ),
     _read(
@@ -285,6 +287,13 @@ FAILED_READS = {
         IntegrationRejectedError,
         (401, "Authentication required"),
     ),
+    # S21: a wrong token answers its message without the `error` wrapper.
+    "a 401 as recorded, its message bare": (
+        "/Contact/21",
+        httpx.Response(401, json=recorded("error-bodies-143")["response"]["body"]),
+        IntegrationRejectedError,
+        (401, "Authentication required"),
+    ),
 }
 
 
@@ -344,6 +353,27 @@ async def test_an_incomplete_or_inconsistent_listing_is_refused(
             await client.parts()
 
     assert len(fake_sevdesk.sent()) <= 1 + 3
+
+
+@pytest.mark.parametrize(
+    ("positions", "message"),
+    [
+        ([{**POSITION, "id": str(601 + number)} for number in range(3)], "as many positions as the limit"),
+        ([POSITION, POSITION], "an object appears twice"),
+        ([{**POSITION, "invoice": {"id": "502", "objectName": "Invoice"}}], "a position of another invoice"),
+    ],
+    ids=["as long as the limit", "a position twice", "another invoice's"],
+)
+async def test_a_positions_listing_that_may_be_cut_or_is_not_the_invoices_is_refused(
+    positions: list[dict[str, object]], message: str, settings, fake_sevdesk: FakeSevdesk, monkeypatch
+):
+    """Q18: `getPositions` reports no `total`, so a page as long as the limit may be cut and is never read as whole."""
+    monkeypatch.setattr(sevdesk_client, "POSITIONS_LIMIT", 3)
+    fake_sevdesk.on("GET", "/Invoice/501/getPositions", objects(positions))
+
+    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
+        with pytest.raises(UnexpectedResponseError, match=message):
+            await client.invoice_positions(501)
 
 
 async def test_a_listing_stops_once_its_total_is_read(settings, fake_sevdesk: FakeSevdesk, monkeypatch):

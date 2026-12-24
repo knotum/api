@@ -12,6 +12,8 @@ from app.api.v1.common import PageParams
 from app.api.v1.common.pagination import MAX_PAGE_LIMIT
 from app.core.auth import Principal, Scope, require_scopes
 from app.core.config import BillingSettings, get_settings
+from app.core.db import Database
+from app.core.db.dependencies import get_database
 from app.core.db.models import LessonStatus
 from app.services.billing.blocks import BlockState
 from app.services.billing.calendar import CalendarReader, graph_calendar
@@ -53,6 +55,11 @@ InvoiceNumber = Annotated[
     ),
 ]
 
+InvoiceId = Annotated[
+    uuid.UUID,
+    Path(description="ID of the invoice.", examples=["6f0b2d4c-8e1a-4c3b-9d5f-1a3c5e7f9b2d"]),
+]
+
 ValidFrom = Annotated[
     date,
     Path(description="The day the rate takes effect; it holds until the next rate's day.", examples=["2026-09-01"]),
@@ -67,6 +74,8 @@ AccountId = Annotated[
 LESSON_LOCATION = "/api/v1/billing/lessons/{lesson_id}"
 # Where an opened credit account can be read: the target of the `Location` header of `POST /prepaid-accounts`.
 PREPAID_ACCOUNT_LOCATION = "/api/v1/billing/prepaid-accounts/{account_id}"
+# Where a created invoice can be read: the target of the `Location` header of `POST /invoices`.
+INVOICE_LOCATION = "/api/v1/billing/invoices/{invoice_id}"
 
 
 class LessonListParams(PageParams):
@@ -140,6 +149,12 @@ class PrepaidAccountListParams(PageParams):
 
 
 type PrepaidAccountListQuery = Annotated[PrepaidAccountListParams, Query()]
+
+
+# The database itself, for the one route whose service opens its sessions: the create commits its pending row before
+# it calls sevDesk and stores the outcome after, which the request's one transaction cannot (billing spec, SF6-1).
+# Every other billing route takes the request's `DBSession` (`tests/test_architecture.py`).
+type BillingDatabase = Annotated[Database, Depends(get_database)]
 
 # A billing write that stores who made it (`billing.payer_deferral`): the guard, and the principal it admits.
 BillingWriter = Annotated[Principal, require_scopes(Scope.BILLING_WRITE)]

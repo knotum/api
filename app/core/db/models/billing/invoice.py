@@ -72,7 +72,8 @@ class Invoice(TimestampMixin, BillingBase):
     sevdesk_total_cents: Mapped[int | None] = mapped_column(nullable=True)
     """The sum as sevDesk last reported it."""
     drift: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=false())
-    """sevDesk's sum differs from ``total_cents``; nothing is corrected silently."""
+    """sevDesk's sum differs from ``total_cents`` or its positions from what was sent, or neither could be read back;
+    nothing is corrected silently."""
     refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     principal_type: Mapped[str] = mapped_column(Text, nullable=False)
     """Who created the invoice, as in ``auth.auth_audit_log``."""
