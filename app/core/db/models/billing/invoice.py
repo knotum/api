@@ -104,8 +104,8 @@ class Invoice(TimestampMixin, BillingBase):
     """sevDesk's number; final once the invoice is issued."""
     sevdesk_status: Mapped[int | None] = mapped_column(nullable=True)
     sevdesk_total_cents: Mapped[int | None] = mapped_column(nullable=True)
-    """``sumGross`` as last read, by a create, a reconcile or a refresh; ``sevdesk_gross_cents`` belongs to the payment
-    state, which only a refresh stores."""
+    """``sumGross`` as last read, by a create's read-back and a reconcile too; ``sevdesk_gross_cents`` belongs to the
+    payment state, which those two do not store."""
     drift: Mapped[bool] = mapped_column(nullable=False, default=False, server_default=false())
     """sevDesk's sum differs from ``total_cents`` or its positions from what was sent, or neither could be read back;
     nothing is corrected silently."""
