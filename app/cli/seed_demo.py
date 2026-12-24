@@ -40,6 +40,7 @@ from app.integrations.sevdesk.fake import FAKE_CONTACTS
 from app.services.billing import lessons, payers, rates
 from app.services.billing.berlin import BILLING_TIME_ZONE, berlin_midnight
 from app.services.billing.errors import LessonAlreadyExistsError
+from app.services.billing.prepaid import Charging
 from app.services.crm import persons, relations
 from app.services.crm.inputs import NewContactInfo, StudentRoleData, normalize_contact_value
 
@@ -152,9 +153,11 @@ class SeedReport:
         ]
 
 
-async def seed(session: AsyncSession, *, today: date) -> SeedReport:
+async def seed(session: AsyncSession, *, today: date, default_cents_per_hour: int) -> SeedReport:
     """Write the demo data through the services. The lessons fall in the month before ``today``'s and in its own,
-    so a rerun in the same month changes nothing."""
+    so a rerun in the same month changes nothing. ``default_cents_per_hour`` is what the lesson writes price a charge
+    on a credit account with; the demo opens none, so nothing is charged."""
+    charging = Charging(default_cents_per_hour, PrincipalType.APPLICATION, DEMO_PRINCIPAL_ID)
     party_ids: dict[str, uuid.UUID] = {}
     persons_created = 0
     for key, person in PERSONS.items():
@@ -176,7 +179,9 @@ async def seed(session: AsyncSession, *, today: date) -> SeedReport:
     lessons_created = 0
     for lesson in LESSONS:
         month = previous_month if lesson.previous_month else current_month
-        lessons_created += await _ensure_lesson(session, party_ids[lesson.student], lesson, month=month)
+        lessons_created += await _ensure_lesson(
+            session, party_ids[lesson.student], lesson, month=month, charging=charging
+        )
 
     next_month = (current_month + timedelta(days=31)).replace(day=1)
     await payers.put_deferral(
@@ -220,7 +225,9 @@ async def _ensure_person(session: AsyncSession, person: DemoPerson) -> tuple[uui
     return party.id, True
 
 
-async def _ensure_lesson(session: AsyncSession, student_id: uuid.UUID, lesson: DemoLesson, *, month: date) -> bool:
+async def _ensure_lesson(
+    session: AsyncSession, student_id: uuid.UUID, lesson: DemoLesson, *, month: date, charging: Charging
+) -> bool:
     """Create the lesson and bring it to its status; an existing one at that start is left as it is."""
     starts_at = datetime.combine(month.replace(day=lesson.day), time(lesson.hour), tzinfo=BILLING_TIME_ZONE)
     try:
@@ -231,6 +238,7 @@ async def _ensure_lesson(session: AsyncSession, student_id: uuid.UUID, lesson: D
             starts_at=starts_at,
             minutes=lesson.minutes,
             rate_cents_per_hour=lesson.rate_cents_per_hour,
+            charging=charging,
         )
     except LessonAlreadyExistsError:
         return False
@@ -246,13 +254,16 @@ async def _ensure_lesson(session: AsyncSession, student_id: uuid.UUID, lesson: D
             cancelled_at=cancelled_at if late else None,
             channel=CancellationChannel.WHATSAPP if late else None,
             billable=bool(lesson.billable),
+            charging=charging,
         )
         return True
 
     # As the maintainer would have decided them - but a cancelled lesson that is not billable, which stays as the
     # import makes it from `Abgesagt`: "not confirmed yet" (decision AA).
     decided = lesson.status is not LessonStatus.CANCELLED or bool(lesson.billable)
-    await lessons.update_lesson(session, created.id, status=lesson.status, billable=lesson.billable, decided=decided)
+    await lessons.update_lesson(
+        session, created.id, status=lesson.status, billable=lesson.billable, decided=decided, charging=charging
+    )
     return True
 
 
@@ -271,7 +282,11 @@ async def seed_demo(*, today: date | None = None) -> None:
     db = Database.from_url(url)
     try:
         async with db.session() as session:
-            report = await seed(session, today=today or datetime.now(BILLING_TIME_ZONE).date())
+            report = await seed(
+                session,
+                today=today or datetime.now(BILLING_TIME_ZONE).date(),
+                default_cents_per_hour=get_settings().billing.default_rate_cents_per_hour,
+            )
     except DomainError as exc:
         raise SystemExit(f"{exc.code}: {exc}") from None
     finally:

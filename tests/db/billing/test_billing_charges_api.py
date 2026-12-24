@@ -13,7 +13,7 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import PartyRelationType
+from app.core.db.models import PartyRelationType, PrepaidAccount
 from app.services.crm import persons, relations
 from tests.db.billing.charge_support import charge
 
@@ -57,12 +57,10 @@ async def test_every_open_lesson_is_listed_once_with_its_route(
 ):
     """Open: billable, ended and without an active charge - a voided charge frees the lesson. A payer billed by hand
     routes `manual` - a student paying for itself or a parent paying for one -, a payer's lesson in the window of its
-    open credit account `prepaid`, every other payer `invoice`. Each open lesson appears once, across pages too, as
-    its lesson read with its route."""
+    open credit account `prepaid` while the account has not charged it, every other payer `invoice`. Each open
+    lesson appears once, across pages too, as its lesson read with its route."""
     by_hand = await new_student()
     prepaid = await new_student()
-    opened_on = (_TODAY - timedelta(days=5)).date().isoformat()
-    assert (await client.post("/prepaid-accounts", json={"payer_id": str(prepaid), "opened_on": opened_on})).is_success
     child = await new_student()
     parent = (await persons.create_person(session, firstname="Parent", lastname="A")).id
     await relations.put_relation(session, parent, PartyRelationType.PAYS_FOR, child)
@@ -72,6 +70,8 @@ async def test_every_open_lesson_is_listed_once_with_its_route(
     held = await _lesson(client, student, _days_ago(6), status="held")
     manual = await _lesson(client, by_hand, _days_ago(5), status="held")
     in_credit = await _lesson(client, prepaid, (_TODAY - timedelta(days=4, hours=12)).isoformat(), status="held")
+    # An account the tick missed, written directly: opening one through the route charges the lesson (SFP-1b).
+    session.add(PrepaidAccount(payer_party_id=prepaid, opened_on=(_TODAY - timedelta(days=5)).date()))
     late = await _lesson(client, student, _days_ago(4))
     await client.put(
         f"/lessons/{late['id']}/cancellation", json={"kind": "no_show", "status": "cancelled", "billable": True}
@@ -121,17 +121,21 @@ async def test_a_lesson_charged_on_an_invoice_cannot_be_edited_until_its_charge_
     client: AsyncClient, session: AsyncSession, student: uuid.UUID, method: str, suffix: str, body: Any
 ):
     """`lesson_charged`, and the lesson stays as it is; once the invoice is discarded - its charge voided - the same
-    edit passes."""
+    edit passes. A quote of an edit is refused alike, the quote of the lesson as it stands is not."""
     lesson = await _lesson(client, student, _days_ago(2), status="held")
     await charge(session, uuid.UUID(lesson["id"]))
     before = await _row(session, "lesson", "id", lesson["id"])
 
     refused = await client.request(method, f"/lessons/{lesson['id']}{suffix}", json=body)
+    form = {key: lesson[key] for key in ("student_id", "starts_at", "minutes")} | {"lesson_id": lesson["id"]}
+    quotes = [await client.post("/lessons/quote", json=form | edit) for edit in ({}, {"minutes": 90})]
     unchanged = await _row(session, "lesson", "id", lesson["id"])
     await _void(session, lesson["id"])
     passed = await client.request(method, f"/lessons/{lesson['id']}{suffix}", json=body)
 
     assert (refused.status_code, refused.json()["code"]) == (409, "lesson_charged")
+    assert [quote.status_code for quote in quotes] == [200, 409]
+    assert quotes[1].json()["code"] == "lesson_charged"
     assert unchanged == before
     assert passed.status_code == 200, passed.text
 

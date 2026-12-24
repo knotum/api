@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.billing.params import get_part_ids
-from app.core.db.models import PartyRelationType, PayerDeferral, PreferredMeetingTool
+from app.core.db.models import PartyRelationType, PayerDeferral, PreferredMeetingTool, PrepaidAccount
 from app.main import app
 from app.services.billing import blocks, payers
 from app.services.billing.blocks import BlockState
@@ -308,13 +308,16 @@ async def test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_
         await _link(client, student)
     if route == "manual":
         assert (await client.put(f"/parties/{student}/manual-billing", json={})).status_code == 200
-    account_id = None
-    if route == "prepaid":
-        opened = await client.post("/prepaid-accounts", json={"payer_id": str(student), "opened_on": "2026-11-01"})
-        account_id = uuid.UUID(opened.json()["id"])
     first = await _held(client, student, _nov(2))
     await payers.put_deferral(session, student, until=date(2026, 12, 24), now=NOW, **BY)
     joined = await _held(client, student, _nov(9))
+    account_id = None
+    if route == "prepaid":
+        # An account the ticks missed, written directly: one opened through the route charges them (SFP-1b).
+        account = PrepaidAccount(payer_party_id=student, opened_on=date(2026, 11, 1))
+        session.add(account)
+        await session.flush()
+        account_id = account.id
 
     (block,) = await _blocks_at(session, now)
     summary = await blocks.block_summary(session, now=now, default_cents_per_hour=3000, part_ids=PART_IDS)

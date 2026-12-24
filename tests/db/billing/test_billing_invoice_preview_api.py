@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.billing.params import get_billing_settings, get_part_ids, get_sevdesk
 from app.core.config import BillingSettings
-from app.core.db.models import PartyRelationType, PreferredMeetingTool
+from app.core.db.models import PartyRelationType, PreferredMeetingTool, PrepaidAccount
 from app.core.db.models.base import Base
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.sevdesk.config import SevdeskSettings
@@ -288,11 +288,12 @@ async def _by_hand(client: AsyncClient, session: AsyncSession, student: uuid.UUI
 
 
 async def _prepaid(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    """A lesson in the window of an account that has not charged it: one written after the tick, directly - opening
+    one through the route charges the lesson, which is then `lesson_not_open` too (SFP-1b)."""
     payer = await _payer(client, session, student)
-    opened_on = (_NOW - timedelta(days=30)).date().isoformat()
-    response = await client.post("/prepaid-accounts", json={"payer_id": str(payer), "opened_on": opened_on})
-    assert response.status_code == 201, response.text
-    return await _held(client, student, _NOW - timedelta(days=3))
+    lesson_id = await _held(client, student, _NOW - timedelta(days=3))
+    session.add(PrepaidAccount(payer_party_id=payer, opened_on=(_NOW - timedelta(days=30)).date()))
+    return lesson_id
 
 
 async def _unmapped(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:

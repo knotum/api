@@ -2277,7 +2277,7 @@
         "type": "object"
       },
       "LessonQuote": {
-        "description": "What a lesson would have, were it added now. Nothing is stored; the amount is never sent back - an own rate is\nthe only override.",
+        "description": "What a lesson would have, were it added or edited now. Nothing is stored; the amount is never sent back - an own\nrate is the only override.",
         "properties": {
           "amount_cents": {
             "description": "The amount in cents: `minutes // 15 * (rate_cents_per_hour // 4)`, as the invoice preview would freeze it.",
@@ -2294,7 +2294,7 @@
                 "type": "null"
               }
             ],
-            "description": "ID of the student's payer as the CRM resolves it now: the one party that pays for the student, else the\nstudent; `null` when several parties do.",
+            "description": "ID of the student's payer as the CRM resolves it now: the one party that pays for the student, else the\nstudent; `null` when several parties do. A billable lesson whose student and Berlin day stay keeps its stored\npayer.",
             "title": "Payer Id"
           },
           "payer_name": {
@@ -2310,13 +2310,13 @@
             "title": "Payer Name"
           },
           "rate_cents_per_hour": {
-            "description": "The rate in cents per hour: the own rate sent, else the student's rate valid on the Berlin day of `starts_at`,\nelse the default.",
+            "description": "The rate in cents per hour: the own rate, else the student's rate valid on the Berlin day of `starts_at`, else\nthe default. A lesson charged to a credit account keeps the rate frozen on its charge while its student, Berlin day\nand own rate stay.",
             "title": "Rate Cents Per Hour",
             "type": "integer"
           },
           "rate_source": {
             "$ref": "#/components/schemas/RateSource",
-            "description": "Where the rate comes from: `lesson` (the own rate sent), `student` or `default`."
+            "description": "Where the rate comes from: `lesson` (the own rate), `student` or `default`."
           },
           "route": {
             "$ref": "#/components/schemas/LessonRoute",
@@ -2335,8 +2335,21 @@
         "type": "object"
       },
       "LessonQuoteRequest": {
-        "description": "Body of `POST /lessons/quote`: a lesson not yet added.",
+        "description": "Body of `POST /lessons/quote`: a lesson not yet added, or - with `lesson_id` - an edit not yet saved.",
         "properties": {
+          "lesson_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The lesson an edit would change: the quote is then what `PATCH /lessons/{lesson_id}` with these values would\nleave it at.",
+            "title": "Lesson Id"
+          },
           "minutes": {
             "description": "The duration, a multiple of 15.",
             "examples": [
@@ -2362,7 +2375,7 @@
                 "type": "null"
               }
             ],
-            "description": "The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the\ndefault. For a lesson that exists, send its read's `own_rate_cents_per_hour`, never its resolved\n`rate_cents_per_hour`.",
+            "description": "The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it, or send `null`, for the student's\nrate or the default. With `lesson_id` it is read as by `PATCH /lessons/{lesson_id}`: omitted it keeps the lesson's\nown rate, `null` clears it. Never send a read's resolved `rate_cents_per_hour`.",
             "title": "Rate Cents Per Hour"
           },
           "starts_at": {
@@ -2550,7 +2563,7 @@
                 "type": "null"
               }
             ],
-            "description": "ID of the credit account the lesson's active charge settles to; `null` without one. Always `null` until\nprepaid charges exist (the lessons of a `prepaid` route are not charged yet): the account a lesson belongs to is its\nblock's `prepaid_account_id`.",
+            "description": "ID of the credit account the lesson's active charge is settled to; `null` without one. A charge is on an\ninvoice or on a credit account, never both: at most one of `invoice_id` and `prepaid_account_id` is set. A\n`prepaid` lesson without one waits for `POST /prepaid-accounts/{account_id}/settle`, with its block's\n`prepaid_account_id`.",
             "title": "Prepaid Account Id"
           },
           "rate_cents_per_hour": {
@@ -4417,10 +4430,10 @@
         "type": "object"
       },
       "PrepaidAccountResponse": {
-        "description": "A payer's credit account: credit is money, not hours. Its window is `[opened_on, closed_on)`; while it is open,\na lesson of the payer on or after `opened_on` that has no active charge yet is settled to it, not invoiced.",
+        "description": "A payer's credit account: credit is money, not hours. Its window is `[opened_on, closed_on)`; while it is open,\na ticked lesson of the payer on or after `opened_on` is charged to it, not invoiced.",
         "properties": {
           "balance_cents": {
-            "description": "The balance in cents, computed at the request and never stored: the sum of the account's credits that count\n(top-ups and adjustments not voided). It may be negative.",
+            "description": "The balance in cents, computed at the request and never stored: the account's credits that count (top-ups and\nadjustments not voided) minus its lessons' active charges. It may be negative: a tick is never refused for lack of\ncredit.",
             "title": "Balance Cents",
             "type": "integer"
           },
@@ -4551,6 +4564,100 @@
           }
         },
         "title": "PrepaidAccountUpdateRequest",
+        "type": "object"
+      },
+      "PrepaidSettlementResponse": {
+        "description": "A credit account after a write that charges lessons to it - opening it, or settling it - with the lessons that\nwrite charged.",
+        "properties": {
+          "balance_cents": {
+            "description": "The balance in cents, computed at the request and never stored: the account's credits that count (top-ups and\nadjustments not voided) minus its lessons' active charges. It may be negative: a tick is never refused for lack of\ncredit.",
+            "title": "Balance Cents",
+            "type": "integer"
+          },
+          "charged_lesson_ids": {
+            "description": "IDs of the lessons this request charged to the account, by start: lessons in its window that were ticked and\nhad no active charge. Empty when there were none; a second request charges none.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Charged Lesson Ids",
+            "type": "array"
+          },
+          "closed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first day in `Europe/Berlin` after the window; `null` while the account is open.",
+            "title": "Closed On"
+          },
+          "default_topup_cents": {
+            "description": "The family's usual top-up in cents.",
+            "title": "Default Topup Cents",
+            "type": "integer"
+          },
+          "id": {
+            "description": "ID of the credit account.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free-text note.",
+            "title": "Note"
+          },
+          "opened_on": {
+            "description": "The first day in `Europe/Berlin` of the window.",
+            "format": "date",
+            "title": "Opened On",
+            "type": "string"
+          },
+          "payer_id": {
+            "description": "ID of the payer's party.",
+            "format": "uuid",
+            "title": "Payer Id",
+            "type": "string"
+          },
+          "payer_name": {
+            "description": "The payer's display name, as the CRM shows it.",
+            "title": "Payer Name",
+            "type": "string"
+          },
+          "students": {
+            "description": "Every student whose payer the CRM resolves to the account's payer now, by name, then id: the children a\ntop-up of the account accepts. A student with a second payer is not listed.",
+            "items": {
+              "$ref": "#/components/schemas/PrepaidAccountStudent"
+            },
+            "title": "Students",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "payer_id",
+          "payer_name",
+          "opened_on",
+          "closed_on",
+          "default_topup_cents",
+          "note",
+          "balance_cents",
+          "students",
+          "charged_lesson_ids"
+        ],
+        "title": "PrepaidSettlementResponse",
         "type": "object"
       },
       "PreviewBlocker": {
@@ -10646,7 +10753,7 @@
                   "lesson_charged": {
                     "value": {
                       "code": "lesson_charged",
-                      "detail": "The lesson is charged on an invoice"
+                      "detail": "The lesson has an active charge"
                     }
                   },
                   "preview_outdated": {
@@ -10661,7 +10768,7 @@
                 }
               }
             },
-            "description": "The lesson is charged on an invoice / The invoice would differ from its preview: preview it again"
+            "description": "The lesson has an active charge / The invoice would differ from its preview: preview it again"
           },
           "422": {
             "content": {
@@ -11995,7 +12102,7 @@
         ]
       },
       "post": {
-        "description": "Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once.\nThe `Location` header points to it.",
+        "description": "Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once:\na ticked lesson that routes to `prepaid` is charged to its payer's credit account. The `Location` header points to\nit.",
         "operationId": "billing_create_lesson",
         "requestBody": {
           "content": {
@@ -12134,7 +12241,7 @@
     },
     "/api/v1/billing/lessons/quote": {
       "post": {
-        "description": "What a lesson would have, were it added now: its rate with its source, its amount, the payer as the CRM\nresolves it now and its route - through the rules of the lesson reads and the invoice preview. Stores nothing\nand calls no sevDesk. The amount is shown, never sent back: an own rate is the only override.",
+        "description": "What a lesson would have, were it added now: its rate with its source, its amount, the payer as the CRM\nresolves it now and its route - through the rules of the lesson reads and the invoice preview. Stores nothing\nand calls no sevDesk. The amount is shown, never sent back: an own rate is the only override.\n\nWith `lesson_id` it answers what `PATCH /lessons/{lesson_id}` with the same values would leave that lesson at: a\nlesson charged to a credit account keeps the charge's rate for new minutes and takes the rate valid now for a new\nstudent, day or own rate. A change the `PATCH` would refuse is refused alike: `lesson_charged` for a lesson charged\non an invoice, `prepaid_account_closed` for one charged on a closed credit account; without a change such a lesson\nanswers the price frozen on its charge. Only `lesson_already_exists` is the `PATCH`'s alone: a start at which the\nstudent already has a lesson is quoted.",
         "operationId": "billing_quote_lesson",
         "requestBody": {
           "content": {
@@ -12198,6 +12305,48 @@
               }
             },
             "description": "Missing required scope: billing:read"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "lesson_not_found": {
+                    "value": {
+                      "code": "lesson_not_found",
+                      "detail": "Lesson not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Lesson not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "lesson_charged": {
+                    "value": {
+                      "code": "lesson_charged",
+                      "detail": "The lesson has an active charge"
+                    }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The lesson has an active charge / The credit account is closed"
           },
           "422": {
             "content": {
@@ -12383,7 +12532,7 @@
         ]
       },
       "patch": {
-        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.",
+        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.\n\nA billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of\ncredit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate\ntakes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided. A charge on a\nclosed credit account is frozen: a change that would void, rebook or re-rate it is `prepaid_account_closed`.",
         "operationId": "billing_update_lesson",
         "parameters": [
           {
@@ -12496,7 +12645,13 @@
                   "lesson_charged": {
                     "value": {
                       "code": "lesson_charged",
-                      "detail": "The lesson is charged on an invoice"
+                      "detail": "The lesson has an active charge"
+                    }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
                     }
                   }
                 },
@@ -12505,7 +12660,7 @@
                 }
               }
             },
-            "description": "The student already has a lesson at this start / The lesson is charged on an invoice"
+            "description": "The student already has a lesson at this start / The lesson has an active charge / The credit account is closed"
           },
           "422": {
             "content": {
@@ -12569,7 +12724,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/cancellation": {
       "put": {
-        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself. Recording the same cancellation again changes nothing; setting the status through\n`PATCH` takes it back. A lesson charged on an invoice cannot be changed until its invoice is discarded or\ncancelled.\n\nA `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly\nafter and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation\nback leaves the category, which is removed in Outlook. Until then the calendar import flags the lesson,\nset to `held` or to `planned`, and never cancels it again; dismissing the event acknowledges it.",
+        "description": "Record a cancellation: who cancelled, when, through which channel and the reason given, with the status and\n`billable`, in one write. It confirms the lesson. `billable` is what is sent - a late cancellation or a no-show is\nnever billable by itself, and a billable one that routes to `prepaid` is charged to the credit account like any\nlesson. Recording the same cancellation again changes nothing; setting the status through `PATCH` takes it back.\nA lesson charged on an invoice cannot be changed until its invoice is discarded or cancelled, and a change that\nwould void, rebook or re-rate a charge on a closed credit account is `prepaid_account_closed`.\n\nA `cancelled` lesson whose appointment is in the lesson calendar gets the category `Abgesagt` there, shortly\nafter and keeping its other categories; no other cancellation writes to the calendar. Taking the cancellation\nback leaves the category, which is removed in Outlook. Until then the calendar import flags the lesson,\nset to `held` or to `planned`, and never cancels it again; dismissing the event acknowledges it.",
         "operationId": "billing_record_cancellation",
         "parameters": [
           {
@@ -12676,7 +12831,13 @@
                   "lesson_charged": {
                     "value": {
                       "code": "lesson_charged",
-                      "detail": "The lesson is charged on an invoice"
+                      "detail": "The lesson has an active charge"
+                    }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
                     }
                   }
                 },
@@ -12685,7 +12846,7 @@
                 }
               }
             },
-            "description": "The lesson is charged on an invoice"
+            "description": "The lesson has an active charge / The credit account is closed"
           },
           "422": {
             "content": {
@@ -12867,7 +13028,7 @@
     },
     "/api/v1/billing/lessons/{lesson_id}/resolve-payer": {
       "post": {
-        "description": "Resolve the payer of a billable lesson afresh and store it, replacing the payer it got when it became billable.\n\nA lesson that is not billable has no payer and stays as it is. A lesson charged on an invoice keeps the payer it\nwas billed to.",
+        "description": "Resolve the payer of a billable lesson afresh and store it, replacing the payer it got when it became billable.\n\nA lesson that is not billable has no payer and stays as it is. A lesson charged on an invoice keeps the payer it\nwas billed to. A lesson charged to a credit account follows the new payer's route: charged to its account at the\nsame rate, or its charge voided; a charge on a closed credit account is frozen, and a new payer is then\n`prepaid_account_closed`.",
         "operationId": "billing_resolve_lesson_payer",
         "parameters": [
           {
@@ -12964,7 +13125,13 @@
                   "lesson_charged": {
                     "value": {
                       "code": "lesson_charged",
-                      "detail": "The lesson is charged on an invoice"
+                      "detail": "The lesson has an active charge"
+                    }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
                     }
                   }
                 },
@@ -12973,7 +13140,7 @@
                 }
               }
             },
-            "description": "The lesson is charged on an invoice"
+            "description": "The lesson has an active charge / The credit account is closed"
           },
           "422": {
             "content": {
@@ -14140,7 +14307,7 @@
         ]
       },
       "post": {
-        "description": "Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's lessons without an active\ncharge are settled to it, not invoiced. A payer has one open account at a time, and a new one starts on or after\nthe day the last one closed. A payer billed by hand is `payer_billed_by_hand`: remove the mark first\n(`DELETE /parties/{party_id}/manual-billing`). The `Location` header points to it.",
+        "description": "Open a credit account for a payer, at balance 0. From `opened_on` on, the payer's ticked lessons are charged to\nit, not invoiced: those ticked already that have no active charge are charged now and listed in\n`charged_lesson_ids`, and the balance counts them. A payer has one open account at a time, and a new one starts on\nor after the day the last one closed. A payer billed by hand is `payer_billed_by_hand`: remove the mark first\n(`DELETE /parties/{party_id}/manual-billing`). The `Location` header points to it.",
         "operationId": "billing_open_prepaid_account",
         "requestBody": {
           "content": {
@@ -14157,7 +14324,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PrepaidAccountResponse"
+                  "$ref": "#/components/schemas/PrepaidSettlementResponse"
                 }
               }
             },
@@ -14554,6 +14721,136 @@
           }
         ],
         "summary": "Update Prepaid Account",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/prepaid-accounts/{account_id}/settle": {
+      "post": {
+        "description": "Charge every lesson in the account's window that is ticked and has no active charge - a `prepaid` block's\nlessons - and list them in `charged_lesson_ids`. A tick charges its lesson itself, and opening the account charges\nthe lessons ticked before; this settles any lesson left over, such as one ticked while the account was opened.\nIdempotent: a second call charges nothing. A closed account charges nothing: its lessons go to the invoice.",
+        "operationId": "billing_settle_prepaid_account",
+        "parameters": [
+          {
+            "description": "ID of the credit account.",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit account.",
+              "examples": [
+                "6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepaidSettlementResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_found": {
+                    "value": {
+                      "code": "prepaid_account_not_found",
+                      "detail": "Credit account not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Credit account not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Settle Prepaid Account",
         "tags": [
           "billing"
         ]

@@ -52,6 +52,7 @@ from app.services.billing import lessons, payers
 from app.services.billing.sevdesk import sevdesk_connect
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
+from tests.db.billing.charge_support import CHARGING
 from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, page, recorded, recorded_object
 
 pytestmark = pytest.mark.db
@@ -126,6 +127,7 @@ async def family(db: Database) -> AsyncIterator[Family]:
                 starts_at=_NOW - timedelta(days=days),
                 minutes=60,
                 status=LessonStatus.HELD,
+                charging=CHARGING,
             )
             for days in (9, 2)
         ]

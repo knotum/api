@@ -16,6 +16,7 @@ from app.core.db import Database
 from app.core.db.models import CalendarEvent, Lesson, LessonStatus, Party
 from app.services.billing import calendar, lessons
 from tests.db.billing.calendar_support import MAX, NOW, answer_view, fixture_events, graph_settings, new_student, reader
+from tests.db.billing.charge_support import CHARGING
 from tests.integrations.graph.fake_graph import Credential, FakeGraph
 
 pytestmark = pytest.mark.db
@@ -47,12 +48,12 @@ async def test_overlapping_imports_wait_for_each_other_and_store_every_occurrenc
     try:
         # The first import has written its occurrences and lessons but not committed yet ...
         await calendar.import_calendar(
-            first, read, first_day=dt.date(2026, 11, 23), last_day=dt.date(2026, 12, 13), now=NOW
+            first, read, first_day=dt.date(2026, 11, 23), last_day=dt.date(2026, 12, 13), now=NOW, charging=CHARGING
         )
         # ... when an import of an overlapping range arrives: it waits for the first one's lock.
         pending = asyncio.create_task(
             calendar.import_calendar(
-                second, read, first_day=dt.date(2026, 11, 30), last_day=dt.date(2026, 12, 6), now=NOW
+                second, read, first_day=dt.date(2026, 11, 30), last_day=dt.date(2026, 12, 6), now=NOW, charging=CHARGING
             )
         )
         await asyncio.sleep(0.5)
@@ -82,17 +83,19 @@ async def test_an_import_that_waits_for_a_take_back_never_cancels_the_lesson_aga
     days = {"first_day": dt.date(2026, 11, 23), "last_day": dt.date(2026, 12, 13)}
     answer_view(fake, events)
     async with db.session() as setup:
-        await calendar.import_calendar(setup, read, **days, now=NOW)
+        await calendar.import_calendar(setup, read, **days, now=NOW, charging=CHARGING)
     of_the_first = select(Lesson.id).join(CalendarEvent).where(CalendarEvent.external_id == events[0]["id"])
     async with db.session() as setup:
         lesson_id = (await setup.scalars(of_the_first)).one()
-        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.CANCELLED)
+        await lessons.update_lesson(setup, lesson_id, status=LessonStatus.CANCELLED, charging=CHARGING)
     answer_view(fake, [{**events[0], "categories": ["Abgesagt"]}, *events[1:]])
 
     taking_back, importing = db.session_factory(), db.session_factory()
     try:
-        await lessons.update_lesson(taking_back, lesson_id, status=LessonStatus.PLANNED, decided=True)
-        pending = asyncio.create_task(calendar.import_calendar(importing, read, **days, now=NOW))
+        await lessons.update_lesson(
+            taking_back, lesson_id, status=LessonStatus.PLANNED, decided=True, charging=CHARGING
+        )
+        pending = asyncio.create_task(calendar.import_calendar(importing, read, **days, now=NOW, charging=CHARGING))
         await asyncio.sleep(0.5)
         assert not pending.done(), "the import waits for the take-back"
 

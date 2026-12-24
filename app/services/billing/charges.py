@@ -1,8 +1,10 @@
 """What a lesson's charges allow (billing spec, decision O): the one place that asks ``billing.lesson_charge``
 about a lesson.
 
-A charge is active while ``voided_at`` is NULL; ``uq_lesson_charge_active`` keeps one per lesson. A lesson with an
-active charge on an invoice cannot be edited (``lesson_charged``), and a lesson with any charge - a voided one
+A charge is active while ``voided_at`` is NULL; ``uq_lesson_charge_active`` keeps one per lesson, on an invoice or on a
+credit account alike (``ck_lesson_charge_target``). A lesson with any active charge is not open: no preview, block or
+create takes it. A lesson with an active charge on an invoice cannot be edited (``lesson_charged``); one charged to a
+credit account can, and its charge follows (``prepaid.settle_prepaid``). A lesson with any charge - a voided one
 included - has charge history: the import never changes or deletes it (money rule 14).
 """
 
@@ -43,9 +45,11 @@ async def require_not_charged(session: AsyncSession, lesson_id: uuid.UUID) -> No
 
 @dataclass(frozen=True, slots=True)
 class ActiveCharge:
-    """A lesson's active charge as a read shows it: its invoice and the price frozen on it (decisions F and O)."""
+    """A lesson's active charge as a read shows it: its invoice or credit account - exactly one of them - and the price
+    frozen on it (decisions F and O)."""
 
-    invoice_id: uuid.UUID
+    invoice_id: uuid.UUID | None
+    prepaid_account_id: uuid.UUID | None
     price: builder.Price
 
 
@@ -57,6 +61,7 @@ async def active_charges(session: AsyncSession, lesson_ids: Collection[uuid.UUID
         select(
             LessonCharge.lesson_id,
             LessonCharge.invoice_id,
+            LessonCharge.prepaid_account_id,
             LessonCharge.rate_cents_per_hour,
             LessonCharge.rate_source,
             LessonCharge.amount_cents,
@@ -65,9 +70,10 @@ async def active_charges(session: AsyncSession, lesson_ids: Collection[uuid.UUID
     return {
         lesson_id: ActiveCharge(
             invoice_id,
+            account_id,
             builder.Price(builder.ResolvedRate(rate, builder.RateSource(source.value)), amount),
         )
-        for lesson_id, invoice_id, rate, source, amount in found
+        for lesson_id, invoice_id, account_id, rate, source, amount in found
     }
 
 

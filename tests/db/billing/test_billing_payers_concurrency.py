@@ -40,6 +40,7 @@ from app.services.crm import parties, persons, relations
 from app.services.crm.errors import PartyInUseError, PartyNotFoundError
 from app.services.crm.inputs import StudentRoleData
 from tests.db.auth.overlap import overlapping
+from tests.db.billing.charge_support import CHARGING
 
 pytestmark = pytest.mark.db
 
@@ -145,7 +146,7 @@ async def _mark(session: AsyncSession, party_id: uuid.UUID) -> None:
 
 
 async def _open_account(session: AsyncSession, party_id: uuid.UUID) -> None:
-    await prepaid.open_prepaid_account(session, party_id, opened_on=date(2026, 11, 1))
+    await prepaid.open_prepaid_account(session, party_id, opened_on=date(2026, 11, 1), charging=CHARGING)
 
 
 @pytest.mark.parametrize(
@@ -207,10 +208,10 @@ async def _lesson(db: Database, family: Family, *, held: bool) -> uuid.UUID:
     the student as its payer."""
     async with db.session() as setup:
         lesson = await lessons.create_lesson(
-            setup, student_id=family.student_id, subject="Mathe", starts_at=START, minutes=60
+            setup, student_id=family.student_id, subject="Mathe", starts_at=START, minutes=60, charging=CHARGING
         )
         if held:
-            await lessons.update_lesson(setup, lesson.id, status=LessonStatus.HELD)
+            await lessons.update_lesson(setup, lesson.id, status=LessonStatus.HELD, charging=CHARGING)
         await relations.put_relation(setup, family.payer_id, PartyRelationType.PAYS_FOR, family.student_id)
     return lesson.id
 
@@ -243,7 +244,9 @@ async def test_a_tick_while_its_payer_is_deleted_stores_the_payer_resolved_after
     lesson_id = await _lesson(db, family, held=False)
 
     stored = await _write_while_the_payer_is_deleted(
-        db, family, lambda session: lessons.update_lesson(session, lesson_id, status=LessonStatus.HELD)
+        db,
+        family,
+        lambda session: lessons.update_lesson(session, lesson_id, status=LessonStatus.HELD, charging=CHARGING),
     )
 
     # The pays_for went with the deleted payer: the student pays for itself.
@@ -256,7 +259,7 @@ async def test_resolve_payer_while_the_payer_is_deleted_stores_the_payer_resolve
     lesson_id = await _lesson(db, family, held=True)
 
     stored = await _write_while_the_payer_is_deleted(
-        db, family, lambda session: payers.resolve_lesson_payer(session, lesson_id)
+        db, family, lambda session: lessons.resolve_lesson_payer(session, lesson_id, charging=CHARGING)
     )
 
     assert stored == family.student_id
@@ -267,7 +270,7 @@ async def test_a_delete_of_the_payer_after_the_tick_waits_and_is_party_in_use(db
     ticking, deleting = db.session_factory(), db.session_factory()
     try:
         # The tick holds its payer ...
-        await lessons.update_lesson(ticking, lesson_id, status=LessonStatus.HELD)
+        await lessons.update_lesson(ticking, lesson_id, status=LessonStatus.HELD, charging=CHARGING)
         # ... so the delete waits for it, and then its guard sees the lesson naming the payer.
         racing = asyncio.create_task(parties.delete_party(deleting, family.payer_id))
         await asyncio.sleep(0.5)
@@ -300,9 +303,9 @@ async def test_the_payer_lock_blocks_neither_another_billing_write_nor_a_crm_wri
     try:
         # The write stores the payer and holds it, not committed ...
         if held:
-            lesson = await payers.resolve_lesson_payer(holding, lesson_id)
+            lesson = await lessons.resolve_lesson_payer(holding, lesson_id, charging=CHARGING)
         else:
-            lesson = await lessons.update_lesson(holding, lesson_id, status=LessonStatus.HELD)
+            lesson = await lessons.update_lesson(holding, lesson_id, status=LessonStatus.HELD, charging=CHARGING)
         assert lesson.payer_party_id == family.payer_id
         for session in (other, crm):
             await session.execute(LOCK_TIMEOUT)
@@ -329,7 +332,12 @@ async def test_a_payer_delete_while_a_lesson_write_holds_the_student_passes_it_a
     try:
         # A lesson write holds the student, not committed ...
         await lessons.create_lesson(
-            writing, student_id=family.student_id, subject="Mathe", starts_at=START + timedelta(days=7), minutes=60
+            writing,
+            student_id=family.student_id,
+            subject="Mathe",
+            starts_at=START + timedelta(days=7),
+            minutes=60,
+            charging=CHARGING,
         )
         # ... and the payer's delete runs through, its `saved` of the student included.
         await deleting.execute(LOCK_TIMEOUT)
@@ -337,7 +345,7 @@ async def test_a_payer_delete_while_a_lesson_write_holds_the_student_passes_it_a
         await deleting.commit()
 
         # The same transaction ticks: the pays_for went with the payer, so the student pays for itself.
-        lesson = await lessons.update_lesson(writing, lesson_id, status=LessonStatus.HELD)
+        lesson = await lessons.update_lesson(writing, lesson_id, status=LessonStatus.HELD, charging=CHARGING)
         await writing.commit()
     finally:
         await writing.close()

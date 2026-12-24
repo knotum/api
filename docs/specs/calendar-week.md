@@ -926,7 +926,8 @@ Standing criteria, for every slice:
 
 **CW-11b - The `prepaid` marker.** _Needs CW-11 and SFP-1a of `billing.md`._
 - _Technique:_ the marker rule beside `manual_billing` in `schedule_rules.py`; the payer's account windows read through
-  `prepaid_windows(session, payer_party_ids)` of `billing.md`'s SFP-1a, as `route_lesson` reads them - the payer is the one of the `manual_billing` rule.
+  `prepaid_windows(session, payer_party_ids)` of `billing.md`'s SFP-1a (in `app/services/billing/payers.py` since
+  SFP-1b), as `route_lesson` reads them - the payer is the one of the `manual_billing` rule.
 - _Tests that change:_ none.
 - _Tests:_ SCH-9.
 - _Acceptance criteria:_

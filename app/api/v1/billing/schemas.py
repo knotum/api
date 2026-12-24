@@ -5,6 +5,7 @@ sentinel, as the CRM's do: an unset field is absent from ``model_dump()``, so th
 """
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal, Self
 
@@ -230,9 +231,10 @@ class LessonResponse(ApiModel):
     invoice_id: uuid.UUID | None
     """ID of the invoice the lesson's active charge is on; `null` while it has no active charge."""
     prepaid_account_id: uuid.UUID | None
-    """ID of the credit account the lesson's active charge settles to; `null` without one. Always `null` until
-    prepaid charges exist (the lessons of a `prepaid` route are not charged yet): the account a lesson belongs to is its
-    block's `prepaid_account_id`."""
+    """ID of the credit account the lesson's active charge is settled to; `null` without one. A charge is on an
+    invoice or on a credit account, never both: at most one of `invoice_id` and `prepaid_account_id` is set. A
+    `prepaid` lesson without one waits for `POST /prepaid-accounts/{account_id}/settle`, with its block's
+    `prepaid_account_id`."""
     note: str | None
     """Free-text note."""
     created_at: datetime
@@ -268,8 +270,7 @@ class LessonResponse(ApiModel):
             own_rate_cents_per_hour=lesson.rate_cents_per_hour,
             route=read.route,
             invoice_id=read.invoice_id,
-            # The active charge's account: every charge is on an invoice until the prepaid charge exists (SFP-1b).
-            prepaid_account_id=None,
+            prepaid_account_id=read.prepaid_account_id,
             note=lesson.note,
             created_at=lesson.created_at,
             updated_at=lesson.updated_at,
@@ -421,7 +422,7 @@ class CancellationPreview(ApiModel):
 
 
 class LessonQuoteRequest(ApiModel):
-    """Body of `POST /lessons/quote`: a lesson not yet added."""
+    """Body of `POST /lessons/quote`: a lesson not yet added, or - with `lesson_id` - an edit not yet saved."""
 
     student_id: uuid.UUID
     """ID of a party holding the student role."""
@@ -430,26 +431,31 @@ class LessonQuoteRequest(ApiModel):
     the student's rate and the route."""
     minutes: Minutes
     """The duration, a multiple of 15."""
-    rate_cents_per_hour: CentsPerHour | None = None
-    """The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it for the student's rate or the
-    default. For a lesson that exists, send its read's `own_rate_cents_per_hour`, never its resolved
-    `rate_cents_per_hour`."""
+    rate_cents_per_hour: CentsPerHour | None | MISSING = MISSING
+    """The lesson's own rate in cents per hour: 0 or more, divisible by 4. Omit it, or send `null`, for the student's
+    rate or the default. With `lesson_id` it is read as by `PATCH /lessons/{lesson_id}`: omitted it keeps the lesson's
+    own rate, `null` clears it. Never send a read's resolved `rate_cents_per_hour`."""
+    lesson_id: uuid.UUID | None = None
+    """The lesson an edit would change: the quote is then what `PATCH /lessons/{lesson_id}` with these values would
+    leave it at."""
 
 
 class LessonQuote(ApiModel):
-    """What a lesson would have, were it added now. Nothing is stored; the amount is never sent back - an own rate is
-    the only override."""
+    """What a lesson would have, were it added or edited now. Nothing is stored; the amount is never sent back - an own
+    rate is the only override."""
 
     rate_cents_per_hour: int
-    """The rate in cents per hour: the own rate sent, else the student's rate valid on the Berlin day of `starts_at`,
-    else the default."""
+    """The rate in cents per hour: the own rate, else the student's rate valid on the Berlin day of `starts_at`, else
+    the default. A lesson charged to a credit account keeps the rate frozen on its charge while its student, Berlin day
+    and own rate stay."""
     rate_source: RateSource
-    """Where the rate comes from: `lesson` (the own rate sent), `student` or `default`."""
+    """Where the rate comes from: `lesson` (the own rate), `student` or `default`."""
     amount_cents: int
     """The amount in cents: `minutes // 15 * (rate_cents_per_hour // 4)`, as the invoice preview would freeze it."""
     payer_id: uuid.UUID | None
     """ID of the student's payer as the CRM resolves it now: the one party that pays for the student, else the
-    student; `null` when several parties do."""
+    student; `null` when several parties do. A billable lesson whose student and Berlin day stay keeps its stored
+    payer."""
     payer_name: str | None
     """The payer's display name, as the CRM shows it; `null` without a payer."""
     route: LessonRoute
@@ -1301,7 +1307,7 @@ class PrepaidAccountStudent(ApiModel):
 
 class PrepaidAccountResponse(ApiModel):
     """A payer's credit account: credit is money, not hours. Its window is `[opened_on, closed_on)`; while it is open,
-    a lesson of the payer on or after `opened_on` that has no active charge yet is settled to it, not invoiced."""
+    a ticked lesson of the payer on or after `opened_on` is charged to it, not invoiced."""
 
     id: uuid.UUID
     """ID of the credit account."""
@@ -1318,8 +1324,9 @@ class PrepaidAccountResponse(ApiModel):
     note: str | None
     """Free-text note."""
     balance_cents: int
-    """The balance in cents, computed at the request and never stored: the sum of the account's credits that count
-    (top-ups and adjustments not voided). It may be negative."""
+    """The balance in cents, computed at the request and never stored: the account's credits that count (top-ups and
+    adjustments not voided) minus its lessons' active charges. It may be negative: a tick is never refused for lack of
+    credit."""
     students: list[PrepaidAccountStudent]
     """Every student whose payer the CRM resolves to the account's payer now, by name, then id: the children a
     top-up of the account accepts. A student with a second payer is not listed."""
@@ -1338,3 +1345,16 @@ class PrepaidAccountResponse(ApiModel):
             balance_cents=read.balance_cents,
             students=[PrepaidAccountStudent.from_model(student) for student in read.students],
         )
+
+
+class PrepaidSettlementResponse(PrepaidAccountResponse):
+    """A credit account after a write that charges lessons to it - opening it, or settling it - with the lessons that
+    write charged."""
+
+    charged_lesson_ids: list[uuid.UUID]
+    """IDs of the lessons this request charged to the account, by start: lessons in its window that were ticked and
+    had no active charge. Empty when there were none; a second request charges none."""
+
+    @classmethod
+    def from_settlement(cls, read: PrepaidAccountRead, charged_lesson_ids: Sequence[uuid.UUID]) -> Self:
+        return cls(**dict(PrepaidAccountResponse.from_model(read)), charged_lesson_ids=list(charged_lesson_ids))

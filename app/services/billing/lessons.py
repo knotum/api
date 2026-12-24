@@ -1,4 +1,9 @@
-"""Lessons: one appointment of one student, from ``planned`` to ticked (billing spec, "A lesson's life")."""
+"""Lessons: one appointment of one student, from ``planned`` to ticked (billing spec, "A lesson's life").
+
+Every public write here ends with ``settle_prepaid`` (billing spec, "Charging at the tick"): a lesson its route sends
+to a credit account is charged, corrected or uncharged there by the write that changed it. Each write takes the
+``Charging`` that needs; the ``WRITES`` registry of ``tests/db/billing/test_billing_write_services.py`` pins every one.
+"""
 
 import enum
 import uuid
@@ -30,7 +35,8 @@ from . import builder, charges, payers
 from .berlin import berlin_day, berlin_midnight
 from .errors import LessonAlreadyExistsError, LessonNotBillableError, LessonNotFoundError
 from .payers import LessonRoute
-from .rates import require_quarter_hour_rate, student_rates
+from .prepaid import Charging, price_after_edit, settle_prepaid
+from .rates import as_billable, require_quarter_hour_rate, student_rates
 from .students import require_named_student
 
 # Only these statuses admit `billable` (ck_lesson_billable_status); of them only the tick makes a lesson billable by
@@ -56,7 +62,8 @@ class CalendarState(enum.StrEnum):
 @dataclass(frozen=True)
 class LessonRead:
     """A lesson with what its read shows beside it: its occurrence as last seen, its student's and its stored payer's
-    names, its price, its route with the account that routed it, and the invoice of its active charge."""
+    names, its price, its route with the account that routed it, and the invoice or credit account of its active
+    charge."""
 
     lesson: Lesson
     occurrence: CalendarEvent | None
@@ -71,9 +78,12 @@ class LessonRead:
     billed."""
     routed_account_id: uuid.UUID | None
     """The open credit account whose window routed the lesson to ``prepaid``; ``None`` on every other route. Not the
-    account of an active charge (SFP-1b): a block takes it, so it names the account the same marks routed by."""
+    account of an active charge (``prepaid_account_id``): a block takes it, so it names the account the same marks
+    routed by."""
     invoice_id: uuid.UUID | None
-    """The invoice of the lesson's active charge; ``None`` without one."""
+    """The invoice of the lesson's active charge; ``None`` without one, or for one on a credit account."""
+    prepaid_account_id: uuid.UUID | None
+    """The credit account of the lesson's active charge; ``None`` without one, or for one on an invoice."""
 
     @property
     def calendar_state(self) -> CalendarState:
@@ -84,18 +94,6 @@ class LessonRead:
         if self.occurrence.changed:
             return CalendarState.CHANGED
         return CalendarState.IN_CALENDAR
-
-
-def as_billable(lesson: Lesson) -> builder.BillableLesson:
-    """The lesson as the builders read it."""
-    return builder.BillableLesson(
-        lesson_id=lesson.id,
-        student_id=lesson.student_party_id,
-        subject=lesson.subject,
-        starts_at=lesson.starts_at,
-        minutes=lesson.minutes,
-        rate_cents_per_hour=lesson.rate_cents_per_hour,
-    )
 
 
 async def lesson_reads(
@@ -132,6 +130,7 @@ async def lesson_reads(
             route,
             window.account_id if window is not None else None,
             charge.invoice_id if charge is not None else None,
+            charge.prepaid_account_id if charge is not None else None,
         )
 
     return [read(lesson) for lesson in lessons]
@@ -143,17 +142,18 @@ async def lesson_read(session: AsyncSession, lesson: Lesson, *, default_cents_pe
 
 
 QUOTED = uuid.UUID(int=0)
-"""The lesson id of a quote, which names no lesson: ``builder.price`` reads neither the id nor the subject."""
+"""The lesson id of a quote that names no lesson: ``builder.price`` reads neither the id nor the subject."""
 
 
 @dataclass(frozen=True)
 class Quote:
-    """What a lesson would have, were it added now (billing spec, "Open lessons per payer"): its price, the payer as
-    the CRM resolves it now, and its route. Nothing is stored."""
+    """What a lesson would have, were it added or edited now (billing spec, "Open lessons per payer"): its price, its
+    payer and its route. Nothing is stored."""
 
     price: builder.Price
     payer_id: uuid.UUID | None
-    """The CRM's payer now; ``None`` when the student has several (ambiguous)."""
+    """The CRM's payer now - of a billable lesson whose student and Berlin day stay, the stored one; ``None`` when the
+    student has several (ambiguous)."""
     payer_name: str | None
     route: LessonRoute
 
@@ -164,23 +164,58 @@ async def quote_lesson(
     student_id: uuid.UUID,
     starts_at: datetime,
     minutes: int,
-    rate_cents_per_hour: int | None = None,
+    rate_cents_per_hour: int | None | Unset = UNSET,
+    lesson_id: uuid.UUID | None = None,
     default_cents_per_hour: int,
 ) -> Quote:
     """Quote a lesson of the student at ``starts_at`` for ``minutes``, with its own rate if given: the price, payer
     and route a lesson added now would have, through the functions of the read and the preview. Reads only.
 
+    With ``lesson_id``, what ``update_lesson`` with these fields would leave that lesson at, through the write's own
+    rules (``_changed``, ``_reprices``, ``_resolves_payer``, ``price_after_edit``): ``UNSET`` keeps the stored own rate,
+    ``None`` clears it, and a lesson charged to a credit account keeps its frozen rate unless the change re-prices it.
+    An unknown lesson is ``LessonNotFoundError``; a change the write would refuse is refused alike, by a charge on an
+    invoice (``LessonChargedError``) or on a closed account (``PrepaidAccountClosedError``). One exception: a start at
+    which the student already has a lesson is quoted, and only the write is ``LessonAlreadyExistsError``.
+
     A party that is no student is ``UnknownStudentError``, an own rate off rule G ``RateNotQuarterHourError`` - as
     for ``create_lesson``."""
-    await require_named_student(session, student_id)
-    if rate_cents_per_hour is not None:
+    lesson = None if lesson_id is None else await get_lesson(session, lesson_id)
+    sent: dict[str, Any] = {"student_party_id": student_id, "starts_at": starts_at, "minutes": minutes}
+    if rate_cents_per_hour is not UNSET:
+        sent["rate_cents_per_hour"] = rate_cents_per_hour
+    changes = sent if lesson is None else _changed(lesson, sent)
+    if lesson is not None and changes:
+        await charges.require_not_charged(session, lesson.id)
+    if "student_party_id" in changes:
+        await require_named_student(session, student_id)
+    if rate_cents_per_hour is not UNSET and rate_cents_per_hour is not None:
         require_quarter_hour_rate(rate_cents_per_hour)
 
-    payer_id = (await resolve_payer(session, student_id)).payer_id
-    quoted = builder.BillableLesson(QUOTED, student_id, "", starts_at, minutes, rate_cents_per_hour)
+    if lesson is not None and lesson.billable and not _resolves_payer(lesson, changes):
+        payer_id = lesson.payer_party_id
+    else:
+        payer_id = (await resolve_payer(session, student_id)).payer_id
+    # Never added to the session: the lesson as the write would make it.
+    quoted = Lesson(
+        id=QUOTED if lesson is None else lesson.id,
+        student_party_id=student_id,
+        payer_party_id=payer_id,
+        subject="" if lesson is None else lesson.subject,
+        starts_at=starts_at,
+        minutes=minutes,
+        rate_cents_per_hour=changes.get("rate_cents_per_hour", None if lesson is None else lesson.rate_cents_per_hour),
+        billable=lesson is not None and lesson.billable,
+    )
+    price = await price_after_edit(
+        session,
+        quoted,
+        default_cents_per_hour=default_cents_per_hour,
+        reprice=lesson is not None and _reprices(lesson, changes),
+    )
     names = await display_names(session, [payer_id] if payer_id is not None else [])
     return Quote(
-        price=builder.price(quoted, await student_rates(session, [student_id]), default_cents_per_hour),
+        price=price,
         payer_id=payer_id,
         payer_name=names.get(payer_id) if payer_id is not None else None,
         route=payers.route_lesson(payer_id, berlin_day(starts_at), await payers.route_marks(session, [payer_id])),
@@ -289,11 +324,13 @@ async def create_lesson(
     calendar_event_id: uuid.UUID | None = None,
     status: LessonStatus = LessonStatus.PLANNED,
     decided: bool = False,
+    charging: Charging,
 ) -> Lesson:
     """Add a lesson - by hand, or for an occurrence of the lesson calendar (``calendar_event_id``; the import and an
     assignment). It starts ``planned`` and not billable, or - added by hand as ``held`` - ticked: billable, with its
-    payer stored (PD1). ``decided`` says that a person added it (decision AA): a lesson that starts in another status
-    than ``planned`` is then confirmed at once."""
+    payer stored (PD1), and charged to its payer's credit account when it routes there (``settle_prepaid``).
+    ``decided`` says that a person added it (decision AA): a lesson that starts in another status than ``planned`` is
+    then confirmed at once."""
     await require_named_student(session, student_id)
     if rate_cents_per_hour is not None:
         require_quarter_hour_rate(rate_cents_per_hour)
@@ -316,6 +353,7 @@ async def create_lesson(
         session.add(lesson)
 
     await session.refresh(lesson)
+    await settle_prepaid(session, lesson, charging=charging)
     return lesson
 
 
@@ -344,9 +382,48 @@ async def update_lesson(
     rate_cents_per_hour: int | None | Unset = UNSET,
     note: str | None | Unset = UNSET,
     decided: bool = False,
+    charging: Charging,
 ) -> Lesson:
-    """Change the given fields. ``None`` means unchanged for the ``NOT NULL`` columns, ``UNSET`` for the others,
-    whose ``None`` clears them. A field sent with its current value changes nothing, and neither does an empty body.
+    """Change the given fields, then bring the lesson's charge on a credit account in line (``settle_prepaid``): a
+    change of the student, the Berlin day or the own rate prices it afresh, a change of the minutes alone keeps its
+    frozen rate (billing spec, "Corrections").
+
+    ``_update_lesson`` says the rest."""
+    lesson, reprice = await _update_lesson(
+        session,
+        lesson_id,
+        status=status,
+        billable=billable,
+        student_id=student_id,
+        subject=subject,
+        starts_at=starts_at,
+        minutes=minutes,
+        rate_cents_per_hour=rate_cents_per_hour,
+        note=note,
+        decided=decided,
+    )
+    await settle_prepaid(session, lesson, charging=charging, reprice=reprice)
+    return lesson
+
+
+async def _update_lesson(
+    session: AsyncSession,
+    lesson_id: uuid.UUID,
+    *,
+    status: LessonStatus | None,
+    billable: bool | None,
+    student_id: uuid.UUID | None,
+    subject: str | None,
+    starts_at: datetime | None,
+    minutes: int | None,
+    rate_cents_per_hour: int | None | Unset,
+    note: str | None | Unset,
+    decided: bool,
+) -> tuple[Lesson, bool]:
+    """Change the given fields; return the lesson and whether the change moves what its rate depends on - the
+    student, the Berlin day or the own rate (``_reprices``). ``None`` means unchanged for the ``NOT NULL`` columns,
+    ``UNSET`` for the others, whose ``None`` clears them. A field sent with its current value changes nothing, and
+    neither does an empty body.
 
     The lesson is locked first: two overlapping changes of one lesson - a tick and a move to ``planned`` - must not
     combine into a row ``ck_lesson_billable_status`` refuses. A lesson with an active charge on an invoice is
@@ -388,7 +465,7 @@ async def update_lesson(
     if note is not UNSET:
         sent["note"] = note
 
-    changes = {name: value for name, value in sent.items() if getattr(lesson, name) != value}
+    changes = _changed(lesson, sent)
     if "status" in changes:
         # A status set here takes a recorded cancellation back; `record_cancellation` writes it again after this.
         changes.update(dict.fromkeys(CANCELLATION_DETAILS))
@@ -398,7 +475,8 @@ async def update_lesson(
     elif decided and lesson.confirmed_at is None and (status is not None or billable is not None):
         changes["confirmed_at"] = func.now()
     if not changes:
-        return lesson
+        return lesson, False
+    reprice = _reprices(lesson, changes)
     if _resolves_payer(lesson, changes):
         changes["payer_party_id"] = await payers.lesson_payer(
             session,
@@ -414,7 +492,7 @@ async def update_lesson(
         await _keep_taken_back(session, lesson)
 
     await session.refresh(lesson)
-    return lesson
+    return lesson, reprice
 
 
 async def record_cancellation(
@@ -427,10 +505,12 @@ async def record_cancellation(
     channel: CancellationChannel | None = None,
     reason: CancellationReason | None = None,
     billable: bool,
+    charging: Charging,
 ) -> Lesson:
     """Record who cancelled a lesson, when and how, with its status and ``billable``, in one write (billing spec,
     "Cancellations"). A person's decision, so it confirms the lesson (decision AA). ``billable`` is what was sent:
-    a late cancellation or a no-show is never billable by itself (decision M); a billable one stores its payer (PD1).
+    a late cancellation or a no-show is never billable by itself (decision M); a billable one stores its payer (PD1)
+    and is charged to its payer's credit account like any lesson (``settle_prepaid``).
     ``reason`` is stored as sent, so a request without one clears it (M21); nothing reads it to decide anything.
     Idempotent: the same request again changes nothing in the lesson. A lesson with an active charge on an invoice is
     ``LessonChargedError``, as for every edit (``update_lesson``).
@@ -442,7 +522,19 @@ async def record_cancellation(
     The combination is the caller's to check against the table (``CancellationRequest``); the database refuses one
     off it (``ck_lesson_cancellation``, ``ck_lesson_cancellation_reason``).
     """
-    lesson = await update_lesson(session, lesson_id, status=status, billable=billable, decided=True)
+    lesson, reprice = await _update_lesson(
+        session,
+        lesson_id,
+        status=status,
+        billable=billable,
+        student_id=None,
+        subject=None,
+        starts_at=None,
+        minutes=None,
+        rate_cents_per_hour=UNSET,
+        note=UNSET,
+        decided=True,
+    )
     details = dict(zip(CANCELLATION_DETAILS, (kind, cancelled_at, channel, reason), strict=True))
     if any(getattr(lesson, name) != value for name, value in details.items()):
         for name, value in details.items():
@@ -452,6 +544,25 @@ async def record_cancellation(
     if lesson.status is LessonStatus.CANCELLED and lesson.calendar_event_id is not None:
         key = str(lesson.id)
         await queue.enqueue(session, MARK_CANCELLED_CATEGORY, {"lesson_id": key}, dedupe_key=key)
+    await settle_prepaid(session, lesson, charging=charging, reprice=reprice)
+    return lesson
+
+
+async def resolve_lesson_payer(session: AsyncSession, lesson_id: uuid.UUID, *, charging: Charging) -> Lesson:
+    """Resolve the payer of a lesson afresh and store it: the maintainer's choice when the CRM's payer changed (PD1).
+
+    A lesson that is not billable keeps no payer, so nothing changes for it. A lesson with an active charge on an
+    invoice keeps the payer it was billed to (``LessonChargedError``). The new payer's route decides the lesson's
+    charge on a credit account (``settle_prepaid``): one moved to another account keeps its frozen rate.
+    """
+    lesson = await _get_lesson_for_update(session, lesson_id)
+    await charges.require_not_charged(session, lesson.id)
+
+    lesson.payer_party_id = await payers.lesson_payer(
+        session, student_id=lesson.student_party_id, billable=lesson.billable
+    )
+    await session.flush()
+    await settle_prepaid(session, lesson, charging=charging)
     return lesson
 
 
@@ -531,6 +642,19 @@ def billable_after(lesson: Lesson, *, status: LessonStatus | None, billable: boo
         raise LessonNotBillableError(f"A {new_status} lesson cannot be billable")
 
     return billable
+
+
+def _changed(lesson: Lesson, sent: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of ``sent`` whose value the lesson does not have yet: one sent with its current value is no change."""
+    return {name: value for name, value in sent.items() if getattr(lesson, name) != value}
+
+
+def _reprices(lesson: Lesson, changes: Mapping[str, Any]) -> bool:
+    """Whether ``changes`` move what the lesson's rate depends on (``resolve_rate``): its student, its Berlin day or
+    its own rate. A charge is then priced afresh; a change of the minutes alone keeps the frozen rate (billing spec,
+    "Corrections")."""
+    moved_day = "starts_at" in changes and berlin_day(changes["starts_at"]) != berlin_day(lesson.starts_at)
+    return moved_day or "student_party_id" in changes or "rate_cents_per_hour" in changes
 
 
 def _resolves_payer(lesson: Lesson, changes: Mapping[str, Any]) -> bool:

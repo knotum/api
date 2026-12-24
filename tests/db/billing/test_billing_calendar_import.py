@@ -36,7 +36,7 @@ from tests.db.billing.calendar_support import (
     reader,
     snapshot,
 )
-from tests.db.billing.charge_support import charge
+from tests.db.billing.charge_support import CHARGING, charge
 from tests.integrations.graph.fake_graph import VIEW_PATH, Credential, FakeGraph, fixture
 
 pytestmark = pytest.mark.db
@@ -69,7 +69,12 @@ def run(session: AsyncSession, fake: FakeGraph, credential: Credential):
 
     async def _run(first_day: dt.date, last_day: dt.date, *, now: dt.datetime = NOW) -> ImportCounts:
         return await calendar.import_calendar(
-            session, reader(fake, graph_settings(credential)), first_day=first_day, last_day=last_day, now=now
+            session,
+            reader(fake, graph_settings(credential)),
+            first_day=first_day,
+            last_day=last_day,
+            now=now,
+            charging=CHARGING,
         )
 
     return _run
@@ -105,7 +110,7 @@ def _berlin(lesson: Lesson) -> dt.datetime:
 
 
 async def _tick(session: AsyncSession, lesson: Lesson) -> None:
-    await lessons.update_lesson(session, lesson.id, status=LessonStatus.HELD)
+    await lessons.update_lesson(session, lesson.id, status=LessonStatus.HELD, charging=CHARGING)
 
 
 async def _row(session: AsyncSession, lesson_id: uuid.UUID) -> tuple[str, str, str]:
@@ -232,11 +237,13 @@ async def _settled(session: AsyncSession, fake: FakeGraph, run, before: str) -> 
     if before.startswith("assigned"):
         alias = "Student Z" if before == "assigned" else None
         event_id = (await _event(session, "lesson")).id
-        await calendar.assign_event(session, event_id, student_id=student, subject="Mathe", minutes=60, alias=alias)
+        await calendar.assign_event(
+            session, event_id, student_id=student, subject="Mathe", minutes=60, alias=alias, charging=CHARGING
+        )
     lesson_id = (await _lesson_of(session, "lesson")).id
     if before != "dismissed-move":
         return lesson_id, ASSIGNED_START, title
-    await lessons.update_lesson(session, lesson_id, note="Synthetic note")
+    await lessons.update_lesson(session, lesson_id, note="Synthetic note", charging=CHARGING)
     answer_view(fake, [graph_event("lesson", title, LATER)])
     await run(*ONE_DAY)
     await calendar.dismiss_event(session, (await _event(session, "lesson")).id)
@@ -261,10 +268,10 @@ async def test_an_import_after_abgesagt_flags_only_a_lesson_that_does_not_agree_
     lesson_id, start, title = await _settled(session, fake, run, "imported" if before == "moved-too" else before)
     if status is LessonStatus.CANCELLED:
         await lessons.record_cancellation(
-            session, lesson_id, kind=CancellationKind.FAMILY, status=status, billable=False
+            session, lesson_id, kind=CancellationKind.FAMILY, status=status, billable=False, charging=CHARGING
         )
     else:
-        await lessons.update_lesson(session, lesson_id, status=status, decided=True)
+        await lessons.update_lesson(session, lesson_id, status=status, decided=True, charging=CHARGING)
     row = await _row(session, lesson_id)
 
     start += dt.timedelta(hours=int(before == "moved-too"))
@@ -293,11 +300,16 @@ async def test_a_cancellation_taken_back_is_flagged_at_every_import_while_its_oc
     assignment, a dismissed move) does not count; once the category goes, the calendar agrees with the lesson."""
     lesson_id, start, title = await _settled(session, fake, run, before)
     await lessons.record_cancellation(
-        session, lesson_id, kind=CancellationKind.NO_SHOW, status=LessonStatus.CANCELLED, billable=False
+        session,
+        lesson_id,
+        kind=CancellationKind.NO_SHOW,
+        status=LessonStatus.CANCELLED,
+        billable=False,
+        charging=CHARGING,
     )
     answer_view(fake, [graph_event("lesson", title, start, categories=["Abgesagt"])])
     await run(*ONE_DAY)
-    await lessons.update_lesson(session, lesson_id, status=status, decided=True)
+    await lessons.update_lesson(session, lesson_id, status=status, decided=True, charging=CHARGING)
 
     flags = [(await run(*ONE_DAY)).changed for _ in range(2)]
     await calendar.dismiss_event(session, (await _event(session, "lesson")).id)
@@ -333,7 +345,7 @@ async def test_a_cancellation_taken_back_before_an_import_is_flagged_only_if_its
     """BIL-26: no import saw the category while the lesson was `cancelled`, and none cancels it again."""
     lesson_id, start, title = await _settled(session, fake, run, before)
     for status in (LessonStatus.CANCELLED, *statuses):
-        await lessons.update_lesson(session, lesson_id, status=status, decided=True)
+        await lessons.update_lesson(session, lesson_id, status=status, decided=True, charging=CHARGING)
 
     answer_view(fake, [graph_event("lesson", title, start, categories=categories)])
     flags = [(await run(*ONE_DAY)).changed for _ in range(2)]
@@ -348,7 +360,7 @@ async def test_a_dismissed_take_back_is_flagged_and_not_cancelled_again_when_its
     lesson_id, start, title = await _settled(session, fake, run, "imported")
     answer_view(fake, [graph_event("lesson", title, start, categories=["Abgesagt"])])
     await run(*ONE_DAY)
-    await lessons.update_lesson(session, lesson_id, status=LessonStatus.PLANNED, decided=True)
+    await lessons.update_lesson(session, lesson_id, status=LessonStatus.PLANNED, decided=True, charging=CHARGING)
     await calendar.dismiss_event(session, (await _event(session, "lesson")).id)
     row = await _row(session, lesson_id)
 
@@ -420,7 +432,7 @@ async def test_a_started_or_not_held_lesson_stays_when_its_appointment_vanishes(
     await run(*G2_DAYS)
     lesson_id = (await _lesson_of(session, G2_MOVED)).id
     if status is not None:
-        await lessons.update_lesson(session, lesson_id, status=status, decided=True)
+        await lessons.update_lesson(session, lesson_id, status=status, decided=True, charging=CHARGING)
     row = await _row(session, lesson_id)
 
     answer_view(fake, [event for event in first_read if event["id"] != G2_MOVED])
@@ -485,7 +497,7 @@ async def test_a_lesson_that_outlived_its_appointment_stays_and_only_a_dismiss_c
             if step is DISMISS:
                 await calendar.dismiss_event(session, (await _event(session, G2_MOVED)).id)
             else:
-                await lessons.update_lesson(session, lesson_id, **step)
+                await lessons.update_lesson(session, lesson_id, charging=CHARGING, **step)
 
     await new_student(session, MAX)
     first_read = fixture_events("g2-series-first-read")
@@ -556,7 +568,12 @@ async def test_a_planned_lesson_that_would_move_onto_another_lesson_is_unchanged
     planned_id = planned.id
     row = await _row(session, planned_id)
     await lessons.create_lesson(
-        session, student_id=student, subject="Mathe", starts_at=dt.datetime(2026, 12, 3, 14, tzinfo=dt.UTC), minutes=60
+        session,
+        student_id=student,
+        subject="Mathe",
+        starts_at=dt.datetime(2026, 12, 3, 14, tzinfo=dt.UTC),
+        minutes=60,
+        charging=CHARGING,
     )
 
     answer_view(fake, fixture_events("g2-series-second-read"))
@@ -624,7 +641,7 @@ async def test_a_lesson_set_at_the_minute_stays_alone_beside_an_appointment_seco
 ):
     student = await new_student(session, MAX)
     by_hand = await lessons.create_lesson(
-        session, student_id=student, subject="Mathe", starts_at=ON_THE_MINUTE, minutes=60
+        session, student_id=student, subject="Mathe", starts_at=ON_THE_MINUTE, minutes=60, charging=CHARGING
     )
     by_hand_id = by_hand.id
     row = await _row(session, by_hand_id)
@@ -813,7 +830,12 @@ async def test_an_occurrence_whose_student_has_a_lesson_at_that_start_gets_none_
 ):
     student = await new_student(session, MAX)
     by_hand = await lessons.create_lesson(
-        session, student_id=student, subject="Physik", starts_at=dt.datetime(2026, 12, 1, 15, tzinfo=dt.UTC), minutes=45
+        session,
+        student_id=student,
+        subject="Physik",
+        starts_at=dt.datetime(2026, 12, 1, 15, tzinfo=dt.UTC),
+        minutes=45,
+        charging=CHARGING,
     )
     by_hand_id = by_hand.id
     row = await _row(session, by_hand_id)
@@ -954,7 +976,12 @@ async def test_the_name_is_cleared_when_the_occurrence_is_assigned_or_dismissed(
     await run(dt.date(2026, 12, 2), dt.date(2026, 12, 2))
 
     await calendar.assign_event(
-        session, (await _event(session, "assigned")).id, student_id=student, subject="Mathe", minutes=60
+        session,
+        (await _event(session, "assigned")).id,
+        student_id=student,
+        subject="Mathe",
+        minutes=60,
+        charging=CHARGING,
     )
     await calendar.dismiss_event(session, (await _event(session, "dismissed")).id)
     await run(dt.date(2026, 12, 2), dt.date(2026, 12, 2))
@@ -1143,7 +1170,7 @@ async def test_another_subject_is_flagged_again_after_a_dismiss_until_the_lesson
     await run(*G2_DAYS)
     assert (await _event(session, G2_MOVED)).changed is True, "another subject is never acknowledged"
 
-    await lessons.update_lesson(session, planned_id, subject="Physik")
+    await lessons.update_lesson(session, planned_id, subject="Physik", charging=CHARGING)
     await calendar.dismiss_event(session, (await _event(session, G2_MOVED)).id)
     await run(*G2_DAYS)
     assert (await _event(session, G2_MOVED)).changed is False, "settled: the rules give this lesson again"
@@ -1154,7 +1181,9 @@ async def _assigned_to(session: AsyncSession, run, fake: FakeGraph, title: str, 
     answer_view(fake, [graph_event("assigned", title, ASSIGNED_START)])
     await run(dt.date(2026, 12, 2), dt.date(2026, 12, 2))
     event_id = (await _event(session, "assigned")).id
-    lesson = await calendar.assign_event(session, event_id, student_id=student, subject="Mathe", minutes=60)
+    lesson = await calendar.assign_event(
+        session, event_id, student_id=student, subject="Mathe", minutes=60, charging=CHARGING
+    )
     return lesson.id
 
 
@@ -1230,7 +1259,9 @@ async def test_an_assigned_occurrence_of_an_odd_length_whose_title_names_another
     answer_view(fake, [graph_event("odd", "Mathe mit Max Mustermann", ASSIGNED_START, minutes=50)])
     await run(dt.date(2026, 12, 2), dt.date(2026, 12, 2))
     event_id = (await _event(session, "odd")).id
-    lesson = await calendar.assign_event(session, event_id, student_id=max_id, subject="Mathe", minutes=45)
+    lesson = await calendar.assign_event(
+        session, event_id, student_id=max_id, subject="Mathe", minutes=45, charging=CHARGING
+    )
     lesson_id = lesson.id
     assert (await run(dt.date(2026, 12, 2), dt.date(2026, 12, 2))).changed == 0
     row = await _row(session, lesson_id)
@@ -1319,7 +1350,7 @@ async def test_another_subject_behind_an_odd_length_is_flagged_again_after_a_dis
     answer_view(fake, [graph_event("odd", "Mathe mit Max Mustermann", ASSIGNED_START, minutes=50)])
     await run(dt.date(2026, 12, 2), dt.date(2026, 12, 2))
     lesson = await calendar.assign_event(
-        session, (await _event(session, "odd")).id, student_id=max_id, subject="Mathe", minutes=45
+        session, (await _event(session, "odd")).id, student_id=max_id, subject="Mathe", minutes=45, charging=CHARGING
     )
     lesson_id = lesson.id
     row = await _row(session, lesson_id)
@@ -1385,7 +1416,12 @@ async def test_an_assigned_lesson_is_not_flagged_by_the_rules_until_its_appointm
     answer_view(fake, [waiting])
     await run(dt.date(2026, 12, 2), dt.date(2026, 12, 2))
     lesson = await calendar.assign_event(
-        session, (await _event(session, "waiting")).id, student_id=student, subject="Mathe", minutes=60
+        session,
+        (await _event(session, "waiting")).id,
+        student_id=student,
+        subject="Mathe",
+        minutes=60,
+        charging=CHARGING,
     )
     lesson_id = lesson.id
     row = await _row(session, lesson_id)
@@ -1407,7 +1443,12 @@ async def test_a_flagged_collision_is_not_proposed_again_when_its_appointment_mo
 ):
     student = await new_student(session, MAX)
     await lessons.create_lesson(
-        session, student_id=student, subject="Physik", starts_at=dt.datetime(2026, 12, 1, 15, tzinfo=dt.UTC), minutes=45
+        session,
+        student_id=student,
+        subject="Physik",
+        starts_at=dt.datetime(2026, 12, 1, 15, tzinfo=dt.UTC),
+        minutes=45,
+        charging=CHARGING,
     )
     first_read = fixture_events("g2-series-first-read")
     answer_view(fake, first_read)
@@ -1494,7 +1535,7 @@ async def test_a_lesson_ticked_or_corrected_by_hand_is_touched_and_never_follows
     if correction == VOIDED_CHARGE:
         await charge(session, planned_id, voided=True)
     else:
-        await lessons.update_lesson(session, planned_id, **CORRECTIONS[correction])
+        await lessons.update_lesson(session, planned_id, charging=CHARGING, **CORRECTIONS[correction])
     row = await _row(session, planned_id)
 
     if change == "moved":
