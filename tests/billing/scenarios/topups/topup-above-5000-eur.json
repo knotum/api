@@ -1,0 +1,100 @@
+{
+  "id": "topup-above-5000-eur",
+  "title": "A top-up above 5,000 EUR: the total has no upper bound",
+  "notes": "150 hours at 40.00 EUR are 6,000.00 EUR, above the 500,000 cents the old proposal of M28 would have capped. The maintainer answered M28 with no upper bound, so the preview plans it as any top-up; a preview that capped the total would refuse it with topup_amount_out_of_range.",
+  "covers": ["a total above 5,000 EUR"],
+  "input": {
+    "now": "2026-12-17T08:00:00Z",
+    "default_rate_cents_per_hour": 3000,
+    "sevdesk": {
+      "contact_person_id": 11,
+      "hour_unit_id": 12,
+      "parts": {
+        "Mathe": {"id": 31, "name": "Mathe-Online"}
+      }
+    },
+    "payer": {"key": "A", "sevdesk_contact_id": 21},
+    "students": [
+      {"key": "B", "firstname": "Student B", "lastname": "Example"}
+    ],
+    "rates": [
+      {"student": "B", "valid_from": "2026-09-01", "cents_per_hour": 4000}
+    ],
+    "account": {"default_topup_cents": 10000, "balance_cents": 0},
+    "last_topup": null,
+    "positions": [
+      {"student": "B", "subject": "Mathe", "minutes": 9000}
+    ]
+  },
+  "expected": {
+    "positions": [
+      {
+        "student": "B",
+        "subject": "Mathe",
+        "part_name": "Mathe-Online",
+        "description": "Vorauszahlung für kommende Unterrichtsstunden",
+        "minutes": 9000,
+        "quantity": "150",
+        "rate_cents_per_hour": 4000,
+        "rate_source": "student",
+        "amount_cents": 600000,
+        "notes": "B's rate from 01.09.2026: 4000 cents/h. 9000 / 15 = 600 quarter hours; 4000 / 4 = 1000 cents; 600 x 1000 = 600000 cents (6000.00 EUR). Quantity 9000 / 60 = 150."
+      }
+    ],
+    "total_cents": 600000,
+    "total_notes": "600000 cents (6000.00 EUR), above 500000; the default top-up of 10000 cents is shown beside it. now is 08:00Z = 09:00 Berlin (CET) on Thursday 17.12.2026.",
+    "default_topup_cents": 10000,
+    "invoice": {
+      "invoice_date": "2026-12-17",
+      "delivery_from": "2026-12-17",
+      "delivery_until": null,
+      "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+      "head_text": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Rechnung über Ihre Vorauszahlung für die kommenden Nachhilfestunden:",
+      "foot_text": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nDer Rechnungsbetrag wird Ihrem Guthaben gutgeschrieben und mit den kommenden Unterrichtsstunden verrechnet.<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+      "tax_text": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+      "time_to_pay_days": 14,
+      "save_invoice": {
+        "method": "POST",
+        "path": "/Invoice/Factory/saveInvoice",
+        "body": {
+          "invoice": {
+            "objectName": "Invoice",
+            "mapAll": true,
+            "invoiceDate": "2026-12-17",
+            "deliveryDate": "2026-12-17",
+            "contact": {"id": 21, "objectName": "Contact"},
+            "contactPerson": {"id": 11, "objectName": "SevUser"},
+            "status": 100,
+            "invoiceType": "RE",
+            "currency": "EUR",
+            "taxRule": {"id": 11, "objectName": "TaxRule"},
+            "taxRate": 0,
+            "discount": 0,
+            "taxText": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+            "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+            "headText": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Rechnung über Ihre Vorauszahlung für die kommenden Nachhilfestunden:",
+            "footText": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nDer Rechnungsbetrag wird Ihrem Guthaben gutgeschrieben und mit den kommenden Unterrichtsstunden verrechnet.<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+            "timeToPay": 14
+          },
+          "invoicePosSave": [
+            {
+              "objectName": "InvoicePos",
+              "mapAll": true,
+              "name": "Mathe-Online",
+              "text": "Vorauszahlung für kommende Unterrichtsstunden",
+              "quantity": "150",
+              "price": "40.00",
+              "taxRate": "0",
+              "unity": {"id": 12, "objectName": "Unity"},
+              "part": {"id": 31, "objectName": "Part"}
+            }
+          ],
+          "invoicePosDelete": null,
+          "discountSave": null,
+          "discountDelete": null,
+          "takeDefaultAddress": true
+        }
+      }
+    }
+  }
+}
