@@ -23,7 +23,7 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
         app/api/graph     Microsoft Graph's notifications (no token, not in openapi.json)
         app/services/auth identity: accounts, clients and grants, tokens, sessions, Discord links
         app/services/crm  system of record: parties, roles, contact infos, relations, subjects
-        app/services/billing  lessons and their life cycle, students' rates, payers, the calendar import
+        app/services/billing  lessons and their life cycle, students' rates, payers, the calendar import, charges
         app/services/system  health aggregation + worker heartbeats
         app/services/jobs  the knotum API's own job queue (system.job)
         app/services/calendar  the categories of the lesson calendars: the rules, the lesson mailboxes, their jobs
@@ -51,7 +51,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
     models with their `from_model` mappers (see [CRM](#crm)).
   - `billing/` - `lessons.py` (the lesson routes), `rates.py` (a student's rates), `payers.py` (payers, sevDesk
     contact links, manual billing), `calendar.py` (the calendar import, its occurrences and the aliases),
-    `sync_status.py` (how current billing's copies are), `params.py`, `schemas.py` (see
+    `invoices.py` (the open lessons), `sync_status.py` (how current billing's copies are), `params.py`, `schemas.py`
+    (see
     [Billing](#billing)).
   - `calendar/` - `mailboxes.py` (the lesson mailboxes), `params.py`, `schemas.py` (see [Calendar](#calendar)).
 - **`app/services/auth/`** - the auth services, same shape as the CRM's: `clients.py`, `scopes.py` (grants
@@ -71,8 +72,10 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   student check), `locks.py` (`hold_party`, the party lock every write takes before a row names a party),
   `calendar_rules.py` (what a calendar occurrence is; pure), `calendar.py` (the import), `calendar_aliases.py`,
   `jobs.py` (billing's job handlers: `billing.import_calendar`, `billing.mark_cancelled_category`), `sync_state.py`
-  (`record_sync`, the one writer of `billing.sync_state`, and `sync_status`), `errors.py` (the error catalog).
-  Imports only `app.core`, `app.integrations`, the CRM services, `app/services/jobs/` and itself.
+  (`record_sync`, the one writer of `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges
+  allow: `active_charge`, `require_not_charged`, `with_charge_history`), `invoices.py` (`route_lesson`, the open
+  lessons), `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
+  `app/services/jobs/` and itself.
 - **`app/services/system/`** - health aggregation (`health_service.py`) and worker liveness
   (`heartbeat_service.py`), backing the `/health` tree.
 - **`app/services/jobs/`** - the knotum API's own job queue in `system.job` (`queue.py`: `enqueue`, `enqueue_many`,
@@ -348,7 +351,7 @@ CRM rules only, never against Discord state. The full design is in the [CRM API 
   (`require_storable_text`), and the engine runs with `hide_parameters=True`.
 - **Deleting a party** is refused (`party_in_use`) while a row of `EXTERNAL_LINKS` names it: an active
   Discord link, another `ext` link, or a billing row: a lesson or a rate, a lesson it pays for, its mark as billed
-  by hand, or a calendar alias naming it - a deactivated Discord link goes with the party. The `ext` foreign keys
+  by hand, a calendar alias naming it, an invoice it receives or a charge naming it - a deactivated Discord link goes with the party. The `ext` foreign keys
   into `core.party` cascade, so the guard - taken under a row lock - is what keeps external systems from being
   orphaned; the billing ones are `RESTRICT`, and the guard answers 409 before the database refuses. The CRM reads
   these tables there and nowhere else.
@@ -443,7 +446,8 @@ payment page's client, in no role and never vouched.
   `showAs`, `ShowAs` in `app/integrations/graph/models.py`) is no lesson until an import reads it busy. When in doubt
   the import flags `changed` and changes nothing: an occurrence with a lesson is judged by `propose` again at every
   import, and only while it still gives this student and this subject does an untouched lesson - `planned`, no note, no
-  own rate, at the start and length of its occurrence as last seen, which was not cancelled -
+  own rate, no charge history (a voided charge included), at the start and length of its occurrence as last seen,
+  which was not cancelled -
   follow a change; an untouched lesson that has not
   started goes with its vanished occurrence, whatever the title said (decision AF). Any other difference is flagged, a
   vanishing once (`vanished`): an untouched lesson that started stays, unconfirmed, and shows its calendar state; a
@@ -474,6 +478,18 @@ payment page's client, in no role and never vouched.
   run returns the finding `CalendarImportFailing` (at most once: a crash before the post loses it). A
   database error raises and the queue retries it; the worker's next start stores the import again. Without
   `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` the start stores none and a stored one ends without a successor.
+- **Charges and open lessons.** A charge (`billing.lesson_charge`) is the frozen price of one lesson on an invoice
+  position (`billing.invoice`, decision O): minutes, rate, amount, description and part name as sent. "Billed" is
+  derived and never stored: a lesson is billed while it has an active charge (`voided_at` NULL), and
+  `uq_lesson_charge_active` allows one at most. A correction voids and books anew, a voided charge frees the lesson,
+  and no charge is ever deleted. `lesson_charge.lesson_id` is `RESTRICT`, so a lesson with charge history stays, and
+  the import treats such a lesson as touched (`with_charge_history`). A lesson with an active charge on an invoice
+  cannot be edited: `update_lesson` (behind `PATCH /billing/lessons/{lesson_id}` and the cancellation route) and
+  `resolve_lesson_payer` check it after locking the lesson `FOR UPDATE` (`require_not_charged`) and answer
+  `lesson_charged`. A charge's insert takes `FOR KEY SHARE` on its lesson, so none appears between the check and the
+  write. `GET /billing/billable-lessons` (`list_billable_lessons` in `invoices.py`) pages the open lessons by start:
+  billable, ended and without an active charge (`is_open`). Each comes as its lesson read with its route:
+  `route_lesson` answers `manual` when the stored payer is billed by hand (PD5), else `invoice`.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its one
   writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
@@ -680,7 +696,7 @@ VPS, reachable over the internal Docker network `dokploy-network`, which every s
 | `ext`  | Links from external system ids (Discord, sevDesk, Clockodo, Microsoft) to a `core.party` |
 | `auth` | OAuth2 clients, secrets, scope grants, user accounts, roles, sessions, one-time tokens, audit |
 | `system` | Runtime/operational state: background-worker liveness heartbeats, the job queue |
-| `billing` | Lessons, students' rates, payers billed by hand, calendar aliases and occurrences ([billing spec](specs/billing.md)) |
+| `billing` | Lessons, students' rates, payers billed by hand, calendar aliases and occurrences, invoices and their lessons' charges ([billing spec](specs/billing.md)) |
 | `calendar` | The lesson mailboxes whose events get their category ([calendar-categories spec](specs/calendar-categories.md)) |
 
 - **Async SQLAlchemy 2** over `asyncpg`; models under `app/core/db/models/<schema>/`, one

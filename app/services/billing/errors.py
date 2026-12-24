@@ -20,6 +20,13 @@ class LessonAlreadyExistsError(ConflictError):
     message = "The student already has a lesson at this start"
 
 
+class LessonChargedError(ConflictError):
+    """The lesson has an active charge on an invoice, so it cannot be edited: the invoice is discarded or cancelled
+    first, which voids the charge (billing spec, "A lesson's life")."""
+
+    message = "The lesson is charged on an invoice"
+
+
 class RateNotFoundError(NotFoundError):
     """The student has no rate taking effect on the requested day."""
 

@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -502,8 +502,8 @@ lesson_id UUID NOT NULL REFERENCES billing.lesson(id) ON DELETE RESTRICT
 invoice_id UUID NULL REFERENCES billing.invoice(id)      -- NOT NULL until SFP-1b
 prepaid_account_id UUID NULL REFERENCES billing.prepaid_account(id)  -- SFP-1b
 student_party_id UUID NOT NULL                           -- the snapshot starts here
-minutes INTEGER NOT NULL
-rate_cents_per_hour INTEGER NOT NULL
+minutes INTEGER NOT NULL CHECK (minutes % 15 = 0)        -- rule G on the frozen record (decided 2026-12-21)
+rate_cents_per_hour INTEGER NOT NULL CHECK (rate_cents_per_hour % 4 = 0)
 rate_source rate_source NOT NULL
 amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)
 description TEXT NOT NULL                                -- the position description as sent; '' for a prepaid debit
@@ -2131,7 +2131,7 @@ write (`invoices.py`)._
 - _Acceptance criteria:_
   - [x] Setting a rate twice for the same day changes nothing; a rate that breaks rule G is
         `rate_not_quarter_hour`.
-  - [ ] Deleting a rate changes no stored charge (test from SF5-3 on).
+  - [x] Deleting a rate changes no stored charge (test from SF5-3 on).
   - [x] `just seed-demo` writes synthetic data only and can run twice.
   - [x] It accepts `localhost`, a loopback address and a compose host name, and refuses a fully qualified host
         name (one test each).
@@ -2282,12 +2282,15 @@ write (`invoices.py`)._
   `app/services/billing/invoices.py`; `LessonChargedError` on lesson edits; `Invoice.payer_party_id` and
   `LessonCharge.student_party_id` join `EXTERNAL_LINKS`.
 - _Tests that change:_ `LINKS` in `tests/db/crm/test_crm_party_delete_api.py` gains `invoice` and `lesson_charge`.
+- _Tests:_ BIL-6, BIL-10, BIL-47, MIG-1 to MIG-4. _BIL-47 added with the slice: the open lessons and
+  `lesson_charged` had no contract row._
 - _Acceptance criteria:_
-  - [ ] A second active charge for one lesson violates `uq_lesson_charge_active`; a voided charge frees the lesson.
-  - [ ] Every open lesson appears in `GET /billable-lessons` exactly once, with its route (`invoice` or `manual`).
-  - [ ] A lesson with an active charge on an invoice cannot be edited (`lesson_charged`).
-  - [ ] A lesson that has a charge - a voided one included - is never deleted: the import leaves it, and the
+  - [x] A second active charge for one lesson violates `uq_lesson_charge_active`; a voided charge frees the lesson.
+  - [x] Every open lesson appears in `GET /billable-lessons` exactly once, with its route (`invoice` or `manual`).
+  - [x] A lesson with an active charge on an invoice cannot be edited (`lesson_charged`).
+  - [x] A lesson that has a charge - a voided one included - is never deleted: the import leaves it, and the
         database refuses (`ON DELETE RESTRICT`).
+  - [x] The database refuses a charge whose minutes or rate break rule G (decided 2026-12-21).
 
 **SF5-4 - Preview.** _Needs PD6._
 
@@ -2758,7 +2761,7 @@ Needed before the release that lets SF2-7's write leave._
   - [x] Recording a cancellation never makes a lesson billable unless `billable` is sent `true`; a `cancelled` one
         made billable stores its payer (PD1).
   - [x] A status set through `PATCH` clears the details; a `billable` sent alone keeps them.
-  - [ ] A lesson with an active charge on an invoice is `lesson_charged` (from SF5-3 on).
+  - [x] A lesson with an active charge on an invoice is `lesson_charged` (from SF5-3 on).
   - [x] `minutes_before` is exact in whole minutes across both clock changes, negative after the start, and the
         preview stores nothing.
   - [x] Mutation probe: with the `billable` default flipped to `true`, a named test fails.
@@ -3182,8 +3185,8 @@ _Added 2026-12-09._ The billing rows live in `docs/testing.md` (from the test-bu
 what is built, and that file's rule holds - a slice adds its rows before its first test. The amendment of
 2026-12-09 adds the rows below, each with the slice that adds it, and changes two; that of 2026-12-10 adds BIL-42,
 BIL-43 and BIL-44 and widens BIL-30, BIL-32 and BIL-37; that of 2026-12-12 adds BIL-45; that of 2026-12-13 widens
-BIL-35 (M22) and settles BIL-33 (M23). `$` marks a row that costs money, rights or data when it is wrong: its tests
-get a mutation probe.
+BIL-35 (M22) and settles BIL-33 (M23); SF5-3, whose slice had no row, adds BIL-47. `$` marks a row that costs
+money, rights or data when it is wrong: its tests get a mutation probe.
 
 | Id | Contract | Layer | Slice |
 |---|---|---|---|
@@ -3208,6 +3211,7 @@ get a mutation probe.
 | BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, or the same sum, changes nothing; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
 | BIL-44 $ | The invoice mail goes to the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient; without a recipient the send is refused before its pending state, stores nothing and sends nothing, and the preview warns of it while sending is on. | DB | SF6-8 |
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB | SF2-5b |
+| BIL-47 $ | A lesson has at most one active charge (`uq_lesson_charge_active`), and a voided charge frees it (money rule 5). A lesson is open while it is billable, has ended and has no active charge; `GET /billable-lessons` lists every open lesson once, with its route (`invoice`, or `manual` for a payer billed by hand); a lesson with an active charge on an invoice cannot be edited (`lesson_charged`); the import never changes or deletes a lesson with a charge, a voided one included; a rate change touches no charge. | DB | SF5-3 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
 - **BIL-20 changes with SF6-8:** the client's writes are `saveInvoice` and the one send call; nothing cancels,
@@ -3215,7 +3219,7 @@ get a mutation probe.
 - **BIL-20 changes again with RG-9 of [`registration.md`](registration.md):** the client's writes are `saveInvoice`,
   the send call of SF6-8 and the three contact creates.
 - BIL-38 to BIL-40 are defined in [`registration.md`](registration.md).
-- **BIL-6** covers the payer deferral from SF5-6 on.
+- **BIL-6** covers the invoice and the charge from SF5-3 on, the payer deferral from SF5-6 on.
 
 ## Decided (formerly open questions)
 
@@ -3417,7 +3421,7 @@ They are absolute. A slice that cannot keep one stops and reports.
 |---|---|---|
 | 1 | Money is `int` cents. No `float` near an amount; an amount from sevDesk goes through `Decimal` into cents once, and an amount to sevDesk leaves as an exact decimal string. | Architecture test (SF5-2); parsing tests (SF1-2). |
 | 2 | The rate is frozen on each position at the preview. A later rate change touches no charge. | Fingerprint and charge tests (SF5-4, SF2-3). |
-| 3 | Quarter-hour rule: cents per hour divisible by 4, minutes by 15. There is no rounding code. Needing to round means stop. | `ck_rate_quarter_hour_cents`, `ck_lesson_quarter_hour_minutes` (SF2-1); the exactness test (SF5-2). |
+| 3 | Quarter-hour rule: cents per hour divisible by 4, minutes by 15. There is no rounding code. Needing to round means stop. | `ck_rate_quarter_hour_cents`, `ck_lesson_quarter_hour_minutes` (SF2-1); `ck_lesson_charge_quarter_hour_minutes`, `ck_lesson_charge_quarter_hour_cents` (SF5-3); the exactness test (SF5-2). |
 | 4 | Issued is immutable. An issued invoice's charges and snapshot change only through `mark-cancelled`. | Route tests (SF6-2). |
 | 5 | One active charge per lesson, on whatever path. A correction voids and rebooks; it never deletes a charge. | `uq_lesson_charge_active` (SF5-3, SFP-1b). |
 | 6 | No stored balance. A balance is a sum of active entries minus active charges. | Statement test (SFP-1c). |

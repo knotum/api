@@ -18,6 +18,7 @@ from app.core.db.models import Lesson, ManualPayer, SevdeskContact
 from app.services.crm.errors import PartyNotFoundError
 from app.services.crm.payers import PayerResolution, resolve_payer
 
+from . import charges
 from .errors import LessonNotFoundError, SevdeskContactAlreadyLinkedError
 from .locks import hold_party
 
@@ -75,11 +76,13 @@ async def lesson_payer(session: AsyncSession, *, student_id: uuid.UUID, billable
 async def resolve_lesson_payer(session: AsyncSession, lesson_id: uuid.UUID) -> Lesson:
     """Resolve the payer of a lesson afresh and store it: the maintainer's choice when the CRM's payer changed (PD1).
 
-    A lesson that is not billable keeps no payer, so nothing changes for it.
+    A lesson that is not billable keeps no payer, so nothing changes for it. A lesson with an active charge on an
+    invoice keeps the payer it was billed to (``LessonChargedError``).
     """
     lesson = await session.get(Lesson, lesson_id, with_for_update=True, populate_existing=True)
     if lesson is None:
         raise LessonNotFoundError(f"No lesson with id {lesson_id}")
+    await charges.require_not_charged(session, lesson.id)
 
     lesson.payer_party_id = await lesson_payer(session, student_id=lesson.student_party_id, billable=lesson.billable)
     await session.flush()
