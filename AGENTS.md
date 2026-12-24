@@ -19,7 +19,7 @@ commands, conventions and working rules; the _why_ lives in [`docs/`](docs/). "T
 | pick up, open or hand back work | [shared workflow][workflow]: issues, their status, a PR's open questions |
 | brief an agent or write a handoff | [agent work guide][agent-work] |
 | need the services' `UNSET` sentinel | `app/core/unset.py` |
-| write a test | [`docs/testing.md`](docs/testing.md): the contract a test guards, and its layer; `tests/`: `api/`, `auth/`, `db/` (Postgres, `@pytest.mark.db`; `db/crm/`, `db/auth/`, `db/billing/`, `db/jobs/`, `db/calendar/`), `workers/`, `scripts/`, `integrations/` (`httpx.MockTransport`), `contract/` (`@pytest.mark.contract`, sevDesk trial only) |
+| write a test | [`docs/testing.md`](docs/testing.md): the contract a test guards, and its layer; `tests/`: `api/`, `auth/`, `db/` (Postgres, `@pytest.mark.db`; `db/crm/`, `db/auth/`, `db/billing/`, `db/jobs/`, `db/calendar/`), `workers/`, `scripts/`, `integrations/` (`httpx.MockTransport`), `contract/` (`@pytest.mark.contract`, sevDesk trial only), `billing/scenarios/` (the golden invoices, worked out by hand and signed off by the maintainer; changed only in a PR of their own) |
 | need a repo script | `scripts/`: `coverage_summary.py`, `dump_openapi.py`, `smoke_test_python_client.py`, `sevdesk_trial_env.sh` (the trial recipes' refusals); maintainer-run: `graph/exchange-rbac-calendar.ps1`, `graph/record_calendar.py`, `graph/probe_notifications.py` |
 | change a workflow | `.github/workflows/`; [shared contracts](https://github.com/knotum/workflows/tree/main/docs/specs) |
 

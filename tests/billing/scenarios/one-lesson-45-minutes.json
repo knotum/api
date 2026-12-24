@@ -1,0 +1,103 @@
+{
+  "id": "one-lesson-45-minutes",
+  "title": "One lesson of 45 minutes at the default rate",
+  "notes": "45 minutes are priced linearly (decision E): three quarter hours, quantity 0.75.",
+  "covers": ["45 minutes"],
+  "input": {
+    "now": "2026-11-19T17:00:00Z",
+    "default_rate_cents_per_hour": 3000,
+    "sevdesk": {
+      "contact_person_id": 11,
+      "hour_unit_id": 12,
+      "parts": {
+        "Mathe": {"id": 31, "name": "Mathe-Online"},
+        "Informatik": {"id": 32, "name": "Informatik-Online"}
+      }
+    },
+    "payer": {"key": "D", "sevdesk_contact_id": 24},
+    "students": [
+      {"key": "D", "firstname": "Student D", "lastname": "Example"}
+    ],
+    "rates": [],
+    "lessons": [
+      {
+        "key": "L1",
+        "student": "D",
+        "subject": "Mathe",
+        "starts_at": "2026-11-19T15:00:00Z",
+        "minutes": 45,
+        "status": "held",
+        "billable": true,
+        "notes": "CET (UTC+1): 15:00Z = 16:00 Berlin; ends 15:00Z + 45 min = 15:45Z = 16:45 Berlin. 01.11.2026 is a Sunday, so 19.11.2026 (+ 18 days = 2 weeks + 4 days) is a Thursday."
+      }
+    ]
+  },
+  "expected": {
+    "invoice_date": "2026-11-19",
+    "delivery_from": "2026-11-19",
+    "delivery_until": null,
+    "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+    "head_text": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+    "foot_text": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+    "tax_text": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+    "time_to_pay_days": 14,
+    "positions": [
+      {
+        "lesson": "L1",
+        "student": "D",
+        "part_name": "Mathe-Online",
+        "description": "Do, 19.11.2026 → 16:00–16:45",
+        "minutes": 45,
+        "quantity": "0.75",
+        "rate_cents_per_hour": 3000,
+        "rate_source": "default",
+        "amount_cents": 2250,
+        "notes": "No own rate, no rate of student D: the default, 3000 cents/h. 45 min / 15 = 3 quarter hours; 3000 / 4 = 750 cents a quarter hour; 3 x 750 = 2250 cents (22.50 EUR). Quantity 45 / 60 = 0.75 hours."
+      }
+    ],
+    "total_cents": 2250,
+    "total_notes": "2250 = 2250 cents (22.50 EUR). Invoice date: now is 17:00Z = 18:00 Berlin on 19.11.2026. One lesson: its day, no until.",
+    "save_invoice": {
+      "method": "POST",
+      "path": "/Invoice/Factory/saveInvoice",
+      "body": {
+        "invoice": {
+          "objectName": "Invoice",
+          "mapAll": true,
+          "invoiceDate": "2026-11-19",
+          "deliveryDate": "2026-11-19",
+          "contact": {"id": 24, "objectName": "Contact"},
+          "contactPerson": {"id": 11, "objectName": "SevUser"},
+          "status": 100,
+          "invoiceType": "RE",
+          "currency": "EUR",
+          "taxRule": {"id": 11, "objectName": "TaxRule"},
+          "taxRate": 0,
+          "discount": 0,
+          "taxText": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+          "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+          "headText": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+          "footText": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+          "timeToPay": 14
+        },
+        "invoicePosSave": [
+          {
+            "objectName": "InvoicePos",
+            "mapAll": true,
+            "name": "Mathe-Online",
+            "text": "Do, 19.11.2026 → 16:00–16:45",
+            "quantity": "0.75",
+            "price": "30.00",
+            "taxRate": "0",
+            "unity": {"id": 12, "objectName": "Unity"},
+            "part": {"id": 31, "objectName": "Part"}
+          }
+        ],
+        "invoicePosDelete": null,
+        "discountSave": null,
+        "discountDelete": null,
+        "takeDefaultAddress": true
+      }
+    }
+  }
+}

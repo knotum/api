@@ -225,7 +225,7 @@ it left to the spec, each with its reason; a row marked **pending approval** wai
 | **I - Payer** | The payer is the party with a `pays_for` relation to the student, otherwise the student. A student has exactly one payer at a time. When the payer changes, the new one applies from a date and older lessons stay with the old one ([PD1](#approved-by-the-maintainer)). An authority that pays is a company party with `pays_for`. | The CRM already holds who pays (ADR 0007). |
 | **J - Recipient** | The invoice goes to the payer's sevDesk contact (`ext.sevdesk_contact`). Without that link there is no draft. | sevDesk addresses an invoice to a contact, and the `ext` link is the one place a party meets its contact - nothing is looked up by name. |
 | **K - One invoice layout, no payment method** | Since 2026-11-18 every invoice uses one sevDesk layout. It always prints the GiroCode and a PayPal link to `/zahlung`, which it builds itself ([Not set by the knotum API](#not-set-by-the-knotum-api)). No payment method appears on an invoice: the knotum API reads none, freezes none and sets no PayPal link. The maintainer no longer maintains the contact field "Zahlungsverfahren". Which customers may not pay by PayPal is configuration (`BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS`), read only by the payment-request lookup (SF-PAY). | One layout for every family; the payment page, not the invoice, asks a blocked customer to transfer. _Amended 2026-11-25: replaces "Payment method" - the contact's custom field "Zahlungsverfahren", frozen at the preview, with the PayPal link only for `PayPal`._ |
-| **L - Dates and tax** | Invoice date: the day the draft is created. Delivery date: the lesson's day, or the range from the first to the last lesson; a top-up's is the day of the draft (Q15). A lesson that has not ended is never billed. Payment term: 14 days for everyone. § 19 UStG: `taxRule` 11. | A normal sevDesk invoice refuses a delivery date after its invoice date. |
+| **L - Dates and tax** | Invoice date: the day the draft is created. Delivery date: the lesson's day, or the range from the first to the last lesson - one day alone, without an end, when all fall on one Berlin day (decided 2026-12-21); a top-up's is the day of the draft (Q15). A lesson that has not ended is never billed. Payment term: 14 days for everyone. § 19 UStG: `taxRule` 11. | A normal sevDesk invoice refuses a delivery date after its invoice date. |
 | **M - Cancellations** | A late cancellation or a no-show is never billable by itself. It shows as cancelled, and the maintainer makes it billable per lesson with one click; it is then the same position as any lesson. A lesson the maintainer cancelled costs nothing, and its replacement is a normal lesson. | Each case is the maintainer's own decision. |
 | **N - Calendar** | Lessons come from one Microsoft 365 calendar, read through Microsoft Graph without a signed-in user. Titles follow `<Fach> mit <Vorname Nachname>`. Lessons are online (Discord or Teams), cost the same and all count. A phone appointment and the free first meeting (`Kennenlernen mit <Name>`) are never proposed as a lesson but can be added by hand. A title without ` mit ` shows as unassigned; there is no ignore list. An alias table maps calendar names to students. | The lesson calendar holds lessons and first meetings only. Names can carry typos or belong to a student not yet in the CRM. |
 | **O - One charge per lesson** | One table, `billing.lesson_charge`, holds every lesson's invoice position and prepaid debit alike. A unique index allows one active charge per lesson. "Billed" is derived from it and never stored. A top-up's positions bill no lesson and are frozen in `billing.topup_position` (SFP-2a). | The database rules out a lesson charged twice, not service discipline. _Amended at the freeze (2026-11): top-up positions._ |
@@ -909,7 +909,8 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   on or before the lesson's Berlin day, else `BILLING__DEFAULT_RATE_CENTS_PER_HOUR`. The result carries its
   `rate_source` so a preview can show where a price comes from.
 - **On the wire.** A draft carries amounts as `int` cents; the client sends quantity and price as exact decimal
-  strings built from integers (`0.25`, `1.50`, `30.00`) - never a `float`.
+  strings built from integers - the quantity without trailing zeros (`0.25`, `1.5`), the price with two decimals
+  (`30.00`) - never a `float`.
 - **Payer.** `resolve_payer`: exactly one incoming `pays_for` - that party; none - the student; several - ambiguous,
   which blocks.
 - **Route.** `route_lesson(lesson, payer, accounts)` answers `invoice`, `manual` (PD5) or, from SFP-1a, `prepaid`. The
@@ -1413,8 +1414,11 @@ What is _not_ family-visible text and lives elsewhere - German words included, b
 ### Position
 
 The position's name is the sevDesk part of the subject (`<Fach>-Online`: `Mathe-Online`, `Informatik-Online`, ...).
-The knotum API sends the part's name read at the preview (PD4). Quantity: `minutes / 60` with two decimals (`1,00`,
-`1,50`), unit `Std`.
+The knotum API sends the part's name read at the preview (PD4). Quantity: `minutes / 60` as the client
+sends it, without trailing zeros (`1`, `1.5` for 90 minutes; decided 2026-12-21), unit `Std`.
+
+The positions stand in the order of their lessons' starts, the lessons of several children interleaved; equal starts
+stand in the order of the children's first names (decided 2026-12-21).
 
 `POSITION_DESCRIPTION` - a lesson:
 
@@ -2254,8 +2258,9 @@ write (`invoices.py`)._
   range; two children with different rates on one invoice; a rate change between two lessons; a lesson's own rate,
   0 included; a billable cancellation; lessons around midnight and both clock changes; a total of 1,000 EUR or
   more.
+- _Tests:_ BIL-46.
 - _Acceptance criteria:_
-  - [ ] The scenarios load and validate against their schema; no expected value was produced by code of this arc.
+  - [x] The scenarios load and validate against their schema; no expected value was produced by code of this arc.
   - [ ] The maintainer signed the scenarios off, in the session; the PR says so.
 
 **SF5-2 - Texts and pure builders.**
@@ -3185,8 +3190,8 @@ _Added 2026-12-09._ The billing rows live in `docs/testing.md` (from the test-bu
 what is built, and that file's rule holds - a slice adds its rows before its first test. The amendment of
 2026-12-09 adds the rows below, each with the slice that adds it, and changes two; that of 2026-12-10 adds BIL-42,
 BIL-43 and BIL-44 and widens BIL-30, BIL-32 and BIL-37; that of 2026-12-12 adds BIL-45; that of 2026-12-13 widens
-BIL-35 (M22) and settles BIL-33 (M23); SF5-3, whose slice had no row, adds BIL-47. `$` marks a row that costs
-money, rights or data when it is wrong: its tests get a mutation probe.
+BIL-35 (M22) and settles BIL-33 (M23); SF5-1 adds BIL-46 (2026-12-16); SF5-3, whose slice had no row, adds BIL-47. `$`
+marks a row that costs money, rights or data when it is wrong: its tests get a mutation probe.
 
 | Id | Contract | Layer | Slice |
 |---|---|---|---|
@@ -3211,6 +3216,7 @@ money, rights or data when it is wrong: its tests get a mutation probe.
 | BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, or the same sum, changes nothing; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
 | BIL-44 $ | The invoice mail goes to the payer's one e-mail contact info whose `label` is exactly `invoices` (`INVOICE_EMAIL_LABEL`, compared as stored, case included); without one, the payer's only e-mail; no e-mail, several labelled `invoices`, or several with none so labelled: no recipient; without a recipient the send is refused before its pending state, stores nothing and sends nothing, and the preview warns of it while sending is on. | DB | SF6-8 |
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB | SF2-5b |
+| BIL-46 $ | Every golden scenario (`tests/billing/scenarios/`) loads and validates against its schema, and together they cover every case SF5-1 names; from SF5-2 the builders plan each scenario's invoice exactly - positions, descriptions, quantities, prices, amounts, texts, dates and total - and from SF6-1 the `saveInvoice` request equals its planned request. | Unit | SF5-1, SF5-2, SF6-1 |
 | BIL-47 $ | A lesson has at most one active charge (`uq_lesson_charge_active`), and a voided charge frees it (money rule 5). A lesson is open while it is billable, has ended and has no active charge; `GET /billable-lessons` lists every open lesson once, with its route (`invoice`, or `manual` for a payer billed by hand); a lesson with an active charge on an invoice cannot be edited (`lesson_charged`); the import never changes or deletes a lesson with a charge, a voided one included; a rate change touches no charge. | DB | SF5-3 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.

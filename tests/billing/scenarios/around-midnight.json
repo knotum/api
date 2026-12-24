@@ -1,0 +1,140 @@
+{
+  "id": "around-midnight",
+  "title": "Lessons around Berlin midnight, a rate that starts on the second lesson's day, an invoice made after midnight",
+  "notes": "A lesson belongs to the Berlin day of its start (money rule 9). L1 starts 23:30 and ends after midnight: its day and date are the start's, its end reads 00:30. L2 starts 00:30 on 01.12.2026, still 30.11.2026 in UTC: its day, its weekday, its rate (valid from 01.12.2026) and the delivery range's end are the Berlin day's. The invoice is made at 00:30 Berlin on 02.12.2026, still 01.12.2026 in UTC. A builder that takes UTC days shows 'Mo, 30.11.2026 → 23:30–00:15', prices L2 at 3200 and dates the invoice 01.12.2026.",
+  "covers": ["lessons around midnight", "a rate change between two lessons", "45 minutes"],
+  "input": {
+    "now": "2026-12-01T23:30:00Z",
+    "default_rate_cents_per_hour": 3000,
+    "sevdesk": {
+      "contact_person_id": 11,
+      "hour_unit_id": 12,
+      "parts": {
+        "Mathe": {"id": 31, "name": "Mathe-Online"},
+        "Informatik": {"id": 32, "name": "Informatik-Online"}
+      }
+    },
+    "payer": {"key": "A", "sevdesk_contact_id": 21},
+    "students": [
+      {"key": "B", "firstname": "Student B", "lastname": "Example"}
+    ],
+    "rates": [
+      {"student": "B", "valid_from": "2026-09-01", "cents_per_hour": 3200},
+      {"student": "B", "valid_from": "2026-12-01", "cents_per_hour": 3600}
+    ],
+    "lessons": [
+      {
+        "key": "L1",
+        "student": "B",
+        "subject": "Mathe",
+        "starts_at": "2026-11-23T22:30:00Z",
+        "minutes": 60,
+        "status": "held",
+        "billable": true,
+        "notes": "CET (UTC+1): 22:30Z = 23:30 Berlin on 23.11.2026; ends 22:30Z + 60 min = 23:30Z = 00:30 Berlin on 24.11.2026. 23.11.2026 (Sunday 01.11.2026 + 22 days = 3 weeks + 1 day) is a Monday."
+      },
+      {
+        "key": "L2",
+        "student": "B",
+        "subject": "Mathe",
+        "starts_at": "2026-11-30T23:30:00Z",
+        "minutes": 45,
+        "status": "held",
+        "billable": true,
+        "notes": "CET (UTC+1): 23:30Z on 30.11.2026 = 00:30 Berlin on 01.12.2026; ends 23:30Z + 45 min = 00:15Z on 01.12.2026 = 01:15 Berlin. 01.12.2026 (Sunday 01.11.2026 + 30 days = 4 weeks + 2 days) is a Tuesday."
+      }
+    ]
+  },
+  "expected": {
+    "invoice_date": "2026-12-02",
+    "delivery_from": "2026-11-23",
+    "delivery_until": "2026-12-01",
+    "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+    "head_text": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+    "foot_text": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+    "tax_text": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+    "time_to_pay_days": 14,
+    "positions": [
+      {
+        "lesson": "L1",
+        "student": "B",
+        "part_name": "Mathe-Online",
+        "description": "Mo, 23.11.2026 → 23:30–00:30",
+        "minutes": 60,
+        "quantity": "1",
+        "rate_cents_per_hour": 3200,
+        "rate_source": "student",
+        "amount_cents": 3200,
+        "notes": "Berlin day 23.11.2026: B's rate from 01.09.2026, 3200 cents/h. 60 / 15 = 4 quarter hours; 3200 / 4 = 800 cents; 4 x 800 = 3200 cents (32.00 EUR). Quantity 1."
+      },
+      {
+        "lesson": "L2",
+        "student": "B",
+        "part_name": "Mathe-Online",
+        "description": "Di, 01.12.2026 → 00:30–01:15",
+        "minutes": 45,
+        "quantity": "0.75",
+        "rate_cents_per_hour": 3600,
+        "rate_source": "student",
+        "amount_cents": 2700,
+        "notes": "Berlin day 01.12.2026: B's rate from 01.12.2026, 3600 cents/h. 45 / 15 = 3 quarter hours; 3600 / 4 = 900 cents; 3 x 900 = 2700 cents (27.00 EUR). Quantity 0.75."
+      }
+    ],
+    "total_cents": 5900,
+    "total_notes": "3200 + 2700 = 5900 cents (59.00 EUR). Invoice date: now is 23:30Z on 01.12.2026 = 00:30 Berlin on 02.12.2026. Delivery from 23.11.2026 until 01.12.2026, the Berlin days of the lessons' starts.",
+    "save_invoice": {
+      "method": "POST",
+      "path": "/Invoice/Factory/saveInvoice",
+      "body": {
+        "invoice": {
+          "objectName": "Invoice",
+          "mapAll": true,
+          "invoiceDate": "2026-12-02",
+          "deliveryDate": "2026-11-23",
+          "deliveryDateUntil": "2026-12-01",
+          "contact": {"id": 21, "objectName": "Contact"},
+          "contactPerson": {"id": 11, "objectName": "SevUser"},
+          "status": 100,
+          "invoiceType": "RE",
+          "currency": "EUR",
+          "taxRule": {"id": 11, "objectName": "TaxRule"},
+          "taxRate": 0,
+          "discount": 0,
+          "taxText": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+          "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+          "headText": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Abrechnung der Nachhilfestunden im oben genannten Zeitraum:",
+          "footText": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+          "timeToPay": 14
+        },
+        "invoicePosSave": [
+          {
+            "objectName": "InvoicePos",
+            "mapAll": true,
+            "name": "Mathe-Online",
+            "text": "Mo, 23.11.2026 → 23:30–00:30",
+            "quantity": "1",
+            "price": "32.00",
+            "taxRate": "0",
+            "unity": {"id": 12, "objectName": "Unity"},
+            "part": {"id": 31, "objectName": "Part"}
+          },
+          {
+            "objectName": "InvoicePos",
+            "mapAll": true,
+            "name": "Mathe-Online",
+            "text": "Di, 01.12.2026 → 00:30–01:15",
+            "quantity": "0.75",
+            "price": "36.00",
+            "taxRate": "0",
+            "unity": {"id": 12, "objectName": "Unity"},
+            "part": {"id": 31, "objectName": "Part"}
+          }
+        ],
+        "invoicePosDelete": null,
+        "discountSave": null,
+        "discountDelete": null,
+        "takeDefaultAddress": true
+      }
+    }
+  }
+}
