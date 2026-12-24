@@ -14,6 +14,7 @@ commands, conventions and working rules; the _why_ lives in [`docs/`](docs/). "T
 | work on the admin (billing screens, calendar, series, registration) | the cross-repo roadmap in knotum Site, [`docs/admin/roadmap.md`](https://github.com/knotum/site/blob/main/docs/admin/roadmap.md), and its screens in `docs/admin/mockups/` there |
 | want the reason behind a rule | [`docs/decisions/`](docs/decisions/) (ADRs) and the specs - an accepted ADR's body never changes, a new ADR supersedes or amends it |
 | call another system | [`app/integrations/AGENTS.md`](app/integrations/AGENTS.md); the layer in `ARCHITECTURE.md` |
+| touch billing's prices, invoices or their texts | [`app/services/billing/AGENTS.md`](app/services/billing/AGENTS.md): the money rules |
 | touch the database | [`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md); schemas `core`, `ext`, `auth`, `system`, `billing`, `calendar` |
 | add or change an endpoint | [`api-conventions.md`](docs/specs/api-conventions.md), ADR 0006 |
 | pick up, open or hand back work | [shared workflow][workflow]: issues, their status, a PR's open questions |
