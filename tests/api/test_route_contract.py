@@ -669,7 +669,20 @@ ROUTES: dict[tuple[str, str], Route] = {
             ("reconcile", "reconcile_invoice", [RECONCILE_TOO_EARLY]),
             ("refresh", "refresh_invoice", []),
             ("discard", "discard_invoice", []),
-            ("mark-cancelled", "mark_invoice_cancelled", []),
+        ]
+    },
+    **{
+        ("POST", f"/api/v1/billing/invoices/{{invoice_id}}/{action}"): _billing(
+            f"invoice_actions.{stub}",
+            INVOICE_NOT_FOUND,
+            INVOICE_STATE,
+            PREPAID_ACCOUNT_CLOSED,
+            SEVDESK_UNAVAILABLE,
+            SEVDESK_REFUSED,
+        )
+        for action, stub in [
+            ("mark-cancelled", "mark_invoice_cancelled"),
+            ("accept-sevdesk-amount", "accept_sevdesk_amount"),
         ]
     },
     ("GET", "/api/v1/billing/sync-status"): Route(Scope.BILLING_READ),
@@ -732,6 +745,12 @@ ROUTES: dict[tuple[str, str], Route] = {
             409,
             "prepaid_account_charged_ahead",
             "A lesson after today is charged to the credit account",
+        ),
+        (
+            billing.PrepaidAccountTopupOutstandingError(INTERNAL),
+            409,
+            "prepaid_account_topup_outstanding",
+            "A top-up of the credit account is still outstanding",
         ),
         PREPAID_ACCOUNT_NOT_SETTLED,
     ),
@@ -1049,7 +1068,7 @@ BILLING_SPEC_CATALOG = {
     "CalendarEventAlreadyAssignedError", "SevdeskContactAlreadyLinkedError", "PreviewOutdatedError",
     "InvoiceStateError", "PayerBilledByHandError", "InvoiceReconcileTooEarlyError",
     "PrepaidAccountAlreadyOpenError", "PrepaidAccountChargedAheadError", "PrepaidAccountClosedError",
-    "PrepaidAccountNotSettledError",
+    "PrepaidAccountNotSettledError", "PrepaidAccountTopupOutstandingError",
     "PrepaidAccountStartsBeforeLastCloseError", "PrepaidEntryAlreadyVoidedError",
     "UnknownStudentError", "RateNotQuarterHourError", "LessonNotBillableError", "CalendarEventNotAssignableError",
     "MixedPayersError", "InvoiceBlockedError", "PrepaidEntryNotVoidableError", "TopupAmountOutOfRangeError",

@@ -1156,7 +1156,14 @@ class InvoiceResponse(ApiModel):
     """The sum sevDesk last reported (`sumNet`), in cents; `null` until read."""
     drift: bool
     """sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the
-    maintainer checks the draft in sevDesk."""
+    maintainer checks the draft in sevDesk. Never on an issued top-up: `sevdesk_amount_differs` takes its place."""
+    sevdesk_amount_differs: bool
+    """An issued top-up whose credit differs from the gross sum sevDesk last reported - or that has no credit, its
+    account having closed before sevDesk issued it: `accept-sevdesk-amount` rebooks the credit with the sum sevDesk
+    shows. `false` for any other invoice."""
+    unpaid_over_14_days: bool
+    """A top-up still owed - display state `open`, `partly_paid` or `overdue` - more than 14 days after its invoice
+    date. `false` for any other invoice."""
     sevdesk_missing: bool
     """sevDesk's last read answered that it does not know the invoice: a draft deleted there waits for `discard`, an
     issued one for the maintainer. Nothing is voided by it; the next successful refresh clears it."""
@@ -1199,6 +1206,8 @@ class InvoiceResponse(ApiModel):
             total_cents=invoice.total_cents,
             sevdesk_total_cents=invoice.sevdesk_total_cents,
             drift=invoice.drift,
+            sevdesk_amount_differs=read.sevdesk_amount_differs,
+            unpaid_over_14_days=read.unpaid_over_14_days,
             sevdesk_missing=invoice.sevdesk_missing,
             display_state=read.display_state,
             paid_cents=invoice.sevdesk_paid_cents,
@@ -1811,6 +1820,13 @@ class PrepaidAccountResponse(ApiModel):
     students: list[PrepaidAccountStudent]
     """Every student whose payer the CRM resolves to the account's payer now, by name, then id: the children a
     top-up of the account accepts. A student with a second payer is not listed."""
+    topup_pending: bool
+    """A top-up of the account carries no credit yet: one in state `pending`, `created` or `unknown`. Its credit is
+    posted once sevDesk issued it."""
+    low_credit: bool
+    """The hint to remind the family of a top-up: the balance is one hour or less at the highest rate valid today in
+    `Europe/Berlin` among `students` (the default rate for a student without one, and without students). Never while a
+    top-up is pending, never on a closed account. No threshold is stored."""
 
     @classmethod
     def from_model(cls, read: PrepaidAccountRead) -> Self:
@@ -1825,6 +1841,8 @@ class PrepaidAccountResponse(ApiModel):
             note=account.note,
             balance_cents=read.balance_cents,
             students=[PrepaidAccountStudent.from_model(student) for student in read.students],
+            topup_pending=read.topup_pending,
+            low_credit=read.low_credit,
         )
 
 
@@ -1928,6 +1946,11 @@ class PrepaidStatementRow(ApiModel):
     """A top-up's invoice."""
     invoice_number: str | None
     """A top-up's sevDesk invoice number, once sevDesk gave it one."""
+    invoice_display_state: DisplayState | None
+    """A top-up's payment badge: its invoice's `display_state` today in `Europe/Berlin` - `paid` (sevDesk's status
+    1000) and `partly_paid` (750) among them; `null` for an adjustment and a lesson."""
+    unpaid_over_14_days: bool
+    """A top-up still owed more than 14 days after its invoice date; `false` for any other row."""
     lesson_id: uuid.UUID | None
     """A lesson row's lesson."""
     student_id: uuid.UUID | None
@@ -1957,6 +1980,8 @@ class PrepaidStatementRow(ApiModel):
             note=row.note,
             invoice_id=row.invoice_id,
             invoice_number=row.invoice_number,
+            invoice_display_state=row.invoice_display_state,
+            unpaid_over_14_days=row.unpaid_over_14_days,
             lesson_id=row.lesson_id,
             student_id=row.student_id,
             student_name=row.student_name,

@@ -1762,7 +1762,7 @@
             "description": "What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as\nits state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something\npaid), `overdue` (status 200 or 750, `due_on` before today in Berlin, something open; it wins over partly paid),\n`partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else: more paid than the gross\nsum on status 200 or 750, or status 1000 with nothing paid (a cancellation not yet marked). `drift` stays a flag of\nits own."
           },
           "drift": {
-            "description": "sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the\nmaintainer checks the draft in sevDesk.",
+            "description": "sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the\nmaintainer checks the draft in sevDesk. Never on an issued top-up: `sevdesk_amount_differs` takes its place.",
             "title": "Drift",
             "type": "boolean"
           },
@@ -1864,6 +1864,11 @@
             "description": "ID of the credit account a top-up adds credit to - its statement's section shows the top-up's use; `null` for\n`lessons`.",
             "title": "Prepaid Account Id"
           },
+          "sevdesk_amount_differs": {
+            "description": "An issued top-up whose credit differs from the gross sum sevDesk last reported - or that has no credit, its\naccount having closed before sevDesk issued it: `accept-sevdesk-amount` rebooks the credit with the sum sevDesk\nshows. `false` for any other invoice.",
+            "title": "Sevdesk Amount Differs",
+            "type": "boolean"
+          },
           "sevdesk_invoice_id": {
             "anyOf": [
               {
@@ -1925,6 +1930,11 @@
             "description": "The sum of the invoice's positions as the knotum API sent them, in cents.",
             "title": "Total Cents",
             "type": "integer"
+          },
+          "unpaid_over_14_days": {
+            "description": "A top-up still owed - display state `open`, `partly_paid` or `overdue` - more than 14 days after its invoice\ndate. `false` for any other invoice.",
+            "title": "Unpaid Over 14 Days",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1944,6 +1954,8 @@
           "total_cents",
           "sevdesk_total_cents",
           "drift",
+          "sevdesk_amount_differs",
+          "unpaid_over_14_days",
           "sevdesk_missing",
           "display_state",
           "paid_cents",
@@ -2421,7 +2433,7 @@
             "description": "What the invoice shows, derived on every read: `pending`, `unknown`, `failed`, `cancelled` and `discarded` as\nits state; `draft` for `created`; once `issued`, from what sevDesk last reported - `paid` (status 1000, something\npaid), `overdue` (status 200 or 750, `due_on` before today in Berlin, something open; it wins over partly paid),\n`partly_paid` (status 750), `open` (status 200), and `needs_check` for anything else: more paid than the gross\nsum on status 200 or 750, or status 1000 with nothing paid (a cancellation not yet marked). `drift` stays a flag of\nits own."
           },
           "drift": {
-            "description": "sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the\nmaintainer checks the draft in sevDesk.",
+            "description": "sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the\nmaintainer checks the draft in sevDesk. Never on an issued top-up: `sevdesk_amount_differs` takes its place.",
             "title": "Drift",
             "type": "boolean"
           },
@@ -2507,6 +2519,11 @@
             "description": "ID of the credit account a top-up adds credit to - its statement's section shows the top-up's use; `null` for\n`lessons`.",
             "title": "Prepaid Account Id"
           },
+          "sevdesk_amount_differs": {
+            "description": "An issued top-up whose credit differs from the gross sum sevDesk last reported - or that has no credit, its\naccount having closed before sevDesk issued it: `accept-sevdesk-amount` rebooks the credit with the sum sevDesk\nshows. `false` for any other invoice.",
+            "title": "Sevdesk Amount Differs",
+            "type": "boolean"
+          },
           "sevdesk_invoice_id": {
             "anyOf": [
               {
@@ -2568,6 +2585,11 @@
             "description": "The sum of the invoice's positions as the knotum API sent them, in cents.",
             "title": "Total Cents",
             "type": "integer"
+          },
+          "unpaid_over_14_days": {
+            "description": "A top-up still owed - display state `open`, `partly_paid` or `overdue` - more than 14 days after its invoice\ndate. `false` for any other invoice.",
+            "title": "Unpaid Over 14 Days",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2587,6 +2609,8 @@
           "total_cents",
           "sevdesk_total_cents",
           "drift",
+          "sevdesk_amount_differs",
+          "unpaid_over_14_days",
           "sevdesk_missing",
           "display_state",
           "paid_cents",
@@ -5300,6 +5324,11 @@
             "title": "Id",
             "type": "string"
           },
+          "low_credit": {
+            "description": "The hint to remind the family of a top-up: the balance is one hour or less at the highest rate valid today in\n`Europe/Berlin` among `students` (the default rate for a student without one, and without students). Never while a\ntop-up is pending, never on a closed account. No threshold is stored.",
+            "title": "Low Credit",
+            "type": "boolean"
+          },
           "note": {
             "anyOf": [
               {
@@ -5336,6 +5365,11 @@
             },
             "title": "Students",
             "type": "array"
+          },
+          "topup_pending": {
+            "description": "A top-up of the account carries no credit yet: one in state `pending`, `created` or `unknown`. Its credit is\nposted once sevDesk issued it.",
+            "title": "Topup Pending",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5347,7 +5381,9 @@
           "default_topup_cents",
           "note",
           "balance_cents",
-          "students"
+          "students",
+          "topup_pending",
+          "low_credit"
         ],
         "title": "PrepaidAccountResponse",
         "type": "object"
@@ -5615,6 +5651,11 @@
             "title": "Id",
             "type": "string"
           },
+          "low_credit": {
+            "description": "The hint to remind the family of a top-up: the balance is one hour or less at the highest rate valid today in\n`Europe/Berlin` among `students` (the default rate for a student without one, and without students). Never while a\ntop-up is pending, never on a closed account. No threshold is stored.",
+            "title": "Low Credit",
+            "type": "boolean"
+          },
           "note": {
             "anyOf": [
               {
@@ -5651,6 +5692,11 @@
             },
             "title": "Students",
             "type": "array"
+          },
+          "topup_pending": {
+            "description": "A top-up of the account carries no credit yet: one in state `pending`, `created` or `unknown`. Its credit is\nposted once sevDesk issued it.",
+            "title": "Topup Pending",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5663,6 +5709,8 @@
           "note",
           "balance_cents",
           "students",
+          "topup_pending",
+          "low_credit",
           "charged_lesson_ids"
         ],
         "title": "PrepaidSettlementResponse",
@@ -5769,6 +5817,17 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "invoice_display_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DisplayState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A top-up's payment badge: its invoice's `display_state` today in `Europe/Berlin` - `paid` (sevDesk's status\n1000) and `partly_paid` (750) among them; `null` for an adjustment and a lesson."
           },
           "invoice_id": {
             "anyOf": [
@@ -5898,6 +5957,11 @@
             "description": "A lesson row's subject label.",
             "title": "Subject"
           },
+          "unpaid_over_14_days": {
+            "description": "A top-up still owed more than 14 days after its invoice date; `false` for any other row.",
+            "title": "Unpaid Over 14 Days",
+            "type": "boolean"
+          },
           "void_reason": {
             "anyOf": [
               {
@@ -5936,6 +6000,8 @@
           "note",
           "invoice_id",
           "invoice_number",
+          "invoice_display_state",
+          "unpaid_over_14_days",
           "lesson_id",
           "student_id",
           "student_name",
@@ -12184,14 +12250,14 @@
             }
           },
           {
-            "description": "Only the invoices of this view: `all`; `draft`; `open` (display states `open`, `partly_paid` and `overdue`); `overdue`; `paid`; `cancelled` (`cancelled` and `discarded`); `attention` - what waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with `drift`. A `failed`, `cancelled` or `discarded` invoice is never in `attention`, whatever its flags.",
+            "description": "Only the invoices of this view: `all`; `draft`; `open` (display states `open`, `partly_paid` and `overdue`); `overdue`; `paid`; `cancelled` (`cancelled` and `discarded`); `attention` - what waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with `drift` or `sevdesk_missing` - an issued top-up with `sevdesk_amount_differs`. A `failed`, `cancelled` or `discarded` invoice is never in `attention`, whatever its flags.",
             "in": "query",
             "name": "view",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/InvoiceView",
               "default": "all",
-              "description": "Only the invoices of this view: `all`; `draft`; `open` (display states `open`, `partly_paid` and `overdue`); `overdue`; `paid`; `cancelled` (`cancelled` and `discarded`); `attention` - what waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with `drift`. A `failed`, `cancelled` or `discarded` invoice is never in `attention`, whatever its flags."
+              "description": "Only the invoices of this view: `all`; `draft`; `open` (display states `open`, `partly_paid` and `overdue`); `overdue`; `paid`; `cancelled` (`cancelled` and `discarded`); `attention` - what waits for a person: `pending`, `unknown`, `needs_check`, and a `created` or `issued` invoice with `drift` or `sevdesk_missing` - an issued top-up with `sevdesk_amount_differs`. A `failed`, `cancelled` or `discarded` invoice is never in `attention`, whatever its flags."
             }
           },
           {
@@ -12896,6 +12962,184 @@
         ]
       }
     },
+    "/api/v1/billing/invoices/{invoice_id}/accept-sevdesk-amount": {
+      "post": {
+        "description": "Accept the sum sevDesk shows for an issued top-up as its credit: the answer to `sevdesk_amount_differs`.\n\nReads the top-up from sevDesk first - the invoice and its positions, as a refresh does, without holding any lock\nwhile sevDesk answers - and stores what it read. Then, if the gross sum read differs from the active credit, the\ncredit is voided (the row stays) and one with the sum read is posted, in one transaction; the same sum changes\nnothing. Afterwards the top-up carries neither `drift` nor `sevdesk_amount_differs` and leaves `attention`. Two\ncalls at once leave one active credit. Only reads sevDesk: up to three requests.\n\nAn invoice that is no issued top-up, or one sevDesk does not know or no longer reports issued, is `invoice_state`,\nand so is a sum of 0 or below; a closed account, which stays at balance 0, is `prepaid_account_closed`; a read\nthat fails or does not parse is `sevdesk_unavailable`, a refused configuration `sevdesk_refused`. Each changes\nnothing.",
+        "operationId": "billing_accept_sevdesk_amount",
+        "parameters": [
+          {
+            "description": "ID of the invoice.",
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the invoice.",
+              "examples": [
+                "6f0b2d4c-8e1a-4c3b-9d5f-1a3c5e7f9b2d"
+              ],
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_not_found": {
+                    "value": {
+                      "code": "invoice_not_found",
+                      "detail": "Invoice not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invoice not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_state": {
+                    "value": {
+                      "code": "invoice_state",
+                      "detail": "The invoice's state does not allow this action"
+                    }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The invoice's state does not allow this action / The credit account is closed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Accept Sevdesk Amount",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/invoices/{invoice_id}/discard": {
       "post": {
         "description": "Record that a draft was deleted in sevDesk: `discarded`, and its lessons are open again.\n\nOnly after sevDesk answers that the draft does not exist. A draft that still exists, and any invoice that is no\ndraft - an issued one, whatever sevDesk says - are `invoice_state`; a sevDesk read that fails is\n`sevdesk_unavailable`. Neither changes a charge.",
@@ -13070,7 +13314,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}/mark-cancelled": {
       "post": {
-        "description": "Record that an issued invoice was cancelled in sevDesk (Storno): `cancelled`, and its lessons are open again.\n\nOnly when the invoices of the sevDesk contact frozen on the invoice, read whole, hold exactly one cancellation\n(`SR`) that names the invoice as its origin and whose sum is the invoice's sum negated, to the cent. A partial\ncancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less\nthan it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges\nchange.",
+        "description": "Record that an issued invoice was cancelled in sevDesk (Storno): `cancelled`, and its lessons are open again.\n\nOnly when the invoices of the sevDesk contact frozen on the invoice, read whole, hold exactly one cancellation\n(`SR`) that names the invoice as its origin and whose sum is the invoice's sum negated, to the cent. A partial\ncancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less\nthan it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges\nchange. A cancelled top-up's credit is voided; on a closed account, which stays at balance 0, that is\n`prepaid_account_closed` and changes nothing.",
         "operationId": "billing_mark_invoice_cancelled",
         "parameters": [
           {
@@ -13169,6 +13413,12 @@
                       "code": "invoice_state",
                       "detail": "The invoice's state does not allow this action"
                     }
+                  },
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
+                    }
                   }
                 },
                 "schema": {
@@ -13176,7 +13426,7 @@
                 }
               }
             },
-            "description": "The invoice's state does not allow this action"
+            "description": "The invoice's state does not allow this action / The credit account is closed"
           },
           "422": {
             "content": {
@@ -13420,7 +13670,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}/refresh": {
       "post": {
-        "description": "Read a draft or an issued invoice from sevDesk: its status, number, positions, sums and payment state.\n\nA draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,\nthe day it was paid, the due day and when it was sent are stored, and the display state follows from them.\n`drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is\ncleared when they agree again. An invoice sevDesk does not know - a draft deleted there, which `discard` then\nrecords - is flagged `sevdesk_missing` and keeps everything else as last read, with empty `differences`; the next\nsuccessful read clears the flag. A refresh never changes a lesson's charge, and the scheduled refresh does exactly\nthe same once a day. An invoice without a sevDesk draft is `invoice_state`; a sevDesk read that fails is\n`sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the invoice date, the gross\nsum or the paid amount, or reports a paid amount below 0 or a payment term that is no whole number of days; a\ndraft's such read stores no payment state and answers as usual.",
+        "description": "Read a draft or an issued invoice from sevDesk: its status, number, positions, sums and payment state.\n\nA draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,\nthe day it was paid, the due day and when it was sent are stored, and the display state follows from them.\n`drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is\ncleared when they agree again. An invoice sevDesk does not know - a draft deleted there, which `discard` then\nrecords - is flagged `sevdesk_missing` and keeps everything else as last read, with empty `differences`; the next\nsuccessful read clears the flag. A refresh never changes a lesson's charge, and the scheduled refresh does exactly\nthe same once a day.\n\nA top-up sevDesk reports issued gets its credit: one entry on its account with sevDesk's gross sum and invoice\ndate, posted once - a second refresh posts nothing. Its `drift` stays `false`, whatever its positions:\n`sevdesk_amount_differs` shows when sevDesk's sum and the credit differ later, or when its account closed before\nthe issue and it got none. An invoice without a sevDesk draft is `invoice_state`; a sevDesk read that fails is\n`sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the invoice date, the gross\nsum or the paid amount, or reports a paid amount below 0 or a payment term that is no whole number of days; a\ndraft's such read stores no payment state and answers as usual.",
         "operationId": "billing_refresh_invoice",
         "parameters": [
           {
@@ -15926,7 +16176,7 @@
     },
     "/api/v1/billing/prepaid-accounts": {
       "get": {
-        "description": "List credit accounts, newest `opened_on` first, each with its balance at the time of the request and the\nstudents its payer pays for.",
+        "description": "List credit accounts, newest `opened_on` first, each with its balance at the time of the request, the students\nits payer pays for, `topup_pending` and `low_credit`. The filter `low_credit` selects the item's own flag, so the\ntwo cannot disagree.",
         "operationId": "billing_list_prepaid_accounts",
         "parameters": [
           {
@@ -15974,6 +16224,24 @@
               ],
               "description": "Only the accounts of this payer's party, closed ones included.",
               "title": "Payer Id"
+            }
+          },
+          {
+            "description": "Only the accounts whose `low_credit` is this value - `true`: those to remind of a top-up. The filter selects the item's own flag.",
+            "in": "query",
+            "name": "low_credit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the accounts whose `low_credit` is this value - `true`: those to remind of a top-up. The filter selects the item's own flag.",
+              "title": "Low Credit"
             }
           }
         ],
@@ -16221,7 +16489,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}": {
       "get": {
-        "description": "Read a credit account with its balance at the time of the request and the students its payer pays for.",
+        "description": "Read a credit account with its balance at the time of the request, the students its payer pays for,\n`topup_pending` and `low_credit`.",
         "operationId": "billing_get_prepaid_account",
         "parameters": [
           {
@@ -16489,7 +16757,7 @@
     },
     "/api/v1/billing/prepaid-accounts/{account_id}/close": {
       "post": {
-        "description": "Close a credit account at balance 0. While a lesson after today in `Europe/Berlin` is charged to it, the close\nis `prepaid_account_charged_ahead`: untick the lesson, or wait for its day. Any balance other than 0 is\n`prepaid_account_not_settled`: settle it with an adjustment or, a minus, with a top-up. `closed_on` becomes today -\ntomorrow if a lesson of today is charged - or the day the account opens, if that is later. From then on the\npayer's lessons go to the invoice, those found later inside the closed window included, and a new account may open\non or after `closed_on`. A closed account is answered as it is.",
+        "description": "Close a credit account at balance 0. While a lesson after today in `Europe/Berlin` is charged to it, the close\nis `prepaid_account_charged_ahead`: untick the lesson, or wait for its day. While a top-up of it is `pending`,\n`created` or `unknown`, it is `prepaid_account_topup_outstanding`: issue it in sevDesk and refresh it, discard it,\nor reconcile it; an issued, cancelled, failed or discarded one never blocks. Any balance other than 0 is\n`prepaid_account_not_settled`: settle it with an adjustment or, a minus, with a top-up. `closed_on` becomes today -\ntomorrow if a lesson of today is charged - or the day the account opens, if that is later. From then on the\npayer's lessons go to the invoice, those found later inside the closed window included, and a new account may open\non or after `closed_on`. A closed account is answered as it is.",
         "operationId": "billing_close_prepaid_account",
         "parameters": [
           {
@@ -16594,6 +16862,12 @@
                       "code": "prepaid_account_not_settled",
                       "detail": "A credit account closes only at balance 0"
                     }
+                  },
+                  "prepaid_account_topup_outstanding": {
+                    "value": {
+                      "code": "prepaid_account_topup_outstanding",
+                      "detail": "A top-up of the credit account is still outstanding"
+                    }
                   }
                 },
                 "schema": {
@@ -16601,7 +16875,7 @@
                 }
               }
             },
-            "description": "A lesson after today is charged to the credit account / A credit account closes only at balance 0"
+            "description": "A lesson after today is charged to the credit account / A top-up of the credit account is still outstanding / A credit account closes only at balance 0"
           },
           "422": {
             "content": {

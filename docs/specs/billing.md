@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) and SF6-3 (the payment state: `payment_state.py`, the invoice columns of revision `0032_billing_invoice_payment`, `display_state`, `paid_cents`, `open_cents` and `due_on` on every invoice response) and SF6-4 (the invoice list: `view`, `q` and `payer_id` on `GET /invoices`, `GET /invoices/summary`, the detail's positions and history, reconcile's candidates; `words_match` and `party_ids_matching` in `app/services/crm/names.py`; no migration) and SFP-1c (the statement in `statement.py`, adjustments and their void, the close in `prepaid.py`; `ck_prepaid_account_window`, revision `0033_billing_prepaid_close`; `just billing-backfill` opens credit accounts) and SF6-5 (the scheduled refresh: `billing.refresh_invoices`, `refresh_invoices_job` in `jobs.py`, the invoice columns `sevdesk_missing` and `refresh_attempted_at` of revision `0034_billing_invoice_refresh`, `sevdesk_missing` in `attention`, ADR 0013 accepted; the refresh route's `404` now flags instead of answering `invoice_state`; `HANDLER_TIMEOUT` moved to `app/services/jobs/handler.py`) and SFP-2a (top-up invoices: `topups.py`, `build_topup` and `rate_on` in `builder.py`, `invoice.kind` and `invoice.prepaid_account_id` and `billing.topup_position` of revision `0035_billing_topup`, the routes `POST /prepaid-accounts/{account_id}/topups/preview` and `.../topups`, `kind`, `prepaid_account_id` and `topup_minutes` on every invoice response and the list's filter `kind`; `refuse_unsendable`, `save_draft` and `store_outcome` in `invoice_create.py` and `read_parts` and `first_names` in `preview.py` are shared with the top-up's create and preview, and `prepaid.py`'s `_hold` is `hold_accounts`) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open; the golden top-ups await #472's sign-off. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) and SF6-3 (the payment state: `payment_state.py`, the invoice columns of revision `0032_billing_invoice_payment`, `display_state`, `paid_cents`, `open_cents` and `due_on` on every invoice response) and SF6-4 (the invoice list: `view`, `q` and `payer_id` on `GET /invoices`, `GET /invoices/summary`, the detail's positions and history, reconcile's candidates; `words_match` and `party_ids_matching` in `app/services/crm/names.py`; no migration) and SFP-1c (the statement in `statement.py`, adjustments and their void, the close in `prepaid.py`; `ck_prepaid_account_window`, revision `0033_billing_prepaid_close`; `just billing-backfill` opens credit accounts) and SF6-5 (the scheduled refresh: `billing.refresh_invoices`, `refresh_invoices_job` in `jobs.py`, the invoice columns `sevdesk_missing` and `refresh_attempted_at` of revision `0034_billing_invoice_refresh`, `sevdesk_missing` in `attention`, ADR 0013 accepted; the refresh route's `404` now flags instead of answering `invoice_state`; `HANDLER_TIMEOUT` moved to `app/services/jobs/handler.py`) and SFP-2a (top-up invoices: `topups.py`, `build_topup` and `rate_on` in `builder.py`, `invoice.kind` and `invoice.prepaid_account_id` and `billing.topup_position` of revision `0035_billing_topup`, the routes `POST /prepaid-accounts/{account_id}/topups/preview` and `.../topups`, `kind`, `prepaid_account_id` and `topup_minutes` on every invoice response and the list's filter `kind`; `refuse_unsendable`, `save_draft` and `store_outcome` in `invoice_create.py` and `read_parts` and `first_names` in `preview.py` are shared with the top-up's create and preview, and `prepaid.py`'s `_hold` is `hold_accounts`) and SFP-2b (credit at issue: `post_topup_credit`, `rebook_topup_credit` and `void_topup_credit` in `prepaid.py`, `accept_sevdesk_amount` in `invoice_actions.py` and the route `POST /invoices/{invoice_id}/accept-sevdesk-amount`, `sevdesk_amount_differs` and `unpaid_over_14_days` on every invoice response, `topup_pending`, `low_credit` and the filter `low_credit` on the account read, the statement's payment badge; `paid_students` in `app/services/crm/payers.py` is the one rule of `students_paid_by`; no migration) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open; the golden top-ups await #472's sign-off. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -1349,15 +1349,19 @@ billing services translate them; no endpoint catches one.
   (decision E) is flagged (`low_credit`), unless a top-up is pending (`topup_pending`) ([M11](#for-the-maintainer)).
   No threshold is stored.
 - **Closing** needs balance 0, checked under `FOR UPDATE`. A minus is settled by a remainder top-up first
-  ([M6](#for-the-maintainer)): positions in quarter hours at each child's rate. If no such positions add up to the
-  minus exactly, the close is refused and its answer shows it instead of rounding, and the maintainer settles the
-  minus with an `adjustment` (_amended 2026-12-09: was "the helper blocks"_). After closing, lessons on or after
-  `closed_on` - and lessons found later inside a closed window - go to the normal invoice. A close is
-  `prepaid_account_charged_ahead` while an active charge on the account lies on a lesson day after today in
-  `Europe/Berlin`: the maintainer unticks the lesson or waits for its day (decided 2026-12-21). It is asked before the
-  balance, which the untick changes. That no top-up draft and no unresolved creation is outstanding joins the
-  conditions with the top-ups (#477). `closed_on` is the Berlin day of the close, the day after it if a lesson of that
-  day is charged, or the day the account opens, if that is later; a close of a closed account answers it as it is.
+  ([M6](#for-the-maintainer)): positions in quarter hours at each child's rate. If no such positions add up to the minus
+  exactly, the close is refused and its answer shows it instead of rounding, and the maintainer settles the minus with
+  an `adjustment` (_amended 2026-12-09: was "the helper blocks"_). After closing, lessons on or after `closed_on` - and
+  lessons found later inside a closed window - go to the normal invoice. A close is `prepaid_account_charged_ahead`
+  while an active charge on the account lies on a lesson day after today in `Europe/Berlin`: the maintainer unticks the
+  lesson or waits for its day (decided 2026-12-21). It is asked before the balance, which the untick changes. While a
+  top-up of the account is `pending`, `created` or `unknown` - a draft in sevDesk or an unresolved creation - a close is
+  `prepaid_account_topup_outstanding` (decided 2026-12-21), asked before the balance, which the credit changes. An
+  `issued`, `cancelled`, `failed` or `discarded` top-up never blocks: its credit is posted in the transaction that marks
+  it `issued`. Should sevDesk issue a top-up after the close all the same, no balance changes and the top-up shows
+  `sevdesk_amount_differs` for the maintainer's review. `closed_on` is the Berlin day of the close, the day after it if
+  a lesson of that day is charged, or the day the account opens, if that is later; a close of a closed account answers
+  it as it is.
 - **A lesson the maintainer cancels** is not charged and nothing is paid back: the credit stays (decision M).
   Refunds, reopening an account and closing with credit left are v1.1.
 
@@ -1713,7 +1717,7 @@ Target shape, under `/api/v1/billing`, tag `billing`. R is `billing:read`, W is 
 | `GET /prepaid-accounts/{account_id}/statement` | R | SFP-1c | The statement in sections. |
 | `POST /prepaid-accounts/{account_id}/entries` | W | SFP-1c | An adjustment with its note. |
 | `POST /prepaid-accounts/{account_id}/entries/{entry_id}/void` | W | SFP-1c | Voids an adjustment. |
-| `POST /prepaid-accounts/{account_id}/close` | W | SFP-1c | Closes at balance 0. |
+| `POST /prepaid-accounts/{account_id}/close` | W | SFP-1c, SFP-2b | Closes at balance 0, with no lesson charged ahead and no top-up outstanding. |
 | `POST /prepaid-accounts/{account_id}/topups/preview` | R | SFP-2a | The planned top-up invoice for `positions` in minutes per child and subject, or the composition of the last top-up in whole hours. |
 | `POST /prepaid-accounts/{account_id}/topups` | W | SFP-2a | Creates the top-up draft on the invoice path. |
 | `POST /invoices/{invoice_id}/accept-sevdesk-amount` | W | SFP-2b | Reads the top-up from sevDesk, then rebooks its credit with the sum read if it differs. |
@@ -1736,7 +1740,7 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 | Category | Classes |
 |---|---|
 | `NotFoundError` (404) | `LessonNotFoundError`, `RateNotFoundError`, `CalendarEventNotFoundError`, `CalendarAliasNotFoundError`, `InvoiceNotFoundError`, `PrepaidAccountNotFoundError`, `PrepaidEntryNotFoundError`, `InvoiceNotPayableError` |
-| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PayerBilledByHandError` (SFP-1a), `InvoiceReconcileTooEarlyError` (SF6-2), `PrepaidAccountAlreadyOpenError`, `PrepaidAccountChargedAheadError` (SFP-1c), `PrepaidAccountClosedError` (SFP-1b), `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidEntryAlreadyVoidedError` |
+| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PayerBilledByHandError` (SFP-1a), `InvoiceReconcileTooEarlyError` (SF6-2), `PrepaidAccountAlreadyOpenError`, `PrepaidAccountChargedAheadError` (SFP-1c), `PrepaidAccountClosedError` (SFP-1b), `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidAccountTopupOutstandingError` (SFP-2b), `PrepaidEntryAlreadyVoidedError` |
 | `DomainValidationError` (422) | `DeferralNotAfterTodayError` (SF5-6), `SevdeskInvoiceNotRecordableError` (SF6-9, M19), `UnknownStudentError`, `RateNotQuarterHourError`, `LessonNotBillableError`, `CalendarEventNotAssignableError`, `MixedPayersError`, `InvoiceBlockedError`, `PrepaidEntryNotVoidableError`, `TopupAmountOutOfRangeError` |
 | `UpstreamError` (502; PD6) | `SevdeskUnavailableError`, `SevdeskRefusedError`, `CalendarUnavailableError` |
 
@@ -2772,27 +2776,48 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
   [Invoice states](#invoice-states), [The invoice list](#the-invoice-list); _amended 2026-12-10_).
 - _Tests that change:_ the refresh tests of SF6-2 gain the top-up cases; the list tests of SF6-4 gain the top-up's
   `attention`.
+- _Built (2026-12-17):_ `post_topup_credit`, `rebook_topup_credit` and `void_topup_credit` in `prepaid.py`;
+  `accept_sevdesk_amount` and `_store_read` in `invoice_actions.py`, which `refresh_invoice` shares - it takes the
+  principal of the credit, the job's `billing.refresh_invoices`; `amount_differs_expression` and
+  `unpaid_too_long_expression` in `payment_state.py`, `PaymentRead.invoice_on`; `topup_pending` and `low_credit` in
+  `prepaid.py` over `paid_students` (`app/services/crm/payers.py`); the statement's top-up row carries
+  `invoice_display_state` (the payment badge) and `unpaid_over_14_days`. No column: `sevdesk_amount_differs`,
+  `topup_pending`, `low_credit` and the 14-day flag are derived; the flag counts from the active credit's
+  `effective_on` - sevDesk's invoice date -, else from the draft's `invoice_date`. A refresh posts only on a read that
+  shows the top-up issued too: one reset to a draft in sevDesk posts nothing. Proposed in the slice's PR:
+  `sevdesk_amount_differs` compares the active credit with `sevdesk_gross_cents`, the sum the credit is posted with
+  (§ 19 makes it equal to `sevdesk_total_cents`), and a top-up without an active credit shows it too; a gross sum of 0 or
+  below posts nothing at a refresh and is `invoice_state` for `accept-sevdesk-amount` (the PR's open Decide). Decided
+  2026-12-21: a refresh on a closed account posts nothing and flags the top-up; `accept-sevdesk-amount` and
+  `mark-cancelled` that would change a closed account's balance are `prepaid_account_closed`; the close is
+  `prepaid_account_topup_outstanding` while a top-up is outstanding (`UNCREDITED_STATES`, the rule `topup_pending`
+  shows).
 - _Tests:_ BIL-32, BIL-33 (if it lands after SF6-5, M23), BIL-42, BIL-43.
 - _Acceptance criteria:_
-  - [ ] A refresh that sees status >= 200 posts one `topup` entry with sevDesk's gross sum and the invoice date; a
+  - [x] A refresh that sees status >= 200 posts one `topup` entry with sevDesk's gross sum and the invoice date; a
         second refresh posts nothing.
-  - [ ] A sum that is not a euro amount with at most two decimals posts nothing and warns.
-  - [ ] A `404`, a `401` and a `5xx` change no entry.
-  - [ ] A changed amount after issue sets `sevdesk_amount_differs`; only `accept-sevdesk-amount` rebooks, and only
+  - [x] A sum that is not a euro amount with at most two decimals posts nothing and warns. _The read itself fails to
+        parse (`Money`): the refresh is `sevdesk_unavailable`, stores nothing and logs it._
+  - [x] A `404`, a `401` and a `5xx` change no entry.
+  - [x] A changed amount after issue sets `sevdesk_amount_differs`; only `accept-sevdesk-amount` rebooks, and only
         with the sum its own read shows; the same sum changes nothing; a read that fails changes nothing and is
         `502`; two calls at once leave one active credit; after `accept-sevdesk-amount` the top-up leaves
         `attention`.
-  - [ ] The refresh of an issued top-up sets `drift` to false although its positions or its sum differ, a draft's
+  - [x] The refresh of an issued top-up sets `drift` to false although its positions or its sum differ, a draft's
         mark included; after `accept-sevdesk-amount` its list item carries neither `drift` nor
         `sevdesk_amount_differs` (_added 2026-12-10_).
-  - [ ] `mark-cancelled` on a top-up voids its credit.
-  - [ ] Status 750 and 1000 show as a field; a top-up unpaid for more than 14 days is flagged; a balance of
-        one hour or less at the highest rate valid today among the account's children is flagged unless a top-up
-        is pending; a closed account is never flagged; the `low_credit` filter returns exactly the flagged accounts.
-  - [ ] If SF6-5 landed first (M23): a run of the scheduled refresh that sees a top-up issued posts its credit
+  - [x] `mark-cancelled` on a top-up voids its credit.
+  - [x] A close is `prepaid_account_topup_outstanding` while a top-up is `pending`, `created` or `unknown`, a create or
+        a credit racing it included; issued, cancelled, failed and discarded top-ups do not block it; a rebook or a void
+        of a closed account's credit is `prepaid_account_closed` (_decided 2026-12-21_).
+  - [x] Status 750 and 1000 show as a field (the statement's `invoice_display_state`: `paid`, `partly_paid`); a
+        top-up unpaid for more than 14 days is flagged; a balance of one hour or less at the highest rate valid today
+        among the account's children is flagged unless a top-up is pending; a closed account is never flagged; the
+        `low_credit` filter returns exactly the flagged accounts.
+  - [x] If SF6-5 landed first (M23): a run of the scheduled refresh that sees a top-up issued posts its credit
         once, a second run posts nothing, and no run voids an entry; with the job's refresh skipping the credit, a
         named test fails.
-  - [ ] Mutation probe: with `accept-sevdesk-amount` rebooking the stored sum without reading sevDesk, a named test
+  - [x] Mutation probe: with `accept-sevdesk-amount` rebooking the stored sum without reading sevDesk, a named test
         fails.
 
 #### Added 2026-12-09: the admin's goal 1
@@ -3267,9 +3292,9 @@ slice and SFP-2b lands second proves it (BIL-33), with a mutation probe._
   - [x] The ADR exists, amends ADR 0010 point 4 for scheduled sevDesk reads only, records decision AM (M24), says
         that the daily `REFRESH_AT` is the due time of a successor the handler stores - no schedule in the queue
         (ADR 0011 point 1) - and the index lists it. _ADR 0013, accepted by the maintainer on 2026-12-21._
-  - [ ] Once SFP-2b exists - in whichever of the two lands second (M23): a run that sees a top-up issued posts its
-        credit once, a second run posts nothing, and no run voids an entry; with the job's refresh skipping the
-        credit, a named test fails. _Not this slice's: SFP-2b is not built, so SFP-2b proves it._
+  - [x] Once SFP-2b exists - in whichever of the two lands second (M23): a run that sees a top-up issued posts its
+        credit once, a second run posts nothing, and no run voids an entry; with the job's refresh skipping the credit,
+        a named test fails. _Proved by SFP-2b, which landed second._
   - [x] Mutation probe: with the job calling reconcile on an `unknown` invoice, a named test fails.
 
 **SF6-6 - Dunning level.** _Needs SF6-3 and SP-SD2 (Q25)._
@@ -3513,6 +3538,7 @@ slice that needs one does not start before its answer is here.
 | Q29 | Does a `PATCH` of `categories` on an occurrence of a series through the app's grant make it an exception carrying `Abgesagt`, and keep the other occurrences as they are? | SP-CAL2 | The release of SF2-7's write |
 | Q30 | Does the location's Exchange grant (ADR 0011 point 5) cover a write to the lesson calendar of `GRAPH__MAILBOX`? | SP-CAL2 | The release of SF2-7's write |
 | Q31 | What do `invoiceDate` and `timeToPay` read on an invoice the knotum API created (`timeToPay` 14) after the old editor's issue and after the API's send? Every issued invoice of SP-SD's run reads `timeToPay` `null`. | SP-SD2, S26 and S30 | none (SF6-3 falls back to 14 days, decision L; a different answer changes `due_on`'s source) |
+| Q32 | Does an invoice read carry its `currency`, and what does a top-up switched to another currency in sevDesk read? The recorded fixtures scrub `currency`, so the refresh reads none and credits a top-up's gross sum as euro cents. _Added 2026-12-17 by SFP-2b's review._ | A new recording on the trial | none (until then a top-up is issued in euro only; a different answer adds a currency check before the credit) |
 
 ### Before SF-PAY's release
 

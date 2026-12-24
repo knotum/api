@@ -1,5 +1,6 @@
-"""Credit accounts on Postgres (billing spec, SFP-1a, SFP-1b; BIL-42): opening one, its read with balance and
-students, the route `prepaid` of a lesson in its window, and the lessons charged to it. Every name is synthetic.
+"""Credit accounts on Postgres (billing spec, SFP-1a, SFP-1b, SFP-2b; BIL-42): opening one, its read with balance,
+students, `topup_pending` and `low_credit`, the route `prepaid` of a lesson in its window, and the lessons charged to
+it. Every name is synthetic.
 
 Entries and a closed account are written directly here: the close takes the Berlin day of the request, and these tests
 close on a day of their own. SFP-1c's routes are tested in `test_billing_prepaid_statement.py`.
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import (
     Invoice,
+    InvoiceKind,
     InvoiceState,
     Lesson,
     LessonCharge,
@@ -25,6 +27,7 @@ from app.core.db.models import (
     PrepaidAccount,
     PrepaidEntry,
     PrepaidEntryKind,
+    Rate,
 )
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
@@ -43,6 +46,8 @@ FIELDS = {
     "note",
     "balance_cents",
     "students",
+    "topup_pending",
+    "low_credit",
 }
 
 
@@ -513,3 +518,92 @@ async def test_a_charge_on_a_closed_account_is_frozen(
         assert (quote.status_code, quote.json()["code"]) == (409, refused)
     assert [(charge.amount_cents, charge.voided_at) for charge in charges] == [(3000, None)]
     assert balance == 0
+
+
+TODAY_RATE, FUTURE_RATE = date(2020, 1, 1), date(2999, 1, 1)
+
+
+@pytest.mark.parametrize(
+    ("balance", "rates", "pending", "closed", "flagged"),
+    [
+        (4000, [(3000, TODAY_RATE), (4000, TODAY_RATE)], False, False, True),
+        (4001, [(3000, TODAY_RATE), (4000, TODAY_RATE)], False, False, False),
+        (3000, [(8000, FUTURE_RATE)], False, False, True),
+        (3001, [], False, False, False),
+        (-500, [(3000, TODAY_RATE)], True, False, False),
+        (0, [(3000, TODAY_RATE)], False, True, False),
+    ],
+    ids=[
+        "one hour at the highest rate",
+        "a cent more",
+        "a rate from the future: the default",
+        "no student: the default",
+        "a top-up pending",
+        "closed",
+    ],
+)
+async def test_low_credit_is_one_hour_or_less_at_the_highest_rate_today_and_its_filter_agrees(
+    client: AsyncClient,
+    session: AsyncSession,
+    balance: int,
+    rates: list[tuple[int, date]],
+    pending: bool,
+    closed: bool,
+    flagged: bool,
+):
+    """BIL-42 (SFP-2b), M11: the balance against one hour at the highest rate valid today among the account's
+    students - the default of 3000 cents without one -, never while a top-up carries no credit yet, never on a closed
+    account; the filter returns exactly the flagged accounts."""
+    children = [await _student(session, f"Low {n}") for n in range(len(rates))]
+    session.add_all(
+        Rate(student_party_id=child, cents_per_hour=c, valid_from=d)
+        for child, (c, d) in zip(children, rates, strict=True)
+    )
+    payer = await _parent(session, "Low", *children)
+    account = PrepaidAccount(
+        payer_party_id=payer, opened_on=date(2026, 1, 1), closed_on=date(2026, 2, 1) if closed else None
+    )
+    session.add(account)
+    await session.flush()
+    if balance:
+        session.add(
+            PrepaidEntry(
+                prepaid_account_id=account.id,
+                kind=PrepaidEntryKind.ADJUSTMENT,
+                amount_cents=balance,
+                effective_on=date(2026, 1, 1),
+                note="Synthetic balance",
+                **BY,
+            )
+        )
+    if pending:
+        session.add(
+            Invoice(
+                payer_party_id=payer,
+                state=InvoiceState.CREATED,
+                kind=InvoiceKind.TOPUP,
+                prepaid_account_id=account.id,
+                sevdesk_contact_id="1",
+                invoice_date=date(2026, 1, 2),
+                delivery_from=date(2026, 1, 2),
+                head_text="Synthetic head",
+                foot_text="Synthetic foot",
+                total_cents=6000,
+                **BY,
+            )
+        )
+    await session.flush()
+
+    read = (await client.get(f"/prepaid-accounts/{account.id}")).json()
+    filtered = {
+        value: [
+            item["id"]
+            for item in (
+                await client.get("/prepaid-accounts", params={"payer_id": str(payer), "low_credit": value})
+            ).json()["items"]
+        ]
+        for value in ("true", "false")
+    }
+
+    assert (read["balance_cents"], read["topup_pending"], read["low_credit"]) == (balance, pending, flagged)
+    assert filtered == {"true": [str(account.id)] if flagged else [], "false": [] if flagged else [str(account.id)]}

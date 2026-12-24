@@ -82,9 +82,10 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   history), `payment_state.py` (what a refresh stores of the
   payment and the display state: `payment_read`, `display_state_expression`, `open_cents_expression`), `preview.py`
   (the invoice preview and `lesson_findings`), `invoice_create.py` (the create of a draft), `topups.py` (a credit
-  account's top-up: the preview, the proposal and the create), `invoice_actions.py` (reconcile, refresh, discard and
-  mark-cancelled), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
-  `open_prepaid_account`, the charges on them: `settle_prepaid`, `settle_account`, the adjustments and the close),
+  account's top-up: the preview, the proposal and the create), `invoice_actions.py` (reconcile, refresh, discard,
+  mark-cancelled and a top-up's `accept_sevdesk_amount`), `blocks.py` (the payer blocks, their state and summary),
+  `prepaid.py` (the credit accounts, `open_prepaid_account`, the charges on them: `settle_prepaid`, `settle_account`,
+  the adjustments, a top-up's credit and the close),
   `statement.py` (a credit account's statement), `sevdesk.py` (sevDesk for
   billing), `texts.py` (every family-visible German text), `money.py`, `berlin.py` and `builder.py` (the planned
   invoice; pure), `errors.py` (the error catalog). Imports only `app.core`, `app.integrations`, the CRM services,
@@ -516,7 +517,8 @@ payment page's client, in no role and never vouched.
   `created`, or `issued` and not `paid`, with no attempt since the last `REFRESH_AT`, never tried first, then by
   `refresh_attempted_at`. A `404` flags `sevdesk_missing`, any other failure of one invoice - a read that fails or cannot be stored - stores
   only the attempt, and the run goes on;
-  it never reconciles, discards, marks cancelled or voids (PD7). It stops taking invoices `REFRESH_TIME_LEFT` (3 min)
+  it never reconciles, discards, marks cancelled or voids (PD7). Like the route's refresh it posts an issued top-up's
+  credit once (M23), as the application named `billing.refresh_invoices`. It stops taking invoices `REFRESH_TIME_LEFT` (3 min)
   before `HANDLER_TIMEOUT` and, in its last transaction, records the run (`RefreshCounts`) in `billing.sync_state` and
   stores its successor under the fixed key `invoice-refresh`: at once while due invoices are left, else at the next
   `REFRESH_AT`, across a change of daylight saving time too - the queue keeps no schedule. Only a failed identity
@@ -611,10 +613,12 @@ payment page's client, in no role and never vouched.
   payer's and the students' names come from `display_names` in one statement, and `lesson_count` is a correlated count,
   so a page costs a fixed number of statements. The detail adds the charges as positions - voided ones included - and a
   history derived from stored columns only.
-- **Invoice actions.** `POST /billing/invoices/{invoice_id}/reconcile`, `.../refresh`, `.../discard` and
-  `.../mark-cancelled` (`invoice_actions.py`, `billing:write`) take the request's session: each locks the invoice row
+- **Invoice actions.** `POST /billing/invoices/{invoice_id}/reconcile`, `.../refresh`, `.../discard`,
+  `.../mark-cancelled` and `.../accept-sevdesk-amount` (`invoice_actions.py`, `billing:write`) take the request's
+  session: each locks the invoice row
   `FOR UPDATE` - so two actions, and the create's outcome, run one after the other - reads sevDesk under the lock and
-  decides in the request's transaction; none locks a lesson. A read that fails or is incomplete is
+  decides in the request's transaction; `accept-sevdesk-amount` alone reads sevDesk first and locks after its read,
+  then reads the row again. None locks a lesson. A read that fails or is incomplete is
   `sevdesk_unavailable` and changes nothing; an action that does not fit the state is `invoice_state` (`409`). Reconcile
   (`pending` or `unknown`) reads the invoices of the contact frozen on the invoice whole: candidates are `RE` invoices of any
   status no invoice row names, created by sevDesk at most `CANDIDATE_LEAD` (five minutes) before the row; one whose sum and
@@ -631,7 +635,7 @@ payment page's client, in no role and never vouched.
   `refresh_attempted_at`, a failed route read rolls back with the request. Discard (`created`) voids only after sevDesk's `404`;
   mark-cancelled (`issued`) only when the frozen contact's whole list holds exactly one `SR` whose `origin` is the
   invoice and whose `sumNet` negates the original's - the one action that changes an issued invoice's charges (money
-  rule 4).
+  rule 4), and a top-up's credit, which it voids (`void_topup_credit`; on a closed account `prepaid_account_closed`).
 - **Payer blocks and deferrals.** `GET /billing/billable-payers` (`list_payer_blocks` in `blocks.py`) groups the open
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so
@@ -658,7 +662,7 @@ payment page's client, in no role and never vouched.
   `FOR UPDATE` and refuses an `opened_on` before the last `closed_on`
   (`prepaid_account_starts_before_last_close`); `uq_prepaid_account_payer_open` decides a second open account
   (`prepaid_account_already_open`, translated from the index in a SAVEPOINT). `GET` lists them newest `opened_on`
-  first (filter `payer_id`) and reads one, `PATCH` changes the default top-up and the note; each read carries the
+  first (filters `payer_id` and `low_credit`) and reads one, `PATCH` changes the default top-up and the note; each read carries the
   balance (`balance_cents`: the active entries minus the active charges, summed in SQL) and the students
   `students_paid_by` answers for the payer, at a fixed number of statements per page. `prepaid_windows` in `payers.py`
   is what `route_lesson` reads: an open account's window from `opened_on` on; a closed account routes nothing. The
@@ -682,24 +686,24 @@ payment page's client, in no role and never vouched.
   `charged_lesson_ids`; a closed account charges nothing. A lesson charged to an account is not open: no list, block,
   preview or create takes it.
 - **Statement, adjustments and close.** `GET /billing/prepaid-accounts/{account_id}/statement` (`prepaid_statement` in
-  `statement.py`) reads an account's entries and charges in one SQL statement - a `UNION ALL` ordered by day (an
-  entry's `effective_on`, a charge's lesson's Berlin day), credits first, then `created_at` and `id`, with the running
-  balance as a window sum that counts no voided row - and cuts them into sections at each active top-up, with the
-  carry-over, the lessons per child and the remainder. The sections are cut from every row and the voided ones dropped
-  after unless `include_voided`, so both views have the same sections: voided rows alone before the first top-up lead
-  its section. The golden statements in
-  `tests/billing/scenarios/statements/` pin it. `POST .../entries` (`add_adjustment`) posts an adjustment with its note,
-  `POST .../entries/{entry_id}/void` (`void_adjustment`) voids one - only an adjustment: a top-up's credit or a lesson's
-  charge is `prepaid_entry_not_voidable`; both hold the account `FOR KEY SHARE` like a tick and refuse a closed account
-  (`prepaid_account_closed`). `POST .../close` (`close_prepaid_account`) takes the account `FOR UPDATE`, reads its
-  last charged lesson and its balance in statements of their own after it - a subquery in the locking statement would
-  read the snapshot from before the wait -, refuses a lesson charged after today (`prepaid_account_charged_ahead`), then
-  any balance but 0 (`prepaid_account_not_settled`), and sets `closed_on` to the Berlin day - the next one if a lesson
-  of today is charged - or to `opened_on`, if that is later; it locks no lesson and settles nothing, so it cannot
-  deadlock with a tick.
-  `ck_prepaid_account_window` holds `closed_on` on or after `opened_on`. `just billing-backfill` opens credit accounts
-  from its columns `prepaid_opened_on` and `default_topup_cents`, with no opening balance (decision U); the lessons
-  an opening charges it reports as a count (`prepaid_charges`, `count_unsettled` in a dry run).
+  `statement.py`) reads an account's entries and charges in one SQL statement - a `UNION ALL` ordered by day (an entry's
+  `effective_on`, a charge's lesson's Berlin day), credits first, then `created_at` and `id`, with the running balance
+  as a window sum that counts no voided row - and cuts them into sections at each active top-up, with the carry-over,
+  the lessons per child and the remainder. The sections are cut from every row and the voided ones dropped after unless
+  `include_voided`, so both views have the same sections: voided rows alone before the first top-up lead its section.
+  The golden statements in `tests/billing/scenarios/statements/` pin it. `POST .../entries` (`add_adjustment`) posts an
+  adjustment with its note, `POST .../entries/{entry_id}/void` (`void_adjustment`) voids one - only an adjustment: a
+  top-up's credit or a lesson's charge is `prepaid_entry_not_voidable`; both hold the account `FOR KEY SHARE` like a
+  tick and refuse a closed account (`prepaid_account_closed`). `POST .../close` (`close_prepaid_account`) takes the
+  account `FOR UPDATE`, reads its last charged lesson, its top-ups and its balance in statements of their own after it -
+  a subquery in the locking statement would read the snapshot from before the wait -, refuses a lesson charged after
+  today (`prepaid_account_charged_ahead`), then a top-up in state `pending`, `created` or `unknown`
+  (`prepaid_account_topup_outstanding`), then any balance but 0 (`prepaid_account_not_settled`), and sets `closed_on` to
+  the Berlin day - the next one if a lesson of today is charged - or to `opened_on`, if that is later; it locks no
+  lesson and settles nothing, so it cannot deadlock with a tick. `ck_prepaid_account_window` holds `closed_on` on or
+  after `opened_on`. `just billing-backfill` opens credit accounts from its columns `prepaid_opened_on` and
+  `default_topup_cents`, with no opening balance (decision U); the lessons an opening charges it reports as a count
+  (`prepaid_charges`, `count_unsettled` in a dry run).
 - **Top-ups.** A top-up is an invoice of kind `topup` naming its credit account (`invoice.kind`,
   `invoice.prepaid_account_id`, `ck_invoice_topup_account`); it bills no lesson, so its positions are frozen in
   `billing.topup_position`, one per child and subject. `POST /billing/prepaid-accounts/{account_id}/topups/preview`
@@ -720,6 +724,23 @@ payment page's client, in no role and never vouched.
   `topup_position` rows (`_sent_positions` in `invoice_actions.py`); the list carries `kind`, `prepaid_account_id` and
   `topup_minutes` and filters by `kind`, the detail answers the rows as positions. A position keeps its child from being
   deleted (`topup_position` in `EXTERNAL_LINKS`).
+- **Credit at issue.** A refresh - the route's or the job's - of an issued top-up whose read shows it issued too (a
+  top-up reset to a draft in sevDesk posts nothing) posts its credit in the same transaction (`post_topup_credit` in
+  `prepaid.py`): one `topup` entry with sevDesk's gross sum and its invoice date (`PaymentRead.invoice_on`), `ON
+  CONFLICT DO NOTHING` on `uq_prepaid_entry_invoice_active`, so a second refresh posts nothing; the account is held `FOR
+  KEY SHARE`, and a closed account or a sum of 0 or below posts nothing and warns. An issued top-up's refresh sets no
+  `drift` (`_store_read`): `sevdesk_amount_differs` (`amount_differs_expression` in `payment_state.py`: an issued top-up
+  whose active credit is not `sevdesk_gross_cents`, none included) takes its place in the item and in `attention`. `POST
+  /billing/invoices/{invoice_id}/accept-sevdesk-amount` (`accept_sevdesk_amount`) reads sevDesk first without a row
+  lock, then locks the invoice, stores the read as a refresh does and rebooks with the gross sum read
+  (`rebook_topup_credit`: void and post in one transaction; the same sum changes nothing; a closed account is
+  `prepaid_account_closed`, a sum of 0 or below `invoice_state`). An item's `unpaid_over_14_days`
+  (`unpaid_too_long_expression`) flags a top-up still owed more than 14 days after its invoice date - its active
+  credit's `effective_on`, sevDesk's, else the draft's; the statement's top-up row carries it and its invoice's display
+  state as the payment badge. The account read's `topup_pending` and `low_credit` (`topup_pending` and `low_credit` in
+  `prepaid.py`: open, no top-up pending, the balance at most the highest rate valid today among `paid_students`, the
+  CRM's one rule of `students_paid_by`, or the default rate) are SQL expressions the item and the filter `low_credit`
+  both select.
 - **Payment-request lookup.** `GET /billing/payment-requests/{invoice_number}` (`look_up_payment_request` in
   `payment_requests.py`) answers knotum Site's `/zahlung` with four fields: the number, `open` or `paid`, the open
   amount in cents and whether PayPal is `allowed`. A number off `INVOICE_NUMBER_PATTERN` is a `422` and reaches no
