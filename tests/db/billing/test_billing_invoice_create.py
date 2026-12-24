@@ -12,7 +12,7 @@ commit their data and remove it afterwards. sevDesk is a synthetic one behind ``
 import asyncio
 import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -93,15 +93,24 @@ def _saved() -> httpx.Response:
     return httpx.Response(answer["status"], json=answer["body"])
 
 
-def _read_back(fake: FakeSevdesk, *, sum_net: str, positions: list[str]) -> None:
-    """The read-back as recorded, with sevDesk's ``sumNet`` and one position per sum given."""
+type Sum = str | tuple[str, str]
+"""A sum as sevDesk reports it: gross and net alike, as without VAT - or the gross sum and the net one below it."""
+
+
+def _sums(amount: Sum) -> dict[str, str]:
+    gross, net = (amount, amount) if isinstance(amount, str) else amount
+    return {"sumNet": net, "sumGross": gross}
+
+
+def _read_back(fake: FakeSevdesk, *, total: Sum, positions: Sequence[Sum]) -> None:
+    """The read-back as recorded, with the invoice's sums and one position per sum given."""
     invoice = recorded("read-back-28")["response"]["body"]
-    invoice["objects"][0]["sumNet"] = sum_net
+    invoice["objects"][0] |= _sums(total)
     fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.Response(200, json=invoice))
     listing = recorded("read-back-29")["response"]["body"]
     position = listing["objects"][0]
     listing["objects"] = [
-        {**position, "id": str(int(position["id"]) + n), "sumNet": s} for n, s in enumerate(positions)
+        {**position, "id": str(int(position["id"]) + n)} | _sums(amount) for n, amount in enumerate(positions)
     ]
     fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}/getPositions", httpx.Response(200, json=listing))
 
@@ -157,7 +166,7 @@ def fake() -> FakeSevdesk:
     fake = FakeSevdesk()
     fake.on("GET", "/Part", page(recorded("discovery-07")["response"]["body"]["objects"]))
     fake.on("POST", SAVE, _saved())
-    _read_back(fake, sum_net="60", positions=["30", "30"])
+    _read_back(fake, total="60", positions=["30", "30"])
     return fake
 
 
@@ -381,7 +390,7 @@ async def test_two_creates_for_one_lesson_charge_it_once_and_the_other_is_lesson
 ):
     lesson_ids = family.lesson_ids[:1]
     fingerprint = (await api.post("/invoices/preview", json={"lesson_ids": lesson_ids})).json()["fingerprint"]
-    _read_back(fake, sum_net="30", positions=["30"])
+    _read_back(fake, total="30", positions=["30"])
 
     async with db.session() as holder:
         # Both creates pass the identity check and wait for the lesson the holder keeps locked ...
@@ -461,21 +470,25 @@ async def test_an_outdated_or_blocked_preview_stores_nothing_and_sends_nothing(
 
 
 @pytest.mark.parametrize(
-    ("sum_net", "positions", "drift"),
+    ("total", "positions", "drift"),
     [
         ("60", ["30", "30"], False),
         ("60.01", ["30", "30.01"], True),
         ("60", ["30", "29.99"], True),
         ("60.01", ["30", "30"], True),
+        (("71.40", "60"), ["30", "30"], True),
+        ("60", [("35.70", "30"), ("35.70", "30")], True),
         ("60", ["60"], True),
         ("60", ["30", "30", "0"], True),
         (None, [], True),
     ],
     ids=[
         "equal",
-        "sumNet and positions differ from the total",
-        "positions differ from the total and sumNet",
-        "sumNet differs from the positions and the total",
+        "sumGross and positions differ from the total",
+        "positions differ from the total and sumGross",
+        "sumGross differs from the positions and the total",
+        "VAT on the invoice: its net sum alone is the total",
+        "VAT on the positions: their net sum alone is the total",
         "a position fewer, the sums equal",
         "a position of 0 more, the sums equal",
         "read fails",
@@ -485,20 +498,22 @@ async def test_the_read_back_sum_equals_the_local_total_to_the_cent_or_sets_drif
     api: AsyncClient,
     fake: FakeSevdesk,
     family: Family,
-    sum_net: str | None,
-    positions: list[str],
+    total: Sum | None,
+    positions: list[Sum],
     drift: bool,
 ):
     """Money rule 10 (S19): a difference of one cent, another number of positions than the two submitted, or a
-    read-back that fails flags the draft; it stays `created`. The number alone shows a position of 0 cents lost."""
-    if sum_net is None:
+    read-back that fails flags the draft; it stays `created`. The number alone shows a position of 0 cents lost. The
+    sums are sevDesk's gross ones (#493), and the draft keeps the one read."""
+    if total is None:
         fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.ConnectError("synthetic: the read failed"))
     else:
-        _read_back(fake, sum_net=sum_net, positions=positions)
+        _read_back(fake, total=total, positions=positions)
 
     created = (await _create(api, family.lesson_ids)).json()
 
-    assert (created["state"], created["drift"]) == ("created", drift)
+    gross = None if total is None else int(Decimal(_sums(total)["sumGross"]) * 100)
+    assert (created["state"], created["drift"], created["sevdesk_total_cents"]) == ("created", drift, gross)
 
 
 async def test_a_dry_run_answers_the_planned_draft_and_stores_and_sends_nothing(
@@ -593,30 +608,31 @@ AGED = UNKNOWN_WINDOW + timedelta(minutes=1)
 """How long before a reconcile `_unknown` stores its invoice: past both windows."""
 
 
-def _draft(sevdesk_id: int, sum_net: str = "60", minutes_before: int = 0, **fields: Any) -> dict[str, Any]:
+def _draft(sevdesk_id: int, total: Sum = "60", minutes_before: int = 0, **fields: Any) -> dict[str, Any]:
     """An invoice of the frozen contact as sevDesk lists it (`deleted-read-187`), created ``minutes_before`` the
     invoice row `_unknown` stores."""
     created = (datetime.now(UTC) - AGED - timedelta(minutes=minutes_before)).isoformat()
     contact = {"id": CONTACT, "objectName": "Contact"}
     listed = recorded_object("deleted-read-187", 139163762)
-    return {**listed, "id": str(sevdesk_id), "contact": contact, "sumNet": sum_net, "create": created, **fields}
+    return {**listed, "id": str(sevdesk_id), "contact": contact, "create": created} | _sums(total) | fields
 
 
-def _cancellation(sevdesk_id: int, origin: int, sum_net: str) -> dict[str, Any]:
-    return _draft(sevdesk_id, sum_net, invoiceType="SR", status="1000", origin={"id": origin, "objectName": "Invoice"})
+def _cancellation(sevdesk_id: int, origin: int, total: Sum) -> dict[str, Any]:
+    return _draft(sevdesk_id, total, invoiceType="SR", status="1000", origin={"id": origin, "objectName": "Invoice"})
 
 
 def _listed(fake: FakeSevdesk, *invoices: dict[str, Any], total: int | None = None) -> None:
     fake.on("GET", "/Invoice", page(invoices, total))
 
 
-def _positions(fake: FakeSevdesk, sevdesk_id: int, positions: Sent) -> None:
-    """The draft's positions as `read-back-29` shows one, each with its quantity, price, sum and description."""
+def _positions(fake: FakeSevdesk, sevdesk_id: int, positions: Sent, vat: str = "0") -> None:
+    """The draft's positions as `read-back-29` shows one, each with its quantity, price, sums and description; ``vat``
+    is the rate its gross sum adds to its net one."""
     position = recorded("read-back-29")["response"]["body"]["objects"][0]
     reference = {"id": str(sevdesk_id), "objectName": "Invoice"}
     listing = [
         {**position, "id": str(sevdesk_id * 10 + n), "invoice": reference, "quantity": q, "price": p, "text": text}
-        | {"sumNet": str(Decimal(q) * Decimal(p))}
+        | _sums((str(Decimal(q) * Decimal(p) * (1 + Decimal(vat))), str(Decimal(q) * Decimal(p))))
         for n, (q, p, text) in enumerate(positions)
     ]
     fake.on("GET", f"/Invoice/{sevdesk_id}/getPositions", httpx.Response(200, json={"objects": listing}))
@@ -663,8 +679,8 @@ def _edited(sent: Sent) -> Sent:
     return [(sent[0][0], sent[0][1], "Montag, 3. November 2025 / 14:00 – 15:00"), *sent[1:]]
 
 
-def _drafts(*drafts: tuple[int, str, int], total: int | None = None, **positions: Callable[[Sent], Sent]) -> Setup:
-    """A listing of drafts - id, sum, minutes before the invoice row sevDesk created it - built when the test runs, and
+def _drafts(*drafts: tuple[int, Sum, int], total: int | None = None, **positions: Callable[[Sent], Sent]) -> Setup:
+    """A listing of drafts - id, sums, minutes before the invoice row sevDesk created it - built when the test runs, and
     the positions of the ones named (``d901=list``: as sent)."""
 
     def setup(fake: FakeSevdesk, sent: Sent) -> None:
@@ -683,6 +699,8 @@ def _unreadable(fake: FakeSevdesk, sent: Sent) -> None:
     ("setup", "status", "state", "active", "sevdesk_id", "candidates"),
     [
         (_drafts((901, "60", 0), d901=list), 200, "created", 2, "901", []),
+        (_drafts((901, ("60", "50.42"), 0), d901=list), 200, "created", 2, "901", []),
+        (_drafts((901, ("71.40", "60"), 0), d901=list), 200, "unknown", 2, None, [("901", 7140)]),
         (
             _drafts((901, "60", 0), (902, "60", 0), (903, "45", 0), d901=list, d902=_edited),
             200,
@@ -693,13 +711,22 @@ def _unreadable(fake: FakeSevdesk, sent: Sent) -> None:
         ),
         (_drafts((901, "60", 4), d901=list), 200, "created", 2, "901", []),
         (_drafts((901, "60", 6), d901=list), 200, "failed", 0, None, []),
-        (_drafts((901, "60", 0), (902, "60", 0), d901=list, d902=list), 200, "unknown", 2, None, ["901", "902"]),
-        (_drafts((901, "60", 0), d901=_edited), 200, "unknown", 2, None, ["901"]),
+        (
+            _drafts((901, "60", 0), (902, "60", 0), d901=list, d902=list),
+            200,
+            "unknown",
+            2,
+            None,
+            [("901", 6000), ("902", 6000)],
+        ),
+        (_drafts((901, "60", 0), d901=_edited), 200, "unknown", 2, None, [("901", 6000)]),
         (_drafts((901, "60", 0), total=3, d901=list), 502, "unknown", 2, None, None),
         (_unreadable, 502, "unknown", 2, None, None),
     ],
     ids=[
         "one match",
+        "one match by its gross sum, its net sum lower",
+        "a candidate whose net sum alone is the total",
         "one match among candidates that differ",
         "one match sevDesk created four minutes before the row",
         "no candidate: a draft six minutes older and a cancellation",
@@ -719,11 +746,11 @@ async def test_a_reconcile_binds_exactly_one_matching_draft_and_fails_only_on_a_
     state: str,
     active: int,
     sevdesk_id: str | None,
-    candidates: list[str] | None,
+    candidates: list[tuple[str, int]] | None,
 ):
-    """S20, money rule 8: a draft matches by its sum and its positions' quantity, price and description; only a whole
-    listing of the contact frozen on the invoice - not the payer's contact now - proves that none exists. An invoice
-    left undecided answers every candidate (SF6-4)."""
+    """S20, money rule 8: a draft matches by its gross sum (#493) and its positions' quantity, price and description;
+    only a whole listing of the contact frozen on the invoice - not the payer's contact now - proves that none exists.
+    An invoice left undecided answers every candidate with its gross sum (SF6-4)."""
     invoice = await _unknown(api, db, fake, family.lesson_ids)
     setup(fake, await _sent(db, invoice))
     await _relink(db, family)
@@ -733,9 +760,13 @@ async def test_a_reconcile_binds_exactly_one_matching_draft_and_fails_only_on_a_
     assert response.status_code == status, response.text
     assert _listing_contact(fake) == CONTACT
     assert await _stored(db, family.payer) == [(InvoiceState(state), 2, active)]
-    assert (await api.get(f"/invoices/{invoice}")).json()["sevdesk_invoice_id"] == sevdesk_id
+    stored = (await api.get(f"/invoices/{invoice}")).json()
+    assert (stored["sevdesk_invoice_id"], stored["sevdesk_total_cents"]) == (sevdesk_id, 6000 if sevdesk_id else None)
     answered = response.json().get("candidates")
-    assert (None if answered is None else [candidate["sevdesk_invoice_id"] for candidate in answered]) == candidates
+    seen = (
+        None if answered is None else [(item["sevdesk_invoice_id"], item["sevdesk_total_cents"]) for item in answered]
+    )
+    assert seen == candidates
 
 
 async def test_two_unknown_invoices_of_one_contact_each_bind_their_own_draft_by_its_descriptions(
@@ -811,14 +842,17 @@ async def test_an_invoice_is_reconciled_only_once_its_create_can_no_longer_wait_
     assert ("GET /Invoice" in fake.sent()[asked:]) == (status == 200)
 
 
-def _reads(status: str = "100", sum_net: str = "60", edit: Callable[[Sent], Sent] = list, **fields: Any) -> Setup:
-    """sevDesk's draft read (`read-back-28`) and its positions, as sent unless ``edit`` changes them."""
+def _reads(
+    status: str = "100", total: Sum = "60", edit: Callable[[Sent], Sent] = list, vat: str = "0", **fields: Any
+) -> Setup:
+    """sevDesk's draft read (`read-back-28`) and its positions, as sent unless ``edit`` changes them, at the rate
+    ``vat``."""
 
     def setup(fake: FakeSevdesk, sent: Sent) -> None:
         invoice = recorded("read-back-28")["response"]["body"]
-        invoice["objects"][0] |= {"status": status, "sumNet": sum_net, **fields}
+        invoice["objects"][0] |= {"status": status} | _sums(total) | fields
         fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.Response(200, json=invoice))
-        _positions(fake, SEVDESK_INVOICE, edit(sent))
+        _positions(fake, SEVDESK_INVOICE, edit(sent), vat)
 
     return setup
 
@@ -832,9 +866,11 @@ def _answer(answer: httpx.Response | Exception) -> Setup:
     [
         (_reads(), 200, "created", []),
         (_reads(status="200"), 200, "issued", []),
-        (_reads(sum_net="60.01"), 200, "created", ["sum"]),
+        (_reads(total="60.01"), 200, "created", ["sum"]),
+        (_reads(total=("71.40", "60")), 200, "created", ["sum"]),
+        (_reads(vat="0.19"), 200, "created", ["sum"]),
         (
-            _reads(sum_net="60.25", edit=lambda sent: [*sent, ("0.25", "1.00", "added")]),
+            _reads(total="60.25", edit=lambda sent: [*sent, ("0.25", "1.00", "added")]),
             200,
             "created",
             ["sum", "positions"],
@@ -850,6 +886,8 @@ def _answer(answer: httpx.Response | Exception) -> Setup:
         "as sent",
         "issued",
         "the sum differs",
+        "VAT on the invoice: its net sum alone is the total",
+        "VAT on the positions: their net sum alone is the total",
         "a position added",
         "a description edited",
         "404",
@@ -883,6 +921,8 @@ async def test_a_refresh_stores_what_sevdesk_reports_names_each_difference_and_n
     read = (await _read(db, invoice, date(2026, 11, 20))).invoice
     stored = status == 200 and differences is not None
     paid = (0, date(2026, 11, 25)) if stored else (None, None)
+    if stored:
+        assert read.sevdesk_total_cents == read.sevdesk_gross_cents
     assert (read.sevdesk_paid_cents, read.due_on, read.sevdesk_missing) == (*paid, status == 200 and not stored)
 
 
@@ -1051,7 +1091,7 @@ async def test_no_action_but_mark_cancelled_changes_an_issued_invoices_charges_o
     before = (await api.get(f"/invoices/{invoice}")).json()
     fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.Response(404, json={"error": {"message": "synthetic"}}))
     answers = [(await api.post(f"/invoices/{invoice}/{action}")).status_code for action in ("discard", "reconcile")]
-    _reads(status="1000", sum_net="45", edit=lambda sent: sent[:1])(fake, await _sent(db, invoice))
+    _reads(status="1000", total="45", edit=lambda sent: sent[:1])(fake, await _sent(db, invoice))
 
     refreshed = (await api.post(f"/invoices/{invoice}/refresh")).json()["invoice"]
 
@@ -1065,7 +1105,8 @@ async def test_no_action_but_mark_cancelled_changes_an_issued_invoices_charges_o
 @pytest.mark.parametrize(
     ("cancellations", "total", "status", "state", "active"),
     [
-        ([_cancellation(902, SEVDESK_INVOICE, "-60")], None, 200, "cancelled", 0),
+        ([_cancellation(902, SEVDESK_INVOICE, ("-60", "-50.42"))], None, 200, "cancelled", 0),
+        ([_cancellation(902, SEVDESK_INVOICE, "-50.42")], None, 409, "issued", 2),
         ([_cancellation(902, SEVDESK_INVOICE, "-30")], None, 409, "issued", 2),
         ([], None, 409, "issued", 2),
         (
@@ -1078,7 +1119,15 @@ async def test_no_action_but_mark_cancelled_changes_an_issued_invoices_charges_o
         ([_cancellation(902, 999, "-60")], None, 409, "issued", 2),
         ([_cancellation(902, SEVDESK_INVOICE, "-60")], 3, 502, "issued", 2),
     ],
-    ids=["one exact SR", "a partial SR", "no SR", "an exact SR beside a partial one", "another's SR", "incomplete"],
+    ids=[
+        "one exact SR",
+        "an SR that negates the net sum alone",
+        "a partial SR",
+        "no SR",
+        "an exact SR beside a partial one",
+        "another's SR",
+        "incomplete",
+    ],
 )
 async def test_mark_cancelled_voids_only_on_one_cancellation_that_negates_the_invoice_exactly(
     api: AsyncClient,
@@ -1092,9 +1141,9 @@ async def test_mark_cancelled_voids_only_on_one_cancellation_that_negates_the_in
     active: int,
 ):
     """S17, Q12: the frozen contact's whole list, read after relinking the payer; the original's status 1000 proves
-    nothing."""
+    nothing. The gross sums decide (#493): the original's net sum is below its gross one."""
     invoice = await _issued(api, db, family)
-    _listed(fake, _draft(SEVDESK_INVOICE, status="1000"), *cancellations, total=total)
+    _listed(fake, _draft(SEVDESK_INVOICE, ("60", "50.42"), status="1000"), *cancellations, total=total)
     await _relink(db, family)
 
     response = await api.post(f"/invoices/{invoice}/mark-cancelled")
@@ -1111,7 +1160,7 @@ async def test_mark_cancelled_voids_only_on_one_cancellation_that_negates_the_in
 async def account(db: Database, family: Family, fake: FakeSevdesk) -> AsyncIterator[uuid.UUID]:
     """The family's payer's committed credit account, and sevDesk's read-back of a top-up: 60.00 EUR on the one position
     `_topup` sends. Afterwards the account's top-ups and the account are removed."""
-    _read_back(fake, sum_net="60", positions=["60"])
+    _read_back(fake, total="60", positions=["60"])
     async with db.session() as setup:
         opened = PrepaidAccount(payer_party_id=family.payer, opened_on=date(2026, 1, 1))
         setup.add(opened)

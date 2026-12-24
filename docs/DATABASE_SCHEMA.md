@@ -429,7 +429,7 @@ total_cents INTEGER NOT NULL CHECK (total_cents >= 0)  -- ck_invoice_total_cents
 sevdesk_invoice_id TEXT NULL              -- uq_invoice_sevdesk_invoice_id
 sevdesk_number TEXT NULL                  -- final once issued
 sevdesk_status INTEGER NULL
-sevdesk_total_cents INTEGER NULL          -- the sum as sevDesk last reported it
+sevdesk_total_cents INTEGER NULL          -- sumGross as last read, by a create, a reconcile or a refresh
 drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's sum or its positions differ from what was sent; never on an
                                           --   issued top-up, whose active credit against sevdesk_gross_cents is
                                           --   the derived sevdesk_amount_differs (no column)
@@ -437,7 +437,8 @@ refreshed_at TIMESTAMPTZ NULL
 principal_type TEXT NOT NULL              -- who created it, as in auth.auth_audit_log
 principal_id TEXT NOT NULL
 sevdesk_paid_cents INTEGER NULL CHECK (sevdesk_paid_cents >= 0)  -- ck_invoice_sevdesk_paid_cents; paidAmount as last read
-sevdesk_gross_cents INTEGER NULL          -- sumGross as last read: the open amount counts from it
+sevdesk_gross_cents INTEGER NULL          -- sumGross of the payment state, stored by a refresh only: the open
+                                          --   amount counts from it
 sevdesk_pay_date DATE NULL                -- payDate as last read, a Berlin day
 due_on DATE NULL                          -- invoiceDate + timeToPay Berlin days as last read; + 14 while it reads null
 sevdesk_sent_at TIMESTAMPTZ NULL          -- sendDate as last read

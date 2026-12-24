@@ -1162,7 +1162,7 @@ class InvoiceResponse(ApiModel):
     total_cents: int
     """The sum of the invoice's positions as the knotum API sent them, in cents."""
     sevdesk_total_cents: int | None
-    """The sum sevDesk last reported (`sumNet`), in cents; `null` until read."""
+    """The gross sum sevDesk last reported (`sumGross`), in cents; `null` until read."""
     drift: bool
     """sevDesk's positions or sum differ from what was sent, or could not be read back to prove them equal: the
     maintainer checks the draft in sevDesk. Never on an issued top-up: `sevdesk_amount_differs` takes its place."""
@@ -1367,7 +1367,7 @@ class ReconcileCandidateResponse(ApiModel):
     sevdesk_number: str | None
     """sevDesk's invoice number; `null` when it has none."""
     sevdesk_total_cents: int | None
-    """Its sum (`sumNet`), in cents; `null` when sevDesk reports none."""
+    """Its gross sum (`sumGross`), in cents; `null` when sevDesk reports none."""
     sevdesk_created_at: AwareDatetime | None
     """When sevDesk created it; `null` when sevDesk reports no time."""
 
@@ -1406,9 +1406,9 @@ class InvoiceRefreshResponse(ApiModel):
     reports, `drift` set exactly when `differences` is not empty - or, when sevDesk does not know it, flagged
     `sevdesk_missing` with everything else as the last read left it."""
     differences: list[InvoiceDifference]
-    """What differs: `sum` - sevDesk's `sumNet` is not `total_cents`, or its positions' sums do not add up to it -
-    and `positions` - the positions differ from the lessons charged in number, quantity, price or description. Empty
-    when the draft is as it was sent."""
+    """What differs: `sum` - sevDesk's `sumGross` is not `total_cents`, or its positions' gross sums do not add up to
+    it - and `positions` - the positions differ from the lessons charged in number, quantity, price or description.
+    Empty when the draft is as it was sent."""
 
     @classmethod
     def from_model(cls, read: InvoiceRead, differences: Sequence[InvoiceDifference]) -> Self:

@@ -607,8 +607,8 @@ payment page's client, in no role and never vouched.
   outcome only on a row still `pending` - a saved draft that a row resolved meanwhile does not hold is logged as an
   error (`invoice_create_draft_unbound`): `failed`, its charges voided, for a `4xx` or a refusal before sending,
   `created` with the read-back for a `2xx`, else `unknown` with the charges kept. The read-back sets `drift` unless
-  sevDesk holds as many positions as were sent and its `sumNet`, the sum of its positions and the local total agree to
-  the cent; a read-back that fails sets it too. In `dry_run` the create answers `200` with the `PlannedDraft` - the
+  sevDesk holds as many positions as were sent and its `sumGross`, the gross sum of its positions and the local total agree
+  to the cent; a read-back that fails sets it too. In `dry_run` the create answers `200` with the `PlannedDraft` - the
   planned invoice and the request - and stores and sends nothing (PD10); a `201` carries the invoice's `Location`. `GET
   /billing/invoices`, `GET /billing/invoices/summary` and `GET /billing/invoices/{invoice_id}` (`invoices.py`,
   `billing:read`) read the stored invoices, newest invoice date first, then by creation and id. Every invoice response
@@ -632,15 +632,15 @@ payment page's client, in no role and never vouched.
   its charges, anything else leaves it and answers the candidates (`Reconciled`). A `pending` row younger than
   `RECONCILE_GRACE` - the transport's timeout for each of the create's `CREATE_CALLS` sevDesk calls, plus one minute -
   and an `unknown` row younger than `UNKNOWN_RECONCILE_GRACE` (15 minutes) are `invoice_reconcile_too_early`, both from
-  the row's insert on the database clock. Refresh (`created` or `issued`) stores status, number and `sumNet` and the payment
-  state (`payment_read`: `paidAmount`, `sumGross`, `payDate`, `due_on` as `invoiceDate` plus `timeToPay` Berlin days,
+  the row's insert on the database clock. Refresh (`created` or `issued`) stores status, number and `sumGross` and the
+  payment state (`payment_read`: `paidAmount`, `sumGross`, `payDate`, `due_on` as `invoiceDate` plus `timeToPay` Berlin days,
   plus 14 while it reads `null`, and `sendDate`; an issued invoice's read without date, gross sum or paid amount is
   `sevdesk_unavailable` and stores nothing, a draft's stores no payment state), turns a draft with status 200 or more
   `issued`, sets `drift` when the sum or the positions differ and answers the differences (`InvoiceDifference`); it
   never touches a charge, and a `404` stores only `sevdesk_missing`, which the next successful read clears; both move
   `refresh_attempted_at`, a failed route read rolls back with the request. Discard (`created`) voids only after sevDesk's `404`;
   mark-cancelled (`issued`) only when the frozen contact's whole list holds exactly one `SR` whose `origin` is the
-  invoice and whose `sumNet` negates the original's - the one action that changes an issued invoice's charges (money
+  invoice and whose `sumGross` negates the original's - the one action that changes an issued invoice's charges (money
   rule 4), and a top-up's credit, which it voids (`void_topup_credit`; on a closed account `prepaid_account_closed`).
 - **Payer blocks and deferrals.** `GET /billing/billable-payers` (`list_payer_blocks` in `blocks.py`) groups the open
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without

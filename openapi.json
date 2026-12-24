@@ -1919,7 +1919,7 @@
                 "type": "null"
               }
             ],
-            "description": "The sum sevDesk last reported (`sumNet`), in cents; `null` until read.",
+            "description": "The gross sum sevDesk last reported (`sumGross`), in cents; `null` until read.",
             "title": "Sevdesk Total Cents"
           },
           "state": {
@@ -2326,7 +2326,7 @@
         "description": "An invoice as a refresh read it from sevDesk, and what differs from what the knotum API sent.",
         "properties": {
           "differences": {
-            "description": "What differs: `sum` - sevDesk's `sumNet` is not `total_cents`, or its positions' sums do not add up to it -\nand `positions` - the positions differ from the lessons charged in number, quantity, price or description. Empty\nwhen the draft is as it was sent.",
+            "description": "What differs: `sum` - sevDesk's `sumGross` is not `total_cents`, or its positions' gross sums do not add up to\nit - and `positions` - the positions differ from the lessons charged in number, quantity, price or description.\nEmpty when the draft is as it was sent.",
             "items": {
               "$ref": "#/components/schemas/InvoiceDifference"
             },
@@ -2587,7 +2587,7 @@
                 "type": "null"
               }
             ],
-            "description": "The sum sevDesk last reported (`sumNet`), in cents; `null` until read.",
+            "description": "The gross sum sevDesk last reported (`sumGross`), in cents; `null` until read.",
             "title": "Sevdesk Total Cents"
           },
           "state": {
@@ -6398,7 +6398,7 @@
                 "type": "null"
               }
             ],
-            "description": "Its sum (`sumNet`), in cents; `null` when sevDesk reports none.",
+            "description": "Its gross sum (`sumGross`), in cents; `null` when sevDesk reports none.",
             "title": "Sevdesk Total Cents"
           }
         },
