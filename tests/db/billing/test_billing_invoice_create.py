@@ -833,7 +833,7 @@ def _answer(answer: httpx.Response | Exception) -> Setup:
             ["sum", "positions"],
         ),
         (_reads(edit=_edited), 200, "created", ["positions"]),
-        (_answer(httpx.Response(404, json={"error": {"message": "synthetic"}})), 409, "created", None),
+        (_answer(httpx.Response(404, json={"error": {"message": "synthetic"}})), 200, "created", None),
         (_answer(httpx.Response(401, json={"message": "synthetic"})), 502, "created", None),
         (_answer(httpx.Response(500, json={"error": {"message": "synthetic"}})), 502, "created", None),
         (_reads(status="200", sumGross=None), 502, "created", None),
@@ -863,7 +863,7 @@ async def test_a_refresh_stores_what_sevdesk_reports_names_each_difference_and_n
     differences: list[str] | None,
 ):
     """S16, PD7: `drift` is set exactly when sevDesk's sum or positions differ from what was sent; a read that fails
-    or does not parse - its payment state included - stores nothing."""
+    or does not parse - its payment state included - stores nothing; a `404` stores only `sevdesk_missing` (SF6-5)."""
     invoice = (await _create(api, family.lesson_ids)).json()["id"]
     setup(fake, await _sent(db, invoice))
 
@@ -874,8 +874,9 @@ async def test_a_refresh_stores_what_sevdesk_reports_names_each_difference_and_n
         assert (response.json()["differences"], response.json()["invoice"]["drift"]) == (differences, bool(differences))
     assert await _stored(db, family.payer) == [(InvoiceState(state), 2, 2)]
     read = (await _read(db, invoice, date(2026, 11, 20))).invoice
-    paid = (0, date(2026, 11, 25)) if status == 200 else (None, None)
-    assert (read.sevdesk_paid_cents, read.due_on) == paid
+    stored = status == 200 and differences is not None
+    paid = (0, date(2026, 11, 25)) if stored else (None, None)
+    assert (read.sevdesk_paid_cents, read.due_on, read.sevdesk_missing) == (*paid, status == 200 and not stored)
 
 
 async def _read(db: Database, invoice_id: str, day: date) -> invoices.InvoiceRead:

@@ -15,5 +15,6 @@ async def get_sync_status(session: DBSession) -> SyncStatusResponse:
     ran, the failing run's code and the last success's counts. A source that never ran answers `null` times.
 
     The calendar import runs by itself every 15 minutes; a successful `POST /calendar/import` counts too, a failing
-    one changes nothing here."""
+    one changes nothing here. The invoice refresh runs by itself once a day at 09:00 Berlin; the refresh route
+    changes nothing here."""
     return SyncStatusResponse.from_model(await sync_state_service.sync_status(session))

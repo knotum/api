@@ -22,6 +22,8 @@ class SyncFailure(StrEnum):
 
     # Stored and answered as spelled here, so renaming an error class changes neither; a source adds its own line.
     CALENDAR_UNAVAILABLE = "calendar_unavailable"
+    SEVDESK_UNAVAILABLE = "sevdesk_unavailable"
+    SEVDESK_REFUSED = "sevdesk_refused"
 
 
 class SyncState(TimestampMixin, BillingBase):
@@ -34,6 +36,11 @@ class SyncState(TimestampMixin, BillingBase):
     __table_args__ = BillingBase.extend_table_args(
         # The values of `SyncSource`.
         CheckConstraint("source IN ('calendar_import', 'invoice_refresh')", name="ck_sync_state_source"),
+        # The values of `SyncFailure`; without a failure it is NULL.
+        CheckConstraint(
+            "failure IN ('calendar_unavailable', 'sevdesk_unavailable', 'sevdesk_refused')",
+            name="ck_sync_state_failure",
+        ),
     )
 
     source: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -44,4 +51,4 @@ class SyncState(TimestampMixin, BillingBase):
     failure: Mapped[str | None] = mapped_column(Text, nullable=True)
     """The failing run's ``SyncFailure``; ``None`` after a success."""
     counts: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    """The last successful run's counts: the import's ``ImportCounts``."""
+    """The last successful run's counts: the import's ``ImportCounts``, the refresh's ``RefreshCounts``."""

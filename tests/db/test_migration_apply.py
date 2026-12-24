@@ -668,11 +668,17 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
         pytest.param(_JOB_INSERT.format("NULL, 'pending', 9, 8, NULL, NULL"), "ck_job_attempts", id="too many"),
         pytest.param(_JOB_INSERT.format("NULL, 'pending', -1, 8, NULL, NULL"), "ck_job_attempts", id="negative"),
         pytest.param(_JOB_INSERT.format("NULL, 'pending', 0, 0, NULL, NULL"), "ck_job_attempts", id="no attempt"),
-        # A sync state names one of billing's two sources (decision AJ).
+        # A sync state names one of billing's two sources, and a failure one of its codes (decision AJ).
         pytest.param(
             "INSERT INTO billing.sync_state (source, attempted_at) VALUES ('payments', now())",
             "ck_sync_state_source",
             id="unknown sync source",
+        ),
+        pytest.param(
+            "INSERT INTO billing.sync_state (source, attempted_at, failure) "
+            "VALUES ('invoice_refresh', now(), 'RuntimeError')",
+            "ck_sync_state_failure",
+            id="unknown sync failure",
         ),
         # One mailbox per address, whatever its case, and per subscription.
         pytest.param(
@@ -958,6 +964,19 @@ _ROUND_TRIPS = [
             ('{_PREPAID_ACCOUNT_ID}', '{_PAYER_ID}', '2026-11-01', '2026-11-01'),
             (gen_random_uuid(), '{_PAYER_ID}', '2026-11-01', NULL);
         """,
+    ),
+    # An invoice before the refresh's columns; then flagged and attempted. Neither is money: the downgrade drops both.
+    _RoundTrip(
+        "0034_billing_invoice_refresh",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from,
+                                     head_text, foot_text, total_cents, sevdesk_invoice_id, principal_type,
+                                     principal_id)
+            VALUES ('{_INVOICE_ID}', '{_PARTY_ID}', 'created', '1', '2026-11-11', '2026-11-02', 'Head', 'Foot', 4500,
+                    '139163750', 'application', 'operator');
+        """,
+        after="UPDATE billing.invoice SET sevdesk_missing = true, refresh_attempted_at = now();",
     ),
 ]
 

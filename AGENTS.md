@@ -119,8 +119,10 @@ Everything runs through [`just`](justfile), which wraps `uv`:
   a database URL that is not local (Alembic checks the one it connects with), before they connect. A local one is no
   licence either: `bootstrap-admin` prints tokens, `worker-housekeeping` deletes rows, `worker-jobs` claims and works
   the queue's jobs - and a `calendar.*` job calls Microsoft Graph with the configured `GRAPH__*` settings, and so
-  does a `billing.*` job whenever `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set, so an agent never runs it
-  against a database that holds a mailbox, and only without `GRAPH__*` and `SEVDESK__*` tokens configured.
+  does a `billing.*` job whenever `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set, while `billing.refresh_invoices`
+  reads sevDesk with the configured `SEVDESK__*` settings whenever `SEVDESK__TOKEN` is set outside the fake mode, so an
+  agent never runs it against a database that holds a mailbox or an invoice, and only without `GRAPH__*` and
+  `SEVDESK__*` tokens configured.
   `just seed-demo` and `just billing-backfill` an agent never runs: they write rows, and `billing-backfill` is meant
   for production. The maintainer runs data steps against production from a terminal outside Claude Code: a shell it
   starts carries `CLAUDECODE=1`.

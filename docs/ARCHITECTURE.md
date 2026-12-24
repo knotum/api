@@ -75,11 +75,11 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   student check), `locks.py` (`hold_party`, the party lock every write takes before a row names a party;
   `lock_payer_mode`), `calendar_rules.py` (what a calendar occurrence is; pure), `calendar.py` (the import),
   `calendar_aliases.py`, `jobs.py` (billing's job handlers: `billing.import_calendar`,
-  `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of `billing.sync_state`, and
-  `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`, `require_not_charged`,
-  `with_charge_history`, `active_charges`, `void_invoice_charges`), `invoices.py` (`is_open`, the open lessons, the
-  invoice reads: `InvoiceView` and `in_view`, the list, the summary and the detail with positions and history),
-  `payment_state.py` (what a refresh stores of the
+  `billing.mark_cancelled_category`, `billing.refresh_invoices`), `sync_state.py` (`record_sync`, the one writer of
+  `billing.sync_state`, and `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`,
+  `require_not_charged`, `with_charge_history`, `active_charges`, `void_invoice_charges`), `invoices.py` (`is_open`, the
+  open lessons, the invoice reads: `InvoiceView` and `in_view`, the list, the summary and the detail with positions and
+  history), `payment_state.py` (what a refresh stores of the
   payment and the display state: `payment_read`, `display_state_expression`, `open_cents_expression`), `preview.py` (the invoice preview and
   `lesson_findings`), `invoice_create.py` (the create of a draft), `invoice_actions.py` (reconcile, refresh, discard and
   mark-cancelled), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
@@ -284,17 +284,19 @@ A second worker ([`app/workers/jobs.py`](../app/workers/jobs.py), the `jobs` ser
   `POLL_INTERVAL` (5 s). Each queue call commits in its own transaction under `QUEUE_CALL_TIMEOUT` (30 s), apart from
   what the handler writes. `HANDLERS` holds `calendar.tag_event` (`tag_event`), `calendar.sync` (`sync`),
   `calendar.ensure_mailbox` (`ensure_mailbox`), `calendar.renew_subscription` (`renew_subscription`),
-  `billing.import_calendar` (`import_calendar_job`) and `billing.mark_cancelled_category` (`mark_cancelled_category`,
-  see [Billing](#billing)); a kind without a handler waits. A
+  `billing.import_calendar` (`import_calendar_job`), `billing.mark_cancelled_category` (`mark_cancelled_category`)
+  and `billing.refresh_invoices` (`refresh_invoices_job`, see [Billing](#billing)); a kind without a handler waits. A
   handler never blocks the event loop, lets `CancelledError` propagate and is safe to repeat (the `Handler` protocol
-  in `app/services/jobs/handler.py`).
+  in `app/services/jobs/handler.py`, beside `HANDLER_TIMEOUT`, which a handler that stops in time counts on).
 - **Start.** Once its beat task runs and before its first claim, the worker stores `calendar.ensure_mailbox` for
   every mailbox, active or not, in one transaction under `QUEUE_CALL_TIMEOUT` - one statement per `ENQUEUE_CHUNK`
   (1000) mailboxes (`store_start_jobs`, `ensure_every_mailbox`): a subscription that ran out while the worker was down
   is created again, and a slow database at the start never makes the first beat late. One pending job per mailbox
   (decision C), so a restart while those jobs wait stores nothing new. In the same transaction it stores
   `billing.import_calendar` while `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set (`store_import`), due at once: an
-  import chain a database error ended starts again. A failing call is logged as
+  import chain a database error ended starts again; and `billing.refresh_invoices` while `SEVDESK__TOKEN` is set outside
+  `SEVDESK__MODE=fake` (`store_refresh`), due at the next `REFRESH_AT` - a pending one keeps an earlier time, so a
+  restart reads nothing early. A failing call is logged as
   `jobs_start_jobs_failed` by its class, degrades no beat, and the loop starts all the same - the mailbox routes and
   the lifecycle notifications store the job too.
 - **Unknown kind** (decision G): a job whose kind has no handler is deferred by `RETRY_CAP` (1 h), its attempt
@@ -507,6 +509,20 @@ payment page's client, in no role and never vouched.
   run returns the finding `CalendarImportFailing` (at most once: a crash before the post loses it). A
   database error raises and the queue retries it; the worker's next start stores the import again. Without
   `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` the start stores none and a stored one ends without a successor.
+- **The scheduled refresh.** `billing.refresh_invoices` (`refresh_invoices_job` in `jobs.py`, decision AH, ADR 0013)
+  reads sevDesk once a day: due at `REFRESH_AT` (09:00 Berlin wall time), it connects once - the identity check - and
+  refreshes up to `REFRESH_BATCH` (50) invoices through `refresh_invoice`, each in a transaction of its own: those
+  `created`, or `issued` and not `paid`, with no attempt since the last `REFRESH_AT`, never tried first, then by
+  `refresh_attempted_at`. A `404` flags `sevdesk_missing`, any other failure of one invoice - a read that fails or cannot be stored - stores
+  only the attempt, and the run goes on;
+  it never reconciles, discards, marks cancelled or voids (PD7). It stops taking invoices `REFRESH_TIME_LEFT` (3 min)
+  before `HANDLER_TIMEOUT` and, in its last transaction, records the run (`RefreshCounts`) in `billing.sync_state` and
+  stores its successor under the fixed key `invoice-refresh`: at once while due invoices are left, else at the next
+  `REFRESH_AT`, across a change of daylight saving time too - the queue keeps no schedule. Only a failed identity
+  check, or a run in which every invoice it tried failed, fails the run (`sevdesk_refused` or
+  `sevdesk_unavailable` in `sync_state`), and an outage's first failing run returns the finding
+  `InvoiceRefreshFailing`. Without `SEVDESK__TOKEN`, or in `SEVDESK__MODE=fake`, the start stores none and a stored
+  one ends without a successor.
 - **Charges and open lessons.** A charge (`billing.lesson_charge`) is the frozen price of one lesson on an invoice
   position (`billing.invoice`, decision O) - minutes, rate, amount, description and part name as sent - or on a credit
   account (`prepaid_account_id`, SFP-1b); `ck_lesson_charge_target` holds exactly one of the two. "Billed" is derived
@@ -540,8 +556,9 @@ payment page's client, in no role and never vouched.
   `GET /billing/subjects` pages the labels of `part_ids` - the configuration the preview checks `subject_without_part`
   against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
-  the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its one
-  writer, called by the job for every configured run and by `POST /billing/calendar/import` for a success (a failing
+  the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its
+  one writer, called by the import job and the refresh job for every configured run and by `POST
+  /billing/calendar/import` for a success (a failing
   route run rolls back and records nothing); a run that started before the recorded success changes nothing.
   `GET /billing/sync-status` answers both sources, one that never ran with `null` times; no message, id or name.
 - **The planned invoice.** `build_invoice` in `builder.py` plans one payer's selection from plain data and a moment the
@@ -609,7 +626,8 @@ payment page's client, in no role and never vouched.
   plus 14 while it reads `null`, and `sendDate`; an issued invoice's read without date, gross sum or paid amount is
   `sevdesk_unavailable` and stores nothing, a draft's stores no payment state), turns a draft with status 200 or more
   `issued`, sets `drift` when the sum or the positions differ and answers the differences (`InvoiceDifference`); it
-  never touches a charge, and a `404` is `invoice_state`. Discard (`created`) voids only after sevDesk's `404`;
+  never touches a charge, and a `404` stores only `sevdesk_missing`, which the next successful read clears; both move
+  `refresh_attempted_at`, a failed route read rolls back with the request. Discard (`created`) voids only after sevDesk's `404`;
   mark-cancelled (`issued`) only when the frozen contact's whole list holds exactly one `SR` whose `origin` is the
   invoice and whose `sumNet` negates the original's - the one action that changes an issued invoice's charges (money
   rule 4).

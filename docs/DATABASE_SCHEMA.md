@@ -405,8 +405,11 @@ INDEX (starts_at)                         -- ix_calendar_event_starts_at
 source TEXT PRIMARY KEY                   -- ck_sync_state_source: 'calendar_import' or 'invoice_refresh'
 succeeded_at TIMESTAMPTZ NULL             -- the last run that read everything
 attempted_at TIMESTAMPTZ NOT NULL         -- the last run, whatever its outcome
-failure TEXT NULL                         -- the failing run's code (SyncFailure); NULL after a success; never a message
-counts JSONB NULL                         -- the last successful run's counts: the import's ImportCounts
+failure TEXT NULL                         -- ck_sync_state_failure: the failing run's code (SyncFailure), one of
+                                          --   'calendar_unavailable', 'sevdesk_unavailable', 'sevdesk_refused';
+                                          --   NULL after a success; never a message
+counts JSONB NULL                         -- the last successful run's counts: the import's ImportCounts, the
+                                          --   refresh's RefreshCounts (refreshed, missing, failed)
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 
 -- billing.invoice  (an invoice of one payer, as created in sevDesk)
@@ -433,6 +436,8 @@ sevdesk_gross_cents INTEGER NULL          -- sumGross as last read: the open amo
 sevdesk_pay_date DATE NULL                -- payDate as last read, a Berlin day
 due_on DATE NULL                          -- invoiceDate + timeToPay Berlin days as last read; + 14 while it reads null
 sevdesk_sent_at TIMESTAMPTZ NULL          -- sendDate as last read
+sevdesk_missing BOOLEAN NOT NULL DEFAULT false  -- the last read answered 404; a flag for a person, never voids (PD7)
+refresh_attempted_at TIMESTAMPTZ NULL     -- the last refresh's attempt, whatever its outcome: the job's order
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 CHECK (num_nonnulls(sevdesk_paid_cents, sevdesk_gross_cents, due_on) IN (0, 3))  -- ck_invoice_payment_read: a
                                           --   refresh stores the payment state whole or not at all (PD7)
