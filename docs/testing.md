@@ -48,8 +48,8 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-6 $ | A party with billing rows (lesson, payer, rate, manual mark, alias) cannot be deleted: `409 party_in_use`, never a cascade and never a 500. | DB |
 | BIL-7 $ | A student's rate applies from its day on; setting it again changes nothing; a former student's rates stay. | DB |
 | BIL-8 $ | A lesson's payer is frozen when it becomes billable and resolved afresh only on billable again, a new student or day, or `resolve-payer`; several payers store none. A sevDesk contact is linked one-to-one, and only `payers.py` writes the link. | DB |
-| BIL-9 $ | Importing a range twice changes nothing; an untouched planned lesson follows its appointment (moved, resized, cancelled, vanished). | DB |
-| BIL-10 $ | The import never changes a ticked, charged or hand-corrected lesson; it flags `changed` until the maintainer settles it. | DB |
+| BIL-9 $ | Importing a range twice changes nothing; an untouched planned lesson follows its appointment (moved, resized, cancelled, vanished before it starts). | DB |
+| BIL-10 $ | The import never changes a ticked, charged or hand-corrected lesson; it flags `changed` until the maintainer settles it (a `not_held` lesson's vanishing: BIL-28). | DB |
 | BIL-11 | The title rules, first match wins: all-day, phone, first meeting, no pattern, duration or off-minute, unmatched, ambiguous (never guessed), late cancellation (cancelled, not billable), else planned. An alias wins, for a current student only. | Unit |
 | BIL-12 $ | A calendar name is kept only while its occurrence waits; an occurrence without a lesson goes 90 Berlin days after its start, never because a read failed. | DB |
 | BIL-13 $ | A failed or cut calendar read answers `502 calendar_unavailable` and changes no row; a partial listing never reaches the import. | DB |
@@ -66,6 +66,7 @@ From [`billing.md`](specs/billing.md) and [ADR 0010](decisions/0010-outbound-int
 | BIL-24 $ | A cancellation's kind, status, time and channel agree, in the request and in the database; recording one never makes a lesson billable unless sent; a status set through `PATCH` clears it; `minutes_before` is exact. | Unit, DB |
 | BIL-25 $ | The 24-hour suggestion has its boundary at 1440 minutes (1440 is in time), suggests billable for a no-show, nothing for a family cancellation without a time, and is never stored and never sets `billable`; the preview shows what the read shows. | Unit, DB |
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers |
+| BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision; a flagged vanishing clears only by a dismiss; a lesson that outlived its appointment is not removed. | DB |
 | BIL-45 $ | A cancellation's reason is `emergency`, `school`, `other` or none - never free text - and only on a `cancelled` lesson with a kind, in the request and in the database; a `PUT` without it and a status set through `PATCH` clear it; nothing computes with it. | Unit, DB |
 
 The money rules of the slices not yet built (SF5 and later: one active charge, an issued invoice is immutable, no

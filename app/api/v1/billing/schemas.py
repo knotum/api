@@ -567,7 +567,7 @@ class CalendarImportResponse(ApiModel):
     lessons_updated: int
     """`planned` lessons that followed their appointment: moved, resized or cancelled."""
     lessons_removed: int
-    """`planned` lessons whose appointment vanished from the range."""
+    """Untouched `planned` lessons whose appointment vanished from the range before they started."""
     changed: int
     """Occurrences of the range flagged `changed` (see `GET /calendar/events`): listed until dismissed - except one
     whose title names another student or subject, which is flagged again at every import until it is settled."""
@@ -612,7 +612,8 @@ class CalendarEventResponse(ApiModel):
     """The maintainer has to look: the title names another student or subject than the lesson's (flagged at every
     import until the lesson, the title or an alias settles it; a dismiss then clears it); the rules give no lesson;
     the appointment of a lesson the import does not change moved, was resized, cancelled or vanished; a lesson could
-    not follow; or the occurrence could not get its lesson. Dismissing acknowledges all but another student or
+    not follow; or the occurrence could not get its lesson. The vanishing of a `not_held` lesson's
+    appointment sets only `vanished`; a flag from before stays. Dismissing acknowledges all but another student or
     subject, until the occurrence changes again."""
     vanished: bool
     """Gone from the calendar while its lesson stays."""

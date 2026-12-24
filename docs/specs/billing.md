@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF3-1, SF3-2, SF4-1 to SF4-4 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5 (its charge box waits for SF5-3), SF2-5b, SF2-6, SF3-1, SF3-2, SF4-1 to SF4-5 done (SF2-3's charge box waits for SF5-3); SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -237,7 +237,7 @@ it left to the spec, each with its reason; a row marked **pending approval** wai
 | **AC - Cancellation details** | A cancelled lesson stores who cancelled (`cancellation_kind`: `family`, `maintainer`, `no_show`), when the cancellation reached the maintainer (`cancelled_at`: required for `maintainer`, optional for `family` - `null` is "time not recorded", the one-click "Absage < 24 h" of mockups A1 and A2) and through which channel (`cancellation_channel`: `whatsapp`, `phone`, `email`; optional). The kind fixes the status: `no_show` is `cancelled`, `maintainer` is `not_held` (decision M: it costs nothing), `family` is `cancelled` (late) or `not_held` (in time), as the maintainer records it. `billable` is what the maintainer sends (decision M). The goodwill reason is a closed, optional `cancellation_reason` (`emergency`, `school`, `other`; no free text, no health value), only on a `cancelled` lesson (M21, SF2-5b). | Roadmap deviation 4. Kind and time are what the roadmap names and what the 24-hour suggestion reads (M12, SF2-6); the channel is on mockup B4. A2's and A1's one click has no time input, and an invented time would be wrong data; for a family the status already says late or in time. `status` keeps its meaning, so nothing that reads it changes. _Added 2026-12-09. Amended 2026-12-12 (knotum Site's ask A-B29): the reason was "not stored (M21)"._ |
 | **AD - `Abgesagt` follows a `cancelled` lesson** | When a cancellation is recorded with status `cancelled` - a late family cancellation or a no-show - billing stores a job that adds `Abgesagt` to the lesson's appointment. Nothing else in billing writes the category, and nothing removes it. Billing never deletes an appointment: one cancelled in time, or by the maintainer, stays the maintainer's to delete in Outlook, as today - except an occurrence of a series of `calendar-series.md` that its skip or pause removes (its decisions J and L). | Q9: `Abgesagt` marks a late cancellation and a no-show, and the import reads it back as `cancelled`, so the write keeps calendar and lesson in agreement. A cancellation in time frees the slot, which a category would not (knotum Site's ask A-B15). _Added 2026-12-09 (roadmap goal 1)._ |
 | **AE - The import runs by itself** | A job `billing.import_calendar` imports a window of 92 Berlin days - 28 back, today, 63 ahead - and stores its successor `IMPORT_INTERVAL` (15 minutes) later; the worker's start stores it once. A failed read is recorded and reported once per outage - also when no run ever succeeded (decided 2026-12-21) - never the end of the chain. `POST /calendar/import` stays for any other range. | Roadmap deviation 5. The window is the route's own bound and covers late corrections; the interval matches the screens' "Abgeglichen". A job that stores its successor is ADR 0011's way of doing something later (`renew_subscription`). _Added 2026-12-09._ |
-| **AF - Deletions show** | An appointment that vanishes after its untouched `planned` lesson has started no longer takes the lesson with it: the lesson stays, its occurrence is flagged `vanished`, and it shows as unconfirmed. An appointment that vanishes before its lesson starts takes the lesson, as before. The vanished appointment of a `not_held` lesson needs no decision: it is marked `vanished`, not `changed`. | With the import unattended, a lesson that may have taken place must not disappear unseen; a future appointment that goes is a cancellation in time or a move. _Added 2026-12-09 (roadmap deviation 5)._ |
+| **AF - Deletions show** | An appointment that vanishes after its untouched `planned` lesson has started no longer takes the lesson with it: the lesson stays, its occurrence is flagged `vanished`, and it shows as unconfirmed. An appointment that vanishes before its lesson starts takes the lesson, as before. The vanished appointment of a `not_held` lesson needs no decision: it is marked `vanished`, not `changed`. | With the import unattended, a lesson that may have taken place must not disappear unseen; a future appointment that goes is a cancellation in time or a move. _Added 2026-12-09 (roadmap deviation 5); amended 2026-12-22: a lesson is removed only at the import that first misses the appointment._ |
 | **AG - Payment state is read, never booked** | A refresh stores what sevDesk reports - status, paid amount, payment day, the due date and, once SP-SD2 verified it, the dunning level - and the knotum API derives a display state from it ([Payment state](#payment-state)). Nothing is booked, and a read error changes nothing (PD7). | Roadmap deviation 3; decision Q. _Added 2026-12-09._ |
 | **AH - Refresh on a schedule** | A job `billing.refresh_invoices` refreshes the invoices that can still change once a day, due at `REFRESH_AT` (09:00 Berlin), at most `REFRESH_BATCH` per run: a run that stops before it reached every due invoice stores its successor at once, one that reached them all its successor at the next `REFRESH_AT` ([Payment state](#payment-state)). It does what `POST /invoices/{invoice_id}/refresh` does and nothing more: it never reconciles, discards, marks cancelled or voids - those stay a person's actions. Once SFP-2b exists a refresh posts a top-up's credit at issue, so the job does too (M23). The maintainer approved the job (M17); the new ADR it needs is written with SF6-5. _Amended 2026-12-13: was "stores its successor `REFRESH_INTERVAL` (15 minutes) later" and "The job itself is **pending approval** of the ADR it needs (M17)"._ | Deviation 3's "always current"; PD7 and decision Q keep every voiding a person's. Credit follows sevDesk's issue status (decision T) and is idempotent through `UNIQUE (invoice_id) WHERE voided_at IS NULL`; money moved without a click is the maintainer's to allow, and the maintainer allowed it (M23). Once a day because sevDesk updates payment states mostly once a day - on 2026-12-13 it showed its last bank sync at about 08:30 and PayPal's at about 22:15 - so a run every 15 minutes would read mostly nothing new (M17); 09:00, after that bank sync, is the spec's choice. Without a click the state may be up to a day old - longer after a failed run, which the sync status shows - and the refresh route reads one invoice at once. _Added 2026-12-09._ |
 | **AI - Names in billing reads** | Billing's reads for the admin carry the display names of payers and students, read through the CRM (`display_names`, SF2-4). | knotum Site's ask A-B18: an invoice or a block without its recipient's name is unusable, the CRM stays the names' source (ADR 0007), and an `ids` filter on `GET /crm/parties` would cost a second round trip on every screen. `billing:payment:read` still sees no name (SF-PAY). _Added 2026-12-09._ |
@@ -600,7 +600,7 @@ Every column that references a party has its row in `EXTERNAL_LINKS`, and the de
   _Added 2026-12-09._
 - There is no delete route. "Remove" in a screen is `not_held`. Only the calendar import deletes, and only a
   `planned` lesson that was never ticked or charged and whose appointment vanished before the lesson started
-  (decision AF). _Amended 2026-12-09: "before the lesson started"._
+  (decision AF), at the import that first misses the appointment. _Amended 2026-12-09: "before the lesson started"._
 - A start set by hand is a whole minute: `POST /lessons` and `PATCH /lessons/{lesson_id}` refuse a `starts_at` with
   seconds or a fraction of a second (`422`), so no lesson set by hand at `16:00:30` stands beside one at `16:00`
   (`uq_lesson_student_start`).
@@ -713,6 +713,14 @@ taken place without anyone seeing it.
 | Untouched `planned`, started | The lesson stays; its occurrence is flagged `vanished` and `changed` once. The lesson is unconfirmed (decision AA), so it shows in "not confirmed yet" with its calendar state, and the maintainer ticks it, records a cancellation or sets `not_held`. |
 | `not_held` | The occurrence is marked `vanished`, not `changed`: nothing is left to decide. |
 | Any other touched lesson | Flagged `vanished` and `changed` once, as before. |
+
+A flag clears only by a dismiss (decided 2026-12-21): editing, confirming or cancelling the lesson leaves it.
+
+A lesson is removed only at the import that first misses the appointment. One that outlived its appointment - started,
+touched or `not_held` then - is never removed, also when an edit makes it untouched again, before or after a dismiss: an
+edited or acknowledged lesson is the maintainer's record. Only an appointment that came back and vanishes again is
+judged anew. If nobody flagged or acknowledged the vanishing yet (a `not_held` lesson that gets another status), the
+next import flags it; an acknowledgment from before the vanishing does not count. _Amended 2026-12-22 (review of SF4-5)._
 
 A lesson's read carries its calendar state - `none` (added by hand), `in_calendar`, `changed`, `vanished` - so a
 row in any screen can show it (SF2-4).
@@ -2857,9 +2865,12 @@ SP-CAL2 answered Q29 and Q30, the maintainer accepted M27's ADR and `GRAPH__MODE
   `tests/db/billing/test_billing_calendar_import.py` takes a lesson that has not started.
 - _Tests:_ BIL-9, BIL-10, BIL-28.
 - _Acceptance criteria:_
-  - [ ] One test per row of the table in [Deletions show](#deletions-show).
-  - [ ] A kept lesson is unconfirmed and its `calendar_state` is `vanished`; a second import changes nothing.
-  - [ ] Mutation probe: with the start check removed, a named test fails.
+  - [x] One test per row of the table in [Deletions show](#deletions-show).
+  - [x] A kept lesson is unconfirmed and its `calendar_state` is `vanished`; a second import changes nothing.
+  - [x] A lesson that outlived its appointment is not removed, whatever an edit or a dismiss makes of it.
+  - [x] A flagged vanishing outlives an edit, a tick and a cancellation of its lesson until a dismiss (decided
+        2026-12-21).
+  - [x] Mutation probe: with the start check removed, a named test fails.
 
 **SF5-5 - Prices on the reads, the quote and the subjects.** _Needs SF5-4 and SF2-4._
 
@@ -3157,7 +3168,7 @@ get a mutation probe.
 | BIL-25 $ | The 24-hour suggestion has its boundary at 1440 minutes (1440 is in time), suggests billable for a no-show, nothing for a family cancellation without a time, and is never stored and never sets `billable`. | Unit, DB | SF2-6 |
 | BIL-26 $ | `Abgesagt` is stored only for a recorded `cancelled` lesson with an occurrence; the job reads first, only adds, keeps the other categories, writes at most once, only on the confirmed calendar's path, writes nothing in `dry_run`; the import does not flag its own lesson for it, and flags a cancellation taken back until it agrees or is dismissed. | Integrations, DB | SF2-7 |
 | BIL-27 | The import and the refresh run by themselves: one successor per run, a failure recorded and reported once per outage, never the end of the chain; one invoice's failure never stops the others; the sync status holds no message, id or name. | DB, workers | SF4-4, SF6-5 |
-| BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision. | DB | SF4-5 |
+| BIL-28 $ | A vanished appointment never takes a started lesson with it; a `not_held` lesson's vanishing needs no decision; a flagged vanishing clears only by a dismiss; a lesson that outlived its appointment is not removed. | DB | SF4-5 |
 | BIL-29 $ | Amounts on lesson reads, lists and the quote equal the preview's to the cent; none of them stores anything or calls sevDesk. | DB | SF5-5 |
 | BIL-30 $ | Every open lesson is in one block; the sums and the summary agree with the lessons, and the ready numbers hold no blocked block; a deferral groups, never blocks a create, and ends on its day; a block without a payer is never deferred, and a `PUT` with `until_next_lesson` on the Berlin day it was read is never refused; a deferred party cannot be deleted. | DB | SF5-6 |
 | BIL-31 $ | A refresh stores the payment state sevDesk reported, through `Money`; the display state follows its table; a failed or unparsable read stores nothing. | Integrations, DB | SF6-3 |
