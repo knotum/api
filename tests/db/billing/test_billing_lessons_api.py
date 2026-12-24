@@ -2,7 +2,9 @@
 
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -16,6 +18,7 @@ from app.core.db.models import (
     CalendarEvent,
     Company,
     Lesson,
+    LessonCharge,
     LessonStatus,
     Party,
     PartyType,
@@ -23,6 +26,8 @@ from app.core.db.models import (
     PreferredMeetingTool,
 )
 from app.services.billing import lessons
+from app.services.billing.errors import LessonNotStartedError
+from app.services.billing.prepaid import open_prepaid_account
 from app.services.crm import persons
 from app.services.crm.inputs import StudentRoleData
 from app.services.crm.parties import load_party
@@ -652,7 +657,7 @@ async def test_a_page_of_lessons_names_and_prices_its_rows_at_a_fixed_number_of_
     student = first
     for day in range(49):
         student = await new_student() if day % 7 == 0 else student
-        starts_at = f"2026-12-{day % 28 + 1:02d}T{8 + day // 28:02d}:00:00+01:00"
+        starts_at = f"2026-11-{day % 28 + 1:02d}T{8 + day // 28:02d}:00:00+01:00"
         await _add(client, student, starts_at=starts_at, status="held")
         if day == 0:
             await _with_occurrence(session, student)
@@ -663,3 +668,90 @@ async def test_a_page_of_lessons_names_and_prices_its_rows_at_a_fixed_number_of_
     names = {party_id: party_detail(await load_party(session, party_id)).display_name for party_id in students}
     assert len(students) == 8
     assert [item["student_name"] for item in items] == [names[uuid.UUID(item["student_id"])] for item in items]
+
+
+# --- held only from shortly before the start (SF2-8, decision AO; BIL-53) ---
+
+TICK_START = datetime(2026, 11, 10, 15, tzinfo=UTC)
+RAN = TICK_START - timedelta(days=1)
+
+
+@pytest.mark.parametrize("ahead", [timedelta(minutes=30), timedelta(minutes=30, seconds=1)], ids=["30m", "30m1s"])
+@pytest.mark.parametrize(
+    ("first", "change", "refused"),
+    [
+        (None, None, []),
+        ({"starts_at": TICK_START}, {"status": LessonStatus.HELD}, [(TICK_START, LessonStatus.PLANNED, False)]),
+        ({"starts_at": RAN, "status": LessonStatus.HELD}, {"starts_at": TICK_START}, [(RAN, LessonStatus.HELD, True)]),
+    ],
+    ids=["create", "tick", "move"],
+)
+async def test_a_lesson_is_held_only_from_30_minutes_before_its_start(
+    session: AsyncSession, student: uuid.UUID, first: Any, change: Any, refused: list[Any], ahead: timedelta
+):
+    await open_prepaid_account(session, student, opened_on=date(2026, 11, 1), charging=CHARGING)
+    new = partial(lessons.create_lesson, session, student_id=student, subject="Mathe", minutes=60, charging=CHARGING)
+    late, now = ahead > timedelta(minutes=30), TICK_START - ahead
+    with pytest.raises(LessonNotStartedError) if late else nullcontext():
+        if first is None:
+            await new(starts_at=TICK_START, status=LessonStatus.HELD, now=now)
+        else:
+            lesson = await new(**first)
+            await lessons.update_lesson(session, lesson.id, now=now, charging=CHARGING, **change)
+    stored = await session.execute(
+        select(Lesson.starts_at, Lesson.status, LessonCharge.id.is_not(None))
+        .outerjoin(LessonCharge, (LessonCharge.lesson_id == Lesson.id) & LessonCharge.voided_at.is_(None))
+        .where(Lesson.student_party_id == student)
+    )
+    assert list(stored.tuples()) == (refused if late else [(TICK_START, LessonStatus.HELD, True)])
+
+
+async def test_the_routes_refuse_a_tick_ahead_and_never_a_cancellation(client: AsyncClient, student: uuid.UUID):
+    ahead = (datetime.now(UTC) + timedelta(hours=2)).replace(second=0, microsecond=0).isoformat()
+    created = await client.post("/lessons", json=_body(student, starts_at=ahead, status="held"))
+    lesson = await _add(client, student, starts_at=ahead)
+    refused = [created, await _patch(client, lesson, status="held")]
+    put = f"/lessons/{lesson['id']}/cancellation"
+    cancelled = [await client.put(put, json={"kind": "family", "status": s}) for s in ("cancelled", "not_held")]
+    assert [(r.status_code, _error(r)) for r in refused] == [(422, "lesson_not_started")] * 2
+    assert [(r.status_code, r.json()["status"]) for r in cancelled] == [(200, "cancelled"), (200, "not_held")]
+    assert await _ids(client, student_id=str(student)) == [lesson["id"]]
+
+
+@pytest.mark.parametrize("ahead", [timedelta(minutes=30), timedelta(minutes=30, seconds=1)], ids=["30m", "30m1s"])
+async def test_the_list_and_the_quote_call_holdable_what_a_tick_would_take(
+    session: AsyncSession, student: uuid.UUID, ahead: timedelta
+):
+    """Decision AO: the boundary of `test_a_lesson_is_held_only_from_30_minutes_before_its_start`, on the same clock;
+    `holdable` splits the undecided lessons into those a tick would take and the rest."""
+    now = TICK_START - ahead
+    new = partial(lessons.create_lesson, session, student_id=student, subject="Mathe", minutes=60, charging=CHARGING)
+    await new(starts_at=RAN - timedelta(days=1), status=LessonStatus.HELD, decided=True, now=now)
+    ran, next_up = [(await new(starts_at=at)).id for at in (RAN, TICK_START)]
+
+    async def listed(holdable: bool) -> list[uuid.UUID]:
+        page = await lessons.list_lessons(
+            session, limit=10, offset=0, student_id=student, confirmed=False, holdable=holdable, now=now
+        )
+        return [lesson.id for lesson in page[0]]
+
+    quote = await lessons.quote_lesson(
+        session, student_id=student, starts_at=TICK_START, minutes=60, default_cents_per_hour=3000, now=now
+    )
+
+    late = ahead > timedelta(minutes=30)
+    assert (await listed(True), await listed(False)) == (([ran], [next_up]) if late else ([ran, next_up], []))
+    assert quote.holdable is not late
+
+
+async def test_the_routes_answer_holdable_on_the_apis_clock(client: AsyncClient, student: uuid.UUID):
+    minute = datetime.now(UTC).replace(second=0, microsecond=0)
+    starts = [(minute + ahead).isoformat() for ahead in (timedelta(minutes=30), timedelta(hours=2))]
+    soon, later = [(await _add(client, student, starts_at=at))["id"] for at in starts]
+    quotes = [
+        await client.post("/lessons/quote", json={"student_id": str(student), "starts_at": at, "minutes": 60})
+        for at in starts
+    ]
+    listed = [await _ids(client, holdable=value, confirmed="false") for value in ("true", "false")]
+    assert listed == [[soon], [later]]
+    assert [quote.json()["holdable"] for quote in quotes] == [True, False]

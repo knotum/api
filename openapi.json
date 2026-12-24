@@ -2997,6 +2997,11 @@
             "title": "Amount Cents",
             "type": "integer"
           },
+          "holdable": {
+            "description": "Whether a lesson with the sent `starts_at` can be `held` at the request's time: it starts at most 30 minutes\nlater, exactly 30 minutes included, or has started. While `false`, a write that would leave it `held` is\n`lesson_not_started`.",
+            "title": "Holdable",
+            "type": "boolean"
+          },
           "payer_id": {
             "anyOf": [
               {
@@ -3042,7 +3047,8 @@
           "amount_cents",
           "payer_id",
           "payer_name",
-          "route"
+          "route",
+          "holdable"
         ],
         "title": "LessonQuote",
         "type": "object"
@@ -14072,6 +14078,24 @@
               "description": "Only lessons a person decided (`true`) or nobody did (`false`). `ended=true&confirmed=false` is \"not confirmed yet\".",
               "title": "Confirmed"
             }
+          },
+          {
+            "description": "Only lessons that can be `held` at the request's time (`true`: the start is at most 30 minutes later, exactly 30 minutes included, or past) or not yet (`false`), whatever their status. `holdable=true&confirmed=false` lists the lessons that can be ticked and nobody decided.",
+            "in": "query",
+            "name": "holdable",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only lessons that can be `held` at the request's time (`true`: the start is at most 30 minutes later, exactly 30 minutes included, or past) or not yet (`false`), whatever their status. `holdable=true&confirmed=false` lists the lessons that can be ticked and nobody decided.",
+              "title": "Holdable"
+            }
           }
         ],
         "responses": {
@@ -14165,7 +14189,7 @@
         ]
       },
       "post": {
-        "description": "Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once:\na ticked lesson that routes to `prepaid` is charged to its payer's credit account. The `Location` header points to\nit.",
+        "description": "Add a lesson by hand. It starts `planned` - tick it with `PATCH` - or, with `status` `held`, ticked at once:\na ticked lesson that routes to `prepaid` is charged to its payer's credit account. A lesson can be `held` only\nfrom 30 minutes before its start: one that starts later is `lesson_not_started`. The `Location` header points to\nit.",
         "operationId": "billing_create_lesson",
         "requestBody": {
           "content": {
@@ -14252,6 +14276,12 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "lesson_not_started": {
+                    "value": {
+                      "code": "lesson_not_started",
+                      "detail": "A lesson can be held only from 30 minutes before its start"
+                    }
+                  },
                   "rate_not_quarter_hour": {
                     "value": {
                       "code": "rate_not_quarter_hour",
@@ -14286,7 +14316,7 @@
                 }
               }
             },
-            "description": "Unknown student / A rate must be at least 0 cents per hour and divisible by 4"
+            "description": "Unknown student / A rate must be at least 0 cents per hour and divisible by 4 / A lesson can be held only from 30 minutes before its start"
           }
         },
         "security": [
@@ -14304,7 +14334,7 @@
     },
     "/api/v1/billing/lessons/quote": {
       "post": {
-        "description": "What a lesson would have, were it added now: its rate with its source, its amount, the payer as the CRM\nresolves it now and its route - through the rules of the lesson reads and the invoice preview. Stores nothing\nand calls no sevDesk. The amount is shown, never sent back: an own rate is the only override.\n\nWith `lesson_id` it answers what `PATCH /lessons/{lesson_id}` with the same values would leave that lesson at: a\nlesson charged to a credit account keeps the charge's rate for new minutes and takes the rate valid now for a new\nstudent, day or own rate. A change the `PATCH` would refuse is refused alike: `lesson_charged` for a lesson charged\non an invoice, `prepaid_account_closed` for one charged on a closed credit account; without a change such a lesson\nanswers the price frozen on its charge. Only `lesson_already_exists` is the `PATCH`'s alone: a start at which the\nstudent already has a lesson is quoted.",
+        "description": "What a lesson would have, were it added now: its rate with its source, its amount, the payer as the CRM\nresolves it now, its route - through the rules of the lesson reads and the invoice preview - and whether it could\nbe `held` now. Stores nothing and calls no sevDesk. The amount is shown, never sent back: an own rate is the only\noverride.\n\nWith `lesson_id` it answers what `PATCH /lessons/{lesson_id}` with the same values would leave that lesson at: a\nlesson charged to a credit account keeps the charge's rate for new minutes and takes the rate valid now for a new\nstudent, day or own rate. A change the `PATCH` would refuse is refused alike: `lesson_charged` for a lesson charged\non an invoice, `prepaid_account_closed` for one charged on a closed credit account; without a change such a lesson\nanswers the price frozen on its charge. Only `lesson_already_exists` is the `PATCH`'s alone: a start at which the\nstudent already has a lesson is quoted.",
         "operationId": "billing_quote_lesson",
         "requestBody": {
           "content": {
@@ -14595,7 +14625,7 @@
         ]
       },
       "patch": {
-        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.\n\nA billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of\ncredit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate\ntakes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided. A charge on a\nclosed credit account is frozen: a change that would void, rebook or re-rate it is `prepaid_account_closed`.",
+        "description": "Change a lesson: tick it (`status: held`), switch `billable`, or correct its data.\n\nOnly the fields that are sent change; an empty body changes nothing. A `status` other than `planned`, or a\n`billable`, confirms the lesson even when unchanged; `planned` takes the confirmation back. A lesson charged on an\ninvoice cannot be changed until its invoice is discarded or cancelled.\n\nA lesson can be `held` only from 30 minutes before its start: a change that leaves it `held` with a later start -\nthe tick, a move ahead, any other change of such a lesson - is `lesson_not_started`. Setting `planned`,\n`cancelled` or `not_held`, and the cancellation route, are never refused for the time.\n\nA billable lesson that routes to `prepaid` is charged to its payer's credit account, never refused for lack of\ncredit, and its charge follows a correction: new minutes keep the charge's rate, a new student, day or own rate\ntakes the rate valid now, and a lesson no longer billable or routed elsewhere has its charge voided. A charge on a\nclosed credit account is frozen: a change that would void, rebook or re-rate it is `prepaid_account_closed`.",
         "operationId": "billing_update_lesson",
         "parameters": [
           {
@@ -14735,6 +14765,12 @@
                       "detail": "Only a held or cancelled lesson can be billable"
                     }
                   },
+                  "lesson_not_started": {
+                    "value": {
+                      "code": "lesson_not_started",
+                      "detail": "A lesson can be held only from 30 minutes before its start"
+                    }
+                  },
                   "rate_not_quarter_hour": {
                     "value": {
                       "code": "rate_not_quarter_hour",
@@ -14769,7 +14805,7 @@
                 }
               }
             },
-            "description": "Unknown student / A rate must be at least 0 cents per hour and divisible by 4 / Only a held or cancelled lesson can be billable"
+            "description": "Unknown student / A rate must be at least 0 cents per hour and divisible by 4 / Only a held or cancelled lesson can be billable / A lesson can be held only from 30 minutes before its start"
           }
         },
         "security": [

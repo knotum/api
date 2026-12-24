@@ -120,6 +120,12 @@ class LessonListParams(PageParams):
         description="Only lessons a person decided (`true`) or nobody did (`false`). `ended=true&confirmed=false` is "
         '"not confirmed yet".',
     )
+    holdable: bool | None = Field(
+        None,
+        description="Only lessons that can be `held` at the request's time (`true`: the start is at most 30 minutes "
+        "later, exactly 30 minutes included, or past) or not yet (`false`), whatever their status. "
+        "`holdable=true&confirmed=false` lists the lessons that can be ticked and nobody decided.",
+    )
 
 
 type LessonListQuery = Annotated[LessonListParams, Query()]
