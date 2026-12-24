@@ -282,14 +282,90 @@ async def test_the_list_holds_what_waits_and_what_changed_by_start(
         "changed": False,
         "vanished": False,
         "lesson_id": None,
+        "student_name": None,
+        "minutes": 60,
         "last_seen_at": first["last_seen_at"],
     }
-    assert (second["starts_at"], second["changed"], second["lesson_id"], second["title_name"]) == (
-        "2026-12-03T14:00:00Z",
-        True,
-        str(ticked.id),
-        None,
-    )
+    assert (
+        second["starts_at"],
+        second["changed"],
+        second["lesson_id"],
+        second["title_name"],
+        second["student_name"],
+        second["minutes"],
+    ) == ("2026-12-03T14:00:00Z", True, str(ticked.id), None, "Max Mustermann", 60)
+
+
+BERLIN_DAY_START = dt.datetime(2026, 12, 1, 23, tzinfo=dt.UTC)
+
+
+@pytest.mark.parametrize(
+    ("reads", "listed"),
+    [
+        ([[graph_event("e", "Mathe Student Z", START, 90)]], ("no_title_pattern", 90, None)),
+        ([[graph_event("e", "Mathe mit Student Z", START, 50)]], ("duration", None, None)),
+        (
+            [
+                [graph_event("e", "Mathe mit Max Mustermann", START)],
+                [graph_event("e", "Mathe mit Max Mustermann", BERLIN_DAY_START, 1440, all_day=True)],
+            ],
+            ("all_day", None, "Max Mustermann"),
+        ),
+    ],
+    ids=["without-the-title-pattern", "off-the-quarter-hour", "all-day"],
+)
+async def test_the_list_gives_the_appointments_length_as_a_lessons_minutes_and_the_lessons_student(
+    api: AsyncClient,
+    fake: FakeGraph,
+    session: AsyncSession,
+    reads: list[list[dict[str, Any]]],
+    listed: tuple[str, int | None, str | None],
+):
+    """BIL-49: `null` minutes where no lesson can last that long, or for an all-day entry - whose 1440 minutes
+    would pass as one - and the student's name only beside a lesson; the all-day row's lesson is flagged."""
+    await new_student(session, MAX)
+    for read in reads:
+        answer_view(fake, read)
+        await _import(api, ONE_DAY)
+
+    (item,) = (await api.get(EVENTS)).json()["items"]
+
+    assert (item["reason"], item["minutes"], item["student_name"]) == listed
+
+
+async def test_the_list_names_its_students_at_a_fixed_number_of_statements(
+    api: AsyncClient, fake: FakeGraph, session: AsyncSession, statements: list[str]
+):
+    """BIL-49: the names of a page's students are read once per page, not once per row."""
+    students = [("Student", f"Name{index}") for index in range(5)]
+    for student in students:
+        await new_student(session, student)
+    names = [" ".join(student) for student in students]
+    for all_day in (False, True):
+        answer_view(
+            fake,
+            [
+                graph_event(
+                    f"e{index}",
+                    f"Mathe mit {name}",
+                    BERLIN_DAY_START if all_day else START,
+                    60 * 24 if all_day else 60,
+                    all_day=all_day,
+                )
+                for index, name in enumerate(names)
+            ],
+        )
+        await _import(api, ONE_DAY)
+
+    async def measured(limit: int) -> tuple[list[str], int]:
+        statements.clear()
+        items = (await api.get(EVENTS, params={"limit": limit})).json()["items"]
+        return [item["student_name"] for item in items], len(statements)
+
+    _, alone = await measured(1)
+    listed, full = await measured(len(names))
+
+    assert (sorted(listed), full) == (names, alone)
 
 
 # --- assign ---
