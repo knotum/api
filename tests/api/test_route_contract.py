@@ -1,6 +1,6 @@
 """One test per route the app serves: who may call it, and what each of its domain errors answers.
 
-AUTH-2, AUTH-3, BIL-1, CAL-10 and CRM-14 (the guard), API-2, API-3 and API-5 (the domain errors and their
+AUTH-2, AUTH-3, AUTH-24, BIL-1, CAL-10 and CRM-14 (the guard), API-2, API-3 and API-5 (the domain errors and their
 documentation). ``ROUTES`` names every route with the scope it demands, which must follow its domain's rule; a route
 added without a row fails here, one left out of `openapi.json` too unless ``HIDDEN`` names it. Each error row stubs
 the service function the route calls, raises the error with an internal message and pins the status, ``code`` and
@@ -17,7 +17,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.routing import APIRoute, iter_route_contexts
 
-from app.core.auth import DiscordLogin, PasswordLogin, Principal, Scope, UserPrincipal
+from app.core.auth import DiscordLogin, Login, PasswordLogin, Principal, Scope, UserPrincipal
 from app.core.auth import dependencies as auth_dependencies
 from app.core.auth.roles import Role
 from app.core.auth.scopes import CLIENT_ONLY_SCOPES, VOUCHED_SCOPES
@@ -37,7 +37,10 @@ from app.services.auth.errors import (
     InvalidActionTokenError,
     LinkPartyNotAPersonError,
     UnknownLinkPartyError,
+    UserSessionNotFoundError,
+    WeakPasswordError,
 )
+from app.services.auth.results import SelfServiceDenial
 from app.services.billing import errors as billing
 from app.services.calendar.errors import MailboxAlreadyExistsError, MailboxNotFoundError
 from app.services.crm import errors as crm
@@ -65,6 +68,7 @@ PATH_VALUES = {
     "role": "admin",
     "scope_key": "auth:clients:manage",
     "secret_id": ID,
+    "session_id": ID,
     "subject_id": "1",
     "to_party_id": OTHER_ID,
     "type": "parent_of",
@@ -92,6 +96,9 @@ class Route:
     """Reach-aware (``require_access``): a person restricted to ``:own`` passes, an application with it does not."""
     client_only: bool = False
     """A client-only scope's route: an application principal alone, never a person's token."""
+    person_only: bool = False
+    """A self-service route: a person's live password login alone, never an application's token, a vouched one or one
+    whose session has ended."""
     declared: frozenset[str] = frozenset()
     """Error codes the route documents whose answers the DB tests drive; ``errors`` adds its own."""
     public: bool = False
@@ -109,6 +116,12 @@ NOT_FOUND, STATE = "user_account_not_found", "user_account_state"
 def _users(*declared: str, json: dict[str, Any] | None = None) -> Route:
     """An account route: its answers need the database, so `tests/db/auth/` drives them and the row pins the codes."""
     return Route(Scope.AUTH_USERS_MANAGE, declared=frozenset(declared), json=json)
+
+
+def _own(stub: str | None, *errors: Error, **fields: Any) -> Route:
+    """A self-service route: `account:self`, a person who logged in with their password."""
+    service = stub and f"app.services.auth.self_service.{stub}"
+    return Route(Scope.ACCOUNT_SELF, service, errors, person_only=True, **fields)
 
 
 def _crm(stub: str, *errors: Error, scope: Scope = Scope.CRM_WRITE, **fields: Any) -> Route:
@@ -287,6 +300,16 @@ ROUTES: dict[tuple[str, str], Route] = {
     ),
     # auth: the token's own principal, the clients, the accounts, the Discord links, the login client's routes
     ("GET", "/api/v1/auth/me"): Route(None),
+    ("POST", "/api/v1/auth/me/password"): _own(
+        "change_password",
+        (WeakPasswordError(INTERNAL), 422, "weak_password", "Password must be text of 8 to 128 characters"),
+        declared=frozenset({"invalid_current_password"}),
+        json={"current_password": "correct horse battery staple", "new_password": "another horse battery staple"},
+    ),
+    ("GET", "/api/v1/auth/me/sessions"): _own(None),
+    ("DELETE", "/api/v1/auth/me/sessions/{session_id}"): _own(
+        "revoke_own_session", (UserSessionNotFoundError(INTERNAL), 404, "user_session_not_found", "Session not found")
+    ),
     ("GET", "/api/v1/auth/clients"): Route(Scope.AUTH_CLIENTS_MANAGE),
     ("POST", "/api/v1/auth/clients"): _clients(
         "create_application_client",
@@ -868,6 +891,12 @@ def _operations() -> dict[tuple[str, str], dict[str, Any]]:
     }
 
 
+@pytest.fixture(autouse=True)
+def live_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The caller's session is live: without a database the self-service guard cannot ask for it."""
+    monkeypatch.setattr(auth_dependencies, "is_live_session", _answers(True))
+
+
 @pytest.mark.parametrize("key", sorted(ROUTES.keys() | (_app_routes() - HIDDEN)), ids=" ".join)
 async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(key: tuple[str, str], monkeypatch):
     method, template = key
@@ -894,6 +923,22 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
             response = await client.request(method, path, headers=headers)
             assert (response.status_code, response.json()) == (403, FORBIDDEN)
 
+        if route.person_only:
+            # The session has ended before the request, then while it runs: one answer.
+            answers = []
+            with monkeypatch.context() as patch:
+                patch.setattr(auth_dependencies, "is_live_session", _answers(False))
+                answers.append(await client.request(method, path, json=route.json, headers=_caller(route)))
+            if route.stub is not None:
+                monkeypatch.setattr(route.stub, _answers(SelfServiceDenial.SESSION_ENDED))
+                answers.append(await client.request(method, path, json=route.json, headers=_caller(route)))
+            for response in answers:
+                assert (response.status_code, response.json()) == (
+                    401,
+                    {"detail": "Invalid authentication credentials", "code": "unauthorized"},
+                )
+                assert response.headers["www-authenticate"] == _challenge(route)
+
         if route.stub is not None:
             monkeypatch.setattr(route.stub, _raises(HTTPException(status_code=418)))
         for headers in _holding(route):
@@ -909,10 +954,24 @@ async def test_a_route_admits_exactly_its_scope_and_answers_each_of_its_errors(k
             )
             del app.dependency_overrides[auth_dependencies.get_current_principal]
 
+        if route.person_only:
+            response = await client.request(method, path, json=route.json, headers=application_headers(*Scope))
+            assert (response.status_code, response.json()) == (
+                403,
+                {"detail": "User principal required", "code": "forbidden"},
+            )
+            app.dependency_overrides[auth_dependencies.get_current_principal] = _vouched_person_with_every_scope
+            response = await client.request(method, path, json=route.json)
+            assert (response.status_code, response.json()) == (
+                403,
+                {"detail": "Password login required", "code": "forbidden"},
+            )
+            del app.dependency_overrides[auth_dependencies.get_current_principal]
+
         for error, status, code, detail in route.errors:
             assert route.stub is not None and route.scope is not None
             monkeypatch.setattr(route.stub, _raises(error))
-            response = await client.request(method, path, json=route.json, headers=application_headers(route.scope))
+            response = await client.request(method, path, json=route.json, headers=_caller(route))
             assert (response.status_code, response.json()) == (status, {"detail": detail, "code": code}), code
             assert INTERNAL not in response.text
 
@@ -1022,7 +1081,7 @@ def _lacking(route: Route) -> list[dict[str, str]]:
 def _holding(route: Route) -> list[dict[str, str]]:
     if route.scope is None:
         return [application_headers(Scope.CRM_READ), person_headers(Scope.ACCOUNT_SELF)]
-    holding = [application_headers(route.scope)]
+    holding = [] if route.person_only else [application_headers(route.scope)]
     if not route.client_only:
         holding.append(person_headers(route.scope))
     if route.reach:
@@ -1030,15 +1089,30 @@ def _holding(route: Route) -> list[dict[str, str]]:
     return holding
 
 
+def _caller(route: Route) -> dict[str, str]:
+    """A token holding exactly the route's scope, of the kind of caller the route admits."""
+    assert route.scope is not None
+    return person_headers(route.scope) if route.person_only else application_headers(route.scope)
+
+
 async def _person_with_every_scope() -> Principal:
     """Built without a token: a signed person's token cannot carry the client-only scope the route demands."""
+    return _every_scope(PasswordLogin(session_id=uuid4()))
+
+
+async def _vouched_person_with_every_scope() -> Principal:
+    """Built without a token: a signed token a client vouched for cannot carry `account:self`."""
+    return _every_scope(DiscordLogin())
+
+
+def _every_scope(login: Login) -> UserPrincipal:
     return UserPrincipal(
         principal_id=uuid4(),
         client_id="portal",
         scopes=frozenset(Scope),
         party_id=uuid4(),
         roles=frozenset({Role.ADMIN}),
-        login=PasswordLogin(session_id=uuid4()),
+        login=login,
     )
 
 
@@ -1049,6 +1123,13 @@ def _documented_codes(operation: dict[str, Any]) -> set[str]:
         for response in operation["responses"].values()
         for code in response.get("content", {}).get("application/json", {}).get("examples", {})
     } - DERIVED_CODES
+
+
+def _answers(value: object):
+    async def _inner(*args: object, **kwargs: object) -> object:
+        return value
+
+    return _inner
 
 
 def _raises(error: Exception):

@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import Scope
+from app.core.auth import PasswordCaller, PasswordLogin, Scope, UserPrincipal
 from app.core.auth.roles import Role, scopes_for
 from app.core.db.models import GrantMode
 from app.services.auth import bootstrap_application_client
@@ -50,3 +50,16 @@ async def bootstrap_login_client(
     return LoginClientCredentials(
         id=created.client.id, client_id=client_id, client_secret=created.created_secret.plaintext
     )
+
+
+def password_caller(user_id: UUID, party_id: UUID, session_id: UUID) -> PasswordCaller:
+    """The person as the self-service guard hands them to the services, calling through ``session_id``."""
+    principal = UserPrincipal(
+        principal_id=user_id,
+        client_id="portal",
+        scopes=frozenset({"account:self"}),
+        party_id=party_id,
+        roles=frozenset[Role](),
+        login=PasswordLogin(session_id=session_id),
+    )
+    return PasswordCaller(principal=principal, session_id=session_id)

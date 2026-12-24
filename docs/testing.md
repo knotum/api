@@ -96,7 +96,7 @@ and [`bot-decoupling.md`](specs/bot-decoupling.md).
 | Id | Contract | Layer |
 |---|---|---|
 | AUTH-1 $ | A request is authenticated only by a valid, unexpired knotum API token for its audience whose claims agree (`sub`, `amr`/`sid`, known roles, no client-only scope, a Discord token with vouched scopes only); anything else is a 401 with `WWW-Authenticate`. | Unit |
-| AUTH-2 $ | Every guarded route answers 401 without a token and 403 without its scope; the login-client routes (redeem, revoke, link-code redeem) answer 403 to a person's token. | Unit (API) |
+| AUTH-2 $ | Every guarded route answers 401 without a token and 403 without its scope; the login-client routes (redeem, revoke, link-code redeem) answer 403 to a person's token; the self-service routes (`/me/password`, `/me/sessions`) answer 403 to an application's token, whatever it holds, and to a person's token without `pwd`, and 401 to one whose session has ended. | Unit (API) |
 | AUTH-3 $ | Safe by default: a `:own` token passes only routes made reach-aware on purpose; `require_scopes` refuses a `:own` scope and `require_access` a scope without one, at import. | Unit |
 | AUTH-4 $ | A restricted person sees exactly their reach - their own party, and the targets of `PARENT_OF` and `PAYS_FOR`, never of `TUTOR_OF`; a party out of reach is a 404 like a missing one. | DB |
 | AUTH-5 $ | Only an enabled client with a live secret gets a token; `client_credentials` draws on `application` grants only. | DB |
@@ -118,6 +118,7 @@ and [`bot-decoupling.md`](specs/bot-decoupling.md).
 | AUTH-21 $ | Break-glass: `bootstrap-admin` ensures an enabled admin for an existing person party and prints an invitation or reset that replaces earlier ones; `bootstrap-client` grants in both modes, prints a new secret once and refuses a client-only scope as delegated without a partial write. | DB |
 | AUTH-22 $ | Housekeeping deletes sessions and one-time tokens 30 days after `expires_at`, in a bounded batch that skips locked rows; a failing pass degrades the beat and leaves the other passes alone. | DB, workers |
 | AUTH-23 $ | Refresh tokens and client secrets are stored only as digests or hashes, never in plain text. | DB |
+| AUTH-24 $ | A person changes their own password only with the current one; a wrong one counts toward the login lock and commits, and while locked the right one is refused too; one of more than 128 characters is refused uncounted; refusing the current password costs one verification, right or wrong; a change ends every other session and the unused invitations and resets, never the caller's session. A person lists and ends only the live sessions of their own account; another's is a 404 like an unknown one. A session that has ended or expired loses all of this at once, even while its access token is valid or its request runs. | Unit (API), DB |
 
 ### Data-protection guards
 

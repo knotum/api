@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime
 from functools import cache
 from typing import Annotated, Any
 
@@ -9,7 +10,8 @@ from app.core.db.dependencies import DBSession
 from app.core.logging import bind_request_log_context
 
 from .config import AuthSettings
-from .principal import ApplicationPrincipal, Principal, UserPrincipal
+from .live_sessions import is_live_session
+from .principal import ApplicationPrincipal, PasswordCaller, PasswordLogin, Principal, UserPrincipal
 from .reach import Access, resolve_reach
 from .scopes import BASE_OF, OWN_VARIANT, Scope, expand, format_scopes
 from .security import oauth2_scheme
@@ -32,7 +34,6 @@ async def get_current_principal(
     token: Annotated[str | None, Depends(oauth2_scheme)],
     settings: AuthConfig,
 ) -> Principal:
-    authenticate_value = _authenticate_header(security_scopes.scopes)
     if token is None:
         bind_request_log_context(
             request,
@@ -42,7 +43,7 @@ async def get_current_principal(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
-            headers={"WWW-Authenticate": authenticate_value},
+            headers={"WWW-Authenticate": _authenticate_header(security_scopes.scopes)},
         )
 
     try:
@@ -53,11 +54,7 @@ async def get_current_principal(
             auth_reason="invalid_token",
             required_scopes=sorted(security_scopes.scopes),
         )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": authenticate_value},
-        ) from exc
+        raise _invalid_credentials(security_scopes.scopes) from exc
 
     if isinstance(principal, UserPrincipal):
         # Who the request speaks for, on every line it logs - never the session id.
@@ -99,6 +96,70 @@ async def require_application(
         )
 
     return principal
+
+
+async def require_user(
+    request: Request,
+    principal: Annotated[Principal, Depends(get_current_principal)],
+) -> UserPrincipal:
+    """Admit a person's token only: the sibling of ``require_application``.
+
+    An application token is ``403`` whatever it carries - ``account:self`` included, which an application can hold
+    but has no account to use it on.
+    """
+    if not isinstance(principal, UserPrincipal):
+        bind_request_log_context(
+            request,
+            auth_reason="wrong_principal_type",
+            principal_type=principal.principal_type,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User principal required",
+        )
+
+    return principal
+
+
+async def require_password_login(
+    request: Request,
+    security_scopes: SecurityScopes,
+    principal: Annotated[UserPrincipal, Depends(require_user)],
+    session: DBSession,
+) -> PasswordCaller:
+    """Admit a person who logged in with their password (``amr`` ``["pwd"]``) and whose login is still live, with the
+    session it opened.
+
+    A token a client obtained by vouching for the person is ``403`` (ADR 0008, point 4: sensitive account changes
+    demand a password). A token whose session has ended or expired is the ``401`` of an invalid token, although it
+    has not expired itself: the exception to the stateless access token (user-authentication spec, decision L).
+    """
+    match principal.login:
+        case PasswordLogin(session_id=session_id):
+            pass
+        case _:
+            bind_request_log_context(request, auth_reason="password_login_required")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Password login required",
+            )
+
+    if not await is_live_session(session, session_id, user_id=principal.principal_id, now=datetime.now(UTC)):
+        bind_request_log_context(request, auth_reason="session_ended")
+        raise _invalid_credentials(security_scopes.scopes)
+
+    return PasswordCaller(principal=principal, session_id=session_id)
+
+
+def require_password_login_scopes(*required_scopes: Scope | str) -> Any:
+    """Return the ``Security`` marker that admits a person's password login holding the given scopes.
+
+    Used as a parameter: ``Annotated[PasswordCaller, require_password_login_scopes(Scope.X)]``. The scopes reach
+    the nested ``get_current_principal`` - and with it the operation's OpenAPI ``security`` and its 403; an
+    application token, a person's token without ``pwd`` and one whose session has ended are refused whatever they
+    carry. A reach-qualified scope raises ``ValueError`` as in ``require_scopes``.
+    """
+    return Security(require_password_login, scopes=_unqualified(required_scopes))
 
 
 def require_scopes(*required_scopes: Scope | str) -> Any:
@@ -180,6 +241,15 @@ def _access_for(scope: Scope) -> Callable[..., Awaitable[Access]]:
                 raise _missing_scope()
 
     return access
+
+
+def _invalid_credentials(scopes: Sequence[str]) -> HTTPException:
+    """The 401 of a token that proves nothing (any more); ``UNAUTHORIZED_EXAMPLES`` documents its body."""
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid authentication credentials",
+        headers={"WWW-Authenticate": _authenticate_header(scopes)},
+    )
 
 
 def _missing_scope() -> HTTPException:

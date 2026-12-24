@@ -1016,6 +1016,14 @@ read nor written.
   refresh and expires after `refresh_token_expire_days`; a rotated-out token ends the session unless it
   arrives within `REFRESH_REUSE_GRACE`. Wrong passwords lock the login per account
   (`login_lockout_threshold`, `login_lockout_max_minutes`). Argon2 runs off the event loop.
+- **Self-service** (`app/services/auth/self_service.py`, `/api/v1/auth/me/...`, `account:self`): a person changes
+  their password and lists or ends their own sessions. `require_password_login` admits only a person's token from a
+  password login (`require_user` refuses an application token) whose session is still live - the one exception to the
+  stateless access token (`app/core/auth/live_sessions.py`, else a `401`), asked again before a write with the
+  account's and then the session's row locked - and hands the route a `PasswordCaller` with its session. A wrong
+  current password counts toward the login lock and is *returned* as `invalid_current_password`; a change ends every
+  other session (`password_change`) and the unused invitations and resets, never the caller's session. Another
+  person's session is a `404` like an unknown one.
 - **Discord links** (`app/services/auth/discord_links.py`, `/api/v1/auth/discord-links`): which Discord account
   speaks for which person party. The one writer of `ext.discord_account`; admins write (or the person, with a
   one-time link code), the bot reads the feed.

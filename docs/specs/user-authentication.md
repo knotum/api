@@ -1,6 +1,7 @@
 # Spec: User authentication (accounts, grant modes, reach-qualified scopes)
 
-> Status: Implemented (2026-09) | Domain arc `auth`
+> Status: Implemented (2026-09); P1-2 implemented (2026-12, [#158](https://github.com/knotum/api/issues/158)), its
+> decisions R to U and the exception to L decided 2026-12-21 (#474) | Domain arc `auth`
 > Code moved on 2026-09-25: the auth services went from `app/core/auth/services/` to `app/services/auth/` and the
 > operator commands from `app/core/auth/bootstrap.py` to `app/cli/bootstrap.py`; the paths below name the new home.
 > Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
@@ -61,10 +62,12 @@ knotum Site; the bot's use of person tokens follows in the bot arc (see
 - **Sending e-mail.** The operator receives one-time tokens in the API response (P1-1). Until the portal exists,
   redeeming is an operator action too, so the operator sets every initial password
   ([Operating without a portal](#operating-without-a-portal)).
-- **Self-signup** and self-service for people (P1-2).
+- **Self-signup** and self-service for people. _(Self-service came with P1-2: the caller's own password and
+  sessions, [Self-service](#self-service-p1-2).)_
 - **Reach-aware writes** (`crm:write:own`). Restricted people are read-only until P1-4.
 - **Federated login beyond Discord, MFA, asymmetric signing, JWKS, token introspection.**
-- **Instant revocation of access tokens.** They stay stateless (decision L).
+- **Instant revocation of access tokens.** They stay stateless (decision L); only the self-service routes ask for a
+  live session (its exception).
 - **Any change to the `bot` schema or the grant engine.** _(Superseded by [bot-decoupling.md](bot-decoupling.md).)_
 
 ## Decisions
@@ -82,12 +85,16 @@ knotum Site; the bot's use of person tokens follows in the bot arc (see
 | **I - Reach qualifier**                  | `<scope>:own` restricts a scope to reachable records; the unqualified scope implies it. `require_scopes` demands the unqualified form and refuses a `:own` scope at import time; `require_access` accepts either.                                         | A forgotten filter is a `403`, never a leak.                                                                                                                                                                          |
 | **J - Reach derivation**                 | Own party plus the `to_party` of outgoing `PARENT_OF` / `PAYS_FOR` relations, resolved per request, each with its basis (`self`, `guardian`).                                                                                                             | Same set as the bot's delegation check; always current; the basis leaves room for tutor projections.                                                                                                                  |
 | **K - Roles**                            | `student`, `tutor`, `guardian` derived from the CRM, never stored; `admin` is a row in `auth.user_account_role`. Role-to-scope mapping in code. Roles are a set.                                                                                          | No second role source that can drift from the CRM; `admin` is an access right, not a CRM fact.                                                                                                                        |
-| **L - Sessions**                         | Access token: stateless JWT, 15 minutes. Refresh token: opaque, rotating, stored as SHA-256, 30 days absolute, reuse detection with a 10-second grace (`REFRESH_REUSE_GRACE`).                                                                            | Disabling an account or removing a role takes effect within 15 minutes without a lookup per request. The grace costs detection: a thief who rotates first goes unnoticed when the victim refreshes inside the window. |
+| **L - Sessions**                         | Access token: stateless JWT, 15 minutes. Refresh token: opaque, rotating, stored as SHA-256, 30 days absolute, reuse detection with a 10-second grace (`REFRESH_REUSE_GRACE`). **Exception** (decided 2026-12-21): the self-service routes that need the password login (P1-2) also demand that the token's `sid` is a live session of the account, else `401`.                                                                           | Disabling an account or removing a role takes effect within 15 minutes without a lookup per request. The grace costs detection: a thief who rotates first goes unnoticed when the victim refreshes inside the window. The exception: a stolen access token must not end the person's new sessions after they ended its session; these routes query the database anyway. |
 | **M - Out of reach**                     | A party named in the **path** and out of reach: `404` with the resource's own not-found error, never `403`.                                                                                                                                               | A restricted caller cannot probe which parties exist.                                                                                                                                                                 |
 | **N - Deleting a party**                 | `user_account.party_id` is `ON DELETE CASCADE`; `delete_party` and its `EXTERNAL_LINKS` guard are not touched.                                                                                                                                            | The CRM stays unaware of accounts (ADR 0007).                                                                                                                                                                         |
 | **O - Denials are returned, not raised** | Every denial that writes state (audit entry, failed-login counter, session revocation) is returned as a response.                                                                                                                                         | Raising rolls the session back and would undo the counter - the pattern `create_token` already follows.                                                                                                               |
 | **P - First client and first admin**     | `just bootstrap-client` seeds a client with grants in both modes. `just bootstrap-admin --party-id <uuid> --email <address>` ensures an enabled admin account and prints an invitation, or a reset token once a password exists: the break-glass command. | Creating clients needs `auth:clients:manage` and creating accounts an admin: neither first one can be created through the API, and the only admin cannot reset, re-enable or re-promote themselves.                   |
 | **Q - How a token was obtained**         | A person's token carries `amr` (RFC 8176): `["pwd"]` from a password login, `["discord"]` from the token exchange of [`bot-decoupling.md`](bot-decoupling.md), which opens no session and carries only `VOUCHED_SCOPES`.                                  | The two ways differ in strength; password-only actions (P1-2) can demand `pwd`.                                                                                                                                       |
+| **R - Self-service caller**              | The `/me` self-service routes admit a person's token with `amr` `["pwd"]` only: an application token is `403` even holding `account:self`, a token without `pwd` is `403` too. All three routes demand `pwd`, not only the password change. _Decided 2026-12-21._                         | ADR 0008, point 4: sensitive account changes demand a password. Listing needs the `sid`; ending sessions is managing the account. |
+| **S - Wrong current password**           | Returned (decision O) as `invalid_current_password` (422), one body for a wrong password, a locked login and an account without a password. A wrong one counts toward the login lockout like a wrong login; while locked, nothing is checked or counted. _Decided 2026-12-21._           | A stolen access token must not become a way to guess the password: the lock it trips is the login's.                              |
+| **T - What a password change ends**      | Every other live session (`SessionRevokedReason.PASSWORD_CHANGE`, `password_change`); the caller's session stays. The account's unused invitations and resets stop working; Discord link codes do not. _Decided 2026-12-21._                                                              | A new password ends every way in that the old one opened, except the one that proved it.                                         |
+| **U - Own sessions**                     | A person lists and ends only live sessions of their own account, of every client. Another person's session, an unknown ID and an ended session are one `404 user_session_not_found`. _Decided 2026-12-21._                                                                               | Decision M for sessions: the caller cannot probe which sessions exist.                                                           |
 
 **Open:** whether `admin` also carries `bot:write`. It starts without it; adding it is one line in `ROLE_SCOPES`. _(Superseded by [bot-decoupling.md](bot-decoupling.md).)_
 
@@ -130,12 +137,12 @@ Declared on `Scope` in [`scopes.py`](../../app/core/auth/scopes.py) as `(value, 
 | Scope               | Meant for          | Meaning                                                                                                                                                                              |
 | ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `crm:read:own`      | `delegated`        | Read parties within the caller's reach. Useless on an application token (no person, no reach).                                                                                       |
-| `account:self`      | `delegated`        | Manage the caller's own account; the first route that requires it comes in P1-2. Every person holds it, so a client that delegates it can log in every person, whatever their roles. |
+| `account:self`      | `delegated`        | Manage the caller's own account: the self-service routes of P1-2. Every person holds it, so a client that delegates it can log in every person, whatever their roles.          |
 | `auth:users:manage` | either             | Create, disable and reset accounts; assign stored roles. As strong as `admin`: its holder can assign that role.                                                                      |
 | `auth:users:login`  | `application` only | Log people in on their behalf (`password` / `refresh_token` grants, redeem, revoke).                                                                                                 |
 
 Only `CLIENT_ONLY_SCOPES` are mode-restricted; every other scope is grantable in both modes (`account:self` on an
-application token is accepted and useless until P1-2).
+application token is accepted and useless: the self-service routes refuse an application token).
 
 ### Implication
 
@@ -243,8 +250,8 @@ frontend's own session (the portal's cookie) is separate. Columns: `user_account
 granted at login - the ceiling of every refresh, never rewritten), `refresh_token_hash` (`UNIQUE`; plaintext prefix
 `sf_rt_`), `previous_refresh_token_hash` (`UNIQUE`), `rotated_at`, `expires_at` (absolute), `last_used_at` (set on
 every successful refresh), `revoked_at`, `revoked_reason` (`text`, values of the code-only `StrEnum`
-`SessionRevokedReason`: `logout`, `password_reset`, `account_disabled`, `admin`, `reuse_detected`). Both foreign
-keys `ON DELETE CASCADE`.
+`SessionRevokedReason`: `logout`, `password_reset`, `account_disabled`, `admin`, `reuse_detected`, and with P1-2
+`password_change`). Both foreign keys `ON DELETE CASCADE`.
 
 Refresh and action tokens are `generate_secret(prefix)` values (32 random bytes) stored as `digest` (SHA-256):
 they carry full entropy, and the lookup needs a deterministic hash. Passwords use `hash_secret` / `verify_secret`
@@ -253,7 +260,8 @@ they carry full entropy, and the lookup needs a deterministic hash. Passwords us
 
 **`AuthAuditLog`** is reused. `AuditEventType` gains `user_account.created`, `user_account.updated`,
 `user_account.disabled`, `user_account.enabled`, `user_role.added`, `user_role.removed`, `invitation.issued`,
-`password_reset.issued`, `password.set`, `session.revoked`, `session.reuse_detected`. Account events name the
+`password_reset.issued`, `password.set`, `session.revoked`, `session.reuse_detected` (P1-2 adds
+`password.change_denied`). Account events name the
 account (`principal_type="user"`, `principal_id` its id) and the actor in `detail` as `<principal_type>:<principal_id>`
 or `cli`. `token.issued` / `token.denied` of a person's grants carry `principal_type="user"` and, as `principal_id`,
 the account's id or `None` when no account matched - never the submitted `username`; the client denials of steps 1
@@ -410,6 +418,71 @@ In the CRM API, two aliases in [`params.py`](../../app/api/v1/crm/params.py): `C
 filter. `GET /crm/parties` and `GET /crm/parties/{party_id}` switch to `require_access(Scope.CRM_READ)`; no other
 route changes.
 
+## Self-service (P1-2)
+
+A person manages their own password and sessions under `/auth/me`, guarded by `account:self`, which every person
+holds (`BASE_USER_SCOPES`). The decisions are R to U and the exception to L (decided 2026-12-21).
+
+**The caller (decision R).** `require_user` in [`dependencies.py`](../../app/core/auth/dependencies.py) is the
+sibling of `require_application`: it admits a `UserPrincipal` and answers an application token `403`
+(`User principal required`, log reason `wrong_principal_type`), whatever scopes it carries. `require_password_login`
+builds on it and admits only a `PasswordLogin` (`amr` `["pwd"]`); anything else is `403`
+(`Password login required`, log reason `password_login_required`). It hands the route a `PasswordCaller` - the
+principal and the session its login opened (`sid`) - so no route or service matches `login` again.
+`require_password_login_scopes(Scope.ACCOUNT_SELF)` is the marker, used as the parameter alias `AccountOwner` in
+[`params.py`](../../app/api/v1/auth/params.py). Both `403` bodies carry the code `forbidden`. A `discord` token never
+holds `account:self` (`VOUCHED_SCOPES`), so it is refused for the missing scope first; the `pwd` check stands for
+any later way to obtain a token without a password.
+
+**A live session (the exception to decision L).** `require_password_login` then asks `is_live_session`
+([`live_sessions.py`](../../app/core/auth/live_sessions.py)) whether the `sid` is a session of the account that is
+neither revoked nor expired. If not, the answer is the `401` of an invalid token (code `unauthorized`,
+`Invalid authentication credentials`, `WWW-Authenticate`; log reason `session_ended`): a dead session is a failed
+authentication, not a missing right (`403`), and a client treats it like an expired token - it refreshes, gets
+`invalid_grant` and logs the person out. The guard runs before the route, so a dead session is neither verified nor
+counted nor audited. The two writes ask again with the account row and then the session row locked, by the clock after
+the wait for the account. A password change, a reset, a disabling, the end of a session under `/me/sessions` and
+`DELETE /auth/users/{user_id}/sessions` hold the account's lock when they end sessions, a logout and a reused refresh
+token the session's. So a write whose session ends while it runs changes nothing and is the same `401` (log reason
+included), and a logout that comes later waits for the write. The lock order is account, session, client secret; no path
+waits for an account while it holds a session. A disabled or deleted account has no live session and so needs no error
+of its own. `GET /auth/me` answers from the token alone, as before; every other route keeps trusting the access token for its 15 minutes.
+
+**Changing the password (decisions S and T).** `POST /auth/me/password` with `{current_password, new_password}`,
+`change_password` in [`self_service.py`](../../app/services/auth/self_service.py). A `current_password` of more than 128
+characters is a `validation_error` before anything is read, as at the login (`MAX_PASSWORD_LENGTH`; decided by the
+maintainer on 2026-12-23): it can be nobody's password, so it is neither verified nor counted. Then, in this order:
+
+1. The new password meets the policy, else `weak_password` - nothing is verified and nothing counted.
+2. Read the account without a lock.
+3. The login is locked (`locked_until > now`) or the account has no password: verify against
+   `dummy_password_hash()`, write `password.change_denied`, return `invalid_current_password`. The counter does not
+   move.
+4. Verify the current password before the row lock, as the login does.
+5. Lock the account row and the caller's session row: if the session is no longer live, the answer is the `401`,
+   whether the password was right or wrong, and nothing is counted. A lock or hash that changed since step 2 is the same
+   `invalid_current_password`, and the verification counts for nothing. A wrong password counts exactly like a wrong
+   login (`count_failed_login` in [`accounts.py`](../../app/services/auth/accounts.py)): `failed_login_count` rises,
+   from `login_lockout_threshold` on `locked_until` is set, and `password.change_denied` is written - all returned, not
+   raised, so they commit.
+6. Only now hash the new password - under the lock, on a real change only - so that every refusal of steps 3 to 5 costs
+   exactly one verification whether the password was right or wrong, and its timing tells nothing. Store the hash, clear
+   counter and lock, write `password.set` ("Changed the password by user:<id>."), revoke every
+   other live session (`password_change`, one `session.revoked` entry when there was one) and invalidate the
+   account's unused invitations and resets (`PASSWORD_PURPOSES`). The caller's session stays and keeps refreshing;
+   the access tokens of the ended sessions live out their 15 minutes (decision L), but not on these routes.
+
+`invalid_current_password` has one body for a wrong password, a locked login and an account without a password.
+
+**Own sessions (decision U).** `GET /auth/me/sessions` takes `PageQuery` and returns `Page[UserSessionListItem]`:
+the live sessions (not revoked, not expired) of the caller's account, of every client, ordered by `created_at` then
+`id`. `UserSessionListItem` carries `id`, `client_id` and `client_name` of the client that opened it, `created_at`,
+`last_used_at`, `expires_at` and `current` (`id == sid`) - no hash, no scope. `DELETE /auth/me/sessions/{session_id}`
+ends one live session of the caller's account, the current one included, with the reason `logout` and the person as
+the actor; the client that opened it is irrelevant here. A session of another account, an unknown ID and an ended
+session are one `404 user_session_not_found` (`UserSessionNotFoundError`), so a caller learns nothing about other
+sessions.
+
 ## Route map
 
 All under `/api/v1/auth`, tag `auth`. JSON routes follow the API conventions: `ApiModel` schemas, scopes on the
@@ -442,6 +515,11 @@ DELETE /clients/{client_id}/scopes/{mode}/{scope_key}                204
 
 # Caller
 GET    /me                                 any token                 200  MeResponse
+
+# Self-service - a person's password login (P1-2)   account:self
+POST   /me/password                        {current_password, new_password}  204
+GET    /me/sessions                        live sessions             200  Page[UserSessionListItem]
+DELETE /me/sessions/{session_id}                                     204
 ```
 
 - **`GET /users`** takes `UserAccountListParams` (a `PageParams` subclass) with `status`, `party_id` and `email`
@@ -468,6 +546,7 @@ Taxonomy errors (`app/services/auth/errors.py`, mapped by `STATUS_BY_ERROR`):
 | `UserRoleNotFoundError`         | 404    | `user_role_not_found`         | Removing a stored role the account does not hold.                                                                          |
 | `InvalidActionTokenError`       | 422    | `invalid_action_token`        | Unknown, used, invalidated or expired token - one error for all four.                                                      |
 | `WeakPasswordError`             | 422    | `weak_password`               | Password shorter than 8 or longer than 128 characters.                                                                     |
+| `UserSessionNotFoundError`      | 404    | `user_session_not_found`      | P1-2: the session to end is no live session of the caller's account - another person's, unknown or ended. |
 
 `UnknownAccountPartyError` is a `DomainValidationError` (message "Unknown party"): `party_id` in `POST /auth/users`
 is a body reference, so both of its failures are `422` (decision I-1 of `crm-api.md`); a missing `user_id` in the
@@ -478,6 +557,13 @@ OAuth2 errors (`ApiError` constants in [`errors.py`](../../app/api/v1/auth/error
 `invalid_grant`, "Invalid credentials or refresh token") and `UNAUTHORIZED_CLIENT` (400, `unauthorized_client`,
 "Client may not use this grant"). `INVALID_REQUEST` is reworded to cover any missing grant parameter.
 `INVALID_SCOPE` also answers a client-only scope granted in `delegated` mode.
+
+P1-2 adds one `ApiError`, returned rather than raised (decision O): `INVALID_CURRENT_PASSWORD` (422,
+`invalid_current_password`, "The current password is wrong"). The `401` of a dead session is no new code either: it is
+the `unauthorized` of every guarded route, returned as `SESSION_ENDED` when the session ends while the request runs.
+The `403` of decision R is the
+guard's, like `Application principal required`: code `forbidden`, detail `User principal required` or
+`Password login required`, no catalog entry.
 
 The catalog is closed: a requirement that seems to need another class or `code` is a reason to stop and report.
 
@@ -493,12 +579,12 @@ The catalog is closed: a requirement that seems to need another class or `code` 
   minutes per attempt); existing sessions are unaffected.
 - **Plaintext exists once.** Refresh and action tokens appear in the response that creates them and are stored as
   digests only; never in logs, audit details or error messages.
-- **Denials are returned** (decision O). `create_token` is the single place that turns a denial into an
-  `ApiError` response, for all three grants.
+- **Denials are returned** (decision O). `create_token` turns a denial into an `ApiError` response for every grant,
+  and `change_my_password` and `revoke_my_session` for a refused self-service write (P1-2); no other route returns one.
 - **Client-only scopes never reach a person's token:** they are grantable in `application` mode only and are in no
   role's scopes; `test_no_role_carries_client_only_scopes` pins the second half.
 - **Access tokens are not revocable.** Every revocation acts on the session; the access token dies within 15
-  minutes (decision L).
+  minutes (decision L). The self-service routes alone refuse it at once, by asking for its live session.
 
 ## BFF contract
 
@@ -830,9 +916,32 @@ exchange, Discord links, the retirement of the grant engine and the change signa
 - **P1-1 - Mail delivery.** A `Mailer` port with an SMTP implementation and `MAIL__*` settings; invitations and
   resets are sent instead of returned; a public, client-guarded "forgot password" route that always answers `202`;
   `password_reset_expire_hours` drops to 1.
-- **P1-2 - Self-service.** `require_user`; `POST /auth/me/password` (current + new password, demands `amr`
-  `pwd`, revokes the other sessions); `GET /auth/me/sessions`, `DELETE /auth/me/sessions/{session_id}`. Guarded by
-  `account:self`.
+- **P1-2 - Self-service** ([Self-service](#self-service-p1-2), [#158](https://github.com/knotum/api/issues/158)).
+  - _Technique:_ `require_user`, `require_password_login`, `require_password_login_scopes` and `PasswordCaller` in
+    `app/core/auth/`, with `live_sessions.py` (`live_sessions_of`, `is_live_session`); `change_password`,
+    `list_own_sessions` and `revoke_own_session` in `app/services/auth/self_service.py`; `count_failed_login` moves from
+    `tokens.py` to `accounts.py`; `revoke_sessions` takes `except_session_id`; `SessionRevokedReason.PASSWORD_CHANGE`,
+    `AuditEventType.PASSWORD_CHANGE_DENIED`, `UserSessionNotFoundError`, `INVALID_CURRENT_PASSWORD`; the three
+    routes in [`me.py`](../../app/api/v1/auth/me.py) with `PasswordChangeRequest` and `UserSessionListItem`. No
+    migration: `revoked_reason` and `event_type` are text.
+  - _Tests that change:_ the rows of the three routes in `tests/api/test_route_contract.py`, which gains a
+    person-only kind of route.
+  - _Acceptance criteria:_
+    - [x] Decisions R to U, the route map and the error catalog settle the error of a wrong current password and its
+          lockout, the `403` without `pwd`, the `404` of a foreign session, the revocation reason and the reset tokens.
+    - [x] The three routes are guarded by `account:self` on a parameter alias, declare `error_responses(...)`,
+          list with `Page[T]`, and `openapi.json` is regenerated.
+    - [x] An application token is `403` on all three routes, even one holding every scope; a person's token
+          without `pwd` is `403`.
+    - [x] After a password change the other sessions' refresh tokens answer `invalid_grant`, the caller's still
+          refreshes, the new password logs in, and an unused reset token is `invalid_action_token`.
+    - [x] A wrong current password is `invalid_current_password`, counts toward the lockout and commits; once
+          locked, the right password is refused too and the login answers `invalid_grant`.
+    - [x] An access token whose session was ended or has expired is `401` on all three routes, neither verified nor
+          counted; a session that ends while a password change or a `DELETE` runs changes nothing either.
+    - [x] A person lists exactly the live sessions of their own account and marks the current one; another
+          person's session is `user_session_not_found` - the body of an unknown ID - and stays live.
+    - [x] DB tests drive every route; [`ARCHITECTURE.md`](../ARCHITECTURE.md) (Auth section) describes the result.
 - **P1-3 - Housekeeping.** The housekeeping worker deletes sessions and action tokens that expired more than
   30 days ago. _Implemented with P0-3 of [bot-decoupling.md](bot-decoupling.md) (#159)._
 - **P1-4 - Reach-aware writes.** `crm:write:own` and the first routes that accept it. An `:own` write never widens

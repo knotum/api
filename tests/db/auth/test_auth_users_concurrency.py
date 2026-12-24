@@ -7,12 +7,13 @@ test's ``session`` only reads what the others committed.
 
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import AuthSettings, Scope
+from app.core.auth import ApplicationPrincipal, AuthSettings, PasswordCaller, Scope
 from app.core.auth.secrets import digest, hash_secret, verify_secret
 from app.core.db import Database
 from app.core.db.models import (
@@ -24,20 +25,31 @@ from app.core.db.models import (
     UserActionTokenPurpose,
     UserSession,
 )
-from app.services.auth import IssuedUserToken, TokenDenial, UserTokenResult, issue_user_token, refresh_user_token
+from app.services.auth import (
+    IssuedUserToken,
+    TokenDenial,
+    UserTokenResult,
+    issue_user_token,
+    refresh_user_token,
+    self_service,
+)
+from app.services.auth.accounts import lock_user_account
 from app.services.auth.action_tokens import issue_action_token, redeem_action_token
 from app.services.auth.audit import Operator
 from app.services.auth.errors import InvalidActionTokenError, UnknownAccountPartyError
-from app.services.auth.results import IssuedActionToken, UserAccountWithRoles
+from app.services.auth.results import IssuedActionToken, SelfServiceDenial, UserAccountWithRoles
+from app.services.auth.sessions import revoke_session_by_refresh_token, revoke_user_sessions
 from app.services.auth.users import create_user_account
 from app.services.crm import parties, persons
-from tests.db.auth.logins import LoginClientCredentials, bootstrap_login_client
+from tests.db.auth.logins import LoginClientCredentials, bootstrap_login_client, password_caller
 from tests.db.auth.overlap import overlapping
 
 pytestmark = pytest.mark.db
 
 FIRST_PASSWORD = "the first password wins"
 SECOND_PASSWORD = "the second password loses"
+CURRENT_TOKEN = "the current refresh token"
+REPLACED_TOKEN = "the refresh token it replaced"
 
 
 @pytest.fixture
@@ -219,3 +231,109 @@ async def test_two_overlapping_wrong_passwords_on_one_account_both_count(
     assert second.result() is TokenDenial.INVALID_GRANT
     count = await session.scalar(select(UserAccount.failed_login_count).where(UserAccount.id == user_id))
     assert count == 2
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "ended by the person",
+        "ended by an admin",
+        "password changed",
+        "logged out",
+        "refresh token reused",
+        "expired",
+        "party deleted",
+    ],
+)
+@pytest.mark.parametrize("request_", ["change the password", "guess the password", "end the other session"])
+async def test_a_self_service_write_whose_session_ends_while_it_runs_changes_nothing(
+    request_: str,
+    ending: str,
+    db: Database,
+    party_id: uuid.UUID,
+    user_id: uuid.UUID,
+    login_client_credentials: LoginClientCredentials,
+    auth_settings: AuthSettings,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The guard admitted the write, which then waits for a lock and finds its own session ended."""
+
+    async def verify(password: str, _: str) -> bool:
+        return password == FIRST_PASSWORD
+
+    # Without Argon2 the second request reaches the locks well before the first commits, however slow the machine.
+    monkeypatch.setattr(self_service, "verify_secret_async", verify)
+    async with db.session() as setup:
+        (await setup.get_one(UserAccount, user_id)).password_hash = hash_secret(FIRST_PASSWORD)
+        own, other = [
+            UserSession(
+                user_account_id=user_id,
+                application_client_id=login_client_credentials.id,
+                scope="account:self",
+                refresh_token_hash=f"test-hash-{uuid.uuid4().hex}",
+                expires_at=datetime.now(UTC) + timedelta(days=1),
+            )
+            for _ in range(2)
+        ]
+        own.refresh_token_hash = digest(CURRENT_TOKEN)
+        own.previous_refresh_token_hash = digest(REPLACED_TOKEN)
+        own.rotated_at = datetime.now(UTC) - timedelta(minutes=1)
+        setup.add_all([own, other])
+    client_id, client_secret = login_client_credentials.basic
+    caller, other_caller = (password_caller(user_id, party_id, user_session.id) for user_session in (own, other))
+
+    async def end_the_session(session: AsyncSession) -> None:
+        match ending:
+            case "ended by the person":
+                await self_service.revoke_own_session(session, caller=other_caller, session_id=own.id)
+            case "ended by an admin":
+                await revoke_user_sessions(session, user_id, actor=Operator.CLI)
+            case "password changed":
+                await change(session, other_caller, FIRST_PASSWORD, "the password of the other session")
+            case "logged out":
+                client = ApplicationPrincipal(
+                    principal_id=login_client_credentials.id, client_id=client_id, scopes=frozenset()
+                )
+                await revoke_session_by_refresh_token(session, refresh_token=CURRENT_TOKEN, client=client)
+            case "refresh token reused":
+                await refresh_user_token(
+                    session,
+                    auth_settings,
+                    client_id=client_id,
+                    client_secret=client_secret,
+                    refresh_token=REPLACED_TOKEN,
+                )
+            case "expired":
+                # Live when the write starts, past its end when the lock is free.
+                await lock_user_account(session, user_id)
+                (await session.get_one(UserSession, own.id)).expires_at = datetime.now(UTC) + timedelta(seconds=0.4)
+                await session.flush()
+            case "party deleted":
+                await parties.delete_party(session, party_id)
+
+    async def change(session: AsyncSession, caller: PasswordCaller, current: str, new: str) -> SelfServiceDenial | None:
+        return await self_service.change_password(
+            session, auth_settings, caller=caller, current_password=current, new_password=new
+        )
+
+    async def write(session: AsyncSession) -> SelfServiceDenial | None:
+        match request_:
+            case "change the password":
+                return await change(session, caller, FIRST_PASSWORD, SECOND_PASSWORD)
+            case "guess the password":
+                return await change(session, caller, "not the password", SECOND_PASSWORD)
+            case _:
+                return await self_service.revoke_own_session(session, caller=caller, session_id=other.id)
+
+    second = await overlapping(db, end_the_session, write)
+
+    assert second.result() is SelfServiceDenial.SESSION_ENDED
+    account = await session.get(UserAccount, user_id)
+    if ending == "party deleted":
+        assert account is None
+        return
+    assert account is not None and account.password_hash is not None
+    assert (verify_secret(SECOND_PASSWORD, account.password_hash), account.failed_login_count) == (False, 0)
+    if ending != "ended by an admin":
+        assert (await session.get_one(UserSession, other.id)).revoked_at is None
