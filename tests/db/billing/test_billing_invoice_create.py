@@ -250,7 +250,7 @@ async def test_the_pending_row_and_its_charges_are_committed_before_the_transpor
     assert (created["state"], created["sevdesk_invoice_id"], created["total_cents"]) == ("created", "139163120", 6000)
     assert (created["sevdesk_total_cents"], created["drift"]) == (6000, False)
     assert response.headers["location"] == f"/api/v1/billing/invoices/{created['id']}"
-    assert (await api.get(f"/invoices/{created['id']}")).json() == created
+    assert (await api.get(f"/invoices/{created['id']}")).json().items() >= created.items()
     assert created in (await api.get("/invoices")).json()["items"]
     assert await _stored(db, family.payer) == [(InvoiceState.CREATED, 2, 2)]
 
@@ -673,16 +673,23 @@ def _unreadable(fake: FakeSevdesk, sent: Sent) -> None:
 
 
 @pytest.mark.parametrize(
-    ("setup", "status", "state", "active", "sevdesk_id"),
+    ("setup", "status", "state", "active", "sevdesk_id", "candidates"),
     [
-        (_drafts((901, "60", 0), d901=list), 200, "created", 2, "901"),
-        (_drafts((901, "60", 0), (902, "60", 0), (903, "45", 0), d901=list, d902=_edited), 200, "created", 2, "901"),
-        (_drafts((901, "60", 4), d901=list), 200, "created", 2, "901"),
-        (_drafts((901, "60", 6), d901=list), 200, "failed", 0, None),
-        (_drafts((901, "60", 0), (902, "60", 0), d901=list, d902=list), 200, "unknown", 2, None),
-        (_drafts((901, "60", 0), d901=_edited), 200, "unknown", 2, None),
-        (_drafts((901, "60", 0), total=3, d901=list), 502, "unknown", 2, None),
-        (_unreadable, 502, "unknown", 2, None),
+        (_drafts((901, "60", 0), d901=list), 200, "created", 2, "901", []),
+        (
+            _drafts((901, "60", 0), (902, "60", 0), (903, "45", 0), d901=list, d902=_edited),
+            200,
+            "created",
+            2,
+            "901",
+            [],
+        ),
+        (_drafts((901, "60", 4), d901=list), 200, "created", 2, "901", []),
+        (_drafts((901, "60", 6), d901=list), 200, "failed", 0, None, []),
+        (_drafts((901, "60", 0), (902, "60", 0), d901=list, d902=list), 200, "unknown", 2, None, ["901", "902"]),
+        (_drafts((901, "60", 0), d901=_edited), 200, "unknown", 2, None, ["901"]),
+        (_drafts((901, "60", 0), total=3, d901=list), 502, "unknown", 2, None, None),
+        (_unreadable, 502, "unknown", 2, None, None),
     ],
     ids=[
         "one match",
@@ -705,9 +712,11 @@ async def test_a_reconcile_binds_exactly_one_matching_draft_and_fails_only_on_a_
     state: str,
     active: int,
     sevdesk_id: str | None,
+    candidates: list[str] | None,
 ):
     """S20, money rule 8: a draft matches by its sum and its positions' quantity, price and description; only a whole
-    listing of the contact frozen on the invoice - not the payer's contact now - proves that none exists."""
+    listing of the contact frozen on the invoice - not the payer's contact now - proves that none exists. An invoice
+    left undecided answers every candidate (SF6-4)."""
     invoice = await _unknown(api, db, fake, family.lesson_ids)
     setup(fake, await _sent(db, invoice))
     await _relink(db, family)
@@ -718,6 +727,8 @@ async def test_a_reconcile_binds_exactly_one_matching_draft_and_fails_only_on_a_
     assert _listing_contact(fake) == CONTACT
     assert await _stored(db, family.payer) == [(InvoiceState(state), 2, active)]
     assert (await api.get(f"/invoices/{invoice}")).json()["sevdesk_invoice_id"] == sevdesk_id
+    answered = response.json().get("candidates")
+    assert (None if answered is None else [candidate["sevdesk_invoice_id"] for candidate in answered]) == candidates
 
 
 async def test_two_unknown_invoices_of_one_contact_each_bind_their_own_draft_by_its_descriptions(
@@ -731,7 +742,10 @@ async def test_two_unknown_invoices_of_one_contact_each_bind_their_own_draft_by_
 
     bound = [(await api.post(f"/invoices/{invoice}/reconcile")).json() for invoice in (first, second)]
 
-    assert [(item["state"], item["sevdesk_invoice_id"]) for item in bound] == [("created", "902"), ("created", "901")]
+    assert [(item["invoice"]["state"], item["invoice"]["sevdesk_invoice_id"]) for item in bound] == [
+        ("created", "902"),
+        ("created", "901"),
+    ]
 
 
 async def test_a_draft_another_invoice_holds_is_no_candidate(
@@ -745,7 +759,7 @@ async def test_a_draft_another_invoice_holds_is_no_candidate(
 
     response = await api.post(f"/invoices/{invoice}/reconcile")
 
-    assert (response.status_code, response.json()["state"]) == (200, "failed")
+    assert (response.status_code, response.json()["invoice"]["state"]) == (200, "failed")
 
 
 @pytest.mark.parametrize(

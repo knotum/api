@@ -65,7 +65,8 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `parties.py` (`PARTY_GRAPH`, `load_party`, `saved`, list, delete), `persons.py`, `companies.py`, `roles.py`,
   `contact_infos.py`, `relations.py`, `subjects.py`, `payers.py` (`resolve_payer`, its batch `resolve_payers` and
   `students_paid_by`, the same rule from the payer's side - reads for billing), `names.py` (`display_name`, the one
-  naming rule, and `display_names`, billing's batch read), `inputs.py` (enums, input dataclasses and
+  naming rule, and `display_names`, billing's batch read; `words_match`, the word rule of `q` `list_parties` filters
+  by, and `party_ids_matching`, the same rule as billing's read for the invoice search), `inputs.py` (enums, input dataclasses and
   `normalize_contact_value`, shared with the API), `errors.py` (the error catalog). Imports no other domain.
 - **`app/services/billing/`** - the billing services, in the CRM's shape: `lessons.py` (with the lesson read and the
   quote), `rates.py`, `payers.py` (the payer of a lesson, the one writer of `ext.sevdesk_contact`, of
@@ -75,8 +76,9 @@ HTTP -> app/api/system    liveness + health probes (dependencies, workers)
   `calendar_aliases.py`, `jobs.py` (billing's job handlers: `billing.import_calendar`,
   `billing.mark_cancelled_category`), `sync_state.py` (`record_sync`, the one writer of `billing.sync_state`, and
   `sync_status`), `charges.py` (what a lesson's charges allow: `active_charge`, `require_not_charged`,
-  `with_charge_history`, `active_charges`, `void_invoice_charges`),
-  `invoices.py` (`is_open`, the open lessons, the invoice reads), `payment_state.py` (what a refresh stores of the
+  `with_charge_history`, `active_charges`, `void_invoice_charges`), `invoices.py` (`is_open`, the open lessons, the
+  invoice reads: `InvoiceView` and `in_view`, the list, the summary and the detail with positions and history),
+  `payment_state.py` (what a refresh stores of the
   payment and the display state: `payment_read`, `display_state_expression`, `open_cents_expression`), `preview.py` (the invoice preview and
   `lesson_findings`), `invoice_create.py` (the create of a draft), `invoice_actions.py` (reconcile, refresh, discard and
   mark-cancelled), `blocks.py` (the payer blocks, their state and summary), `prepaid.py` (the credit accounts,
@@ -580,10 +582,15 @@ payment page's client, in no role and never vouched.
   sevDesk holds as many positions as were sent and its `sumNet`, the sum of its positions and the local total agree to
   the cent; a read-back that fails sets it too. In `dry_run` the create answers `200` with the `PlannedDraft` - the
   planned invoice and the request - and stores and sends nothing (PD10); a `201` carries the invoice's `Location`. `GET
-  /billing/invoices` and `GET /billing/invoices/{invoice_id}` (`invoices.py`, `billing:read`) read the stored invoices,
-  newest invoice date first.
-  Every invoice response selects `display_state_expression` and `open_cents_expression` (`payment_state.py`) with the
-  Berlin day as a bound parameter, so the display state is derived in one SQL `case` and never stored.
+  /billing/invoices`, `GET /billing/invoices/summary` and `GET /billing/invoices/{invoice_id}` (`invoices.py`,
+  `billing:read`) read the stored invoices, newest invoice date first, then by creation and id. Every invoice response
+  selects `display_state_expression` and `open_cents_expression` (`payment_state.py`) with the Berlin day as a bound
+  parameter, so the display state is derived in one SQL `case` and never stored; the list's `view` filter (`in_view`),
+  the summary's counts per view and its open sum select the same expression in one statement, so a view, its count and
+  its sum cannot drift apart. `q` matches the sevDesk number or the payer through the CRM's `party_ids_matching`; the
+  payer's and the students' names come from `display_names` in one statement, and `lesson_count` is a correlated count,
+  so a page costs a fixed number of statements. The detail adds the charges as positions - voided ones included - and a
+  history derived from stored columns only.
 - **Invoice actions.** `POST /billing/invoices/{invoice_id}/reconcile`, `.../refresh`, `.../discard` and
   `.../mark-cancelled` (`invoice_actions.py`, `billing:write`) take the request's session: each locks the invoice row
   `FOR UPDATE` - so two actions, and the create's outcome, run one after the other - reads sevDesk under the lock and
@@ -592,10 +599,10 @@ payment page's client, in no role and never vouched.
   (`pending` or `unknown`) reads the invoices of the contact frozen on the invoice whole: candidates are `RE` invoices of any
   status no invoice row names, created by sevDesk at most `CANDIDATE_LEAD` (five minutes) before the row; one whose sum and
   positions (quantity, price, description) equal the charges binds it `created`, none at all makes it `failed` and voids
-  its charges, anything else leaves it. A `pending` row younger than `RECONCILE_GRACE` - the transport's timeout for
-  each of the create's `CREATE_CALLS` sevDesk calls, plus one minute - and an `unknown` row younger than
-  `UNKNOWN_RECONCILE_GRACE` (15 minutes) are `invoice_reconcile_too_early`, both from the row's insert on the database
-  clock. Refresh (`created` or `issued`) stores status, number and `sumNet` and the payment
+  its charges, anything else leaves it and answers the candidates (`Reconciled`). A `pending` row younger than
+  `RECONCILE_GRACE` - the transport's timeout for each of the create's `CREATE_CALLS` sevDesk calls, plus one minute -
+  and an `unknown` row younger than `UNKNOWN_RECONCILE_GRACE` (15 minutes) are `invoice_reconcile_too_early`, both from
+  the row's insert on the database clock. Refresh (`created` or `issued`) stores status, number and `sumNet` and the payment
   state (`payment_read`: `paidAmount`, `sumGross`, `payDate`, `due_on` as `invoiceDate` plus `timeToPay` Berlin days,
   plus 14 while it reads `null`, and `sendDate`; an issued invoice's read without date, gross sum or paid amount is
   `sevdesk_unavailable` and stores nothing, a draft's stores no payment state), turns a draft with status 200 or more

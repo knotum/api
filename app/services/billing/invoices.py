@@ -6,24 +6,28 @@ billed is ``route_lesson``'s answer (``payers.py``): from its stored payer's ope
 window holds its Berlin day (decision S), else by hand when the payer is marked so (PD5), else by invoice.
 "Billed" is never stored: it is an active charge in ``billing.lesson_charge``. An invoice is written by the create
 (``invoice_create.py``); here it is read as stored, newest first, with the display state and open amount its one SQL
-expression derives (``payment_state.py``).
+expression derives (``payment_state.py``), its payer's name and its lesson count. The list's views, its counts in the
+summary and the open sum all select that one expression, so a view, its count and its sum cannot drift apart; the
+detail adds the charges as positions and a history derived from stored columns only - no event log is kept (P2).
 """
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
+from enum import StrEnum
 
-from sqlalchemy import ColumnElement, Select, and_, func, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Invoice, Lesson
+from app.core.db.models import Invoice, InvoiceState, Lesson, LessonCharge, SyncSource, SyncState
+from app.services.crm.names import display_names, party_ids_matching
 
 from .berlin import berlin_day
 from .charges import active_charge
 from .errors import InvoiceNotFoundError
 from .lessons import LessonRead, lesson_end, lesson_reads
-from .payment_state import DisplayState, display_state_expression, open_cents_expression
+from .payment_state import OWED, DisplayState, display_state_expression, open_cents_expression
 
 
 def is_open(now: datetime) -> ColumnElement[bool]:
@@ -65,40 +69,254 @@ async def list_billable_lessons(
     return await lesson_reads(session, lessons, default_cents_per_hour=default_cents_per_hour), total or 0
 
 
+class InvoiceView(StrEnum):
+    """A view of the invoice list (billing spec, "The invoice list"): which display states and flags it holds."""
+
+    ALL = "all"
+    DRAFT = "draft"
+    OPEN = "open"
+    """Owed: ``open``, ``partly_paid`` and ``overdue``."""
+    OVERDUE = "overdue"
+    PAID = "paid"
+    CANCELLED = "cancelled"
+    """``cancelled`` and ``discarded``."""
+    ATTENTION = "attention"
+    """What waits for a person: ``pending``, ``unknown`` and ``needs_check``, and a ``created`` or ``issued`` invoice
+    with ``drift``. A final invoice - ``failed``, ``cancelled``, ``discarded`` - never, whatever its flags."""
+
+
+_VIEW_STATES: dict[InvoiceView, tuple[DisplayState, ...]] = {
+    InvoiceView.DRAFT: (DisplayState.DRAFT,),
+    InvoiceView.OPEN: OWED,
+    InvoiceView.OVERDUE: (DisplayState.OVERDUE,),
+    InvoiceView.PAID: (DisplayState.PAID,),
+    InvoiceView.CANCELLED: (DisplayState.CANCELLED, DisplayState.DISCARDED),
+}
+_WAITING = (DisplayState.PENDING, DisplayState.UNKNOWN, DisplayState.NEEDS_CHECK)
+"""The display states that wait for a person whatever their flags."""
+_FLAGGABLE = (InvoiceState.CREATED, InvoiceState.ISSUED)
+"""The states in which a flag waits for a person; on a final invoice it needs nothing more."""
+SENDING_ENABLED = False
+"""Whether the knotum API sends invoices: ``false`` until SF6-8 reads ``BILLING__SEND_INVOICES``."""
+
+
+def in_view(view: InvoiceView, display_state: ColumnElement[str]) -> ColumnElement[bool]:
+    """Whether the ``Invoice`` of the query, whose display state is ``display_state``, is in ``view``."""
+    match view:
+        case InvoiceView.ALL:
+            return true()
+        case InvoiceView.ATTENTION:
+            return or_(display_state.in_(_WAITING), and_(Invoice.state.in_(_FLAGGABLE), Invoice.drift))
+        case _:
+            return display_state.in_(_VIEW_STATES[view])
+
+
 @dataclass(frozen=True, slots=True)
 class InvoiceRead:
     """An invoice as stored, with its display state and open amount on the Berlin day it was read
-    (``payment_state.py``)."""
+    (``payment_state.py``), its payer's name as the CRM shows it and its number of charges, voided ones included."""
 
     invoice: Invoice
     display_state: DisplayState
     open_cents: int | None
+    payer_name: str
+    lesson_count: int
 
 
-def _read(now: datetime) -> Select[Invoice, str, int | None]:
-    today = berlin_day(now)
-    return select(Invoice, display_state_expression(today), open_cents_expression(today))
+_LESSON_COUNT = select(func.count()).where(LessonCharge.invoice_id == Invoice.id).correlate(Invoice).scalar_subquery()
+"""The invoice's charges, voided ones included: a cancelled invoice still counts its lessons."""
+
+
+def _read(display_state: ColumnElement[str], today: date) -> Select[Invoice, str, int | None, int]:
+    return select(Invoice, display_state, open_cents_expression(today), _LESSON_COUNT)
+
+
+async def _named(session: AsyncSession, rows: Sequence[tuple[Invoice, str, int | None, int]]) -> list[InvoiceRead]:
+    """The rows with their payers' names, read in one statement whatever their number."""
+    names = await display_names(session, {invoice.payer_party_id for invoice, *_ in rows})
+    return [
+        InvoiceRead(invoice, DisplayState(state), open_cents, names[invoice.payer_party_id], lesson_count)
+        for invoice, state, open_cents, lesson_count in rows
+    ]
 
 
 async def list_invoices(
-    session: AsyncSession, *, limit: int, offset: int, now: datetime
+    session: AsyncSession,
+    *,
+    limit: int,
+    offset: int,
+    now: datetime,
+    view: InvoiceView = InvoiceView.ALL,
+    q: str | None = None,
+    payer_id: uuid.UUID | None = None,
 ) -> tuple[list[InvoiceRead], int]:
-    """Return one page of the invoices read at ``now``, newest first - by invoice date, then by creation, then by id,
-    so a page is stable - plus their number."""
-    total = await session.scalar(select(func.count()).select_from(Invoice))
+    """Return one page of the invoices of ``view`` read at ``now``, newest first - by invoice date, then by creation,
+    then by id, so a page is stable - plus their number.
+
+    ``q`` keeps the invoices whose sevDesk number holds every word of it, or whose payer every word matches by the
+    CRM's search rule (``party_ids_matching``); ``payer_id`` those of one payer. A page costs a fixed number of
+    statements, whatever it holds."""
+    today = berlin_day(now)
+    display_state = display_state_expression(today)
+    filters = [in_view(view, display_state)]
+    if payer_id is not None:
+        filters.append(Invoice.payer_party_id == payer_id)
+    if q is not None and q.split():
+        number = and_(*(Invoice.sevdesk_number.icontains(word, autoescape=True) for word in q.split()))
+        filters.append(or_(number, Invoice.payer_party_id.in_(await party_ids_matching(session, q))))
+
+    total = await session.scalar(select(func.count()).select_from(Invoice).where(*filters))
     rows = await session.execute(
-        _read(now)
+        _read(display_state, today)
+        .where(*filters)
         .order_by(Invoice.invoice_date.desc(), Invoice.created_at.desc(), Invoice.id.desc())
         .limit(limit)
         .offset(offset)
     )
-    return [InvoiceRead(invoice, DisplayState(state), open_cents) for invoice, state, open_cents in rows], total or 0
+    return await _named(session, [row.tuple() for row in rows]), total or 0
 
 
 async def get_invoice(session: AsyncSession, invoice_id: uuid.UUID, *, now: datetime) -> InvoiceRead:
     """The invoice read at ``now``; ``InvoiceNotFoundError`` for an id without one."""
-    row = (await session.execute(_read(now).where(Invoice.id == invoice_id))).one_or_none()
+    today = berlin_day(now)
+    row = (
+        await session.execute(_read(display_state_expression(today), today).where(Invoice.id == invoice_id))
+    ).one_or_none()
     if row is None:
         raise InvoiceNotFoundError(f"Invoice {invoice_id} not found")
-    invoice, state, open_cents = row
-    return InvoiceRead(invoice, DisplayState(state), open_cents)
+    [read] = await _named(session, [row.tuple()])
+    return read
+
+
+@dataclass(frozen=True, slots=True)
+class InvoiceSummary:
+    """The invoice list at a glance (``GET /invoices/summary``)."""
+
+    counts: dict[InvoiceView, int]
+    """The number of invoices in each view: each view's ``total``."""
+    open_cents: int
+    """The sum of ``open_cents`` over the ``open`` view, no amount of it below 0: a part payment counts by what is left
+    to pay, and an overpaid invoice - ``needs_check`` - lowers nobody else's debt."""
+    refresh_succeeded_at: datetime | None
+    """When the invoice refresh last read every invoice it was due to (``billing.sync_state``)."""
+    sending_enabled: bool
+
+
+async def invoice_summary(session: AsyncSession, *, now: datetime) -> InvoiceSummary:
+    """Count each view and sum the open amounts read at ``now``, in one statement over the views' own conditions."""
+    today = berlin_day(now)
+    display_state = display_state_expression(today)
+    open_sum = func.sum(open_cents_expression(today)).filter(in_view(InvoiceView.OPEN, display_state))
+    row = (
+        await session.execute(
+            select(
+                *(func.count().filter(in_view(view, display_state)) for view in InvoiceView),
+                func.coalesce(open_sum, 0),
+            ).select_from(Invoice)
+        )
+    ).one()
+    *counts, open_cents = row
+    refreshed = await session.scalar(
+        select(SyncState.succeeded_at).where(SyncState.source == SyncSource.INVOICE_REFRESH)
+    )
+    return InvoiceSummary(dict(zip(InvoiceView, counts, strict=True)), open_cents, refreshed, SENDING_ENABLED)
+
+
+class InvoiceEvent(StrEnum):
+    """An entry of an invoice's history, each derived from stored columns."""
+
+    CREATED = "created"
+    SENT = "sent"
+    PARTLY_PAID = "partly_paid"
+    PAID = "paid"
+    OVERDUE = "overdue"
+    CANCELLED = "cancelled"
+    DISCARDED = "discarded"
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryEntry:
+    """What happened to an invoice, as far as its stored columns say: an instant, a day, or neither."""
+
+    event: InvoiceEvent
+    at: datetime | None = None
+    on: date | None = None
+    paid_cents: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class InvoicePosition:
+    """A charge of the invoice as frozen at the create - an active or a voided one - with its lesson's start and
+    subject and its student's name."""
+
+    lesson_id: uuid.UUID
+    student_id: uuid.UUID
+    student_name: str
+    starts_at: datetime
+    minutes: int
+    subject: str
+    part_name: str
+    description: str
+    amount_cents: int
+    voided_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class InvoiceDetail:
+    """An invoice with its positions and its history (``GET /invoices/{invoice_id}``)."""
+
+    read: InvoiceRead
+    positions: list[InvoicePosition]
+    history: list[HistoryEntry]
+
+
+async def get_invoice_detail(session: AsyncSession, invoice_id: uuid.UUID, *, now: datetime) -> InvoiceDetail:
+    """The invoice read at ``now`` with its charges by start and its history; ``InvoiceNotFoundError`` for an id
+    without one."""
+    read = await get_invoice(session, invoice_id, now=now)
+    charges = (
+        await session.execute(
+            select(LessonCharge, Lesson.starts_at, Lesson.subject)
+            .join(Lesson, Lesson.id == LessonCharge.lesson_id)
+            .where(LessonCharge.invoice_id == invoice_id)
+            .order_by(Lesson.starts_at, LessonCharge.id)
+        )
+    ).all()
+    names = await display_names(session, {charge.student_party_id for charge, *_ in charges})
+    positions = [
+        InvoicePosition(
+            lesson_id=charge.lesson_id,
+            student_id=charge.student_party_id,
+            student_name=names[charge.student_party_id],
+            starts_at=starts_at,
+            minutes=charge.minutes,
+            subject=subject,
+            part_name=charge.part_name,
+            description=charge.description,
+            amount_cents=charge.amount_cents,
+            voided_at=charge.voided_at,
+        )
+        for charge, starts_at, subject in charges
+    ]
+    return InvoiceDetail(read, positions, history(read, positions))
+
+
+def history(read: InvoiceRead, positions: Sequence[InvoicePosition]) -> list[HistoryEntry]:
+    """The invoice's history from its stored columns only: created, sent (``sevdesk_sent_at``), partly paid (the paid
+    amount; sevDesk reports no day for it), paid (``sevdesk_pay_date``), overdue since ``due_on``, and cancelled or
+    discarded when its charges were voided."""
+    invoice = read.invoice
+    paid = invoice.sevdesk_paid_cents
+    entries = [HistoryEntry(InvoiceEvent.CREATED, at=invoice.created_at)]
+    if invoice.sevdesk_sent_at is not None:
+        entries.append(HistoryEntry(InvoiceEvent.SENT, at=invoice.sevdesk_sent_at))
+    if read.display_state in OWED and paid is not None and paid > 0:
+        entries.append(HistoryEntry(InvoiceEvent.PARTLY_PAID, paid_cents=paid))
+    if read.display_state is DisplayState.PAID:
+        entries.append(HistoryEntry(InvoiceEvent.PAID, on=invoice.sevdesk_pay_date, paid_cents=paid))
+    if read.display_state is DisplayState.OVERDUE:
+        entries.append(HistoryEntry(InvoiceEvent.OVERDUE, on=invoice.due_on))
+    if invoice.state in {InvoiceState.CANCELLED, InvoiceState.DISCARDED}:
+        voided = max((position.voided_at for position in positions if position.voided_at is not None), default=None)
+        entries.append(HistoryEntry(InvoiceEvent(invoice.state.value), at=voided))
+    return entries
