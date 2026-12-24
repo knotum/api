@@ -5,21 +5,25 @@ A lesson is open while it is billable, has ended and has no active charge (``A l
 billed is ``route_lesson``'s answer (``payers.py``): from its stored payer's open credit account when the account's
 window holds its Berlin day (decision S), else by hand when the payer is marked so (PD5), else by invoice.
 "Billed" is never stored: it is an active charge in ``billing.lesson_charge``. An invoice is written by the create
-(``invoice_create.py``); here it is read as stored, newest first.
+(``invoice_create.py``); here it is read as stored, newest first, with the display state and open amount its one SQL
+expression derives (``payment_state.py``).
 """
 
 import uuid
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, Select, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models import Invoice, Lesson
 
+from .berlin import berlin_day
 from .charges import active_charge
 from .errors import InvoiceNotFoundError
 from .lessons import LessonRead, lesson_end, lesson_reads
+from .payment_state import DisplayState, display_state_expression, open_cents_expression
 
 
 def is_open(now: datetime) -> ColumnElement[bool]:
@@ -61,22 +65,40 @@ async def list_billable_lessons(
     return await lesson_reads(session, lessons, default_cents_per_hour=default_cents_per_hour), total or 0
 
 
-async def list_invoices(session: AsyncSession, *, limit: int, offset: int) -> tuple[list[Invoice], int]:
-    """Return one page of the invoices, newest first - by invoice date, then by creation, then by id, so a page is
-    stable - plus their number."""
+@dataclass(frozen=True, slots=True)
+class InvoiceRead:
+    """An invoice as stored, with its display state and open amount on the Berlin day it was read
+    (``payment_state.py``)."""
+
+    invoice: Invoice
+    display_state: DisplayState
+    open_cents: int | None
+
+
+def _read(now: datetime) -> Select[Invoice, str, int | None]:
+    today = berlin_day(now)
+    return select(Invoice, display_state_expression(today), open_cents_expression(today))
+
+
+async def list_invoices(
+    session: AsyncSession, *, limit: int, offset: int, now: datetime
+) -> tuple[list[InvoiceRead], int]:
+    """Return one page of the invoices read at ``now``, newest first - by invoice date, then by creation, then by id,
+    so a page is stable - plus their number."""
     total = await session.scalar(select(func.count()).select_from(Invoice))
-    invoices = await session.scalars(
-        select(Invoice)
+    rows = await session.execute(
+        _read(now)
         .order_by(Invoice.invoice_date.desc(), Invoice.created_at.desc(), Invoice.id.desc())
         .limit(limit)
         .offset(offset)
     )
-    return list(invoices), total or 0
+    return [InvoiceRead(invoice, DisplayState(state), open_cents) for invoice, state, open_cents in rows], total or 0
 
 
-async def get_invoice(session: AsyncSession, invoice_id: uuid.UUID) -> Invoice:
-    """The invoice; ``InvoiceNotFoundError`` for an id without one."""
-    invoice = await session.get(Invoice, invoice_id)
-    if invoice is None:
+async def get_invoice(session: AsyncSession, invoice_id: uuid.UUID, *, now: datetime) -> InvoiceRead:
+    """The invoice read at ``now``; ``InvoiceNotFoundError`` for an id without one."""
+    row = (await session.execute(_read(now).where(Invoice.id == invoice_id))).one_or_none()
+    if row is None:
         raise InvoiceNotFoundError(f"Invoice {invoice_id} not found")
-    return invoice
+    invoice, state, open_cents = row
+    return InvoiceRead(invoice, DisplayState(state), open_cents)

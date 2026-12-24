@@ -519,6 +519,20 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
             "ck_lesson_charge_target",
             id="charge on no path",
         ),
+        # A refresh stores sevDesk's payment state whole or not at all, and nothing is paid below 0 (SF6-3, PD7).
+        *(
+            pytest.param(
+                f"UPDATE billing.invoice SET {values} WHERE id = '{_INVOICE_ID}'", constraint, id=f"payment: {values}"
+            )
+            for values, constraint in (
+                ("sevdesk_paid_cents = 0", "ck_invoice_payment_read"),
+                ("sevdesk_paid_cents = 0, sevdesk_gross_cents = 0", "ck_invoice_payment_read"),
+                (
+                    "sevdesk_paid_cents = -1, sevdesk_gross_cents = 0, due_on = '2026-11-25'",
+                    "ck_invoice_sevdesk_paid_cents",
+                ),
+            )
+        ),
         pytest.param(
             f"DELETE FROM billing.lesson WHERE id = '{_VOIDED_LESSON_ID}'",
             "lesson_charge_lesson_id_fkey",
@@ -918,6 +932,18 @@ _ROUND_TRIPS = [
             VALUES ('{_PREPAID_ACCOUNT_ID}', '{_PARTY_ID}', '2026-11-01');
         """,
     ),
+    # An invoice refreshed before the payment state; the revision adds none, so the downgrade keeps it.
+    _RoundTrip(
+        "0032_billing_invoice_payment",
+        before=f"""
+        INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+        INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from,
+                                     head_text, foot_text, total_cents, sevdesk_invoice_id, sevdesk_status,
+                                     sevdesk_total_cents, refreshed_at, principal_type, principal_id)
+            VALUES ('{_INVOICE_ID}', '{_PARTY_ID}', 'issued', '1', '2026-11-11', '2026-11-02', 'Head', 'Foot', 4500,
+                    '139163750', 200, 4500, now(), 'application', 'operator');
+        """,
+    ),
 ]
 
 
@@ -1192,6 +1218,21 @@ _STRAY_TABLE = "CREATE TABLE {}.stray (id integer PRIMARY KEY)"
             "0030_billing_prepaid",
             "Downgrade refused: 1 lesson charges on credit accounts",
             id="downgrade past a charge on a credit account",
+        ),
+        # The payment state read from sevDesk is never dropped silently: the downgrade refuses.
+        pytest.param(
+            "0032_billing_invoice_payment",
+            f"""
+            INSERT INTO core.party (id, type) VALUES ('{_PARTY_ID}', 'PERSON');
+            INSERT INTO billing.invoice (id, payer_party_id, state, sevdesk_contact_id, invoice_date, delivery_from,
+                                         head_text, foot_text, total_cents, sevdesk_status, sevdesk_paid_cents,
+                                         sevdesk_gross_cents, due_on, principal_type, principal_id)
+                VALUES ('{_INVOICE_ID}', '{_PARTY_ID}', 'issued', '1', '2026-11-11', '2026-11-02', 'Head', 'Foot',
+                        4500, 750, 2000, 4500, '2026-11-25', 'application', 'operator');
+            """,
+            "0031_billing_prepaid_charge",
+            "Downgrade refused: 1 invoices hold a payment state read from sevDesk",
+            id="downgrade past a stored payment state",
         ),
     ],
 )

@@ -120,6 +120,15 @@ READS = [
         {"contact[id]": "21", "contact[objectName]": "Contact", **LISTING},
         [501, 502],
     ),
+    # A payment term is kept as sent: only a refresh parses it, so an older invoice's never breaks a listing.
+    _read(
+        "a contact's invoices, a payment term that is no number of days kept",
+        lambda c: c.contact_invoices(21),
+        "/Invoice",
+        page([{**INVOICE, "timeToPay": "-1"}, {**INVOICE, "id": "502", "timeToPay": ""}]),
+        {"contact[id]": "21", "contact[objectName]": "Contact", **LISTING},
+        [501, 502],
+    ),
     # The documented filter; whether sevDesk matches it exactly is open (Q19), so the caller compares the number.
     _read(
         "invoices by number, another number's kept",
