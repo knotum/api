@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal, DecimalException, Inexact, localcontext
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
 from pydantic.alias_generators import to_camel
 
 
@@ -59,6 +59,15 @@ def _cents(euros: object) -> int:
 
 type Money = Annotated[StrictInt, BeforeValidator(_cents)]
 """An amount in ``int`` cents, parsed exactly from the euros sevDesk sends; a read type, never fed cents."""
+
+
+def _as_text(value: object) -> object:
+    """A field sevDesk sends as a string or a number, kept as the text it reads."""
+    return str(value) if isinstance(value, int) and not isinstance(value, bool) else value
+
+
+type RawText = Annotated[str, BeforeValidator(_as_text)]
+"""A value kept as sevDesk sent it and parsed only where it is used, so a listing never fails on it."""
 
 
 class BookkeepingVersion(SevdeskModel):
@@ -122,13 +131,25 @@ class Invoice(SevdeskObject):
     contact: ObjectRef
     contact_person: ObjectRef | None = None
     invoice_date: datetime | None = None
+    time_to_pay: RawText | None = None
+    """The payment term in days, as the string ``"14"``, or ``null`` - as every issued invoice of SP-SD's run reads
+    (``read-back-158``, Q31). Kept raw: only a refresh parses it (``payment_read``), so an older invoice with another
+    value never breaks a listing."""
     tax_rule: ObjectRef | None = None
     small_settlement: bool | None = None
     sum_net_cents: Money | None = Field(default=None, alias="sumNet")
     sum_gross_cents: Money | None = Field(default=None, alias="sumGross")
     paid_amount_cents: Money | None = Field(default=None, alias="paidAmount")
     """What has been paid; sevDesk sends it as a JSON number (Q14), which ``Reply.json`` reads as a ``Decimal``."""
+    pay_date: datetime | None = None
+    """The day sevDesk records the invoice as paid; ``None`` until then, a part payment included (``read-back-195``)."""
+    send_date: datetime | None = None
+    """When the invoice was sent or marked sent."""
     customer_internal_note: str | None = None
+    origin: ObjectRef | None = None
+    """What a cancellation (``SR``) cancels: the original invoice (Q12); ``None`` on an ``RE``."""
+    created: AwareDatetime | None = Field(default=None, alias="create")
+    """When sevDesk created the invoice: how a reconcile tells a draft of the create from an older one."""
     foot_text: str | None = Field(default=None, repr=False)
     sev_client: ObjectRef | None = None
 
@@ -139,9 +160,13 @@ class InvoicePosition(SevdeskObject):
     unity: ObjectRef | None = None
     quantity: Decimal
     price_cents: Money | None = Field(default=None, alias="price")
+    sum_net_cents: Money | None = Field(default=None, alias="sumNet")
+    """The position's net sum as sevDesk computed it: what a read-back adds up (billing spec, S19)."""
     tax_rate: Decimal | None = None
     position_number: int | None = None
     name: str | None = Field(default=None, repr=False)
+    text: str | None = Field(default=None, repr=False)
+    """The position's description: the lesson's day and time, as sent (``PositionDraft.text``)."""
 
 
 class SavedInvoice(SevdeskModel):

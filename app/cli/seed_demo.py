@@ -1,4 +1,9 @@
-"""`just seed-demo`: synthetic families, students, payers, rates and lessons for local screens (billing spec, SF2-3).
+"""`just seed-demo`: synthetic families, students, payers, rates, lessons and a deferral for local screens (billing
+spec, SF2-3, SF5-6).
+
+Its payers are linked to the contacts of the fake sevDesk client, whose parts name its subjects
+(``app/integrations/sevdesk/fake.py``): a local API with ``SEVDESK__MODE=fake`` previews and plans their invoices
+without a token and without reaching sevDesk.
 
 It writes only to a local database: the configured URL must use the app's driver (`postgresql+asyncpg`), carry no
 query parameters, and name `localhost` or a loopback address (`local_host_class` in `app/core/db/local_host.py`).
@@ -17,13 +22,25 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth.principal import PrincipalType
 from app.core.config import get_settings
 from app.core.db import Database
 from app.core.db.local_host import NotLocalError, local_host_class
-from app.core.db.models import ContactInfo, ContactInfoType, LessonStatus, PartyRelationType, PreferredMeetingTool
+from app.core.db.models import (
+    CancellationChannel,
+    CancellationKind,
+    ContactInfo,
+    ContactInfoType,
+    LessonStatus,
+    PartyRelationType,
+    PreferredMeetingTool,
+)
 from app.core.errors import DomainError
-from app.services.billing import lessons, rates
+from app.integrations.sevdesk.fake import FAKE_CONTACTS
+from app.services.billing import lessons, payers, rates
+from app.services.billing.berlin import BILLING_TIME_ZONE, berlin_midnight
 from app.services.billing.errors import LessonAlreadyExistsError
+from app.services.billing.prepaid import Charging
 from app.services.crm import persons, relations
 from app.services.crm.inputs import NewContactInfo, StudentRoleData, normalize_contact_value
 
@@ -61,6 +78,9 @@ class DemoLesson:
     billable: bool | None = None
     """``None``: the status's default - the tick makes a lesson billable."""
     rate_cents_per_hour: int | None = None
+    cancellation: CancellationKind | None = None
+    """Recorded as the maintainer records a cancellation (SF2-5): a family's late one, reaching the maintainer at
+    20:00 Berlin the evening before, or a no-show."""
 
 
 PERSONS = {
@@ -77,6 +97,18 @@ RELATIONS = (
     ("A", PartyRelationType.PAYS_FOR, "C"),
 )
 
+SEVDESK_CONTACTS = {"A": str(FAKE_CONTACTS[0].id), "D": str(FAKE_CONTACTS[1].id)}
+"""Each payer's sevDesk contact: one of the fake's (``SEVDESK__MODE=fake``), so a preview of the demo data plans an
+invoice against the fake client and never names a real contact."""
+
+DEFERRED = "D"
+"""The payer whose block is deferred until the first day of the next Berlin month (decision AB): the same day all
+month, so a rerun changes nothing, and always after today."""
+
+DEMO_PRINCIPAL_ID = str(uuid.UUID(int=0))
+"""Who wrote the demo deferral, in the form of ``auth.auth_audit_log``: an ``application`` and its client id - here
+the nil id, since the command acts without a client or a token."""
+
 RATES = (
     DemoRate("B", date(2026, 1, 1), 3200),
     DemoRate("C", date(2026, 1, 1), 2800),
@@ -86,12 +118,15 @@ RATES = (
 LESSONS = (
     DemoLesson("B", True, 3, 16, 60, "Mathe", LessonStatus.HELD),
     DemoLesson("B", True, 10, 16, 45, "Mathe", LessonStatus.HELD, billable=False),
-    DemoLesson("B", True, 17, 16, 60, "Mathe", LessonStatus.CANCELLED, billable=True),
+    DemoLesson(
+        "B", True, 17, 16, 60, "Mathe", LessonStatus.CANCELLED, billable=True, cancellation=CancellationKind.FAMILY
+    ),
     DemoLesson("C", True, 4, 15, 90, "Englisch", LessonStatus.HELD),
     DemoLesson("C", True, 11, 15, 60, "Englisch", LessonStatus.CANCELLED),
     DemoLesson("C", True, 18, 15, 60, "Englisch", LessonStatus.NOT_HELD),
     DemoLesson("D", True, 5, 18, 60, "Physik", LessonStatus.HELD, rate_cents_per_hour=2000),
     DemoLesson("D", True, 12, 18, 30, "Physik", LessonStatus.HELD),
+    DemoLesson("D", True, 19, 18, 60, "Physik", LessonStatus.CANCELLED, cancellation=CancellationKind.NO_SHOW),
     DemoLesson("B", False, 24, 16, 60, "Mathe"),
     DemoLesson("C", False, 25, 15, 60, "Englisch"),
     DemoLesson("D", False, 26, 18, 60, "Physik"),
@@ -104,19 +139,25 @@ class SeedReport:
     lessons_created: int
     relations: int
     rates: int
+    sevdesk_contacts: int
+    deferrals: int
 
     def lines(self) -> list[str]:
         return [
             f"persons: {self.persons_created} created, {len(PERSONS) - self.persons_created} already there",
             f"relations: {self.relations} in place",
             f"rates: {self.rates} in place",
+            f"sevdesk contacts: {self.sevdesk_contacts} in place, the fake's",
             f"lessons: {self.lessons_created} created, {len(LESSONS) - self.lessons_created} already there",
+            f"deferrals: {self.deferrals} in place",
         ]
 
 
-async def seed(session: AsyncSession, *, today: date) -> SeedReport:
+async def seed(session: AsyncSession, *, today: date, default_cents_per_hour: int) -> SeedReport:
     """Write the demo data through the services. The lessons fall in the month before ``today``'s and in its own,
-    so a rerun in the same month changes nothing."""
+    so a rerun in the same month changes nothing. ``default_cents_per_hour`` is what the lesson writes price a charge
+    on a credit account with; the demo opens none, so nothing is charged."""
+    charging = Charging(default_cents_per_hour, PrincipalType.APPLICATION, DEMO_PRINCIPAL_ID)
     party_ids: dict[str, uuid.UUID] = {}
     persons_created = 0
     for key, person in PERSONS.items():
@@ -130,14 +171,36 @@ async def seed(session: AsyncSession, *, today: date) -> SeedReport:
             session, party_ids[rate.student], rate.valid_from, cents_per_hour=rate.cents_per_hour, note=rate.note
         )
 
+    for key, contact_id in SEVDESK_CONTACTS.items():
+        await payers.link_sevdesk_contact(session, party_ids[key], contact_id)
+
     current_month = today.replace(day=1)
     previous_month = (current_month - timedelta(days=1)).replace(day=1)
     lessons_created = 0
     for lesson in LESSONS:
         month = previous_month if lesson.previous_month else current_month
-        lessons_created += await _ensure_lesson(session, party_ids[lesson.student], lesson, month=month)
+        lessons_created += await _ensure_lesson(
+            session, party_ids[lesson.student], lesson, month=month, charging=charging
+        )
 
-    return SeedReport(persons_created, lessons_created, relations=len(RELATIONS), rates=len(RATES))
+    next_month = (current_month + timedelta(days=31)).replace(day=1)
+    await payers.put_deferral(
+        session,
+        party_ids[DEFERRED],
+        until=next_month,
+        now=berlin_midnight(today),
+        principal_type=PrincipalType.APPLICATION,
+        principal_id=DEMO_PRINCIPAL_ID,
+    )
+
+    return SeedReport(
+        persons_created,
+        lessons_created,
+        relations=len(RELATIONS),
+        rates=len(RATES),
+        sevdesk_contacts=len(SEVDESK_CONTACTS),
+        deferrals=1,
+    )
 
 
 async def _ensure_person(session: AsyncSession, person: DemoPerson) -> tuple[uuid.UUID, bool]:
@@ -162,9 +225,11 @@ async def _ensure_person(session: AsyncSession, person: DemoPerson) -> tuple[uui
     return party.id, True
 
 
-async def _ensure_lesson(session: AsyncSession, student_id: uuid.UUID, lesson: DemoLesson, *, month: date) -> bool:
+async def _ensure_lesson(
+    session: AsyncSession, student_id: uuid.UUID, lesson: DemoLesson, *, month: date, charging: Charging
+) -> bool:
     """Create the lesson and bring it to its status; an existing one at that start is left as it is."""
-    starts_at = datetime.combine(month.replace(day=lesson.day), time(lesson.hour), tzinfo=lessons.BILLING_TIME_ZONE)
+    starts_at = datetime.combine(month.replace(day=lesson.day), time(lesson.hour), tzinfo=BILLING_TIME_ZONE)
     try:
         created = await lessons.create_lesson(
             session,
@@ -173,11 +238,32 @@ async def _ensure_lesson(session: AsyncSession, student_id: uuid.UUID, lesson: D
             starts_at=starts_at,
             minutes=lesson.minutes,
             rate_cents_per_hour=lesson.rate_cents_per_hour,
+            charging=charging,
         )
     except LessonAlreadyExistsError:
         return False
 
-    await lessons.update_lesson(session, created.id, status=lesson.status, billable=lesson.billable)
+    if lesson.cancellation is not None:
+        late = lesson.cancellation is CancellationKind.FAMILY
+        cancelled_at = datetime.combine(starts_at.date() - timedelta(days=1), time(20), tzinfo=starts_at.tzinfo)
+        await lessons.record_cancellation(
+            session,
+            created.id,
+            kind=lesson.cancellation,
+            status=lesson.status,
+            cancelled_at=cancelled_at if late else None,
+            channel=CancellationChannel.WHATSAPP if late else None,
+            billable=bool(lesson.billable),
+            charging=charging,
+        )
+        return True
+
+    # As the maintainer would have decided them - but a cancelled lesson that is not billable, which stays as the
+    # import makes it from `Abgesagt`: "not confirmed yet" (decision AA).
+    decided = lesson.status is not LessonStatus.CANCELLED or bool(lesson.billable)
+    await lessons.update_lesson(
+        session, created.id, status=lesson.status, billable=lesson.billable, decided=decided, charging=charging
+    )
     return True
 
 
@@ -196,7 +282,11 @@ async def seed_demo(*, today: date | None = None) -> None:
     db = Database.from_url(url)
     try:
         async with db.session() as session:
-            report = await seed(session, today=today or datetime.now(lessons.BILLING_TIME_ZONE).date())
+            report = await seed(
+                session,
+                today=today or datetime.now(BILLING_TIME_ZONE).date(),
+                default_cents_per_hour=get_settings().billing.default_rate_cents_per_hour,
+            )
     except DomainError as exc:
         raise SystemExit(f"{exc.code}: {exc}") from None
     finally:

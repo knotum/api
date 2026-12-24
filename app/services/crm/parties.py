@@ -13,26 +13,31 @@ from app.core.db.models import (
     ClockodoCustomer,
     ClockodoProject,
     Company,
-    ContactInfo,
     DiscordAccount,
+    Invoice,
     Lesson,
+    LessonCharge,
     ManualPayer,
     MicrosoftAccount,
     MicrosoftContact,
     Party,
     PartyRelation,
     PartyType,
+    PayerDeferral,
     Person,
+    PrepaidAccount,
     Rate,
     SevdeskContact,
     Student,
     StudentSubject,
+    TopupPosition,
     Tutor,
     TutorSubject,
 )
 
 from .errors import PartyInUseError, PartyNotFoundError
 from .inputs import PartyRole
+from .names import words_match
 
 # Everything a party representation may touch. Async SQLAlchemy cannot lazy-load, so a mapper that
 # needs more extends this tuple instead of loading on its own.
@@ -78,6 +83,11 @@ EXTERNAL_LINKS = (
     ExternalLink("lesson_payer", Lesson.payer_party_id, true()),
     ExternalLink("manual_payer", ManualPayer.party_id, true()),
     ExternalLink("calendar_alias", CalendarAlias.student_party_id, true()),
+    ExternalLink("invoice", Invoice.payer_party_id, true()),
+    ExternalLink("lesson_charge", LessonCharge.student_party_id, true()),
+    ExternalLink("prepaid_account", PrepaidAccount.payer_party_id, true()),
+    ExternalLink("payer_deferral", PayerDeferral.payer_party_id, true()),
+    ExternalLink("topup_position", TopupPosition.student_party_id, true()),
 )
 
 # Sorts persons ("Mustermann Max") and companies into one case-insensitive order.
@@ -215,17 +225,7 @@ def _filters(
             case None:
                 filters.append(or_(learns, teaches))
 
-    # Every token must match somewhere; autoescape keeps "%" and "_" literal.
-    for token in (q or "").split():
-        filters.append(
-            or_(
-                Person.firstname.icontains(token, autoescape=True),
-                Person.lastname.icontains(token, autoescape=True),
-                Company.name.icontains(token, autoescape=True),
-                exists().where(ContactInfo.party_id == Party.id, ContactInfo.value.icontains(token, autoescape=True)),
-            )
-        )
-
+    filters.extend(words_match(q))
     return filters
 
 

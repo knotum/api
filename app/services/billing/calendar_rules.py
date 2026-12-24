@@ -47,6 +47,7 @@ class NoLessonReason(StrEnum):
     """Why an occurrence is no lesson: ``calendar_event.reason``."""
 
     ALL_DAY = "all_day"
+    TENTATIVE = "tentative"
     PHONE = "phone"
     FIRST_MEETING = "first_meeting"
     NO_TITLE_PATTERN = "no_title_pattern"
@@ -70,6 +71,8 @@ class Occurrence:
     starts_at: datetime
     ends_at: datetime
     all_day: bool = False
+    tentative: bool = False
+    """Shown as tentative (``showAs``): not settled yet - an offered slot, or one made by hand."""
     cancelled: bool = False
     """Cancelled in the calendar (``isCancelled``)."""
     categories: tuple[str, ...] = ()
@@ -151,6 +154,8 @@ def propose(occurrence: Occurrence, roster: Roster) -> Proposal:
     """Decide what the occurrence is. The rules run in the order of the spec's table; the first that applies wins."""
     if occurrence.all_day:
         return NoLesson(NoLessonReason.ALL_DAY)
+    if occurrence.tentative:
+        return NoLesson(NoLessonReason.TENTATIVE)
     if _has_category(occurrence, PHONE_CATEGORY) or is_phone_number(occurrence.location):
         return NoLesson(NoLessonReason.PHONE)
 
@@ -160,13 +165,8 @@ def propose(occurrence: Occurrence, roster: Roster) -> Proposal:
     if title is None:
         return NoLesson(NoLessonReason.NO_TITLE_PATTERN)
 
-    # Between instants: aware datetimes of one zone would subtract as wall times, wrong across a clock change.
-    duration = occurrence.ends_at.astimezone(UTC) - occurrence.starts_at.astimezone(UTC)
-    if (
-        not timedelta() < duration <= MAX_LESSON_DURATION
-        or duration % LESSON_STEP
-        or not (is_on_the_minute(occurrence.starts_at) and is_on_the_minute(occurrence.ends_at))
-    ):
+    minutes = lesson_minutes(occurrence.starts_at, occurrence.ends_at)
+    if minutes is None:
         return NoLesson(NoLessonReason.DURATION, title)
 
     student_id = match_name(title.name, roster)
@@ -178,9 +178,24 @@ def propose(occurrence: Occurrence, roster: Roster) -> Proposal:
     return LessonProposal(
         student_id=student_id,
         subject=title.subject,
-        minutes=duration // timedelta(minutes=1),
+        minutes=minutes,
         status=ProposedStatus.CANCELLED if is_cancelled(occurrence) else ProposedStatus.PLANNED,
     )
+
+
+def lesson_minutes(starts_at: datetime, ends_at: datetime) -> int | None:
+    """The minutes of a lesson from ``starts_at`` to ``ends_at``, or ``None`` where no lesson can last that long:
+    not positive, longer than ``MAX_LESSON_DURATION``, off the quarter hour (decision G), or a start or end off the
+    whole minute - nothing is rounded."""
+    # Between instants: aware datetimes of one zone would subtract as wall times, wrong across a clock change.
+    duration = ends_at.astimezone(UTC) - starts_at.astimezone(UTC)
+    if (
+        not timedelta() < duration <= MAX_LESSON_DURATION
+        or duration % LESSON_STEP
+        or not (is_on_the_minute(starts_at) and is_on_the_minute(ends_at))
+    ):
+        return None
+    return duration // timedelta(minutes=1)
 
 
 def is_cancelled(occurrence: Occurrence) -> bool:
@@ -252,8 +267,13 @@ def is_on_the_minute(moment: datetime) -> bool:
 
 
 def _has_category(occurrence: Occurrence, category: str) -> bool:
+    return carries_category(occurrence.categories, category)
+
+
+def carries_category(categories: tuple[str, ...], category: str) -> bool:
+    """Whether ``categories`` hold ``category``, compared stripped and casefolded - as the import reads it."""
     wanted = category.casefold()
-    return any(given.strip().casefold() == wanted for given in occurrence.categories)
+    return any(given.strip().casefold() == wanted for given in categories)
 
 
 def _one(student_ids: set[UUID]) -> NameMatch:

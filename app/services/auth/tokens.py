@@ -39,9 +39,11 @@ from app.core.db.models import (
 )
 
 from .accounts import (
+    count_failed_login,
     find_user_account_by_discord_user,
     find_user_account_by_email,
     get_user_account,
+    is_login_locked,
     lock_user_account,
 )
 from .audit import AuditEventType, write_auth_audit_log
@@ -180,7 +182,7 @@ async def issue_user_token(
     if _login_refusal(account, now=issued_at) is not None or account.password_hash != checked_hash:
         return await _deny_user(session, account.id, "account changed during login", TokenDenial.INVALID_GRANT)
     if not verified:
-        _count_failed_login(account, settings, now=issued_at)
+        count_failed_login(account, settings, now=issued_at)
         return await _deny_user(session, account.id, "wrong password", TokenDenial.INVALID_GRANT)
 
     account.failed_login_count = 0
@@ -482,7 +484,7 @@ def _login_refusal(account: UserAccount, *, now: datetime) -> str | None:
     """
     if account.status is UserAccountStatus.DISABLED:
         return "account disabled"
-    if account.locked_until is not None and account.locked_until > now:
+    if is_login_locked(account, now=now):
         return "account locked"
 
     return None
@@ -492,14 +494,6 @@ async def _refuse_login(session: AsyncSession, user_id: uuid.UUID | None, detail
     """Refuse a login before its password is checked - as slowly as a wrong password (no enumeration)."""
     await verify_dummy_password(password)
     return await _deny_user(session, user_id, detail, TokenDenial.INVALID_GRANT)
-
-
-def _count_failed_login(account: UserAccount, settings: AuthSettings, *, now: datetime) -> None:
-    """Count a wrong password; from the threshold on, lock for 1 minute, doubling per failure up to the maximum."""
-    account.failed_login_count += 1
-    beyond = account.failed_login_count - settings.login_lockout_threshold
-    if beyond >= 0:
-        account.locked_until = now + timedelta(minutes=min(settings.login_lockout_max_minutes, 2**beyond))
 
 
 async def _deny_client(session: AsyncSession, principal_id: uuid.UUID | str | None, detail: str) -> None:

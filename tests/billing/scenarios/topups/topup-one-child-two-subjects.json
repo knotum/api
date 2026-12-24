@@ -1,0 +1,190 @@
+{
+  "id": "topup-one-child-two-subjects",
+  "title": "A top-up for one child in two subjects: no description names the child",
+  "notes": "One child, two subjects: two positions, and since the top-up holds one child only, neither description names it (TOPUP_POSITION_DESCRIPTION) - the first name joins only when several children share a top-up, not several positions. The request lists Physik before Mathe; the positions come by the child's first name, then the subject (Decide 1). This is the account's first top-up, at balance 0.",
+  "covers": [
+    "one child alone with two subjects: no description names the child"
+  ],
+  "input": {
+    "now": "2026-12-18T09:00:00Z",
+    "default_rate_cents_per_hour": 3000,
+    "sevdesk": {
+      "contact_person_id": 11,
+      "hour_unit_id": 12,
+      "parts": {
+        "Mathe": {
+          "id": 31,
+          "name": "Mathe-Online"
+        },
+        "Physik": {
+          "id": 33,
+          "name": "Physik-Online"
+        }
+      }
+    },
+    "payer": {
+      "key": "A",
+      "sevdesk_contact_id": 21
+    },
+    "students": [
+      {
+        "key": "B",
+        "firstname": "Student B",
+        "lastname": "Example"
+      }
+    ],
+    "rates": [
+      {
+        "student": "B",
+        "valid_from": "2026-09-01",
+        "cents_per_hour": 3200
+      }
+    ],
+    "account": {
+      "default_topup_cents": 10000,
+      "balance_cents": 0
+    },
+    "last_topup": null,
+    "positions": [
+      {
+        "student": "B",
+        "subject": "Physik",
+        "minutes": 60
+      },
+      {
+        "student": "B",
+        "subject": "Mathe",
+        "minutes": 120
+      }
+    ]
+  },
+  "expected": {
+    "positions": [
+      {
+        "student": "B",
+        "subject": "Mathe",
+        "part_name": "Mathe-Online",
+        "description": "Vorauszahlung für kommende Unterrichtsstunden",
+        "minutes": 120,
+        "quantity": "2",
+        "rate_cents_per_hour": 3200,
+        "rate_source": "student",
+        "amount_cents": 6400,
+        "notes": "B's rate from 01.09.2026 is valid on 18.12.2026: 3200 cents/h. 120 / 15 = 8 quarter hours; 3200 / 4 = 800 cents; 8 x 800 = 6400 cents (64.00 EUR). Quantity 120 / 60 = 2. One child: no first name."
+      },
+      {
+        "student": "B",
+        "subject": "Physik",
+        "part_name": "Physik-Online",
+        "description": "Vorauszahlung für kommende Unterrichtsstunden",
+        "minutes": 60,
+        "quantity": "1",
+        "rate_cents_per_hour": 3200,
+        "rate_source": "student",
+        "amount_cents": 3200,
+        "notes": "The same rate: 60 / 15 = 4 quarter hours; 4 x 800 = 3200 cents (32.00 EUR). Quantity 1. One child: no first name."
+      }
+    ],
+    "total_cents": 9600,
+    "total_notes": "6400 + 3200 = 9600 cents (96.00 EUR); the default top-up of 10000 cents is shown beside it. now is 09:00Z = 10:00 Berlin (CET) on Friday 18.12.2026: invoice date and delivery date, no delivery range.",
+    "default_topup_cents": 10000,
+    "invoice": {
+      "invoice_date": "2026-12-18",
+      "delivery_from": "2026-12-18",
+      "delivery_until": null,
+      "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+      "head_text": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Rechnung über Ihre Vorauszahlung für die kommenden Nachhilfestunden:",
+      "foot_text": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nDer Rechnungsbetrag wird Ihrem Guthaben gutgeschrieben und mit den kommenden Unterrichtsstunden verrechnet.<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+      "tax_text": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+      "time_to_pay_days": 14,
+      "save_invoice": {
+        "method": "POST",
+        "path": "/Invoice/Factory/saveInvoice",
+        "body": {
+          "invoice": {
+            "objectName": "Invoice",
+            "mapAll": true,
+            "invoiceDate": "2026-12-18",
+            "deliveryDate": "2026-12-18",
+            "contact": {
+              "id": 21,
+              "objectName": "Contact"
+            },
+            "contactPerson": {
+              "id": 11,
+              "objectName": "SevUser"
+            },
+            "status": 100,
+            "invoiceType": "RE",
+            "currency": "EUR",
+            "taxRule": {
+              "id": 11,
+              "objectName": "TaxRule"
+            },
+            "taxRate": 0,
+            "discount": 0,
+            "taxText": "Umsatzsteuer nicht erhoben gemäß §19UStG.",
+            "header": "Rechnung Nr. [%DOKUMENTENNUMMER%]",
+            "headText": "[%VOLLEANREDE%],<br>\nvielen Dank für Ihr Vertrauen. Hier ist die Rechnung über Ihre Vorauszahlung für die kommenden Nachhilfestunden:",
+            "footText": "Bitte überweisen Sie den Betrag <strong>bis zum [%ZAHLUNGSZIEL%]</strong> mit dem Verwendungszweck [%RECHNUNGSNUMMER%].<br>\nDer Rechnungsbetrag wird Ihrem Guthaben gutgeschrieben und mit den kommenden Unterrichtsstunden verrechnet.<br>\nBei Fragen erreichen Sie mich jederzeit per E-Mail oder WhatsApp.<br>\nMit freundlichen Grüßen<br>\n[%KONTAKTPERSON%]",
+            "timeToPay": 14
+          },
+          "invoicePosSave": [
+            {
+              "objectName": "InvoicePos",
+              "mapAll": true,
+              "name": "Mathe-Online",
+              "text": "Vorauszahlung für kommende Unterrichtsstunden",
+              "quantity": "2",
+              "price": "32.00",
+              "taxRate": "0",
+              "unity": {
+                "id": 12,
+                "objectName": "Unity"
+              },
+              "part": {
+                "id": 31,
+                "objectName": "Part"
+              }
+            },
+            {
+              "objectName": "InvoicePos",
+              "mapAll": true,
+              "name": "Physik-Online",
+              "text": "Vorauszahlung für kommende Unterrichtsstunden",
+              "quantity": "1",
+              "price": "32.00",
+              "taxRate": "0",
+              "unity": {
+                "id": 12,
+                "objectName": "Unity"
+              },
+              "part": {
+                "id": 33,
+                "objectName": "Part"
+              }
+            }
+          ],
+          "invoicePosDelete": null,
+          "discountSave": null,
+          "discountDelete": null,
+          "takeDefaultAddress": true
+        }
+      }
+    }
+  },
+  "pending": [
+    {
+      "field": "expected.positions",
+      "question": "Decide 1 of the PR: the order of a top-up's positions. Proposed: by the child's first name, then the subject's label."
+    },
+    {
+      "field": "expected.positions.*.description",
+      "question": "Decide 1 of the PR: a top-up for one child names no child, however many subjects it holds (TOPUP_POSITION_DESCRIPTION)."
+    },
+    {
+      "field": "expected.invoice.save_invoice.body.invoicePosSave",
+      "question": "Decide 1 of the PR: the same order and texts in the request."
+    }
+  ]
+}

@@ -1,11 +1,15 @@
+from dataclasses import asdict
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Response, status
 
 from app.api.v1.common import DBSession, Page, PageQuery, error_responses
 from app.core.auth import Scope, require_scopes
+from app.core.db.models import SyncSource
 from app.services.billing import calendar as calendar_service
 from app.services.billing import calendar_aliases as aliases_service
+from app.services.billing import lessons as lessons_service
+from app.services.billing import sync_state as sync_state_service
 from app.services.billing.errors import (
     CalendarAliasAlreadyExistsError,
     CalendarAliasNotFoundError,
@@ -17,7 +21,7 @@ from app.services.billing.errors import (
     UnknownStudentError,
 )
 
-from .params import LESSON_LOCATION, AliasId, CalendarSource, EventId
+from .params import LESSON_LOCATION, AliasId, BillingConfig, CalendarSource, Charger, EventId
 from .schemas import (
     CalendarAliasCreateRequest,
     CalendarAliasResponse,
@@ -33,26 +37,31 @@ router = APIRouter(prefix="/calendar")
 
 @router.post(
     "/import",
-    dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(CalendarUnavailableError),
 )
 async def import_calendar(
-    request: CalendarImportRequest, reader: CalendarSource, session: DBSession
+    request: CalendarImportRequest, reader: CalendarSource, session: DBSession, charging: Charger
 ) -> CalendarImportResponse:
     """Import the lesson calendar for a range of Berlin days: the calendar proposes, a person confirms.
 
     A new occurrence becomes a `planned` lesson, a `cancelled` one for a late cancellation, or none: a phone call, an
     all-day entry or a first meeting is kept with its reason and not listed; any other occurrence without a lesson
     waits for an assignment. An untouched lesson - `planned`, no note, no own rate, at the start and length of its
-    occurrence as last seen - goes when its occurrence vanishes, and follows a moved, resized or cancelled appointment
-    only while the title rules still give this student and this subject. Otherwise the lesson never changes and its
-    occurrence is flagged `changed`. Importing an unchanged
-    range again changes nothing. Answers with counts only; a calendar that cannot be read is `calendar_unavailable`,
-    and nothing is imported.
+    occurrence as last seen, which was not cancelled -
+    goes when its occurrence vanishes before the lesson starts, and follows a moved, resized
+    or cancelled appointment only while the title rules still give this student and this subject. Otherwise the lesson
+    never changes and its occurrence is flagged `changed`; a vanished one is flagged `vanished` too, and only marked
+    `vanished` for a `not_held` lesson. Only the import that first misses an appointment removes its lesson. Importing
+    an unchanged range again changes nothing. Answers with counts only; a calendar that cannot be read is
+    `calendar_unavailable`, and nothing is imported. A successful import counts as the calendar's last sync (`GET
+    /sync-status`); a failing one changes nothing there - the import job runs by itself every 15 minutes and records an
+    outage.
     """
+    now = datetime.now(UTC)
     counts = await calendar_service.import_calendar(
-        session, reader, first_day=request.first_day, last_day=request.last_day, now=datetime.now(UTC)
+        session, reader, first_day=request.first_day, last_day=request.last_day, now=now, charging=charging
     )
+    await sync_state_service.record_sync(session, SyncSource.CALENDAR_IMPORT, now=now, counts=asdict(counts))
     return CalendarImportResponse.from_model(counts)
 
 
@@ -66,7 +75,6 @@ async def list_calendar_events(params: PageQuery, session: DBSession) -> Page[Ca
 @router.post(
     "/events/{event_id}/assign",
     status_code=status.HTTP_201_CREATED,
-    dependencies=[require_scopes(Scope.BILLING_WRITE)],
     responses=error_responses(
         CalendarEventNotFoundError,
         UnknownStudentError,
@@ -77,14 +85,22 @@ async def list_calendar_events(params: PageQuery, session: DBSession) -> Page[Ca
     ),
 )
 async def assign_calendar_event(
-    event_id: EventId, request: CalendarEventAssignRequest, response: Response, session: DBSession
+    event_id: EventId,
+    request: CalendarEventAssignRequest,
+    response: Response,
+    session: DBSession,
+    settings: BillingConfig,
+    charging: Charger,
 ) -> LessonResponse:
     """Create the lesson of an occurrence without one - `cancelled` for a cancelled occurrence - and optionally store
     its name as the student's alias. The lesson starts at the occurrence's start: one off the whole minute cannot be
     assigned. The `Location` header points to the lesson."""
-    lesson = await calendar_service.assign_event(session, event_id, **request.model_dump())
+    lesson = await calendar_service.assign_event(session, event_id, charging=charging, **request.model_dump())
     response.headers["Location"] = LESSON_LOCATION.format(lesson_id=lesson.id)
-    return LessonResponse.from_model(lesson)
+    read = await lessons_service.lesson_read(
+        session, lesson, default_cents_per_hour=settings.default_rate_cents_per_hour
+    )
+    return LessonResponse.from_model(read)
 
 
 @router.post(

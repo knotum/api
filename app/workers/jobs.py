@@ -15,16 +15,20 @@ A line names a job by its id and kind. A handler's error is logged and stored by
 message, its traceback and the payload may carry what the logs exclude.
 
 **Reports.** A handler that succeeds with a finding returns its label (decision P: ``ExceptionCategoryChanged``,
-``ExceptionCategoryUnchecked``; the sync's ``UnusableEventIds``). The worker records the success first and then posts
-the label once, through the same guarded path as a failed job's report (``report_finding``, ``report_failed``): the
-worker stays the one place that posts an alert, and an alert carries a job's kind, id and a label, nothing of the
-job's data (ADR 0011, point 7). A label must be a word of ``REPORT_LABEL``; any other text is refused
-(``job_label_refused``), never posted or logged.
+``ExceptionCategoryUnchecked``; the sync's ``UnusableEventIds``; billing's ``CalendarImportFailing`` and
+``InvoiceRefreshFailing``). The worker
+records the success first and then posts the label once, through the same guarded path as a failed job's report
+(``report_finding``, ``report_failed``): the worker stays the one place that posts an alert, and an alert carries a
+job's kind, id and a label, nothing of the job's data (ADR 0011, point 7). A label must be a word of
+``REPORT_LABEL``; any other text is refused (``job_label_refused``), never posted or logged.
 The report is at most once: a stop, a crash, a ``HandlerTimeout`` or a ``succeed`` that fails before it leaves the
 finding unreported.
 
 **Start.** Once its beat task runs and before its first claim, the worker stores ``calendar.ensure_mailbox`` for every
-mailbox (``store_start_jobs``): a subscription that ran out while it was down is created again. A slow database at the
+mailbox, ``billing.import_calendar`` while the lesson calendar is configured, and ``billing.refresh_invoices`` due at
+the next ``REFRESH_AT`` while sevDesk is (``store_start_jobs``): a subscription that ran out while it was down is
+created again, and the import's and the refresh's chains start again - a pending refresh keeps an earlier time, so a
+restart reads nothing early. A slow database at the
 start thus never makes the first beat late; a failing call is logged by its class and the loop starts all the same.
 
 While a handler runs, its log lines carry the job's id (``job_id``, bound with structlog's context variables in the
@@ -51,7 +55,7 @@ import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from structlog import contextvars
@@ -61,20 +65,29 @@ from app.core.db import Database
 from app.core.db.models import JobStatus, WorkerCycleStatus
 from app.core.logging import configure_logging, get_logger
 from app.integrations.alerts.client import post_alert
+from app.services.billing.jobs import (
+    IMPORT_CALENDAR,
+    MARK_CANCELLED_CATEGORY,
+    REFRESH_INVOICES,
+    import_calendar_job,
+    mark_cancelled_category,
+    refresh_invoices_job,
+    store_import,
+    store_refresh,
+    until_next_refresh,
+)
 from app.services.calendar.jobs import ENSURE_MAILBOX, RENEW_SUBSCRIPTION, SYNC, TAG_EVENT
 from app.services.calendar.subscriptions import ensure_every_mailbox, ensure_mailbox, renew_subscription
 from app.services.calendar.sync import sync
 from app.services.calendar.tagging import tag_event
 from app.services.jobs import queue
-from app.services.jobs.handler import Handler, JobContext
+from app.services.jobs.handler import HANDLER_TIMEOUT, Handler, JobContext
 from app.services.system import WorkerName, record_worker_heartbeat
 
 POLL_INTERVAL = timedelta(seconds=5)
 BEAT_INTERVAL = timedelta(seconds=15)
 # A few beats, so one slow or missed beat does not flip the worker to unhealthy.
 HEARTBEAT_FRESH_FOR = BEAT_INTERVAL * 3
-# Below the lease, with room for recording the outcome: a handler never outlives its claim.
-HANDLER_TIMEOUT = queue.JOB_LEASE - timedelta(minutes=2)
 # A queue call is a few short statements; one that takes longer hangs, and counts as a failing one.
 QUEUE_CALL_TIMEOUT = timedelta(seconds=30)
 # How much longer than a handler may run the loop may go without progress before the watchdog ends the process.
@@ -89,6 +102,9 @@ HANDLERS: dict[str, Handler] = {
     SYNC: sync,
     ENSURE_MAILBOX: ensure_mailbox,
     RENEW_SUBSCRIPTION: renew_subscription,
+    IMPORT_CALENDAR: import_calendar_job,
+    MARK_CANCELLED_CATEGORY: mark_cancelled_category,
+    REFRESH_INVOICES: refresh_invoices_job,
 }
 
 logger = get_logger(__name__)
@@ -432,19 +448,29 @@ async def _wait(stop: asyncio.Event, interval: timedelta) -> None:
         pass
 
 
-async def store_start_jobs(context: JobContext, cadence: Cadence = CADENCE) -> None:
-    """Store ``calendar.ensure_mailbox`` for every mailbox, active or not, once at the worker's start - after its beat
-    task started, before its first claim - in one transaction under ``queue_call_timeout``: a subscription that ran
-    out while the worker was down is created again. Never raises: a failure is logged by its class, and the loop
-    starts all the same - the mailbox routes and the lifecycle notifications store the job too, and the next start
+async def store_start_jobs(
+    context: JobContext, cadence: Cadence = CADENCE, now: Callable[[], datetime] = lambda: datetime.now(UTC)
+) -> None:
+    """Store ``calendar.ensure_mailbox`` for every mailbox, active or not, ``billing.import_calendar`` while the
+    lesson calendar is configured and ``billing.refresh_invoices`` due at the next ``REFRESH_AT`` after ``now`` while
+    sevDesk is, once at the worker's start - after its beat task started, before its first claim - in one transaction
+    under ``queue_call_timeout``: a subscription that ran out while the worker was down is created again, and an import
+    or refresh chain a database error ended starts again. Never raises: a failure is logged by its class, and the loop
+    starts all the same - the mailbox routes and the lifecycle notifications store their job too, and the next start
     tries again. It degrades no beat."""
     try:
         async with _queue_session(context, cadence) as session:
             mailboxes = await ensure_every_mailbox(session)
+            imports = await store_import(session, context.settings)
+            refreshes = await store_refresh(session, context.settings, delay=until_next_refresh(now()))
     except Exception as exc:
         logger.error("jobs_start_jobs_failed", error=type(exc).__name__)
         return
     logger.info("jobs_start_jobs_stored", kind=ENSURE_MAILBOX, mailboxes=mailboxes)
+    if imports:
+        logger.info("jobs_start_jobs_stored", kind=IMPORT_CALENDAR)
+    if refreshes:
+        logger.info("jobs_start_jobs_stored", kind=REFRESH_INVOICES)
 
 
 async def _serve() -> None:

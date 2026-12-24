@@ -87,8 +87,8 @@ Every release publishes a matching Python client,
 
 Merging the release PR (`chore(main): release X.Y.Z`) is the release: tag, image, client and deploy follow,
 and the deploy fails unless `GET /health` reports the new version. Never bump the version or tag by hand -
-the conventional commits on `main` (`feat`, `fix`, `!`) drive both. The why is in
-[`release-flow.md`](docs/specs/release-flow.md).
+the conventional commits on `main` (`feat`, `fix`, `!`) drive both. See the [shared release contract](https://github.com/knotum/workflows/blob/main/docs/specs/release-flow.md)
+and [API decisions](docs/specs/release-flow.md).
 
 `compose.yml` names the version prod runs; the release PR moves it forward.
 

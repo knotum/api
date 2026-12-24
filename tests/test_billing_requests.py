@@ -1,4 +1,4 @@
-"""The billing API's request models refuse what the routes must never see (BIL-2, BIL-4, BIL-8, BIL-13).
+"""The billing API's request models refuse what the routes must never see (BIL-2, BIL-4, BIL-8, BIL-13, BIL-24, BIL-45).
 
 A refusal of the request model is a 422 before any service runs; the error envelope that turns it into
 `validation_error` is the API layer's. Every value is synthetic.
@@ -13,6 +13,8 @@ from app.api.v1.billing.params import LessonListParams
 from app.api.v1.billing.schemas import (
     CalendarEventAssignRequest,
     CalendarImportRequest,
+    CancellationPreviewRequest,
+    CancellationRequest,
     LessonCreateRequest,
     LessonUpdateRequest,
     RatePutRequest,
@@ -22,6 +24,7 @@ from app.api.v1.billing.schemas import (
 STUDENT = "5b3c2a10-0000-4000-8000-00000000000b"
 LESSON = {"student_id": STUDENT, "subject": "Mathe", "starts_at": "2026-11-02T16:00:00+01:00", "minutes": 60}
 ASSIGN = {"student_id": STUDENT, "subject": "Mathe", "minutes": 60}
+LATE = "2026-11-01T18:30:00+01:00"
 
 # (model, body, the field the refusal names - `None` for a check of the whole body)
 REFUSED: dict[str, tuple[type[BaseModel], dict[str, Any], str | None]] = {
@@ -64,6 +67,56 @@ REFUSED: dict[str, tuple[type[BaseModel], dict[str, Any], str | None]] = {
     "import-no-last-day": (CalendarImportRequest, {"first_day": "2026-12-01"}, "last_day"),
     "assign-minutes-off-the-quarter-hour": (CalendarEventAssignRequest, {**ASSIGN, "minutes": 50}, "minutes"),
     "assign-no-minutes": (CalendarEventAssignRequest, {**ASSIGN, "minutes": 0}, "minutes"),
+    # The table of "Cancellations" (BIL-24): every way off it.
+    "cancellation-in-time-billable": (
+        CancellationRequest,
+        {"kind": "family", "status": "not_held", "billable": True},
+        None,
+    ),
+    "cancellation-time-off-the-minute": (
+        CancellationRequest,
+        {"kind": "family", "status": "cancelled", "cancelled_at": "2026-11-01T18:30:30+01:00"},
+        "cancelled_at",
+    ),
+    "cancellation-maintainer-without-time": (CancellationRequest, {"kind": "maintainer", "status": "not_held"}, None),
+    "cancellation-maintainer-cancelled": (
+        CancellationRequest,
+        {"kind": "maintainer", "status": "cancelled", "cancelled_at": LATE},
+        None,
+    ),
+    "cancellation-maintainer-billable": (
+        CancellationRequest,
+        {"kind": "maintainer", "status": "not_held", "cancelled_at": LATE, "billable": True},
+        None,
+    ),
+    "cancellation-no-show-not-held": (CancellationRequest, {"kind": "no_show", "status": "not_held"}, None),
+    "cancellation-no-show-with-time": (
+        CancellationRequest,
+        {"kind": "no_show", "status": "cancelled", "cancelled_at": LATE},
+        None,
+    ),
+    "cancellation-no-show-with-channel": (
+        CancellationRequest,
+        {"kind": "no_show", "status": "cancelled", "channel": "phone"},
+        None,
+    ),
+    "preview-maintainer-without-time": (CancellationPreviewRequest, {"kind": "maintainer"}, None),
+    # A reason only on a cancelled lesson, and one of three values, never free text (BIL-45).
+    "cancellation-reason-in-time": (
+        CancellationRequest,
+        {"kind": "family", "status": "not_held", "reason": "other"},
+        None,
+    ),
+    "cancellation-reason-of-the-maintainer": (
+        CancellationRequest,
+        {"kind": "maintainer", "status": "not_held", "cancelled_at": LATE, "reason": "other"},
+        None,
+    ),
+    "cancellation-reason-free-text": (
+        CancellationRequest,
+        {"kind": "family", "status": "cancelled", "reason": "Krankheit"},
+        "reason",
+    ),
 }
 
 

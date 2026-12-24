@@ -27,6 +27,7 @@ from tests.integrations.sevdesk.fake_sevdesk import (
     documented,
     objects,
     page,
+    recorded,
 )
 
 PART = {"id": "31", "objectName": "Part", "name": "Maths", "price": "30", "taxRate": "0.0", "status": "100"}
@@ -61,7 +62,6 @@ POSITION = {
 
 LISTING = {"limit": "100", "offset": "0", "countAll": "true"}
 USER = {"id": "11", "objectName": "SevUser", "sevClient": {"id": str(ACCOUNT_ID), "objectName": "SevClient"}}
-NOTE = "knotum-api:run-0001"
 
 type Call = Callable[[SevdeskClient], Awaitable[object]]
 
@@ -102,21 +102,32 @@ READS = [
     ),
     # A single object, not a list of one: sevDesk answers either way.
     _read("invoice", lambda c: c.get_invoice(501), "/Invoice/501", objects(INVOICE), {}, 501),
+    # One page as long as sevDesk allows: `getPositions` answers no `total` (Q18).
     _read(
         "invoice positions",
         lambda c: c.invoice_positions(501),
         "/Invoice/501/getPositions",
-        page([POSITION]),
-        LISTING,
+        httpx.Response(200, json={"objects": [POSITION], "total": None}),
+        {"limit": "1000"},
         [601],
     ),
+    # Every status and type, the cancellation included (Q10, `deleted-read-187`).
     _read(
-        "invoices by note, another note's dropped",
-        lambda c: c.find_invoices(NOTE),
+        "a contact's invoices",
+        lambda c: c.contact_invoices(21),
         "/Invoice",
-        page([INVOICE, {**INVOICE, "id": "502", "customerInternalNote": "knotum-api:run-0002"}]),
-        {"customerInternalNote": NOTE, **LISTING},
-        [501],
+        page([INVOICE, {**INVOICE, "id": "502", "invoiceType": "SR", "origin": {"id": "501", "objectName": "x"}}]),
+        {"contact[id]": "21", "contact[objectName]": "Contact", **LISTING},
+        [501, 502],
+    ),
+    # A payment term is kept as sent: only a refresh parses it, so an older invoice's never breaks a listing.
+    _read(
+        "a contact's invoices, a payment term that is no number of days kept",
+        lambda c: c.contact_invoices(21),
+        "/Invoice",
+        page([{**INVOICE, "timeToPay": "-1"}, {**INVOICE, "id": "502", "timeToPay": ""}]),
+        {"contact[id]": "21", "contact[objectName]": "Contact", **LISTING},
+        [501, 502],
     ),
     # The documented filter; whether sevDesk matches it exactly is open (Q19), so the caller compares the number.
     _read(
@@ -246,6 +257,15 @@ async def test_an_unknown_id_reads_as_none(settings, fake_sevdesk: FakeSevdesk):
         assert await client.get_contact(22) is None
 
 
+async def test_a_contact_listing_that_holds_another_contacts_invoice_is_refused(settings, fake_sevdesk: FakeSevdesk):
+    """A reconcile's candidates are the frozen contact's alone: another contact's invoice is refused, not matched."""
+    fake_sevdesk.on("GET", "/Invoice", page([{**INVOICE, "contact": {"id": "22", "objectName": "Contact"}}]))
+
+    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
+        with pytest.raises(UnexpectedResponseError, match="an invoice of another contact"):
+            await client.contact_invoices(21)
+
+
 WRONG_OBJECTS = {
     "another object": objects([{"id": "22", "objectName": "Contact"}]),
     "two objects": objects([{"id": "21", "objectName": "Contact"}, {"id": "22", "objectName": "Contact"}]),
@@ -285,6 +305,13 @@ FAILED_READS = {
         IntegrationRejectedError,
         (401, "Authentication required"),
     ),
+    # S21: a wrong token answers its message without the `error` wrapper.
+    "a 401 as recorded, its message bare": (
+        "/Contact/21",
+        httpx.Response(401, json=recorded("error-bodies-143")["response"]["body"]),
+        IntegrationRejectedError,
+        (401, "Authentication required"),
+    ),
 }
 
 
@@ -319,6 +346,13 @@ def _endless(request: httpx.Request) -> httpx.Response:
     return page([_part(offset + 1), _part(offset + 2)], total=99)
 
 
+def _shrinking(request: httpx.Request) -> httpx.Response:
+    """A full page of a listing of three, then an empty one that counts two: the two listed match the last total."""
+    if request.url.params["offset"] == "0":
+        return page([_part(1), _part(2)], total=3)
+    return page([], total=2)
+
+
 BROKEN_LISTINGS = {
     "a page longer than the limit": (page([_part(1), _part(2), _part(3)], total=3), "a page longer than 2"),
     "an id twice in a page": (page([_part(1), _part(1)], total=4), "an object appears twice"),
@@ -327,6 +361,7 @@ BROKEN_LISTINGS = {
     "more objects than the total": (page([_part(1), _part(2)], total=1), "2 objects listed of 1"),
     "no total": (objects([_part(1)]), "GET /Part: listing without countAll total"),
     "a negative total": (page([], total=-1), r"unexpected response at \['total'\]"),
+    "a total that shrinks after a full page": (_shrinking, "the total changed between pages"),
     "pages without end": (_endless, "more than 3 pages"),
 }
 
@@ -344,6 +379,27 @@ async def test_an_incomplete_or_inconsistent_listing_is_refused(
             await client.parts()
 
     assert len(fake_sevdesk.sent()) <= 1 + 3
+
+
+@pytest.mark.parametrize(
+    ("positions", "message"),
+    [
+        ([{**POSITION, "id": str(601 + number)} for number in range(3)], "as many positions as the limit"),
+        ([POSITION, POSITION], "an object appears twice"),
+        ([{**POSITION, "invoice": {"id": "502", "objectName": "Invoice"}}], "a position of another invoice"),
+    ],
+    ids=["as long as the limit", "a position twice", "another invoice's"],
+)
+async def test_a_positions_listing_that_may_be_cut_or_is_not_the_invoices_is_refused(
+    positions: list[dict[str, object]], message: str, settings, fake_sevdesk: FakeSevdesk, monkeypatch
+):
+    """Q18: `getPositions` reports no `total`, so a page as long as the limit may be cut and is never read as whole."""
+    monkeypatch.setattr(sevdesk_client, "POSITIONS_LIMIT", 3)
+    fake_sevdesk.on("GET", "/Invoice/501/getPositions", objects(positions))
+
+    async with SevdeskClient.connect(settings, transport=fake_sevdesk.transport) as client:
+        with pytest.raises(UnexpectedResponseError, match=message):
+            await client.invoice_positions(501)
 
 
 async def test_a_listing_stops_once_its_total_is_read(settings, fake_sevdesk: FakeSevdesk, monkeypatch):

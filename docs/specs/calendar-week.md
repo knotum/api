@@ -1,7 +1,7 @@
 # Spec: Calendar week (the schedule of the lesson calendar, busy times, free slots and offered slots)
 
-> Status: Draft, 2026-12-09 - no slice started; `GRAPH__MODE=live` with offers waits for the maintainer's run of
-> CW-SP1 and the acceptance of the ADR of `billing.md`'s M27; `CALCOM__MODE=live` for the maintainer's run of CW-SP3
+> Status: Draft, 2026-12-09 - CW-1 done (2026-12-16); `GRAPH__MODE=live` with offers waits for the maintainer's run of
+> CW-SP1 and the acceptance of an ADR on event writes (ADR 0012, accepted 2026-12-21, covers categories only); `CALCOM__MODE=live` for the maintainer's run of CW-SP3
 > | Arc `scheduling`
 > **Amended 2026-12-13, round 2** (approved by the maintainer in the session): OQ-1 to OQ-9 are answered as proposed
 > and move to Decided - OQ-1 without a privacy-policy change (the maintainer revises the policy later), OQ-7
@@ -20,6 +20,8 @@
 > The screens are knotum Site's (its admin specs); this spec holds no UI. [`calendar-series.md`](calendar-series.md)
 > (goal 3) builds its series on the Graph-write foundation of this spec.
 > Written to be executed by coding agents: every requirement names its symbols, files and checkable criteria.
+> **Moved 2026-12-16** (billing's SF5-4): `berlin_midnight` and `BILLING_TIME_ZONE` left
+> `app/services/billing/lessons.py` for `app/services/billing/berlin.py`, their one home; the table below names it.
 
 ## Problem statement
 
@@ -98,7 +100,7 @@ The knotum API cannot help today:
 | **H - Finding an event again** | Each `outlook_event` row has a UUID, `transaction_id`. The create sends it twice: as Graph's `transactionId`, and as the value of a single-value extended property `KEY_PROPERTY_ID` (a string property under a GUID fixed once in `client.py`). The find is `GET` on the calendar's events with `$filter` on that property and `$select=id` - calendar-wide, no time window. One match: `created` with its id. None: `failed`. Two or more: the row stays `unknown` and the job ends with the finding `OfferedEventAmbiguous`. | Graph documents both: `transactionId` lets it drop a second create, and an extended property can be filtered on. Whether Graph returns `transactionId` on a read is open (`probe_notifications.py`'s run SP-2 has not happened), so the find does not rest on it. A calendar-wide filter also finds an event the maintainer moved, which a window read would miss and leave as an orphan tentative event. **Not verified** (CW-SP1): the code follows this decision in `dry_run`; if CW-SP1 shows the filter does not work, this decision is amended - and CW-4, CW-7 and CW-8 follow - before `GRAPH__MODE=live`. |
 | **I - Accept and withdraw** | The route changes the offer in the database and stores `scheduling.settle_offer`; the job makes Outlook follow: the chosen slot's event `showAs` `busy`, every other slot's event deleted. Each write reads the event first. It writes only to an event the knotum API left as it is - `showAs` equal to the row's `show_as`, start and end equal to the row's as UTC instants - and stops when its effect is already there (the chosen event `busy` at the row's times; a `404`, "gone", for a delete). Any other event is the maintainer's: nothing is written, the row becomes `kept`, and the job ends with the finding `OfferedEventChanged`. A chosen event found gone is the finding `OfferedEventGone`. | ADR 0011 point 4: a write that reads first and finds its own effect may repeat, and the job is its trace; it does not license overwriting someone else's change. The maintainer turns or moves appointments by hand today; deleting one of those would let the import drop its lesson unseen (decision AF of `billing.md`). |
 | **J - Dry run** | `GRAPH__MODE` decides for these writes as for every Graph write. In `dry_run`, `POST /offers` sends nothing, stores nothing and answers `200` with a `PlannedOffer`: the student, family, subject, minutes, the title it would write and the slots - no path, calendar id or `transactionId`. The settle job in `dry_run` logs `scheduling_write_planned` for each write it would send, changes no row, and stores its successor due `DRY_RUN_RECHECK` (1 hour) later, so an offer created in `live` and closed after a switch back to `dry_run` is settled once the mode is `live` again. The reconcile job only reads and runs in either mode. No setting of their own. | Billing's PD10: no row claims an event that does not exist, and no row claims a write that was never sent. Writes happen only on the maintainer's request, so the shared mode is enough; a planned Graph request names the mailbox and the calendar id, which no answer carries. |
-| **K - The import skips tentative** | A new no-lesson reason `tentative`, checked right after `all_day` in `propose`: an occurrence whose `showAs` is `tentative` is no lesson whatever its title. Once `busy`, the next import proposes it like any occurrence. A tentative occurrence that has a lesson is flagged `changed`, as any "no lesson" answer is; the lesson stays. | The roadmap: "The import creates no lesson for them". All-day stays first, so an all-day occurrence keeps its answer. Other answers do change: a hand-made tentative appointment that the old import already made a `planned` lesson of is flagged `changed` at the next import, and a tentative phone call or first meeting now reads `tentative` instead of `phone` or `first_meeting` - both are no lesson either way. A vanished tentative occurrence without a lesson is deleted by `_vanished` as today. |
+| **K - The import skips tentative** | A new no-lesson reason `tentative`, checked right after `all_day` in `propose`: an occurrence whose `showAs` is `tentative` is no lesson whatever its title. Once `busy`, the next import proposes it like any occurrence. A tentative occurrence that has a lesson is flagged `changed`, as any "no lesson" answer is; the lesson stays while the appointment does. If it vanishes before an untouched lesson starts, the lesson goes with it, as decision AF of `billing.md` says for every appointment (decided 2026-12-21). | The roadmap: "The import creates no lesson for them". All-day stays first, so an all-day occurrence keeps its answer. Other answers do change: a hand-made tentative appointment that the old import already made a `planned` lesson of is flagged `changed` at the next import, and a tentative phone call or first meeting now reads `tentative` instead of `phone` or `first_meeting` - both are no lesson either way. A vanished tentative occurrence without a lesson is deleted by `_vanished` as today. |
 | **L - The schedule is read live** | `GET /scheduling/days` reads the lesson calendar (billing's `graph_calendar` reader, wrapped by `schedule_calendar` in `app/services/scheduling/schedule.py`), the lessons and offers from the database and the busy times from Cal.com on every request, and stores nothing. A source that fails is left out and named `unavailable` in `sources`; the read never answers `502` for it. Lessons and offers come from the database whatever Graph answers. | Titles hold names: kept nowhere, they need no retention rule. A week with Outlook down still shows the lessons. |
 | **M - Lesson marks** | The API derives B1's legend per lesson ("Lesson marks") and returns the mark; a screen colours it. "Not confirmed yet" is billing's definition (decision AA of `billing.md`: ended and `confirmed_at` NULL), so the week and billing's list agree. | "The site computes nothing": states come from the API. One definition of "unconfirmed" for both screens. |
 | **N - Busy** | Cal.com's busy times of every connected calendar **except the lesson calendar**, start and end only, split at Berlin midnight. The lesson calendar is left out at the source: the client reads busy times per connected calendar and skips the one whose external id is the confirmed Graph calendar's id. If CW-SP2 shows that busy times cannot be read or told apart per calendar, or that the external id is not Graph's, the fallback is by geometry: a busy interval lying wholly inside the union of the answer's timed items is dropped, every other one stays whole. Nothing else of a busy time is read into a model. | Private calendars stay anonymous by construction. The lesson calendar's appointments are already in the answer, but subtracting every shown item would cut a private appointment that overlaps a lesson down to its non-overlapping part and hide the double booking - against the roadmap's "every busy time shown correctly". The fallback hides only a private appointment wholly inside a lesson, a limit stated here. |
@@ -109,7 +111,7 @@ The knotum API cannot help today:
 | **S - The replaced lesson** | `replaces_lesson_id` names an existing `cancelled` or `not_held` lesson of the same student; otherwise `422 offer_lesson_mismatch` (an unknown id too). Subject and minutes default to that lesson's (decision W). The reference is `ON DELETE SET NULL`. | B4's "Ersatztermin anbieten" is this offer, and B1's "Nachholtermin" card shows it. The import may delete an untouched lesson whose appointment vanished; a reference from scheduling must never make the import fail. |
 | **T - Why offers are stored** | `scheduling.offer` is domain data, not a screen's: the roadmap decision asks the knotum API to record it; the Mac and the iPad read the same open offers; it outlives every session; accept and withdraw act on it. | `AGENTS.md`: never a table for one frontend's workflow. |
 | **U - Slot rules** | A slot starts on a whole minute, after now, lasts the offer's minutes (a multiple of 15, at most 1440); the slots of one offer do not overlap. Slots of different offers may overlap. | Billing's rule G and its whole-minute rule for lessons; the import refuses a start off the minute. Cal.com shows a tentative slot as busy, so overlaps are the maintainer's deliberate choice. |
-| **V - Exchange grant** | No new role assignment: the writes use `Application Calendars.ReadWrite` on the group scope of ADR 0011 point 5; `GRAPH__MAILBOX` must be a member of the group. Approved 2026-12-13 (`billing.md`'s M27, OQ-6): the first slice that writes to the lesson mailbox writes a new ADR saying so, as `Proposed`, for the maintainer to accept; going `live` waits for that acceptance and the maintainer's run of CW-SP1, the code does not wait. | The role cannot be narrowed to categories, and a second assignment of the same role adds nothing. |
+| **V - Exchange grant** | No new role assignment: the writes use `Application Calendars.ReadWrite` on the group scope of ADR 0011 point 5; `GRAPH__MAILBOX` must be a member of the group. Approved 2026-12-13 (`billing.md`'s M27, OQ-6): the first slice that writes to the lesson mailbox writes a new ADR saying so, as `Proposed`, for the maintainer to accept; going `live` waits for that acceptance and the maintainer's run of CW-SP1, the code does not wait. _2026-12-21: SF2-7's [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) is accepted for an event's categories only; the offers' writes need an ADR of their own, written by CW-3._ | The role cannot be narrowed to categories, and a second assignment of the same role adds nothing. |
 | **W - Default subject and minutes** | `POST /offers` takes `subject` and `minutes` as optional. Without them they come from the replaced lesson; else from the student's latest lesson that started before now; `minutes` else `DEFAULT_SLOT_MINUTES`. A student without any lesson and no `subject` is `422 offer_subject_required`. `GET /free-slots` with `student_id` answers the same `subject` with its source (`replaced_lesson` is not a source there: `student` or none). | B1's "Schnell planen" has a student, a duration and chips but no subject control, and "the site computes nothing". The latest lesson is also decision O's default for the duration, so the two answers agree. |
 | **X - Suggested slots** | `GET /free-slots` answers `suggested[]` besides the full `slots[]`: the earliest start of each Berlin day that has one, at most `MAX_SUGGESTED_SLOTS` (4), in start order. | B1 shows four chips on four days and B4 three on three days; the first starts in order would be one morning's neighbours. Picking them on a screen would be the screen computing a suggestion. P1-2 refines the choice. |
 | **Y - Hand changes win** | An event the knotum API created and the maintainer changed (another `showAs`, another time) or deleted is never written again: its row becomes `kept` (or `deleted` when gone), and the week shows a `kept` event from Graph like any appointment. | Outlook stays the maintainer's tool; a job that undid a hand change would surprise and could cost a lesson (decision I). |
@@ -156,7 +158,7 @@ it, not read again for this spec. Nothing here was run against Graph or Cal.com 
 | `_require_mailbox_row`, `_event_segment`, `get_event`, `set_categories`, `EVENT_TEMPLATE` | **reuse**, unchanged | Mailbox-row only and mailbox-wide; the new calendar-scoped templates and `_require_lesson_calendar` sit beside them. |
 | `_Deadline.run_write`, `_write`, `_written`, `id_segment`, `GRAPH_ID` | **reuse** | The write discipline (sent once, `OutcomeUnknownError` on a cut or an unreadable answer) and the id check of every new method; `_written` parses `create_event`'s answer into `CreatedEvent`. |
 | `CalendarEvent` (`app/integrations/graph/models.py`) | **change** (CW-1) | Gains `show_as`; today the value is dropped. |
-| `graph_event` (`tests/integrations/graph/fake_graph.py`) | **change** (CW-1, CW-3, CW-4) | Tentative test events are built with `graph_event(showAs=...)`, since Graph's fixtures are never patched (`app/integrations/AGENTS.md`); the fake gains answers for `POST`, `GET`, `PATCH` and `DELETE` on the calendar-scoped event paths and the extended-property filter. |
+| `graph_event` (`tests/integrations/graph/fake_graph.py`; for the import, `graph_event` in `tests/db/billing/calendar_support.py`) | **change** (CW-1, CW-3, CW-4) | Tentative test events are built with `graph_event(showAs=...)`, for the import with `graph_event(..., show_as=...)` (CW-1), since Graph's fixtures are never patched (`app/integrations/AGENTS.md`); the fake gains answers for `POST`, `GET`, `PATCH` and `DELETE` on the calendar-scoped event paths and the extended-property filter. |
 | `IntegrationHttp.write`, `WriteMethod`, `PlannedRequest` (`app/integrations/transport.py`) | **reuse** | `POST`, `PATCH`, `DELETE` and the `dry_run` plan exist. The Cal.com client also builds an `IntegrationHttp`; its one write, `create_booking`, goes through `write` under `CALCOM__MODE` (decision R). |
 | `GraphSettings` (`GRAPH__MODE`, `GRAPH__MAILBOX`, `GRAPH__CALENDAR_NAME`) | **reuse** | No new Graph setting (decision J). The mode is shared: `live` also sends the categories arc's writes and billing's `Abgesagt` job (decision AD of `billing.md`). |
 | `scripts/graph/probe_notifications.py` (`series_body`, `_series_lookup`), `record_calendar.py` | **reuse** as the shape of CW-SP1 | Already create with `transactionId`, find again, and sign in from an env file outside the repository. |
@@ -170,7 +172,7 @@ it, not read again for this spec. Nothing here was run against Graph or Cal.com 
 | `_propose`, `_vanished`, `_check` | **reuse** | A busy occurrence is proposed anew; a vanished one without a lesson is deleted; a "no lesson" answer on one with a lesson is flagged. |
 | `graph_calendar`, `CalendarReader` (`app/services/billing/calendar.py`) | **reuse** | The schedule's Graph source, wrapped by `schedule_calendar` in `app/services/scheduling/schedule.py`. |
 | `get_calendar_reader` (`app/api/v1/billing/params.py`) | **reuse** as a pattern only | Billing's API dependency; scheduling's `get_schedule_reader` in `app/api/v1/scheduling/params.py` has the same shape and test override, without importing billing's API package. |
-| `Lesson` (`app/core/db/models/billing/lesson.py`), `berlin_midnight` (`lessons.py`) | **reuse** | The schedule's lessons and Berlin days. |
+| `Lesson` (`app/core/db/models/billing/lesson.py`), `berlin_midnight` (`app/services/billing/berlin.py`) | **reuse** | The schedule's lessons and Berlin days. |
 | `Lesson.confirmed_at` (SF2-4 of `billing.md`) | **reuse** once it exists | The mark `to_confirm` is billing's "not confirmed yet" (decision AA there). |
 | `display_names` (`app/services/crm/names.py`, SF2-4 of `billing.md`) | **reuse** once it exists | The student's and the family's names in offers and in the week, shown as the CRM shows them (decision AI of `billing.md`). |
 | `require_named_student` (`app/services/billing/students.py`) | **reuse** | The offer's student check. It holds the party `FOR KEY SHARE` until the transaction ends, so `create_offer` calls it only after the Graph connect (decision G). |
@@ -199,7 +201,7 @@ it, not read again for this spec. Nothing here was run against Graph or Cal.com 
 | `test_the_rule_modules_import_only_their_allowlist_and_read_no_clock` (`tests/test_architecture.py`) | **change** (CW-10) | Gains `app/services/scheduling/schedule_rules.py`. |
 | `docs/specs/billing.md` "Calendar import" | **change** (this spec's PR) | The `tentative` row of the import table and an **Amended** line in its status block; the Cancellations bullet already names offers only (`billing.md`'s own amendment). |
 | `AGENTS.md` "Data and secrets", the sentence on `just worker-jobs` | **change** (CW-8, CW-9) | `scheduling.*` jobs call Microsoft Graph with the configured `GRAPH__*` settings (CW-8) and write the lesson calendar of `GRAPH__MAILBOX` (CW-9); `billing.md`'s SF4-4 names `billing.*`. |
-| `docs/testing.md` | **change** (CW-1) | Not on `main` yet: the test-budget stack creates it, and CW-1 waits for it. Then the scheduling area and BIL-11. |
+| `docs/testing.md` | **change** (CW-1) | The scheduling area and BIL-11 (CW-1); each later slice adds its rows. |
 | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `AGENTS.md`, `app/integrations/AGENTS.md`, `.env.example` | **change** (the slice that changes what they describe) | Standing criterion. |
 
 ## Offers
@@ -704,22 +706,27 @@ Standing criteria, for every slice:
   `propose`; `_occurrence` in `app/services/billing/calendar.py` maps `show_as`. One revision (the next free number
   in merge order) widens `ck_calendar_event_reason`; its downgrade sets `tentative` to `NULL`. `openapi.json`
   regenerated (`NoLessonReason` gains `tentative`) and `just test-clients` green. The "Test contract" area in
-  `docs/testing.md` (which the test-budget stack creates; CW-1 waits for it) with BIL-11 changed; this spec's PR
-  adds the row to `billing.md`'s import table. Tentative test events come from
-  `graph_event(showAs=...)` in `tests/integrations/graph/fake_graph.py`; Graph's fixtures are not patched.
+  `docs/testing.md` with BIL-11 changed; this spec's PR adds the row to `billing.md`'s import table. Tentative test
+  events of the import come from `graph_event(..., show_as=...)` in `tests/db/billing/calendar_support.py`, the
+  builder of its `calendarView` items; Graph's fixtures are not patched. _Amended 2026-12-16 (CW-1): the builder was
+  named as `graph_event(showAs=...)` in `tests/integrations/graph/fake_graph.py`, which builds a single event without
+  times; CW-3 and CW-4 use that one._
 - _Tests that change:_ `test_the_first_matching_row_wins` in `tests/test_billing_calendar_rules.py` gains the
   tentative rows (the existing row tests keep their names); `tests/db/billing/test_billing_calendar_import.py` gains
-  cases only.
+  cases only. _Amended 2026-12-16 (CW-1):_ `test_only_waiting_occurrences_carry_their_title` gains a tentative
+  occurrence and `test_every_occurrence_of_the_fixtures_is_read` (`tests/integrations/graph/test_graph_client.py`)
+  compares `showAs`.
 - _Tests:_ BIL-11, SCH-2, MIG-1, MIG-2, MIG-4.
 - _Acceptance criteria:_
-  - [ ] A tentative occurrence titled like a lesson gets `reason = tentative` and no lesson; an all-day one keeps
+  - [x] A tentative occurrence titled like a lesson gets `reason = tentative` and no lesson; an all-day one keeps
         `all_day`.
-  - [ ] The same occurrence read as `busy` at the next import gets its `planned` lesson.
-  - [ ] A tentative occurrence that vanishes leaves no `calendar_event` row; one whose lesson exists - a hand-made
-        tentative appointment the old import made a lesson of - is flagged `changed`, the lesson unchanged.
-  - [ ] A `showAs` outside Graph's six values never fails the import.
-  - [ ] The revision applies and reverses with a `tentative` row present.
-  - [ ] Mutation probe: without the new rule in `propose`, the first criterion's test fails.
+  - [x] The same occurrence read as `busy` at the next import gets its `planned` lesson.
+  - [x] A tentative occurrence that vanishes leaves no `calendar_event` row; one whose lesson exists - a hand-made
+        tentative appointment the old import made a lesson of - is flagged `changed`, the lesson unchanged, and an
+        untouched lesson that has not started goes when the appointment does (decided 2026-12-21).
+  - [x] A `showAs` outside Graph's six values never fails the import.
+  - [x] The revision applies and reverses with a `tentative` row present.
+  - [x] Mutation probe: without the new rule in `propose`, the first criterion's test fails.
 
 **CW-2 - Billing's title helpers for scheduling.** _Billing code; runs in Claude Code only._
 - _Technique:_ `is_first_meeting(title) -> bool` and `is_phone_call(occurrence) -> bool` (the phone category or a
@@ -740,8 +747,8 @@ Standing criteria, for every slice:
   then reused -, `CALENDAR_EVENTS_TEMPLATE`, `KEY_PROPERTY_ID`, `EventDraft`, `CreatedEvent`, `create_event`,
   `set_show_as` and `delete_event` ("Graph-write foundation"); the module and class docstrings of `client.py` say
   which client reaches what; `_require_mailbox_row` and the mailbox-row methods stay as they are. `fake_graph.py`
-  answers the new paths. If CW-3 lands before SF2-7, its PR carries the new ADR `billing.md`'s M27 names, as
-  `Proposed`, and its merge waits for the maintainer's acceptance (OQ-6).
+  answers the new paths. Its PR carries an ADR on creating, changing and deleting events, as
+  `Proposed`, and its merge waits for the maintainer's acceptance (OQ-6; ADR 0012 covers categories only).
 - _Tests that change:_ SF2-7's test of what the lesson-calendar client reaches, if SF2-7 landed first, admits
   `create_event`, `set_show_as` and `delete_event`; new tests in
   `tests/integrations/graph/test_graph_lesson_calendar_writes.py`.
@@ -919,7 +926,8 @@ Standing criteria, for every slice:
 
 **CW-11b - The `prepaid` marker.** _Needs CW-11 and SFP-1a of `billing.md`._
 - _Technique:_ the marker rule beside `manual_billing` in `schedule_rules.py`; the payer's account windows read through
-  `prepaid_windows(session, payer_party_ids)` of `billing.md`'s SFP-1a, as `route_lesson` reads them - the payer is the one of the `manual_billing` rule.
+  `prepaid_windows(session, payer_party_ids)` of `billing.md`'s SFP-1a (in `app/services/billing/payers.py` since
+  SFP-1b), as `route_lesson` reads them - the payer is the one of the `manual_billing` rule.
 - _Tests that change:_ none.
 - _Tests:_ SCH-9.
 - _Acceptance criteria:_
@@ -1213,7 +1221,7 @@ Answered by the maintainer in the session on 2026-12-13 (rounds 2 and 3). Each k
   writes use ADR 0011 point 5's grant with `GRAPH__MAILBOX` a member of the group, and the first slice that writes to
   the lesson mailbox (SF2-7, or CW-3 if it lands first) writes a new ADR saying so, as `Proposed`, for the maintainer
   to accept before its merge (decision V). The maintainer's run of CW-SP1 waits for no answer; `GRAPH__MODE=live` with
-  offers waits for that run and the ADR's acceptance.
+  offers waits for that run and the ADR's acceptance. _2026-12-21: ADR 0012 is accepted for categories only (V)._
 - **OQ-7 - Retention of closed offers** (data protection). Approved 2026-12-13, as proposed: delete an offer with its
   slots and events 90 Berlin days after it closed, like billing's PD13 (P1-4). The deletion removes only the knotum
   API's own rows (`offer`, `offer_slot`, `outlook_event`) and never an Outlook entry: what is in the calendar stays in
@@ -1287,7 +1295,7 @@ None: every question of this spec is answered ([Decided](#decided-formerly-open-
 | **CW-14** | all | |
 
 - **Going live:** the release carries CW-1 to CW-9 with `GRAPH__MODE=dry_run`; the maintainer runs CW-SP1, decisions
-  G, H and I stand or are amended (with their slices) first, the maintainer accepts the ADR of `billing.md`'s M27
+  G, H and I stand or are amended (with their slices) first, the maintainer accepts the ADR on event writes
   (OQ-6) and reads a `PlannedOffer`, then sets `live`. The mode is shared: `live` also sends the categories arc's
   writes and billing's `Abgesagt` job (decision AD of `billing.md`).
 - **Scopes for the admin app:** no scheduling route is reachable from knotum Site's admin until its client's

@@ -1,4 +1,4 @@
-"""The lock a billing write takes on a party before a row names it (billing spec, PD9)."""
+"""The locks a billing write takes on a party before a row names it (billing spec, PD9)."""
 
 import uuid
 
@@ -20,3 +20,16 @@ async def hold_party(session: AsyncSession, party_id: uuid.UUID) -> bool:
     # read=True: `key_share=True` alone renders FOR NO KEY UPDATE, which would serialize billing and CRM writes.
     held = await session.scalar(select(Party.id).where(Party.id == party_id).with_for_update(read=True, key_share=True))
     return held is not None
+
+
+async def lock_payer_mode(session: AsyncSession, party_id: uuid.UUID) -> bool:
+    """Lock the party ``FOR NO KEY UPDATE`` until the transaction ends; return whether it exists.
+
+    The two writes that decide how a payer is billed take it before they look at each other's row: marking it as
+    billed by hand and opening a credit account exclude each other, and no constraint spans their two tables. The
+    second of two racing writes waits and then reads what the first committed. Everything ``hold_party`` promises
+    holds too, and a write that holds the party with it - a tick, a rate - neither waits for this lock nor makes it
+    wait; only the CRM's writes on the same party (``saved``) take turns with it.
+    """
+    locked = await session.scalar(select(Party.id).where(Party.id == party_id).with_for_update(key_share=True))
+    return locked is not None

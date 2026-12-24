@@ -2,7 +2,9 @@
 
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -11,7 +13,25 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.db.models import Company, Lesson, Party, PartyType, Person
+from app.api.v1.crm.schemas import party_detail
+from app.core.db.models import (
+    CalendarEvent,
+    Company,
+    Lesson,
+    LessonCharge,
+    LessonStatus,
+    Party,
+    PartyType,
+    Person,
+    PreferredMeetingTool,
+)
+from app.services.billing import lessons
+from app.services.billing.errors import LessonNotStartedError
+from app.services.billing.prepaid import open_prepaid_account
+from app.services.crm import persons
+from app.services.crm.inputs import StudentRoleData
+from app.services.crm.parties import load_party
+from tests.db.billing.charge_support import CHARGING
 
 pytestmark = pytest.mark.db
 
@@ -59,12 +79,27 @@ async def test_a_lesson_added_by_hand_starts_planned_and_not_billable(client: As
     assert lesson == {
         "id": lesson["id"],
         "student_id": str(student),
+        "student_name": "Student B",
         "subject": "Mathe",
         "starts_at": "2026-11-02T15:00:00Z",
         "minutes": 45,
+        "ends_at": "2026-11-02T15:45:00Z",
         "status": "planned",
         "billable": False,
-        "rate_cents_per_hour": None,
+        "cancellation": None,
+        "payer_id": None,
+        "payer_name": None,
+        "confirmed_at": None,
+        "calendar_state": "none",
+        "planned_starts_at": None,
+        "planned_minutes": None,
+        "rate_cents_per_hour": 3000,
+        "rate_source": "default",
+        "amount_cents": 2250,
+        "own_rate_cents_per_hour": None,
+        "route": "invoice",
+        "invoice_id": None,
+        "prepaid_account_id": None,
         "note": "extra",
         "created_at": lesson["created_at"],
         "updated_at": lesson["updated_at"],
@@ -147,15 +182,20 @@ async def test_a_quarter_hour_rate_is_accepted_as_a_lessons_own_rate_and_null_cl
     other = await _add(client, student, starts_at="2026-11-03T16:00:00+01:00")
     patched = await _patch(client, other, rate_cents_per_hour=cents)
 
-    assert added["rate_cents_per_hour"] == cents
-    assert (patched.status_code, patched.json()["rate_cents_per_hour"]) == (200, cents)
+    assert added["own_rate_cents_per_hour"] == cents
+    assert (patched.status_code, patched.json()["own_rate_cents_per_hour"]) == (200, cents)
     stored = await session.scalars(
         select(Lesson.rate_cents_per_hour)
         .where(Lesson.student_party_id == student)
         .execution_options(populate_existing=True)
     )
     assert list(stored) == [cents, cents]
-    assert (await _patch(client, other, rate_cents_per_hour=None)).json()["rate_cents_per_hour"] is None
+    cleared = (await _patch(client, other, rate_cents_per_hour=None)).json()
+    assert (cleared["own_rate_cents_per_hour"], cleared["rate_cents_per_hour"], cleared["rate_source"]) == (
+        None,
+        3000,
+        "default",
+    )
 
 
 @pytest.mark.parametrize("cents", [3001, 3002])
@@ -378,6 +418,8 @@ async def test_a_patch_corrects_the_lessons_data_and_an_empty_one_changes_nothin
         "subject": "Physik",
         "starts_at": "2026-11-02T16:15:00Z",
         "minutes": 90,
+        "ends_at": "2026-11-02T17:45:00Z",
+        "amount_cents": 4500,
         "note": None,
         "updated_at": corrected.json()["updated_at"],
     }
@@ -452,3 +494,264 @@ async def test_the_list_filters_by_berlin_days_both_included(
     assert await _ids(client, **{"from": before, "to": after}) == [lesson["id"]]
     assert await _ids(client, to=before) == []
     assert await _ids(client, **{"from": after}) == []
+
+
+# --- confirmation, the read for the screens and its filters (SF2-4) ---
+
+
+async def _as_the_import_cancels(session: AsyncSession, lesson: dict[str, Any]) -> None:
+    """Cancel the lesson as the import does from `Abgesagt`: no person's decision."""
+    await lessons.update_lesson(session, uuid.UUID(lesson["id"]), status=LessonStatus.CANCELLED, charging=CHARGING)
+
+
+async def _with_occurrence(session: AsyncSession, student: uuid.UUID, **flags: bool) -> Lesson:
+    """A lesson the import made from an occurrence of 50 minutes that starts a quarter hour before it."""
+    start = datetime(2026, 11, 2, 15, tzinfo=UTC)
+    event = CalendarEvent(
+        external_id=f"event-{uuid.uuid4()}",
+        starts_at=start - timedelta(minutes=15),
+        ends_at=start + timedelta(minutes=35),
+        cancelled=False,
+        last_seen_at=start,
+        **flags,
+    )
+    session.add(event)
+    await session.flush()
+    return await lessons.create_lesson(
+        session,
+        student_id=student,
+        subject="Mathe",
+        starts_at=start,
+        minutes=60,
+        calendar_event_id=event.id,
+        charging=CHARGING,
+    )
+
+
+@pytest.mark.parametrize(
+    ("imported_as", "change", "confirmed"),
+    [
+        (None, {"status": "held"}, True),
+        (None, {"status": "not_held"}, True),
+        (None, {"status": "cancelled"}, True),
+        (None, {"billable": False}, False),
+        ("cancelled", {"billable": False}, True),
+        ("cancelled", {"billable": True}, True),
+        ("cancelled", {"note": "Nachholtermin offen"}, False),
+    ],
+    ids=[
+        "tick",
+        "not-held",
+        "cancelled",
+        "billable-on-planned",
+        "free-as-imported",
+        "billable-as-imported",
+        "note-as-imported",
+    ],
+)
+async def test_a_persons_decision_stamps_confirmed_at_and_planned_clears_it(
+    client: AsyncClient,
+    session: AsyncSession,
+    student: uuid.UUID,
+    imported_as: str | None,
+    change: dict[str, Any],
+    confirmed: bool,
+):
+    """Sending the stored `billable` of an imported cancellation decides it too (decision AA); a planned lesson stays
+    unconfirmed whatever is sent."""
+    lesson = await _add(client, student)
+    if imported_as is not None:
+        await _as_the_import_cancels(session, lesson)
+    undecided = (await client.get(f"/lessons/{lesson['id']}")).json()
+
+    decided = (await _patch(client, lesson, **change)).json()
+    replanned = (await _patch(client, lesson, status="planned")).json()
+
+    assert undecided["confirmed_at"] is None
+    assert decided["confirmed_at"] == (decided["updated_at"] if confirmed else None)
+    assert replanned["confirmed_at"] is None
+
+
+async def test_a_lesson_added_as_held_is_ticked_with_its_payer_and_confirmed(client: AsyncClient, student: uuid.UUID):
+    held = await _add(client, student, status="held")
+
+    assert (held["status"], held["billable"], held["payer_id"], held["confirmed_at"]) == (
+        "held",
+        True,
+        str(student),
+        held["updated_at"],
+    )
+
+
+async def test_the_filters_find_not_confirmed_yet_and_the_billable_lessons_of_a_payer(
+    client: AsyncClient, session: AsyncSession, student: uuid.UUID
+):
+    # Rounded up: the running lesson still runs when the list is asked in the next minute.
+    now = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(minutes=1)
+
+    async def started(minutes_ago: int, **fields: Any) -> str:
+        lesson = await _add(client, student, starts_at=(now - timedelta(minutes=minutes_ago)).isoformat(), **fields)
+        return lesson["id"]
+
+    free = await started(300)
+    imported = await started(240)
+    held = await started(180, status="held")
+    ended = await started(61)
+    running = await started(59)
+    for lesson_id in (free, imported):
+        await _as_the_import_cancels(session, {"id": lesson_id})
+    await _patch(client, {"id": free}, billable=False)
+
+    not_confirmed = (await client.get("/lessons", params={"ended": "true", "confirmed": "false"})).json()
+
+    assert [lesson["id"] for lesson in not_confirmed["items"]] == [imported, ended]
+    assert not_confirmed["total"] == 2
+    assert await _ids(client, ended="false") == [running]
+    assert await _ids(client, confirmed="true") == [free, held]
+    assert await _ids(client, billable="true") == [held]
+    assert await _ids(client, payer_id=str(student)) == [held]
+    assert await _ids(client, payer_id=str(uuid.uuid4())) == []
+
+
+@pytest.mark.parametrize(
+    ("flags", "state"),
+    [({}, "in_calendar"), ({"changed": True}, "changed"), ({"changed": True, "vanished": True}, "vanished")],
+    ids=["in-calendar", "changed", "vanished"],
+)
+async def test_a_lessons_calendar_state_follows_its_occurrence_as_last_seen(
+    client: AsyncClient, session: AsyncSession, student: uuid.UUID, flags: dict[str, bool], state: str
+):
+    lesson = await _with_occurrence(session, student, **flags)
+
+    read = (await client.get(f"/lessons/{lesson.id}")).json()
+
+    assert (read["calendar_state"], read["planned_starts_at"], read["planned_minutes"]) == (
+        state,
+        "2026-11-02T14:45:00Z",
+        50,
+    )
+
+
+async def test_a_page_of_lessons_names_and_prices_its_rows_at_a_fixed_number_of_statements(
+    client: AsyncClient, session: AsyncSession, statements: list[str]
+):
+    """BIL-23, BIL-29: names, payers, rates, manual marks and charges are read once per page, not once per row."""
+
+    async def new_student() -> uuid.UUID:
+        role = StudentRoleData(preferred_meeting_tool=PreferredMeetingTool.DISCORD)
+        lastname = f"{chr(ord('A') + len(names_given))}"
+        names_given.append(lastname)
+        return (await persons.create_person(session, firstname="Student", lastname=lastname, student=role)).id
+
+    names_given: list[str] = []
+    first = await new_student()
+    ticked = await _with_occurrence(session, first)
+    assert (await _patch(client, {"id": str(ticked.id)}, status="held")).status_code == 200
+
+    async def measured() -> tuple[list[dict[str, Any]], int]:
+        statements.clear()
+        response = await client.get("/lessons", params={"limit": 50})
+        return response.json()["items"], len(statements)
+
+    _, alone = await measured()
+    student = first
+    for day in range(49):
+        student = await new_student() if day % 7 == 0 else student
+        starts_at = f"2026-11-{day % 28 + 1:02d}T{8 + day // 28:02d}:00:00+01:00"
+        await _add(client, student, starts_at=starts_at, status="held")
+        if day == 0:
+            await _with_occurrence(session, student)
+    items, full = await measured()
+
+    assert (len(items), full) == (50, alone)
+    students = {uuid.UUID(item["student_id"]) for item in items}
+    names = {party_id: party_detail(await load_party(session, party_id)).display_name for party_id in students}
+    assert len(students) == 8
+    assert [item["student_name"] for item in items] == [names[uuid.UUID(item["student_id"])] for item in items]
+
+
+# --- held only from shortly before the start (SF2-8, decision AO; BIL-53) ---
+
+TICK_START = datetime(2026, 11, 10, 15, tzinfo=UTC)
+RAN = TICK_START - timedelta(days=1)
+
+
+@pytest.mark.parametrize("ahead", [timedelta(minutes=30), timedelta(minutes=30, seconds=1)], ids=["30m", "30m1s"])
+@pytest.mark.parametrize(
+    ("first", "change", "refused"),
+    [
+        (None, None, []),
+        ({"starts_at": TICK_START}, {"status": LessonStatus.HELD}, [(TICK_START, LessonStatus.PLANNED, False)]),
+        ({"starts_at": RAN, "status": LessonStatus.HELD}, {"starts_at": TICK_START}, [(RAN, LessonStatus.HELD, True)]),
+    ],
+    ids=["create", "tick", "move"],
+)
+async def test_a_lesson_is_held_only_from_30_minutes_before_its_start(
+    session: AsyncSession, student: uuid.UUID, first: Any, change: Any, refused: list[Any], ahead: timedelta
+):
+    await open_prepaid_account(session, student, opened_on=date(2026, 11, 1), charging=CHARGING)
+    new = partial(lessons.create_lesson, session, student_id=student, subject="Mathe", minutes=60, charging=CHARGING)
+    late, now = ahead > timedelta(minutes=30), TICK_START - ahead
+    with pytest.raises(LessonNotStartedError) if late else nullcontext():
+        if first is None:
+            await new(starts_at=TICK_START, status=LessonStatus.HELD, now=now)
+        else:
+            lesson = await new(**first)
+            await lessons.update_lesson(session, lesson.id, now=now, charging=CHARGING, **change)
+    stored = await session.execute(
+        select(Lesson.starts_at, Lesson.status, LessonCharge.id.is_not(None))
+        .outerjoin(LessonCharge, (LessonCharge.lesson_id == Lesson.id) & LessonCharge.voided_at.is_(None))
+        .where(Lesson.student_party_id == student)
+    )
+    assert list(stored.tuples()) == (refused if late else [(TICK_START, LessonStatus.HELD, True)])
+
+
+async def test_the_routes_refuse_a_tick_ahead_and_never_a_cancellation(client: AsyncClient, student: uuid.UUID):
+    ahead = (datetime.now(UTC) + timedelta(hours=2)).replace(second=0, microsecond=0).isoformat()
+    created = await client.post("/lessons", json=_body(student, starts_at=ahead, status="held"))
+    lesson = await _add(client, student, starts_at=ahead)
+    refused = [created, await _patch(client, lesson, status="held")]
+    put = f"/lessons/{lesson['id']}/cancellation"
+    cancelled = [await client.put(put, json={"kind": "family", "status": s}) for s in ("cancelled", "not_held")]
+    assert [(r.status_code, _error(r)) for r in refused] == [(422, "lesson_not_started")] * 2
+    assert [(r.status_code, r.json()["status"]) for r in cancelled] == [(200, "cancelled"), (200, "not_held")]
+    assert await _ids(client, student_id=str(student)) == [lesson["id"]]
+
+
+@pytest.mark.parametrize("ahead", [timedelta(minutes=30), timedelta(minutes=30, seconds=1)], ids=["30m", "30m1s"])
+async def test_the_list_and_the_quote_call_holdable_what_a_tick_would_take(
+    session: AsyncSession, student: uuid.UUID, ahead: timedelta
+):
+    """Decision AO: the boundary of `test_a_lesson_is_held_only_from_30_minutes_before_its_start`, on the same clock;
+    `holdable` splits the undecided lessons into those a tick would take and the rest."""
+    now = TICK_START - ahead
+    new = partial(lessons.create_lesson, session, student_id=student, subject="Mathe", minutes=60, charging=CHARGING)
+    await new(starts_at=RAN - timedelta(days=1), status=LessonStatus.HELD, decided=True, now=now)
+    ran, next_up = [(await new(starts_at=at)).id for at in (RAN, TICK_START)]
+
+    async def listed(holdable: bool) -> list[uuid.UUID]:
+        page = await lessons.list_lessons(
+            session, limit=10, offset=0, student_id=student, confirmed=False, holdable=holdable, now=now
+        )
+        return [lesson.id for lesson in page[0]]
+
+    quote = await lessons.quote_lesson(
+        session, student_id=student, starts_at=TICK_START, minutes=60, default_cents_per_hour=3000, now=now
+    )
+
+    late = ahead > timedelta(minutes=30)
+    assert (await listed(True), await listed(False)) == (([ran], [next_up]) if late else ([ran, next_up], []))
+    assert quote.holdable is not late
+
+
+async def test_the_routes_answer_holdable_on_the_apis_clock(client: AsyncClient, student: uuid.UUID):
+    minute = datetime.now(UTC).replace(second=0, microsecond=0)
+    starts = [(minute + ahead).isoformat() for ahead in (timedelta(minutes=30), timedelta(hours=2))]
+    soon, later = [(await _add(client, student, starts_at=at))["id"] for at in starts]
+    quotes = [
+        await client.post("/lessons/quote", json={"student_id": str(student), "starts_at": at, "minutes": 60})
+        for at in starts
+    ]
+    listed = [await _ids(client, holdable=value, confirmed="false") for value in ("true", "false")]
+    assert listed == [[soon], [later]]
+    assert [quote.json()["holdable"] for quote in quotes] == [True, False]

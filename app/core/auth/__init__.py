@@ -1,10 +1,18 @@
 from .config import AuthSettings
-from .dependencies import get_current_principal, require_access, require_application, require_scopes
+from .dependencies import (
+    get_current_principal,
+    require_access,
+    require_application,
+    require_password_login,
+    require_scopes,
+    require_user,
+)
 from .principal import (
     ApplicationPrincipal,
     AuthMethod,
     DiscordLogin,
     Login,
+    PasswordCaller,
     PasswordLogin,
     Principal,
     PrincipalType,
@@ -28,6 +36,7 @@ __all__ = [
     "CreatedAccessToken",
     "DiscordLogin",
     "Login",
+    "PasswordCaller",
     "PasswordLogin",
     "Principal",
     "PrincipalType",
@@ -40,6 +49,8 @@ __all__ = [
     "get_current_principal",
     "require_access",
     "require_application",
+    "require_password_login",
     "require_scopes",
+    "require_user",
     "validate_access_token",
 ]

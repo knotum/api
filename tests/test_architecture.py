@@ -103,7 +103,7 @@ CROSSINGS: dict[str, tuple[str, ...]] = {
         ),
         pytest.param(
             ("app/services/billing",),
-            ("app.core", "app.integrations", "app.services.crm", "app.services.billing"),
+            ("app.core", "app.integrations", "app.services.crm", "app.services.jobs", "app.services.billing"),
             id="billing-services",
         ),
         # The billing services translate integration errors; an endpoint does not even name one (billing spec,
@@ -181,6 +181,33 @@ FORBIDDEN_NAMES = {
                 "uuid.UUID",
             },
             id="billing-calendar-rules",
+        ),
+        pytest.param("app/services/billing/money.py", set(), id="billing-money"),
+        pytest.param("app/services/billing/texts.py", set(), id="billing-texts"),
+        pytest.param(
+            "app/services/billing/berlin.py",
+            {"datetime.date", "datetime.datetime", "zoneinfo.ZoneInfo"},
+            id="billing-berlin",
+        ),
+        pytest.param(
+            "app/services/billing/builder.py",
+            {
+                "collections.abc.Iterable",
+                "collections.abc.Mapping",
+                "collections.abc.Sequence",
+                "dataclasses.dataclass",
+                "datetime.date",
+                "datetime.datetime",
+                "datetime.timedelta",
+                "enum.StrEnum",
+                "uuid.UUID",
+                "app.services.billing.texts",
+                "app.services.billing.berlin.BILLING_TIME_ZONE",
+                "app.services.billing.berlin.berlin_day",
+                "app.services.billing.money.amount_cents",
+                "app.services.billing.money.quantity",
+            },
+            id="billing-builder",
         ),
         pytest.param(
             "app/services/calendar/rules.py",
@@ -313,7 +340,7 @@ async def test_no_route_deletes_a_lesson():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         statuses = [(await client.delete(path)).status_code for path in (LESSONS, f"{LESSONS}/{LESSON_ID}")]
 
-    assert documented == {"get", "post", "patch"}
+    assert documented == {"get", "post", "patch", "put"}
     assert statuses == [405, 405]
 
 
@@ -330,10 +357,26 @@ def test_the_contact_link_lookup_covers_every_unique_key_of_its_table():
     assert unique_keys == {(key.key,) for key in payers.SEVDESK_CONTACT_KEYS}
 
 
-def test_the_payment_request_lookup_holds_no_float():
-    """BIL-16, money rule 1: the open amount is ``int`` cents from ``Money`` - no ``float``, no float literal and no
-    true division in the lookup."""
-    (source,) = _sources("app/services/billing/payment_requests.py")
+@pytest.mark.parametrize(
+    "path",
+    [
+        "app/services/billing/payment_requests.py",
+        "app/services/billing/money.py",
+        "app/services/billing/builder.py",
+        "app/services/billing/preview.py",
+        "app/services/billing/prepaid.py",
+        "app/services/billing/statement.py",
+        "app/services/billing/invoice_create.py",
+        "app/services/billing/invoice_actions.py",
+        "app/services/billing/payment_state.py",
+        "app/services/billing/topups.py",
+    ],
+)
+def test_a_money_module_holds_no_float(path: str):
+    """BIL-16, money rule 1: an amount is ``int`` cents - the lookup's open amount from ``Money``, the builders' and
+    the preview's from rule G, a credit account's balance summed in SQL, a refresh's paid and open amounts - with no
+    ``float``, no float literal and no true division in the module."""
+    (source,) = _sources(path)
     tree = ast.parse(source.read_text())
     found = _mentions(tree, {"float"})
     found += [
@@ -348,6 +391,68 @@ def test_the_payment_request_lookup_holds_no_float():
     ]
 
     assert found == []
+
+
+OWN_SESSIONS = {"app/api/v1/billing/invoices.py": {"create_invoice"}, "app/api/v1/billing/prepaid.py": {"create_topup"}}
+"""The billing endpoints whose service opens its own sessions: the create - of a top-up too - commits its pending row
+before the sevDesk call and stores the outcome after it (billing spec, SF6-1, SFP-2a)."""
+DATABASE_NAMES = {"BillingDatabase", "Database", "get_database"}
+
+
+def test_only_the_invoice_create_takes_the_database_every_other_billing_endpoint_the_request_session():
+    """BIL-50, money rule 8: the request's ``DBSession`` is one transaction that commits after the endpoint returns,
+    so an endpoint that calls sevDesk on it would send before its pending row is committed."""
+    found: dict[str, set[str]] = {}
+    for path in _sources("app/api/v1/billing"):
+        tree = ast.parse(path.read_text())
+        imported = {
+            alias.asname or alias.name: alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+        }
+        for endpoint in _endpoints(tree):
+            # Every name in the parameters' annotations and defaults, under the name it was imported as: the alias,
+            # or the type or its dependency spelled out (`Annotated[Database, Depends(get_database)]`).
+            named = {
+                imported.get(name, name)
+                for node in ast.walk(endpoint.args)
+                if isinstance(node, ast.Name | ast.Attribute)
+                for name in [node.id if isinstance(node, ast.Name) else node.attr]
+            }
+            if named & DATABASE_NAMES:
+                found.setdefault(_relative(path), set()).add(endpoint.name)
+
+    assert found == OWN_SESSIONS
+
+
+SEVDESK_WRITES = {"save_invoice"}
+"""The sevDesk client's writes: ``saveInvoice``, which creates a draft (decision B; SF6-8 adds the send call)."""
+REFUSED_SEVDESK_CALLS = {"send", "enshrine", "cancel", "book", "remind", "delete"}
+"""Words no method name of the client holds (``bookkeeping_version`` reads)."""
+
+
+def test_the_sevdesk_client_writes_drafts_only_and_no_billing_service_reaches_past_it():
+    """BIL-20: the client's one write is ``saveInvoice``; no method sends, enshrines, cancels, books, reminds or
+    deletes, and no billing service touches the client's raw ``http``, which the spike alone uses."""
+    tree = ast.parse((APP / "integrations" / "sevdesk" / "client.py").read_text())
+    [client] = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "SevdeskClient"]
+    methods = [node for node in client.body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)]
+    writers = {
+        method.name
+        for method in methods
+        for node in ast.walk(method)
+        if isinstance(node, ast.Attribute) and node.attr == "write"
+    }
+    refused = [method.name for method in methods if REFUSED_SEVDESK_CALLS & set(method.name.split("_"))]
+    raw = [
+        f"{_relative(path)}:{node.lineno}"
+        for path in _sources("app/services/billing")
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.Attribute) and node.attr == "http"
+    ]
+
+    assert (writers, refused, raw) == (SEVDESK_WRITES, [], [])
 
 
 SEVDESK_CONTACT_WRITER = "app/services/billing/payers.py"

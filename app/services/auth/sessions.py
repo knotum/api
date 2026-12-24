@@ -3,7 +3,7 @@ opening, rotating and ending them.
 
 A session's refresh token is opaque and rotates on every refresh; the session stores the digests of the
 current one and of the one it replaced. Revoking acts on the session only: the access tokens already
-handed out stay valid until they expire.
+handed out stay valid until they expire - except on the self-service routes, which ask for a live session.
 """
 
 import uuid
@@ -11,15 +11,16 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import cast
 
-from sqlalchemy import CursorResult, or_, select, update
+from sqlalchemy import CursorResult, and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth.live_sessions import live_sessions_of
 from app.core.auth.principal import ApplicationPrincipal
 from app.core.auth.scopes import format_scopes
 from app.core.auth.secrets import digest, generate_secret
 from app.core.db.models import UserSession
 
-from .accounts import get_user_account
+from .accounts import lock_user_account
 from .audit import Actor, AuditEventType, write_user_account_audit_log
 from .results import OpenedSession
 
@@ -41,6 +42,8 @@ class SessionRevokedReason(StrEnum):
     ACCOUNT_DISABLED = "account_disabled"
     ADMIN = "admin"
     REUSE_DETECTED = "reuse_detected"
+    PASSWORD_CHANGE = "password_change"
+    """The person changed their password: every session but the one they changed it through."""
 
 
 class RefreshTokenState(StrEnum):
@@ -157,30 +160,35 @@ async def revoke_session_by_refresh_token(
 
 
 async def revoke_user_sessions(session: AsyncSession, user_id: uuid.UUID, *, actor: Actor) -> int:
-    """Revoke every live session of the account on an administrator's request; return how many."""
-    await get_user_account(session, user_id)
+    """Revoke every live session of the account on an administrator's request; return how many.
+
+    Under the account's lock, like every write that ends an account's sessions together: a password change running
+    meanwhile finds its own session ended.
+    """
+    await lock_user_account(session, user_id)
     return await revoke_sessions(session, user_id, reason=SessionRevokedReason.ADMIN, actor=actor)
 
 
 async def revoke_sessions(
-    session: AsyncSession, user_id: uuid.UUID, *, reason: SessionRevokedReason, actor: Actor
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    reason: SessionRevokedReason,
+    actor: Actor,
+    except_session_id: uuid.UUID | None = None,
 ) -> int:
-    """Revoke the live sessions of the account and return how many there were.
+    """Revoke the live sessions of the account - all of them, or all but ``except_session_id`` - and return how many
+    there were.
 
     A session that is already revoked keeps its reason and timestamp - the first revocation is the one
     that happened - and an expired one is left as it is. Revoking at least one writes ``session.revoked``,
     revoking none records nothing.
     """
     now = datetime.now(UTC)
-    statement = (
-        update(UserSession)
-        .where(
-            UserSession.user_account_id == user_id,
-            UserSession.revoked_at.is_(None),
-            UserSession.expires_at > now,
-        )
-        .values(revoked_at=now, revoked_reason=reason)
-    )
+    condition = live_sessions_of(user_id, now=now)
+    if except_session_id is not None:
+        condition = and_(condition, UserSession.id != except_session_id)
+    statement = update(UserSession).where(condition).values(revoked_at=now, revoked_reason=reason)
     # ``execute`` is typed as ``Result``; a Core UPDATE always yields a ``CursorResult`` with ``rowcount``.
     revoked = cast(CursorResult, await session.execute(statement)).rowcount
     if revoked:

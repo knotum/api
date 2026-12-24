@@ -10,8 +10,10 @@ under `app/core/db/models/` - keep it in sync when models change.
 - `ext` - links from external system identifiers to a `core.party`
 - `auth` - OAuth2 application clients, secrets, scope grants per mode, user accounts (stored roles, sessions, one-time tokens), and the auth audit trail
 - `system` - internal runtime state (background-worker liveness heartbeats, the knotum API's own job queue)
-- `billing` - lessons, students' rates, payers billed by hand, calendar aliases and the lesson calendar's
-  occurrences ([billing spec](specs/billing.md))
+- `billing` - lessons, students' rates, payers billed by hand, calendar aliases, the lesson calendar's
+  occurrences, how current billing's copies are, invoices and the charges of their lessons, credit accounts and
+  their credits
+  ([billing spec](specs/billing.md))
 - `calendar` - the lesson mailboxes whose events get their category
   ([calendar-categories spec](specs/calendar-categories.md))
 
@@ -245,7 +247,7 @@ role user_account_role_name NOT NULL
 created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 PRIMARY KEY (user_account_id, role)
 
--- auth.user_session  (one row per login through a client; only that client may refresh or revoke it)
+-- auth.user_session  (one row per login through a client; only that client may refresh or revoke it - and the person end it)
 id UUID PRIMARY KEY DEFAULT uuid4          -- the token's sid
 user_account_id UUID NOT NULL REFERENCES auth.user_account(id) ON DELETE CASCADE
 application_client_id UUID NOT NULL REFERENCES auth.application_client(id) ON DELETE CASCADE
@@ -256,7 +258,7 @@ rotated_at TIMESTAMPTZ NULL
 expires_at TIMESTAMPTZ NOT NULL            -- absolute
 last_used_at TIMESTAMPTZ NULL
 revoked_at TIMESTAMPTZ NULL                -- NULL = live
-revoked_reason TEXT NULL                   -- logout, password_reset, account_disabled, admin, reuse_detected
+revoked_reason TEXT NULL                   -- logout, password_reset, password_change, account_disabled, admin, reuse_detected
 created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 INDEX (user_account_id), INDEX (application_client_id)
 INDEX (expires_at)  -- ix_user_session_expires_at
@@ -314,13 +316,21 @@ UNIQUE (kind, dedupe_key) WHERE status = 'pending'           -- uq_job_pending_d
 
 ## Billing Schema
 
-Lessons, the rates they are billed at, who pays for them, the names the lesson calendar uses for students and its
-occurrences as the import last saw them ([billing spec](specs/billing.md)). Every reference to a party is
-`ON DELETE RESTRICT`. Rule G holds in the database: cents per hour are divisible by 4 and minutes by 15, so every
-amount is a whole cent.
+Lessons, the rates they are billed at, who pays for them and whose block is deferred, the names the lesson calendar uses
+for students, its occurrences as the import last saw them, how current the import is, the invoices with the charges of
+their lessons, and the payers' credit accounts with their credits and the lessons charged to them ([billing
+spec](specs/billing.md)). Every reference to a party is `ON DELETE RESTRICT`. Rule G holds in the database for lessons,
+rates and charges: cents per hour are divisible by 4 and minutes by 15, so every amount is a whole cent.
 
 ```sql
 billing.lesson_status = ('planned', 'held', 'cancelled', 'not_held')
+billing.cancellation_kind = ('family', 'maintainer', 'no_show')
+billing.cancellation_channel = ('whatsapp', 'phone', 'email')
+billing.cancellation_reason = ('emergency', 'school', 'other')
+billing.invoice_state = ('pending', 'created', 'failed', 'unknown', 'issued', 'cancelled', 'discarded')
+billing.rate_source = ('default', 'student', 'lesson')
+billing.prepaid_entry_kind = ('topup', 'adjustment')
+billing.invoice_kind = ('lessons', 'topup')
 
 -- billing.rate  (a student's own rate from a day on)
 id UUID PRIMARY KEY DEFAULT uuid4
@@ -343,13 +353,26 @@ rate_cents_per_hour INTEGER NULL           -- the lesson's own rate; ck_lesson_q
 payer_party_id UUID NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- stored when the lesson becomes billable
 calendar_event_id UUID NULL UNIQUE REFERENCES billing.calendar_event(id) ON DELETE RESTRICT  -- NULL when added by hand
 note TEXT NULL
+confirmed_at TIMESTAMPTZ NULL              -- when a person first decided the outcome; NULL while planned or undecided
+cancellation_kind cancellation_kind NULL   -- who cancelled; ck_lesson_cancellation: the table of "Cancellations"
+cancelled_at TIMESTAMPTZ NULL              -- when it reached the maintainer: required for maintainer, none for no_show
+cancellation_channel cancellation_channel NULL  -- how it came; never for no_show, never without a kind
+cancellation_reason cancellation_reason NULL    -- ck_lesson_cancellation_reason: only cancelled, with a kind
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE (student_party_id, starts_at)  -- uq_lesson_student_start
 INDEX (payer_party_id)                -- ix_lesson_payer_party_id
 
--- billing.manual_payer  (a payer billed by hand; the party is the key, there is no id)
+-- billing.manual_payer  (a payer billed by hand; the party is the key, there is no id; never beside an open
+-- billing.prepaid_account of the party: the two writes refuse each other, no constraint does)
 party_id UUID PRIMARY KEY REFERENCES core.party(id) ON DELETE RESTRICT
 note TEXT NULL
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+
+-- billing.payer_deferral  (a payer's block held back until a Berlin day; the party is the key, there is no id)
+payer_party_id UUID PRIMARY KEY REFERENCES core.party(id) ON DELETE RESTRICT
+until DATE NOT NULL                       -- the Berlin day the block is ready again; inactive from then on
+principal_type TEXT NOT NULL              -- who set it, as in auth.auth_audit_log
+principal_id TEXT NOT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 
 -- billing.calendar_alias  (a name as written in the lesson calendar, mapped to a student)
@@ -366,21 +389,145 @@ starts_at TIMESTAMPTZ NOT NULL
 ends_at TIMESTAMPTZ NOT NULL
 title_subject TEXT NULL                   -- the text before " mit "
 title_name TEXT NULL                      -- the text after " mit ": a name, kept only while waiting (PD13)
-cancelled BOOLEAN NOT NULL
+cancelled BOOLEAN NOT NULL                -- as last seen; set by taking a cancellation back until the next import
 reason TEXT NULL                          -- ck_calendar_event_reason: a NoLessonReason; NULL while the rules give a lesson
 dismissed BOOLEAN NOT NULL DEFAULT false  -- acknowledged by the maintainer (a dismiss, or the assignment)
 changed BOOLEAN NOT NULL DEFAULT false    -- the maintainer has to look: differs from its lesson, or got none
-vanished BOOLEAN NOT NULL DEFAULT false   -- gone from the calendar while its lesson stays; flagged once
+vanished BOOLEAN NOT NULL DEFAULT false   -- gone from the calendar while its lesson stays; flagged once,
+                                          -- only marked for a `not_held` lesson; its lesson is never removed
 last_seen_at TIMESTAMPTZ NOT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 CHECK (title_name IS NULL
        OR (NOT dismissed AND reason IS NOT NULL AND reason IN ('duration', 'unmatched', 'ambiguous')))
                                           -- ck_calendar_event_title_name
 INDEX (starts_at)                         -- ix_calendar_event_starts_at
+
+-- billing.sync_state  (how current one of billing's copies is; the source is the key, there is no id)
+source TEXT PRIMARY KEY                   -- ck_sync_state_source: 'calendar_import' or 'invoice_refresh'
+succeeded_at TIMESTAMPTZ NULL             -- the last run that read everything
+attempted_at TIMESTAMPTZ NOT NULL         -- the last run, whatever its outcome
+failure TEXT NULL                         -- ck_sync_state_failure: the failing run's code (SyncFailure), one of
+                                          --   'calendar_unavailable', 'sevdesk_unavailable', 'sevdesk_refused';
+                                          --   NULL after a success; never a message
+counts JSONB NULL                         -- the last successful run's counts: the import's ImportCounts, the
+                                          --   refresh's RefreshCounts (refreshed, missing, failed)
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+
+-- billing.invoice  (an invoice of one payer, as created in sevDesk)
+id UUID PRIMARY KEY DEFAULT uuid4
+payer_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT
+kind invoice_kind NOT NULL DEFAULT 'lessons'  -- a top-up bills no lesson: its positions are billing.topup_position
+prepaid_account_id UUID NULL REFERENCES billing.prepaid_account(id)  -- the credit account a top-up adds credit to
+state invoice_state NOT NULL
+sevdesk_contact_id TEXT NOT NULL          -- the payer's contact, frozen at the create
+invoice_date DATE NOT NULL
+delivery_from DATE NOT NULL
+delivery_until DATE NULL
+head_text TEXT NOT NULL                   -- exactly what was sent
+foot_text TEXT NOT NULL                   -- exactly what was sent
+total_cents INTEGER NOT NULL CHECK (total_cents >= 0)  -- ck_invoice_total_cents
+sevdesk_invoice_id TEXT NULL              -- uq_invoice_sevdesk_invoice_id
+sevdesk_number TEXT NULL                  -- final once issued
+sevdesk_status INTEGER NULL
+sevdesk_total_cents INTEGER NULL          -- the sum as sevDesk last reported it
+drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's sum or its positions differ from what was sent; never on an
+                                          --   issued top-up, whose active credit against sevdesk_gross_cents is
+                                          --   the derived sevdesk_amount_differs (no column)
+refreshed_at TIMESTAMPTZ NULL
+principal_type TEXT NOT NULL              -- who created it, as in auth.auth_audit_log
+principal_id TEXT NOT NULL
+sevdesk_paid_cents INTEGER NULL CHECK (sevdesk_paid_cents >= 0)  -- ck_invoice_sevdesk_paid_cents; paidAmount as last read
+sevdesk_gross_cents INTEGER NULL          -- sumGross as last read: the open amount counts from it
+sevdesk_pay_date DATE NULL                -- payDate as last read, a Berlin day
+due_on DATE NULL                          -- invoiceDate + timeToPay Berlin days as last read; + 14 while it reads null
+sevdesk_sent_at TIMESTAMPTZ NULL          -- sendDate as last read
+sevdesk_missing BOOLEAN NOT NULL DEFAULT false  -- the last read answered 404; a flag for a person, never voids (PD7)
+refresh_attempted_at TIMESTAMPTZ NULL     -- the last refresh's attempt, whatever its outcome: the job's order
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+CHECK (num_nonnulls(sevdesk_paid_cents, sevdesk_gross_cents, due_on) IN (0, 3))  -- ck_invoice_payment_read: a
+                                          --   refresh stores the payment state whole or not at all (PD7)
+CHECK ((kind = 'topup') = (prepaid_account_id IS NOT NULL))  -- ck_invoice_topup_account: exactly a top-up names one
+UNIQUE (sevdesk_invoice_id)               -- uq_invoice_sevdesk_invoice_id
+INDEX (payer_party_id)                    -- ix_invoice_payer_party_id
+INDEX (prepaid_account_id)                -- ix_invoice_prepaid_account_id: an account's top-ups, the last for a proposal
+
+-- billing.lesson_charge  (the frozen price of one lesson: an invoice position or a debit on a credit account; never
+--                         deleted, voided instead)
+id UUID PRIMARY KEY DEFAULT uuid4
+lesson_id UUID NOT NULL REFERENCES billing.lesson(id) ON DELETE RESTRICT  -- a lesson with charge history stays
+invoice_id UUID NULL REFERENCES billing.invoice(id)                  -- the invoice it is a position of
+prepaid_account_id UUID NULL REFERENCES billing.prepaid_account(id)  -- the credit account it is settled to
+student_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- the snapshot starts here
+minutes INTEGER NOT NULL CHECK (minutes % 15 = 0)  -- ck_lesson_charge_quarter_hour_minutes
+rate_cents_per_hour INTEGER NOT NULL CHECK (rate_cents_per_hour % 4 = 0)  -- ck_lesson_charge_quarter_hour_cents
+rate_source rate_source NOT NULL
+amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)  -- ck_lesson_charge_amount_cents
+description TEXT NOT NULL                 -- the position's description as sent; '' on a credit account
+part_name TEXT NOT NULL                   -- the position's name as sent; '' on a credit account
+principal_type TEXT NOT NULL              -- who charged it, as in auth.auth_audit_log
+principal_id TEXT NOT NULL
+voided_at TIMESTAMPTZ NULL                -- NULL while the charge is active
+void_reason TEXT NULL
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+UNIQUE (lesson_id) WHERE voided_at IS NULL  -- uq_lesson_charge_active: one active charge per lesson, on either path
+CHECK (num_nonnulls(invoice_id, prepaid_account_id) = 1)  -- ck_lesson_charge_target: exactly one path
+INDEX (lesson_id)                         -- ix_lesson_charge_lesson_id: any charge, voided ones included
+INDEX (invoice_id)                        -- ix_lesson_charge_invoice_id
+INDEX (prepaid_account_id)                -- ix_lesson_charge_prepaid_account_id: an account's balance
+INDEX (student_party_id)                  -- ix_lesson_charge_student_party_id
+
+-- billing.prepaid_account  (a payer's credit account; its window is [opened_on, closed_on))
+id UUID PRIMARY KEY DEFAULT uuid4
+payer_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT
+opened_on DATE NOT NULL                   -- the first Berlin day of the window
+closed_on DATE NULL                       -- exclusive; NULL while the account is open
+default_topup_cents INTEGER NOT NULL DEFAULT 10000
+                                          -- ck_prepaid_account_default_topup_cents: BETWEEN 1 AND 500000
+note TEXT NULL
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+UNIQUE (payer_party_id) WHERE closed_on IS NULL  -- uq_prepaid_account_payer_open: one open account per payer
+CHECK (closed_on IS NULL OR closed_on >= opened_on)  -- ck_prepaid_account_window: the same day is an empty window
+INDEX (payer_party_id)                    -- ix_prepaid_account_payer_party_id: every account, closed ones included
+
+-- billing.prepaid_entry  (a credit on a credit account; never deleted, voided instead - debits are charges)
+id UUID PRIMARY KEY DEFAULT uuid4
+prepaid_account_id UUID NOT NULL REFERENCES billing.prepaid_account(id)
+kind prepaid_entry_kind NOT NULL
+amount_cents INTEGER NOT NULL             -- ck_prepaid_entry_amount: topup > 0, adjustment <> 0
+effective_on DATE NOT NULL                -- a topup's: sevDesk's invoice date of its top-up
+invoice_id UUID NULL REFERENCES billing.invoice(id)  -- ck_prepaid_entry_source: set exactly for a topup
+note TEXT NULL                            -- ck_prepaid_entry_note: an adjustment's holds a non-whitespace character
+principal_type TEXT NOT NULL              -- who wrote it, as in auth.auth_audit_log; a topup posted by the
+principal_id TEXT NOT NULL                --   scheduled refresh: application, billing.refresh_invoices
+voided_at TIMESTAMPTZ NULL                -- NULL while the entry counts
+void_reason TEXT NULL                     -- a topup's: sevdesk_amount_accepted (rebooked) or cancelled
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+UNIQUE (invoice_id) WHERE voided_at IS NULL  -- uq_prepaid_entry_invoice_active: one active credit per top-up, posted
+                                          --   once at issue (ON CONFLICT DO NOTHING)
+INDEX (prepaid_account_id)                -- ix_prepaid_entry_prepaid_account_id
+
+-- billing.topup_position  (a top-up's position as sent, one per child and subject; never changed or deleted)
+id UUID PRIMARY KEY DEFAULT uuid4
+invoice_id UUID NOT NULL REFERENCES billing.invoice(id) ON DELETE RESTRICT
+student_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- the child the credit is bought for
+subject TEXT NOT NULL                     -- the subject's label as requested: the next proposal's
+part_name TEXT NOT NULL                   -- the position's name as sent
+minutes INTEGER NOT NULL CHECK (minutes > 0 AND minutes % 15 = 0)  -- ck_topup_position_quarter_hour_minutes
+rate_cents_per_hour INTEGER NOT NULL      -- ck_topup_position_quarter_hour_cents: >= 0 AND % 4 = 0; frozen
+amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)  -- ck_topup_position_amount_cents
+description TEXT NOT NULL                 -- the position's text as sent
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+INDEX (invoice_id)                        -- ix_topup_position_invoice_id
+INDEX (student_party_id)                  -- ix_topup_position_student_party_id
 ```
 
 `lesson.payer_party_id` is the CRM's payer at the moment the lesson became billable, so a later change of `pays_for`
 leaves it as it was; it is empty while the lesson is not billable and when the student had several payers then.
+
+No table stores "billed" or a link from a lesson to its invoice: a lesson is billed while it has an active charge
+(`voided_at IS NULL`), and open while it is billable, has ended and has none. No table stores a balance either: an
+account's balance is the sum of its active entries minus the sum of its active charges, and an account starts at 0
+(decision U).
 
 ## Calendar Schema
 

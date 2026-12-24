@@ -11,7 +11,16 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cli import seed_demo
-from app.core.db.models import ContactInfo, Lesson, LessonStatus, PartyRelation, PartyRelationType, Person, Rate
+from app.core.db.models import (
+    ContactInfo,
+    Lesson,
+    LessonStatus,
+    PartyRelation,
+    PartyRelationType,
+    PayerDeferral,
+    Person,
+    Rate,
+)
 from app.core.db.models.base import Base
 
 pytestmark = pytest.mark.db
@@ -37,9 +46,9 @@ async def _parties(session: AsyncSession) -> dict[str, Any]:
 
 
 async def test_a_second_run_changes_no_row(session: AsyncSession):
-    first = await seed_demo.seed(session, today=TODAY)
+    first = await seed_demo.seed(session, today=TODAY, default_cents_per_hour=3000)
     before = await _snapshot(session)
-    second = await seed_demo.seed(session, today=TODAY)
+    second = await seed_demo.seed(session, today=TODAY, default_cents_per_hour=3000)
 
     assert (first.persons_created, first.lessons_created) == (len(seed_demo.PERSONS), len(seed_demo.LESSONS))
     assert (second.persons_created, second.lessons_created) == (0, 0)
@@ -48,7 +57,7 @@ async def test_a_second_run_changes_no_row(session: AsyncSession):
 
 
 async def test_the_demo_set_is_synthetic(session: AsyncSession):
-    await seed_demo.seed(session, today=TODAY)
+    await seed_demo.seed(session, today=TODAY, default_cents_per_hour=3000)
     people = await _parties(session)
 
     assert {(person.firstname, person.lastname) for person in people.values()} == {
@@ -66,7 +75,7 @@ async def test_the_demo_set_is_synthetic(session: AsyncSession):
 
 
 async def test_the_demo_set_has_what_the_screens_need(session: AsyncSession):
-    await seed_demo.seed(session, today=TODAY)
+    await seed_demo.seed(session, today=TODAY, default_cents_per_hour=3000)
     people = await _parties(session)
     ids = {letter: person.party_id for letter, person in people.items()}
     lessons = list(await session.scalars(select(Lesson).where(Lesson.student_party_id.in_(ids.values()))))
@@ -99,6 +108,9 @@ async def test_the_demo_set_has_what_the_screens_need(session: AsyncSession):
     assert await _rate_on(session, ids["B"], TODAY) != await _rate_on(session, ids["C"], TODAY)
     assert list(payers_of_d) == []
     assert await _rate_on(session, ids["D"], TODAY) is None
+    # Student D's block is deferred until after today (SF5-6).
+    deferrals = list(await session.scalars(select(PayerDeferral)))
+    assert [(deferral.payer_party_id, deferral.until) for deferral in deferrals] == [(ids["D"], date(2026, 12, 1))]
 
 
 async def test_the_command_seeds_through_the_checked_url_and_prints_counts_only(
@@ -123,7 +135,8 @@ async def test_the_command_seeds_through_the_checked_url_and_prints_counts_only(
         async def dispose(self) -> None:
             pass
 
-    monkeypatch.setattr(seed_demo, "get_settings", lambda: SimpleNamespace(db=SimpleNamespace(url=url)))
+    settings = SimpleNamespace(db=SimpleNamespace(url=url), billing=SimpleNamespace(default_rate_cents_per_hour=3000))
+    monkeypatch.setattr(seed_demo, "get_settings", lambda: settings)
     monkeypatch.setattr(seed_demo, "Database", TestDatabase)
 
     await seed_demo.seed_demo(today=TODAY)
@@ -136,9 +149,11 @@ async def test_the_command_seeds_through_the_checked_url_and_prints_counts_only(
         "persons: 4 created, 0 already there",
         "relations: 4 in place",
         "rates: 3 in place",
-        "lessons: 11 created, 0 already there",
+        "sevdesk contacts: 2 in place, the fake's",
+        "lessons: 12 created, 0 already there",
+        "deferrals: 1 in place",
     ]
-    assert second.splitlines()[1::3] == ["persons: 0 created, 4 already there", "lessons: 0 created, 11 already there"]
+    assert second.splitlines()[1::4] == ["persons: 0 created, 4 already there", "lessons: 0 created, 12 already there"]
     assert "secret-pw-4711" not in first + second
 
 

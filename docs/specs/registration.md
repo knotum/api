@@ -510,7 +510,13 @@ sevdesk_contact_already_linked`.
    payer to the student unless the payer is the student. `payer.invoice_email` as decision EE says; the answers'
    address onto the payer's CRM address (`put_address`) as decision T says.
 5. `put_rate` (decision Q, valid from the Berlin day of `sent_at`); `put_manual_payer` for `manual`; the credit account
-   for `prepaid` (RG-7).
+   for `prepaid` (RG-7). A reused payer is billed by hand or has an open credit account, never both
+   ([`billing.md`](billing.md#credit-accounts)): `manual` for one with an open account is billing's `409
+   prepaid_account_already_open`, `prepaid` for one billed by hand its `409 payer_billed_by_hand`, both declared on the
+   route; nothing is written. Before step 2 locks a party, the take-over takes the table lock of its billing mode, `IN
+   ROW EXCLUSIVE MODE`: `billing.manual_payer` for `manual`, as `put_manual_payer` does, `billing.prepaid_account` for
+   `prepaid`, as `open_prepaid_account` does. `just billing-backfill` locks both tables before its parties, and the
+   other order could deadlock. _Amended 2026-12-21._
 6. `link_sevdesk_contact` for `link`.
 7. The registration: `taken_over`, `closed_at`, the three party ids.
 8. Commit.
@@ -643,7 +649,9 @@ and reports.
 | `ConflictError` (409) | `RegistrationClosedError` (a token of a closed registration), `RegistrationStateError` (an action its state does not allow), `RegistrationChangedError` (a submit after the read the take-over names), `RegistrationSubmitLimitError` (`MAX_SUBMITS` reached), `RegistrationSubmittedError` (a replaced link of a `submitted` registration; RG-4c, Q8) |
 | `DomainValidationError` (422) | `RegistrationNotTakeableError` (its blockers' codes in `detail`), `RegistrationPartyInvalidError`, `RegistrationConfirmationInvalidError` (a confirmation time after the request or before `submitted_at`; RG-19), `RegistrationConsentMissingError` (RG-13, Q3) |
 
-Reused: billing's `SevdeskContactAlreadyLinkedError` and `RateNotQuarterHourError` on the take-over; the CRM's
+Reused: billing's `SevdeskContactAlreadyLinkedError`, `RateNotQuarterHourError`, `PrepaidAccountAlreadyOpenError` (mode
+`manual` for a payer with an open credit account) and, from RG-7, `PayerBilledByHandError` (mode `prepaid` for a payer
+billed by hand) on the take-over; the CRM's
 `UnknownSubjectError` on the take-over, for a `subject_ids` entry that names no subject; from SF-PAY,
 `SevdeskUnavailableError` and `SevdeskRefusedError` (`502`) on `POST /{registration_id}/sevdesk-contact` and
 `.../sevdesk-contact/reconcile` only - the take-over never answers them (decision CC). No message names a person, a
@@ -913,7 +921,8 @@ was "Pending Q10 (the rate's first day)"; Q10 is decided._
         street, postal code or city, no address is written; a reused payer's different address is replaced, an
         equal one is no write. _Amended 2026-12-13, round 4 (Q9): was "..., country `DE` without a country answer;
         with a `payer_party_id`, a country answer `other`, or without ..."._
-  - [ ] `manual` marks the payer - the `payer_party_id` when given.
+  - [ ] `manual` marks the payer - the `payer_party_id` when given; for a payer with an open credit account it is `409
+        prepaid_account_already_open`, writes nothing and leaves the registration `submitted`.
   - [ ] A failure in any step - an unknown `contact_party_id`, a conflicting link - leaves no party, relation, rate
         or mark, and the registration `submitted`.
   - [ ] A submit after the read named by `submitted_at` is `409 registration_changed`.
@@ -922,12 +931,16 @@ was "Pending Q10 (the rate's first day)"; Q10 is decided._
 
 **RG-7 - Take-over: credit account.** _Needs RG-6 and billing SFP-1a._
 - _Technique:_ `prepaid` reads the payer's open credit account and, when there is none, calls
-  `open_prepaid_account(session, payer_party_id, opened_on=<the take-over's Berlin day>)` of `billing.md`'s SFP-1a,
-  with the column's default top-up; an open account of the payer is kept.
+  `open_prepaid_account(session, payer_party_id, opened_on=<the take-over's Berlin day>, charging=<the request's
+  Charging>)` of `billing.md`'s SFP-1a, with the column's default top-up; an open account of the payer is kept.
+  _Amended with SFP-1b: `charging` - the default rate and the principal - joined the signature, since opening an
+  account charges the lessons in its window._
 - _Tests that change:_ the `billing_mode_unavailable` test of RG-6.
 - _Tests:_ REG-7.
 - _Acceptance criteria:_
   - [ ] `prepaid` opens one account; a payer with an open account keeps it and gets no second.
+  - [ ] `prepaid` for a payer billed by hand is `409 payer_billed_by_hand`, writes nothing and leaves the registration
+        `submitted`.
   - [ ] No top-up invoice and no prepaid entry is written.
 
 **RG-8 - Spike steps for contacts.** _Scripts only; run by RG-SP1._

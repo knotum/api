@@ -36,6 +36,7 @@ from tests.db.billing.calendar_support import (
     reader,
     snapshot,
 )
+from tests.db.billing.charge_support import CHARGING
 from tests.integrations.graph.fake_graph import (
     CALENDARS,
     GRAPH_HOST,
@@ -50,6 +51,7 @@ pytestmark = pytest.mark.db
 
 IMPORT = "/calendar/import"
 EVENTS = "/calendar/events"
+SYNC_STATUS = "/sync-status"
 G2_RANGE = {"first_day": "2026-11-23", "last_day": "2026-12-13"}
 DAY = dt.date(2026, 12, 2)
 ONE_DAY = {"first_day": DAY.isoformat(), "last_day": DAY.isoformat()}
@@ -105,20 +107,23 @@ async def _waiting(api: AsyncClient, fake: FakeGraph, session: AsyncSession) -> 
 # --- import ---
 
 
-async def test_the_import_answers_with_counts_only_and_logs_no_name(
+async def test_the_import_and_the_sync_status_answer_with_counts_only_and_log_no_name(
     api: AsyncClient, fake: FakeGraph, session: AsyncSession, restore_logging, capsys, caplog
 ):
+    """A successful import is the calendar's last sync; a failing one changes nothing there (BIL-27)."""
     configure_logging(LoggingSettings(level=LogLevel.DEBUG, format=LogFormat.JSON))
     capsys.readouterr()
     await new_student(session, MAX)
     answer_view(fake, [*fixture_events("g2-series-first-read"), graph_event("waiting", "Mathe mit Student Z", START)])
+    never = (await api.get(SYNC_STATUS)).json()
 
     response = await api.post(IMPORT, json=G2_RANGE)
+    synced = await api.get(SYNC_STATUS)
     fake.on("GET", VIEW_PATH, answer("g6-mailbox-outside-scope"))
     failed = await api.post(IMPORT, json=G2_RANGE)
+    after_failure = await api.get(SYNC_STATUS)
 
-    assert response.status_code == 200
-    assert response.json() == {
+    counts = {
         "occurrences": 4,
         "lessons_created": 3,
         "lessons_updated": 0,
@@ -127,10 +132,27 @@ async def test_the_import_answers_with_counts_only_and_logs_no_name(
         "unassigned": 1,
         "deleted": 0,
     }
+    assert response.status_code == 200
+    assert response.json() == counts
     assert (failed.status_code, failed.json()) == (502, UNAVAILABLE)
+    assert never == {
+        source: {"source": source, "succeeded_at": None, "attempted_at": None, "failure": None, "counts": None}
+        for source in ("calendar_import", "invoice_refresh")
+    }
+    calendar_import = synced.json()["calendar_import"]
+    assert calendar_import == {
+        "source": "calendar_import",
+        "succeeded_at": calendar_import["attempted_at"],
+        "attempted_at": calendar_import["attempted_at"],
+        "failure": None,
+        "counts": counts,
+    }
+    assert calendar_import["attempted_at"] is not None
+    assert synced.json()["invoice_refresh"] == never["invoice_refresh"]
+    assert after_failure.json() == synced.json()
     output = capsys.readouterr().out + caplog.text
     assert '"calendar_imported"' in output and '"calendar_unavailable"' in output
-    for text in (response.text, failed.text, output):
+    for text in (response.text, failed.text, synced.text, output):
         for name in ("Max", "Mustermann", "Student Z", "Mathematik", "Mathe mit"):
             assert name not in text
 
@@ -261,14 +283,90 @@ async def test_the_list_holds_what_waits_and_what_changed_by_start(
         "changed": False,
         "vanished": False,
         "lesson_id": None,
+        "student_name": None,
+        "minutes": 60,
         "last_seen_at": first["last_seen_at"],
     }
-    assert (second["starts_at"], second["changed"], second["lesson_id"], second["title_name"]) == (
-        "2026-12-03T14:00:00Z",
-        True,
-        str(ticked.id),
-        None,
-    )
+    assert (
+        second["starts_at"],
+        second["changed"],
+        second["lesson_id"],
+        second["title_name"],
+        second["student_name"],
+        second["minutes"],
+    ) == ("2026-12-03T14:00:00Z", True, str(ticked.id), None, "Max Mustermann", 60)
+
+
+BERLIN_DAY_START = dt.datetime(2026, 12, 1, 23, tzinfo=dt.UTC)
+
+
+@pytest.mark.parametrize(
+    ("reads", "listed"),
+    [
+        ([[graph_event("e", "Mathe Student Z", START, 90)]], ("no_title_pattern", 90, None)),
+        ([[graph_event("e", "Mathe mit Student Z", START, 50)]], ("duration", None, None)),
+        (
+            [
+                [graph_event("e", "Mathe mit Max Mustermann", START)],
+                [graph_event("e", "Mathe mit Max Mustermann", BERLIN_DAY_START, 1440, all_day=True)],
+            ],
+            ("all_day", None, "Max Mustermann"),
+        ),
+    ],
+    ids=["without-the-title-pattern", "off-the-quarter-hour", "all-day"],
+)
+async def test_the_list_gives_the_appointments_length_as_a_lessons_minutes_and_the_lessons_student(
+    api: AsyncClient,
+    fake: FakeGraph,
+    session: AsyncSession,
+    reads: list[list[dict[str, Any]]],
+    listed: tuple[str, int | None, str | None],
+):
+    """BIL-49: `null` minutes where no lesson can last that long, or for an all-day entry - whose 1440 minutes
+    would pass as one - and the student's name only beside a lesson; the all-day row's lesson is flagged."""
+    await new_student(session, MAX)
+    for read in reads:
+        answer_view(fake, read)
+        await _import(api, ONE_DAY)
+
+    (item,) = (await api.get(EVENTS)).json()["items"]
+
+    assert (item["reason"], item["minutes"], item["student_name"]) == listed
+
+
+async def test_the_list_names_its_students_at_a_fixed_number_of_statements(
+    api: AsyncClient, fake: FakeGraph, session: AsyncSession, statements: list[str]
+):
+    """BIL-49: the names of a page's students are read once per page, not once per row."""
+    students = [("Student", f"Name{index}") for index in range(5)]
+    for student in students:
+        await new_student(session, student)
+    names = [" ".join(student) for student in students]
+    for all_day in (False, True):
+        answer_view(
+            fake,
+            [
+                graph_event(
+                    f"e{index}",
+                    f"Mathe mit {name}",
+                    BERLIN_DAY_START if all_day else START,
+                    60 * 24 if all_day else 60,
+                    all_day=all_day,
+                )
+                for index, name in enumerate(names)
+            ],
+        )
+        await _import(api, ONE_DAY)
+
+    async def measured(limit: int) -> tuple[list[str], int]:
+        statements.clear()
+        items = (await api.get(EVENTS, params={"limit": limit})).json()["items"]
+        return [item["student_name"] for item in items], len(statements)
+
+    _, alone = await measured(1)
+    listed, full = await measured(len(names))
+
+    assert (sorted(listed), full) == (names, alone)
 
 
 # --- assign ---
@@ -319,7 +417,13 @@ async def test_assign_of_a_cancelled_occurrence_creates_a_cancelled_lesson(
         json={"student_id": str(student), "subject": "Mathe", "minutes": 60},
     )
 
-    assert (response.status_code, response.json()["status"], response.json()["billable"]) == (201, "cancelled", False)
+    lesson = response.json()
+    assert (response.status_code, lesson["status"], lesson["billable"], lesson["confirmed_at"]) == (
+        201,
+        "cancelled",
+        False,
+        None,
+    )
 
 
 async def test_a_second_assign_is_calendar_event_already_assigned(
@@ -458,7 +562,7 @@ async def test_assign_refuses_a_start_off_the_minute_before_it_stores_the_alias(
 
     with pytest.raises(CalendarEventNotAssignableError):
         await calendar.assign_event(
-            session, event_id, student_id=student, subject="Mathe", minutes=60, alias="Student Z"
+            session, event_id, student_id=student, subject="Mathe", minutes=60, alias="Student Z", charging=CHARGING
         )
 
     assert await session.scalar(select(func.count()).select_from(CalendarAlias)) == 0
@@ -471,7 +575,13 @@ async def test_assign_of_an_occurrence_off_the_minute_that_has_a_lesson_is_calen
     off = dt.timedelta(seconds=30)
     event_id = await _waiting_at(api, fake, session, off, off)
     await lessons.create_lesson(
-        session, student_id=student, subject="Mathe", starts_at=START + off, minutes=60, calendar_event_id=event_id
+        session,
+        student_id=student,
+        subject="Mathe",
+        starts_at=START + off,
+        minutes=60,
+        calendar_event_id=event_id,
+        charging=CHARGING,
     )
 
     response = await api.post(

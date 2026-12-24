@@ -1,0 +1,97 @@
+{
+  "id": "statement-negative-carry-over",
+  "title": "Ticking past the credit: a negative remainder carried into the next top-up's section",
+  "notes": "Ticking is never refused for lack of credit (decision S): the balance goes below 0 in the first section, and the minus is the second section's carry-over. The second section ends below 0 again, and the statement's balance is that remainder. L5 is in the week after the spring clock change (28.03.2027), so 15:00Z is 17:00 Berlin. A statement that starts each section at 0, or drops a negative carry-over, shows another remainder.",
+  "covers": [
+    "sections, each started by a top-up",
+    "a negative carry-over"
+  ],
+  "input": {
+    "account": {"opened_on": "2027-03-01"},
+    "students": [
+      {"key": "C", "firstname": "Student C", "lastname": "Example"}
+    ],
+    "entries": [
+      {"key": "T1", "kind": "topup", "amount_cents": 5000, "effective_on": "2027-03-01", "invoice_number": "RE-9011", "created_at": "2027-03-01T09:00:00Z"},
+      {"key": "T2", "kind": "topup", "amount_cents": 10000, "effective_on": "2027-03-18", "invoice_number": "RE-9012", "created_at": "2027-03-18T09:00:00Z"}
+    ],
+    "lessons": [
+      {"key": "L1", "student": "C", "subject": "Mathe", "starts_at": "2027-03-02T16:00:00Z", "minutes": 60, "notes": "CET (UTC+1): 16:00Z = 17:00 Berlin on Tue, 02.03.2027."},
+      {"key": "L2", "student": "C", "subject": "Mathe", "starts_at": "2027-03-09T16:00:00Z", "minutes": 60, "notes": "17:00 Berlin on 09.03.2027."},
+      {"key": "L3", "student": "C", "subject": "Mathe", "starts_at": "2027-03-16T16:00:00Z", "minutes": 45, "notes": "17:00 Berlin on 16.03.2027."},
+      {"key": "L4", "student": "C", "subject": "Mathe", "starts_at": "2027-03-23T16:00:00Z", "minutes": 60, "notes": "17:00 Berlin on 23.03.2027."},
+      {"key": "L5", "student": "C", "subject": "Mathe", "starts_at": "2027-03-30T15:00:00Z", "minutes": 60, "notes": "CEST (UTC+2) since Sun, 28.03.2027: 15:00Z = 17:00 Berlin on 30.03.2027."}
+    ],
+    "charges": [
+      {"key": "C1", "lesson": "L1", "student": "C", "minutes": 60, "rate_cents_per_hour": 3600, "amount_cents": 3600, "created_at": "2027-03-02T17:05:00Z", "notes": "4 quarter hours; 3600 / 4 = 900 cents each; 4 x 900 = 3600."},
+      {"key": "C2", "lesson": "L2", "student": "C", "minutes": 60, "rate_cents_per_hour": 3600, "amount_cents": 3600, "created_at": "2027-03-09T17:05:00Z", "notes": "4 x 900 = 3600."},
+      {"key": "C3", "lesson": "L3", "student": "C", "minutes": 45, "rate_cents_per_hour": 3600, "amount_cents": 2700, "created_at": "2027-03-16T16:50:00Z", "notes": "3 x 900 = 2700."},
+      {"key": "C4", "lesson": "L4", "student": "C", "minutes": 60, "rate_cents_per_hour": 3600, "amount_cents": 3600, "created_at": "2027-03-23T17:05:00Z", "notes": "4 x 900 = 3600."},
+      {"key": "C5", "lesson": "L5", "student": "C", "minutes": 60, "rate_cents_per_hour": 3600, "amount_cents": 3600, "created_at": "2027-03-30T16:05:00Z", "notes": "4 x 900 = 3600."}
+    ]
+  },
+  "expected": {
+    "balance_cents": -2100,
+    "sections": [
+      {
+        "carry_over_cents": 0,
+        "topup": {"row": "T1", "day": "2027-03-01", "amount_cents": 5000, "balance_cents": 5000, "voided": false},
+        "rows": [
+          {"row": "C1", "day": "2027-03-02", "amount_cents": -3600, "balance_cents": 1400, "voided": false},
+          {"row": "C2", "day": "2027-03-09", "amount_cents": -3600, "balance_cents": -2200, "voided": false},
+          {"row": "C3", "day": "2027-03-16", "amount_cents": -2700, "balance_cents": -4900, "voided": false}
+        ],
+        "children": [
+          {"student": "C", "lesson_count": 3, "minutes": 165, "amount_cents": 9900}
+        ],
+        "remainder_cents": -4900,
+        "notes": "0 + 5000 = 5000; - 3600 = 1400; - 3600 = -2200; - 2700 = -4900. C: 60 + 60 + 45 = 165 min, 3600 + 3600 + 2700 = 9900."
+      },
+      {
+        "carry_over_cents": -4900,
+        "topup": {"row": "T2", "day": "2027-03-18", "amount_cents": 10000, "balance_cents": 5100, "voided": false},
+        "rows": [
+          {"row": "C4", "day": "2027-03-23", "amount_cents": -3600, "balance_cents": 1500, "voided": false},
+          {"row": "C5", "day": "2027-03-30", "amount_cents": -3600, "balance_cents": -2100, "voided": false}
+        ],
+        "children": [
+          {"student": "C", "lesson_count": 2, "minutes": 120, "amount_cents": 7200}
+        ],
+        "remainder_cents": -2100,
+        "notes": "-4900 + 10000 = 5100; - 3600 = 1500; - 3600 = -2100. C: 60 + 60 = 120 min, 7200."
+      }
+    ]
+  },
+  "expected_with_voided": {
+    "balance_cents": -2100,
+    "sections": [
+      {
+        "carry_over_cents": 0,
+        "topup": {"row": "T1", "day": "2027-03-01", "amount_cents": 5000, "balance_cents": 5000, "voided": false},
+        "rows": [
+          {"row": "C1", "day": "2027-03-02", "amount_cents": -3600, "balance_cents": 1400, "voided": false},
+          {"row": "C2", "day": "2027-03-09", "amount_cents": -3600, "balance_cents": -2200, "voided": false},
+          {"row": "C3", "day": "2027-03-16", "amount_cents": -2700, "balance_cents": -4900, "voided": false}
+        ],
+        "children": [
+          {"student": "C", "lesson_count": 3, "minutes": 165, "amount_cents": 9900}
+        ],
+        "remainder_cents": -4900,
+        "notes": "No voided row: the same as the default statement."
+      },
+      {
+        "carry_over_cents": -4900,
+        "topup": {"row": "T2", "day": "2027-03-18", "amount_cents": 10000, "balance_cents": 5100, "voided": false},
+        "rows": [
+          {"row": "C4", "day": "2027-03-23", "amount_cents": -3600, "balance_cents": 1500, "voided": false},
+          {"row": "C5", "day": "2027-03-30", "amount_cents": -3600, "balance_cents": -2100, "voided": false}
+        ],
+        "children": [
+          {"student": "C", "lesson_count": 2, "minutes": 120, "amount_cents": 7200}
+        ],
+        "remainder_cents": -2100,
+        "notes": "No voided row: the same as the default statement."
+      }
+    ]
+  }
+}
