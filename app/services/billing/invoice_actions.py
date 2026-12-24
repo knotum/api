@@ -24,9 +24,11 @@ nothing.
   (``payment_state.py``) - or, when an issued invoice's read lacks it, nothing at all; a draft without one stores
   none. A ``404`` stores only ``sevdesk_missing``, which the next successful read clears; either moves
   ``refresh_attempted_at``. It never changes a charge (PD7) - the route and the scheduled refresh (``jobs.py``) alike.
-  A top-up's refresh that sees it issued posts its credit, once (``post_topup_credit``; the scheduled refresh too,
-  M23), and sets no ``drift``: what counts is its credit, not its positions, so ``sevdesk_amount_differs`` takes the
-  place of ``drift`` (``amount_differs_expression``). A top-up draft keeps ``drift`` as any draft.
+  A top-up's refresh that turns it ``issued`` posts its credit, once (``post_topup_credit``; the scheduled refresh too,
+  M23) - not for a cancelled original (``creditable``), and a sum that only a later refresh reads waits for
+  ``accept-sevdesk-amount``. An issued top-up's refresh sets no ``drift``: what counts is its credit, not its
+  positions, so ``sevdesk_amount_differs`` takes the place of ``drift`` (``amount_differs_expression``). A top-up draft
+  keeps ``drift`` as any draft.
 - **Discard** voids a draft's charges only after sevDesk answered ``404`` for it (Q17).
 - **Mark-cancelled** voids an issued invoice's charges only when the frozen contact's complete invoice list holds one
   cancellation (``SR``) whose ``origin`` is the invoice and whose ``sumNet`` is the original's, as listed, negated
@@ -34,7 +36,8 @@ nothing.
   it voids.
 - **Accept-sevdesk-amount** rebooks an issued top-up's credit with the gross sum sevDesk shows. It reads first, holding
   no row lock while sevDesk answers (money rule 13), then locks the invoice, stores what it read as a refresh does and
-  rebooks only with the sum that read shows (``rebook_topup_credit``); the same sum changes nothing.
+  rebooks only with the sum that read shows (``rebook_topup_credit``); the same sum changes nothing. A cancelled
+  original is refused, and so is a read that another one, stored while it waited, contradicts.
 
 No log line names a person, a contact, a sevDesk id or a sum.
 """
@@ -62,7 +65,7 @@ from app.integrations.transport import DEFAULT_TIMEOUT_SECONDS
 from .charges import void_invoice_charges
 from .errors import InvoiceNotFoundError, InvoiceReconcileTooEarlyError, InvoiceStateError
 from .invoice_create import FAILED_VOID_REASON
-from .payment_state import PaymentRead, payment_read
+from .payment_state import PaymentRead, creditable, payment_read
 from .prepaid import post_topup_credit, rebook_topup_credit, void_topup_credit
 from .sevdesk import SevdeskApi, SevdeskConnect, translated
 
@@ -198,11 +201,13 @@ async def refresh_invoice(
     included, as the module says; return it with its differences - or, when sevDesk answers ``404``, flagged
     ``sevdesk_missing`` with nothing else changed. ``invoice_state`` for an invoice without a sevDesk draft,
     ``sevdesk_unavailable`` for a read that fails or lacks its payment state - each storing nothing; no charge changes,
-    whatever sevDesk answers. An issued top-up's credit is posted once, by the principal given."""
+    whatever sevDesk answers. A top-up's credit is posted once, by the refresh that first reads it issued, by the
+    principal given."""
     invoice = await _locked(session, invoice_id)
     if invoice.state not in {InvoiceState.CREATED, InvoiceState.ISSUED} or invoice.sevdesk_invoice_id is None:
         raise InvoiceStateError(f"only a created or issued invoice is refreshed, not a {invoice.state} one")
     charged = await _sent_positions(session, invoice)
+    was_draft = invoice.state is InvoiceState.CREATED
 
     async with translated("invoice_refresh"), connect() as client:
         read = await client.get_invoice(int(invoice.sevdesk_invoice_id))
@@ -217,8 +222,8 @@ async def refresh_invoice(
 
     payment = payment_read(read)
     differences = _store_read(invoice, read, positions, charged, payment, now=now)
-    if _issued_topup(invoice) and read.status >= ISSUED_STATUS:
-        # The read must show it issued too: a top-up reset to a draft in sevDesk is no credit (decision T).
+    if was_draft and _issued_topup(invoice) and creditable(read.status, read.paid_amount_cents):
+        # Only the read that first shows it issued: a later sum is a changed one, which a person accepts.
         assert payment is not None
         await post_topup_credit(
             session,
@@ -247,8 +252,9 @@ async def accept_sevdesk_amount(
     sevDesk is read first - the invoice and its positions, as a refresh reads them - while no row is locked; then the
     invoice is locked, what was read is stored as a refresh stores it, and ``rebook_topup_credit`` books the sum that
     read shows, if it differs from the active credit. An invoice that is no issued top-up - before the read or once
-    locked - and one sevDesk does not know or reports as no longer issued are ``invoice_state``; a read that fails or
-    does not parse is ``sevdesk_unavailable`` (``sevdesk_refused`` for a refusal); a closed account is
+    locked - and one sevDesk does not know or reports as no longer issued or cancelled are ``invoice_state``, and so is
+    a read that another one, stored before the lock, contradicts; one that agrees stays stored. A read that
+    fails or does not parse is ``sevdesk_unavailable`` (``sevdesk_refused`` for a refusal); a closed account is
     ``prepaid_account_closed``. Each changes nothing."""
     invoice = await session.get(Invoice, invoice_id)
     if invoice is None:
@@ -256,11 +262,12 @@ async def accept_sevdesk_amount(
     if not _issued_topup(invoice) or invoice.sevdesk_invoice_id is None:
         raise InvoiceStateError("only an issued top-up's sum is accepted")
     sevdesk_invoice_id = int(invoice.sevdesk_invoice_id)
+    refreshed_before, attempted_before = invoice.refreshed_at, invoice.refresh_attempted_at
 
     async with translated("invoice_accept_amount"), connect() as client:
         read = await client.get_invoice(sevdesk_invoice_id)
         positions = [] if read is None else await client.invoice_positions(read.id)
-    if read is None or read.status < ISSUED_STATUS:
+    if read is None or not creditable(read.status, read.paid_amount_cents):
         raise InvoiceStateError("sevDesk holds no issued top-up for the invoice")
     payment = payment_read(read)
     assert payment is not None
@@ -269,9 +276,17 @@ async def accept_sevdesk_amount(
     invoice = await _locked(session, invoice_id, again=True)
     if not _issued_topup(invoice):
         raise InvoiceStateError("only an issued top-up's sum is accepted")
-    charged = await _sent_positions(session, invoice)
-    invoice.refresh_attempted_at = now
-    _store_read(invoice, read, positions, charged, payment, now=now)
+    if invoice.sevdesk_missing and invoice.refresh_attempted_at != attempted_before:
+        raise InvoiceStateError("another read stored meanwhile found no such invoice in sevDesk")
+    if invoice.refreshed_at == refreshed_before:
+        charged = await _sent_positions(session, invoice)
+        invoice.refresh_attempted_at = now
+        _store_read(invoice, read, positions, charged, payment, now=now)
+    elif invoice.sevdesk_gross_cents != payment.gross_cents or not creditable(
+        invoice.sevdesk_status, invoice.sevdesk_paid_cents
+    ):
+        # Which of the two is older is unknown, so neither replaces the other: the caller reads again.
+        raise InvoiceStateError("another read stored meanwhile contradicts this one")
     await rebook_topup_credit(
         session,
         invoice,

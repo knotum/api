@@ -583,6 +583,57 @@ async def test_a_planned_lesson_that_would_move_onto_another_lesson_is_unchanged
     assert (await _event(session, G2_MOVED)).changed is True
 
 
+# --- one import that frees a start and takes it ---
+
+
+async def test_an_appointment_replaced_at_its_start_gets_the_lesson_of_the_one_it_replaces(
+    session: AsyncSession, fake: FakeGraph, run
+):
+    """The appointment is deleted and entered again at the same start, 90 minutes long: the vanished one's lesson goes
+    before the new one is proposed, so the start holds one lesson and nothing is flagged."""
+    await new_student(session, MAX)
+    first_read = fixture_events("g2-series-first-read")
+    answer_view(fake, first_read)
+    await run(*G2_DAYS, now=BEFORE_START)
+    replaced = await _lesson_of(session, G2_MOVED)
+    start, old_id = replaced.starts_at, replaced.id
+
+    new = graph_event("synthetic-replacement", next(e["subject"] for e in first_read if e["id"] == G2_MOVED), start, 90)
+    answer_view(fake, [*(event for event in first_read if event["id"] != G2_MOVED), new])
+    counts = await run(*G2_DAYS, now=BEFORE_START)
+
+    assert (counts.lessons_created, counts.lessons_removed, counts.changed) == (1, 1, 0)
+    lesson = await _lesson_of(session, "synthetic-replacement")
+    assert (lesson.starts_at, lesson.minutes, lesson.id != old_id) == (start, 90, True)
+    assert len(await _lessons(session)) == 3
+
+
+@pytest.mark.parametrize(
+    ("slots", "updated", "changed"),
+    [((1, 2, 3), 3, 0), ((3, 0, 1), 3, 0), ((1, 0, 2), 0, 2)],
+    ids=["each to the next", "the first behind the others", "two swap"],
+)
+async def test_lessons_moved_onto_each_others_starts_follow_once_the_start_is_free(
+    session: AsyncSession, fake: FakeGraph, run, slots: tuple[int, int, int], updated: int, changed: int
+):
+    """The three appointments move to ``slots`` - their own three starts and a free one behind them: each lesson follows
+    once the one at its new start has moved, however many of them wait for each other; two that swap their starts stay
+    where they are and are flagged."""
+    await new_student(session, MAX)
+    first_read = sorted(fixture_events("g2-series-first-read"), key=lambda event: event["start"]["dateTime"])
+    answer_view(fake, first_read)
+    await run(*G2_DAYS, now=BEFORE_START)
+    starts = [lesson.starts_at for lesson in await _lessons(session)]
+    targets = [[*starts, starts[-1] + dt.timedelta(weeks=1)][slot] for slot in slots]
+
+    answer_view(fake, [moved(event, target) for event, target in zip(first_read, targets, strict=True)])
+    counts = await run(*G2_DAYS, now=BEFORE_START)
+
+    assert (counts.lessons_updated, counts.changed) == (updated, changed)
+    followed = [(await _lesson_of(session, event["id"])).starts_at for event in first_read]
+    assert followed == (starts if changed else targets)
+
+
 # --- times off the minute ---
 
 OFF_MINUTE_DAY = dt.date(2026, 12, 2)

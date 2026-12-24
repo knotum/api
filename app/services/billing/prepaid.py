@@ -51,7 +51,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import ColumnElement, ScalarSelect, Select, and_, exists, func, select, text, update
+from sqlalchemy import ColumnElement, Select, and_, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -97,6 +97,7 @@ from .errors import (
 from .locks import lock_payer_mode
 from .money import QUARTER_HOURS_PER_HOUR, hours_text
 from .payers import LessonRoute, route_lesson, route_marks
+from .payment_state import credit_waits_expression
 from .rates import as_billable, student_rates
 
 CORRECTED_VOID_REASON = "corrected"
@@ -109,7 +110,8 @@ REBOOKED_VOID_REASON = "sevdesk_amount_accepted"
 TOPUP_CANCELLED_VOID_REASON = "cancelled"
 """Why a top-up's credit was voided: sevDesk holds the cancellation that negates the top-up."""
 UNCREDITED_STATES = (InvoiceState.PENDING, InvoiceState.CREATED, InvoiceState.UNKNOWN)
-"""The states of a top-up that carries no credit yet but may still: ``topup_pending``, and what refuses a close."""
+"""The states of a top-up that carries no credit yet but may still: ``topup_pending``, and - beside
+``credit_waits_expression`` - what refuses a close."""
 
 logger = get_logger(__name__)
 
@@ -125,9 +127,10 @@ class Charging:
     principal_id: str
 
 
-def balance_cents() -> ScalarSelect[int]:
+def balance_cents() -> ColumnElement[int]:
     """The balance of the ``PrepaidAccount`` of the query, in cents: the sum of its active entries minus the sum of
-    its active charges (money rule 6), each 0 without a row."""
+    its active charges (money rule 6), each 0 without a row. The difference of the two subqueries itself, never wrapped
+    in a ``select`` of its own: they would then sum the rows of every account."""
     credits = (
         select(func.coalesce(func.sum(PrepaidEntry.amount_cents), 0))
         .where(PrepaidEntry.prepaid_account_id == PrepaidAccount.id, PrepaidEntry.voided_at.is_(None))
@@ -138,7 +141,7 @@ def balance_cents() -> ScalarSelect[int]:
         .where(LessonCharge.prepaid_account_id == PrepaidAccount.id, LessonCharge.voided_at.is_(None))
         .scalar_subquery()
     )
-    return select(credits - debits).scalar_subquery()
+    return credits - debits
 
 
 def topup_pending() -> ColumnElement[bool]:
@@ -572,10 +575,11 @@ async def void_adjustment(
 async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *, today: date) -> PrepaidAccount:
     """Close the account at balance 0 (decision S). An active charge on a lesson after the Berlin day ``today`` is
     ``PrepaidAccountChargedAheadError`` - asked first, since unticking that lesson changes the balance -, a top-up in
-    one of ``UNCREDITED_STATES`` ``PrepaidAccountTopupOutstandingError`` - asked before the balance, which its credit
+    one of ``UNCREDITED_STATES``, or an issued one whose credit waits for ``accept-sevdesk-amount``
+    (``credit_waits_expression``), ``PrepaidAccountTopupOutstandingError`` - asked before the balance, which its credit
     changes -, a balance other than 0 ``PrepaidAccountNotSettledError``, and an unknown id
-    ``PrepaidAccountNotFoundError``. An issued, cancelled, failed or discarded top-up never blocks. A closed account is
-    answered as it is.
+    ``PrepaidAccountNotFoundError``. Any other issued, cancelled, failed or discarded top-up never blocks. A
+    closed account is answered as it is.
 
     ``closed_on`` is the first day after the window: ``today``, or ``opened_on`` if the account opens later, or
     tomorrow if a lesson of today is charged to it, so the window holds every lesson that counts on it, as
@@ -587,8 +591,8 @@ async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *,
     statements of their own after it: a write that holds the account ``FOR KEY SHARE`` - a tick, a correction, an
     adjustment or its void, a top-up's credit at issue - or ``FOR NO KEY UPDATE`` - a top-up's create - commits before
     the close reads them, or waits for it and finds the account closed. The credit commits with its top-up's
-    ``issued``, so the close reads both or neither. A scalar subquery inside
-    the ``SELECT ... FOR UPDATE`` would read the snapshot from before the wait. Nothing here locks a lesson, so no tick
+    ``issued``, or waits for ``accept-sevdesk-amount``, so the close reads one of the two. A scalar subquery inside the
+    ``SELECT ... FOR UPDATE`` would read the snapshot from before the wait. Nothing here locks a lesson, so no tick
     deadlocks with it: the close settles nothing (``settle_account``) - a lesson still due a charge goes to the
     invoice."""
     account = await session.scalar(
@@ -609,7 +613,8 @@ async def close_prepaid_account(session: AsyncSession, account_id: uuid.UUID, *,
     last_day = None if last_start is None else berlin_day(last_start)
     if last_day is not None and last_day > today:
         raise PrepaidAccountChargedAheadError(f"Credit account {account_id} holds a charge after {today}")
-    if await session.scalar(select(topup_pending()).where(PrepaidAccount.id == account_id)):
+    credit_waits = exists().where(Invoice.prepaid_account_id == PrepaidAccount.id, credit_waits_expression())
+    if await session.scalar(select(topup_pending() | credit_waits).where(PrepaidAccount.id == account_id)):
         raise PrepaidAccountTopupOutstandingError(f"Credit account {account_id} has a top-up without its credit")
     balance = await session.scalar(select(balance_cents()).where(PrepaidAccount.id == account_id))
     if balance != 0:

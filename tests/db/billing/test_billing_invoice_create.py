@@ -1439,6 +1439,8 @@ async def _attention(api: AsyncClient, family: Family) -> list[str]:
 
 
 EDITED_DRAFT = _reads(edit=_edited)
+CANCELLED_TOPUP = _reads(status="1000", sumGross="60", paidAmount="0")
+"""A cancelled original as sevDesk reports it: status 1000 with nothing paid (Q12)."""
 
 
 @pytest.mark.parametrize(
@@ -1450,6 +1452,8 @@ EDITED_DRAFT = _reads(edit=_edited)
         (EDITED_DRAFT, _issued_topup(gross="60.001"), False, 502, [], True, False),
         (EDITED_DRAFT, _issued_topup(gross="0"), False, 200, [], False, True),
         (_issued_topup(gross="0"), _reads(sumGross="60"), False, 200, [], False, True),
+        (_issued_topup(gross="0"), _issued_topup(), False, 200, [], False, True),
+        (EDITED_DRAFT, CANCELLED_TOPUP, False, 200, [], False, True),
         (EDITED_DRAFT, _issued_topup(), True, 200, [], False, True),
         (EDITED_DRAFT, _answer(NOT_FOUND), False, 200, [], True, False),
         (EDITED_DRAFT, _answer(httpx.Response(401, json={"message": "synthetic"})), False, 502, [], True, False),
@@ -1462,6 +1466,8 @@ EDITED_DRAFT = _reads(edit=_edited)
         "a sum below a cent",
         "a sum of 0",
         "issued, then a draft again",
+        "issued at 0, then with a sum",
+        "cancelled before its first refresh",
         "issued on a closed account",
         "404",
         "401",
@@ -1484,7 +1490,8 @@ async def test_a_topups_refresh_posts_its_credit_once_at_issue_with_sevdesks_gro
 ):
     """Decision T, M23's refresh, money rule 13: a refresh that sees status >= 200 posts one `topup` entry, a second
     posts nothing, with sevDesk's sum, not the one sent; a read that shows a draft again, a sum that does not parse, a
-    failed read and a `404` post nothing. An issued top-up's refresh clears
+    failed read and a `404` post nothing. Nor do a cancelled original and a sum that follows a first issued read without
+    a credit: only a person's `accept-sevdesk-amount` books that one. An issued top-up's refresh clears
     the `drift` of its draft, whatever its positions; a top-up without its credit - its account closed before the
     issue, a sum that is no credit - shows `sevdesk_amount_differs` and waits in `attention`."""
     invoice = (await _topup(api, account, family.student)).json()["id"]
@@ -1505,17 +1512,29 @@ async def test_a_topups_refresh_posts_its_credit_once_at_issue_with_sevdesks_gro
 
 
 @pytest.mark.parametrize(
-    ("issued", "answer", "calls", "closed", "status", "credits"),
+    ("seen", "answer", "calls", "closed", "status", "credits"),
     [
-        (True, _issued_topup(gross="58"), 1, False, (200, None), [(6000, True), (5800, False)]),
-        (True, _issued_topup(gross="58"), 2, False, (200, None), [(6000, True), (5800, False)]),
-        (True, _issued_topup(gross="60"), 1, False, (200, None), [(6000, False)]),
-        (True, _answer(FAILING), 1, False, (502, "sevdesk_unavailable"), [(6000, False)]),
-        (True, _issued_topup(gross="58.001"), 1, False, (502, "sevdesk_unavailable"), [(6000, False)]),
-        (True, _issued_topup(gross="58"), 1, True, (409, "prepaid_account_closed"), [(6000, False)]),
-        (False, _issued_topup(gross="58"), 1, False, (409, "invoice_state"), []),
+        (("60", "55"), _issued_topup(gross="58"), 1, False, (200, None), [(6000, True), (5800, False)]),
+        (("60", "55"), _issued_topup(gross="58"), 2, False, (200, None), [(6000, True), (5800, False)]),
+        (("60", "55"), _issued_topup(gross="60"), 1, False, (200, None), [(6000, False)]),
+        (("60", "55"), _answer(FAILING), 1, False, (502, "sevdesk_unavailable"), [(6000, False)]),
+        (("60", "55"), _issued_topup(gross="58.001"), 1, False, (502, "sevdesk_unavailable"), [(6000, False)]),
+        (("60", "55"), _issued_topup(gross="58"), 1, True, (409, "prepaid_account_closed"), [(6000, False)]),
+        ((), _issued_topup(gross="58"), 1, False, (409, "invoice_state"), []),
+        (("60", "55"), CANCELLED_TOPUP, 1, False, (409, "invoice_state"), [(6000, False)]),
+        (("0", "60"), _issued_topup(gross="60"), 1, False, (200, None), [(6000, False)]),
     ],
-    ids=["another sum", "two calls at once", "the credit's sum", "5xx", "unparsable", "closed account", "a draft"],
+    ids=[
+        "another sum",
+        "two calls at once",
+        "the credit's sum",
+        "5xx",
+        "unparsable",
+        "closed account",
+        "a draft",
+        "cancelled in sevDesk",
+        "no credit yet",
+    ],
 )
 async def test_accept_sevdesk_amount_rebooks_the_credit_only_with_the_sum_its_own_read_shows(
     api: AsyncClient,
@@ -1523,7 +1542,7 @@ async def test_accept_sevdesk_amount_rebooks_the_credit_only_with_the_sum_its_ow
     fake: FakeSevdesk,
     family: Family,
     account: uuid.UUID,
-    issued: bool,
+    seen: tuple[str, ...],
     answer: Setup,
     calls: int,
     closed: bool,
@@ -1532,13 +1551,14 @@ async def test_accept_sevdesk_amount_rebooks_the_credit_only_with_the_sum_its_ow
 ):
     """A-B23, money rules 5 and 13: the refresh only flags a changed sum; `accept-sevdesk-amount` reads sevDesk itself
     - here a sum the refresh never stored - and voids and rebooks with it, so the top-up leaves `attention`; the same
-    sum, a failed or unparsable read and a closed account change nothing; two calls at once leave one active credit."""
+    sum, a failed or unparsable read, a cancelled original and a closed account change nothing; two calls at once leave
+    one active credit; a top-up issued at 0 gets its first credit here."""
     invoice = (await _topup(api, account, family.student)).json()["id"]
     sent = await _sent_topup(db, invoice)
-    if issued:
-        for gross in ("60", "55"):
-            _issued_topup(gross=gross)(fake, sent)
-            assert (await api.post(f"/invoices/{invoice}/refresh")).status_code == 200
+    for gross in seen:
+        _issued_topup(gross=gross)(fake, sent)
+        assert (await api.post(f"/invoices/{invoice}/refresh")).status_code == 200
+    if seen:
         assert (await api.get(f"/invoices/{invoice}")).json()["sevdesk_amount_differs"] is True
     if closed:
         await _close_account(db, account)
@@ -1549,8 +1569,8 @@ async def test_accept_sevdesk_amount_rebooks_the_credit_only_with_the_sum_its_ow
     assert {(response.status_code, response.json().get("code")) for response in answers} == {status}
     assert await _credits(db, account) == [(amount, ISSUED_ON, voided) for amount, voided in credits]
     item = (await api.get(f"/invoices/{invoice}")).json()
-    assert (item["drift"], item["sevdesk_amount_differs"]) == (False, issued and status[0] != 200)
-    assert (invoice in await _attention(api, family)) == (issued and status[0] != 200)
+    assert (item["drift"], item["sevdesk_amount_differs"]) == (False, bool(seen) and status[0] != 200)
+    assert (invoice in await _attention(api, family)) == (bool(seen) and status[0] != 200)
 
 
 @pytest.mark.parametrize(
@@ -1621,3 +1641,114 @@ async def test_an_accept_that_waits_for_mark_cancelled_finds_the_topup_cancelled
         await accepting.close()
 
     assert await _credits(db, account) == [(6000, ISSUED_ON, True)]
+
+
+@pytest.mark.parametrize(
+    ("earlier", "newer", "action", "credits", "differs"),
+    [
+        (_issued_topup(), _issued_topup(gross="65"), "accept-sevdesk-amount", [(6000, True), (6500, False)], False),
+        (
+            _issued_topup(),
+            _reads(status="1000", sumGross="58", paidAmount="0"),
+            "refresh",
+            [(6000, False)],
+            True,
+        ),
+        (_issued_topup(), _answer(NOT_FOUND), "refresh", [(6000, False)], False),
+        (_answer(NOT_FOUND), _answer(NOT_FOUND), "refresh", [(6000, False)], False),
+    ],
+    ids=["another sum accepted", "cancelled", "404", "404 again"],
+)
+async def test_an_accept_whose_read_is_older_than_the_stored_one_never_replaces_the_newer_state(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    account: uuid.UUID,
+    earlier: Setup,
+    newer: Setup,
+    action: str,
+    credits: list[tuple[int, bool]],
+    differs: bool,
+):
+    """Money rule 13 under a race: an accept that read 58.00 and stalls while a newer read is stored - another sum,
+    the top-up cancelled or gone - is `invoice_state` once it holds the lock; the credit stays the newer one."""
+    invoice = (await _topup(api, account, family.student)).json()["id"]
+    sent = await _sent_topup(db, invoice)
+    for setup in (_issued_topup(), earlier):
+        setup(fake, sent)
+        assert (await api.post(f"/invoices/{invoice}/refresh")).status_code == 200
+    _issued_topup(gross="58")(fake, sent)
+    has_read, may_go_on = asyncio.Event(), asyncio.Event()
+
+    async def stalling(request: httpx.Request) -> httpx.Response:
+        answer = fake(request)
+        if request.url.path.endswith("/getPositions"):
+            has_read.set()
+            await may_go_on.wait()
+        return answer
+
+    connect = sevdesk_connect(_settings(), transport=httpx.MockTransport(stalling))
+    async with db.session_factory() as session:
+        late = asyncio.create_task(
+            invoice_actions.accept_sevdesk_amount(
+                session,
+                connect,
+                uuid.UUID(invoice),
+                now=datetime.now(UTC),
+                principal_type="application",
+                principal_id="operator",
+            )
+        )
+        await asyncio.wait_for(has_read.wait(), timeout=10)
+        newer(fake, sent)
+        assert (await api.post(f"/invoices/{invoice}/{action}")).status_code == 200
+        may_go_on.set()
+        with pytest.raises(InvoiceStateError):
+            await asyncio.wait_for(late, timeout=10)
+        await session.rollback()
+
+    assert await _credits(db, account) == [(amount, ISSUED_ON, voided) for amount, voided in credits]
+    assert (await api.get(f"/invoices/{invoice}")).json()["sevdesk_amount_differs"] is differs
+
+
+@pytest.mark.parametrize(
+    ("reads", "waits"),
+    [
+        ([_issued_topup(gross="0"), _issued_topup()], True),
+        ([_issued_topup(gross="0")], False),
+        ([CANCELLED_TOPUP], False),
+        ([_issued_topup(gross="0"), _issued_topup(), _answer(NOT_FOUND)], False),
+        ([_issued_topup(gross="0"), _reads(sumGross="60")], True),
+    ],
+    ids=["a sum after 0", "a sum of 0", "cancelled", "gone", "a draft again"],
+)
+async def test_a_close_is_refused_while_a_topups_credit_waits_for_accept_sevdesk_amount(
+    api: AsyncClient,
+    db: Database,
+    fake: FakeSevdesk,
+    family: Family,
+    account: uuid.UUID,
+    reads: list[Setup],
+    waits: bool,
+):
+    """Decided 2026-12-23: a closed account takes no credit, so one that `accept-sevdesk-amount` may still book refuses
+    the close - a top-up reset to a draft, which sevDesk may issue again, too; once booked and spent, the account
+    closes. A top-up without a sum, cancelled or gone never holds the account open."""
+    invoice = (await _topup(api, account, family.student)).json()["id"]
+    sent = await _sent_topup(db, invoice)
+    for read in reads:
+        read(fake, sent)
+        assert (await api.post(f"/invoices/{invoice}/refresh")).status_code == 200
+
+    closed = await api.post(f"/prepaid-accounts/{account}/close")
+
+    if waits:
+        assert (closed.status_code, closed.json()["code"]) == (409, "prepaid_account_topup_outstanding")
+        _issued_topup()(fake, sent)
+        assert (await api.post(f"/invoices/{invoice}/accept-sevdesk-amount")).status_code == 200
+        assert await _credits(db, account) == [(6000, ISSUED_ON, False)]
+        spent = {"amount_cents": -6000, "note": "synthetic"}
+        assert (await api.post(f"/prepaid-accounts/{account}/entries", json=spent)).status_code == 201
+        closed = await api.post(f"/prepaid-accounts/{account}/close")
+    assert closed.status_code == 200, closed.text

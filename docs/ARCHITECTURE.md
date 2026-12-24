@@ -486,7 +486,9 @@ payment page's client, in no role and never vouched.
   started goes with its vanished occurrence, whatever the title said (decision AF). Any other difference is flagged, a
   vanishing once (`vanished`): an untouched lesson that started stays, unconfirmed, and shows its calendar state; a
   `not_held` lesson's occurrence is only marked `vanished`, not `changed`; a lesson that outlived its appointment is not
-  removed. A dismiss or an assignment acknowledges a "no lesson" answer of the rules and a change already seen, until
+  removed. Vanished occurrences are handled first, and a create or a follow whose start another lesson still holds is
+  tried again after the rest (`_LessonWrite`), so one import can free a start and take it; what stays blocked is flagged.
+  A dismiss or an assignment acknowledges a "no lesson" answer of the rules and a change already seen, until
   start, end, cancellation, subject, the no-lesson reason (`reason`, kept for an occurrence with a lesson too) or
   presence changes again. A title naming another student or subject - by the rules' answer, or by its name where the
   rules stop before it (`_named`; the subject only of a lesson title, not of a phone call, an all-day entry, a tentative
@@ -701,8 +703,9 @@ payment page's client, in no role and never vouched.
   tick and refuse a closed account (`prepaid_account_closed`). `POST .../close` (`close_prepaid_account`) takes the
   account `FOR UPDATE`, reads its last charged lesson, its top-ups and its balance in statements of their own after it -
   a subquery in the locking statement would read the snapshot from before the wait -, refuses a lesson charged after
-  today (`prepaid_account_charged_ahead`), then a top-up in state `pending`, `created` or `unknown`
-  (`prepaid_account_topup_outstanding`), then any balance but 0 (`prepaid_account_not_settled`), and sets `closed_on` to
+  today (`prepaid_account_charged_ahead`), then a top-up in state `pending`, `created` or `unknown`, or issued
+  with a credit that waits for `accept-sevdesk-amount` (`credit_waits_expression` in `payment_state.py`;
+  `prepaid_account_topup_outstanding`), then any balance but 0 (`prepaid_account_not_settled`), and sets `closed_on` to
   the Berlin day - the next one if a lesson of today is charged - or to `opened_on`, if that is later; it locks no
   lesson and settles nothing, so it cannot deadlock with a tick. `ck_prepaid_account_window` holds `closed_on` on or
   after `opened_on`. `just billing-backfill` opens credit accounts from its columns `prepaid_opened_on` and
@@ -729,14 +732,17 @@ payment page's client, in no role and never vouched.
   `topup_minutes` and filters by `kind`, the detail answers the rows as positions. A position keeps its child from being
   deleted (`topup_position` in `EXTERNAL_LINKS`).
 - **Credit at issue.** A refresh - the route's or the job's - of an issued top-up whose read shows it issued too (a
-  top-up reset to a draft in sevDesk posts nothing) posts its credit in the same transaction (`post_topup_credit` in
-  `prepaid.py`): one `topup` entry with sevDesk's gross sum and its invoice date (`PaymentRead.invoice_on`), `ON
-  CONFLICT DO NOTHING` on `uq_prepaid_entry_invoice_active`, so a second refresh posts nothing; the account is held `FOR
-  KEY SHARE`, and a closed account or a sum of 0 or below posts nothing and warns. An issued top-up's refresh sets no
+  top-up reset to a draft or cancelled in sevDesk posts nothing: `creditable` in `payment_state.py`) posts its credit
+  in the same transaction (`post_topup_credit` in `prepaid.py`): one `topup` entry with sevDesk's gross sum and its
+  invoice date (`PaymentRead.invoice_on`), `ON CONFLICT DO NOTHING` on `uq_prepaid_entry_invoice_active`,
+  so a second refresh posts nothing; only the refresh that turns the top-up `issued` posts, a later sum waits for
+  `accept-sevdesk-amount`; the account is held `FOR KEY SHARE`, and a closed account or a sum of 0 or below
+  posts nothing and warns. An issued top-up's refresh sets no
   `drift` (`_store_read`): `sevdesk_amount_differs` (`amount_differs_expression` in `payment_state.py`: an issued top-up
   whose active credit is not `sevdesk_gross_cents`, none included) takes its place in the item and in `attention`. `POST
   /billing/invoices/{invoice_id}/accept-sevdesk-amount` (`accept_sevdesk_amount`) reads sevDesk first without a row
-  lock, then locks the invoice, stores the read as a refresh does and rebooks with the gross sum read
+  lock, then locks the invoice, refuses a read that another one stored meanwhile contradicts
+  (`invoice_state`), stores the read as a refresh does and rebooks with the gross sum read
   (`rebook_topup_credit`: void and post in one transaction; the same sum changes nothing; a closed account is
   `prepaid_account_closed`, a sum of 0 or below `invoice_state`). An item's `unpaid_over_14_days`
   (`unpaid_too_long_expression`) flags a top-up still owed more than 14 days after its invoice date - its active

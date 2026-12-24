@@ -150,6 +150,12 @@ def due_on(invoice_day: date, time_to_pay: int | None) -> date:
     return invoice_day + timedelta(days=PAYMENT_TERM_DAYS if time_to_pay is None else time_to_pay)
 
 
+def creditable(status: int | None, paid_cents: int | None) -> bool:
+    """Whether a top-up that sevDesk reports with this status and paid amount may carry its credit: issued, and no
+    cancelled original (1000 with nothing paid, Q12)."""
+    return status is not None and status >= OPEN_STATUS and not (status == PAID_STATUS and paid_cents == 0)
+
+
 def display_state_expression(today: date) -> ColumnElement[str]:
     """The display-state table over ``Invoice`` on the Berlin day ``today``, a bound parameter: overdue is a due day
     before it."""
@@ -208,6 +214,20 @@ def amount_differs_expression() -> ColumnElement[bool]:
         (Invoice.kind == InvoiceKind.TOPUP)
         & (Invoice.state == InvoiceState.ISSUED)
         & Invoice.sevdesk_gross_cents.is_distinct_from(_active_credit(PrepaidEntry.amount_cents))
+    )
+
+
+def credit_waits_expression() -> ColumnElement[bool]:
+    """Whether the ``Invoice`` of the query is an issued top-up without an active credit that ``accept-sevdesk-amount``
+    may still book: as last read, sevDesk holds it, not cancelled, with a gross sum above 0. One reset to a draft there
+    counts: sevDesk may issue it again."""
+    return (
+        (Invoice.kind == InvoiceKind.TOPUP)
+        & (Invoice.state == InvoiceState.ISSUED)
+        & ~Invoice.sevdesk_missing
+        & ~((Invoice.sevdesk_status == PAID_STATUS) & (Invoice.sevdesk_paid_cents == 0))
+        & (Invoice.sevdesk_gross_cents > 0)
+        & _active_credit(PrepaidEntry.id).is_(None)
     )
 
 

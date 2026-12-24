@@ -205,9 +205,9 @@ class PrepaidAccountChargedAheadError(ConflictError):
 
 
 class PrepaidAccountTopupOutstandingError(ConflictError):
-    """The credit account cannot close while a top-up of it is ``pending``, ``created`` or ``unknown``: sevDesk may
-    still issue it, and a closed account takes no credit. Issued, cancelled, failed and discarded top-ups never block
-    the close (billing spec, "Credit accounts")."""
+    """The credit account cannot close while a top-up of it is ``pending``, ``created`` or ``unknown`` - sevDesk may
+    still issue it - or issued with a credit that waits for ``accept-sevdesk-amount``: a closed account takes no credit.
+    Any other issued, cancelled, failed or discarded top-up never blocks (billing spec, "Credit accounts")."""
 
     message = "A top-up of the credit account is still outstanding"
 

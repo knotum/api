@@ -27,6 +27,9 @@ invents, moves, duplicates or drops a lesson a person may have looked at.
   cancellation back (``update_lesson`` in ``lessons.py``) ends any acknowledgment made before it, an assignment's
   included, and stores the occurrence as cancelled whether or not an import saw ``Abgesagt``: the next one flags it if
   the category is there, and otherwise finds that the calendar agrees (``_agrees``) and stays quiet.
+- One import may free a start and take it - an appointment entered anew at the start of a deleted one, a series moved
+  onto its own starts. So the vanished occurrences go first, and a lesson whose start is taken is tried again once the
+  others are written; only one that stays blocked is flagged - two lessons that swap their starts, too.
 - An occurrence without a lesson is proposed at every import until it gets one, unless it was dismissed or flagged
   because it could not get its lesson: then it waits for the maintainer. ``assign`` gives it its lesson through
   ``lessons.py``. Only an occurrence that starts inside the range can vanish.
@@ -45,6 +48,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Set
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import NamedTuple
 
 from sqlalchemy import ColumnElement, Exists, and_, delete, exists, func, or_, select
@@ -93,6 +97,10 @@ from .prepaid import Charging
 
 type CalendarReader = Callable[[datetime, datetime], Awaitable[list[GraphEvent]]]
 """Every occurrence of the lesson calendar from one instant to another; raises an ``IntegrationError``."""
+
+type _LessonWrite = Callable[[], Awaitable[bool]]
+"""Create or move an occurrence's lesson; ``False``, with nothing written, while its student has another lesson at that
+start."""
 
 RETENTION_DAYS = 90
 """An occurrence without a lesson is deleted this many Berlin days after its start (PD13)."""
@@ -200,6 +208,14 @@ async def import_calendar(
     roster = await _roster(session)
     counts = ImportCounts()
 
+    # First what is gone, so that its start is free for an appointment that replaces it. Of the stored occurrences only
+    # those that start in the range can be missing from the read (`stored`'s query).
+    for event in stored.values():
+        if event.external_id not in returned:
+            await _vanished(session, event, linked.get(event.id), counts, charged=charged, now=now)
+    await session.flush()
+
+    blocked: list[tuple[CalendarEvent, _LessonWrite]] = []
     # An occurrence that starts outside the range is another range's, unless it moved there from a stored one.
     for graph_event in sorted(returned.values(), key=lambda item: (item.start, item.id)):
         event = stored.get(graph_event.id)
@@ -210,7 +226,7 @@ async def import_calendar(
                 id=uuid.uuid4(), external_id=graph_event.id, dismissed=False, changed=False, vanished=False
             )
             session.add(event)
-        await _take(
+        write = await _take(
             session,
             event,
             linked.get(event.id),
@@ -221,12 +237,18 @@ async def import_calendar(
             now=now,
             charging=charging,
         )
+        if write is not None and not await write():
+            blocked.append((event, write))
         counts.occurrences += 1
 
-    # Of the stored occurrences only those that start in the range can be missing from the read (`stored`'s query).
-    for event in stored.values():
-        if event.external_id not in returned:
-            await _vanished(session, event, linked.get(event.id), counts, charged=charged, now=now)
+    # Backwards first: in a series moved to later starts each lesson waits for the one after it.
+    while blocked:
+        still_blocked = [(event, write) for event, write in reversed(blocked) if not await write()]
+        if len(still_blocked) == len(blocked):
+            break
+        blocked = still_blocked
+    for event, _ in blocked:
+        event.changed = True
     await session.flush()
 
     counts.deleted += await _expire(session, now)
@@ -351,8 +373,9 @@ async def _take(
     charged: Set[uuid.UUID],
     now: datetime,
     charging: Charging,
-) -> None:
-    """Store a returned occurrence as seen, then judge it: against its lesson, or - waiting - by the rules."""
+) -> _LessonWrite | None:
+    """Store a returned occurrence as seen, then judge it: against its lesson, or - waiting - by the rules. Return the
+    write its lesson needs, if any."""
     untouched = lesson is not None and _untouched(lesson, event, charged)
     seen_before = _seen(event)
     title = parse_title(occurrence.title)
@@ -365,9 +388,8 @@ async def _take(
             # Waits for the maintainer: dismissed, or flagged because it could not get its lesson - proposing it
             # again could add a second lesson once it moves away from the one that blocked it.
             event.title_name = None
-        else:
-            await _propose(session, event, occurrence, roster, counts, charging=charging)
-        return
+            return None
+        return _propose(session, event, occurrence, roster, counts, charging=charging)
 
     # The rules' answer is part of what was seen: a "no lesson" answer by its reason, never by the name (PD13). A new
     # reason is a difference; an answer that turns into this lesson is not - an alias stored on assigning does that.
@@ -383,7 +405,7 @@ async def _take(
         # A take-back ended the acknowledgment of the "no lesson" answer, and nothing speaks against it: an answer
         # that was not flagged had been acknowledged, and is again.
         event.dismissed = True
-    await _check(
+    return _check(
         session,
         event,
         lesson,
@@ -396,7 +418,7 @@ async def _take(
     )
 
 
-async def _check(
+def _check(
     session: AsyncSession,
     event: CalendarEvent,
     lesson: Lesson,
@@ -407,8 +429,8 @@ async def _check(
     differs: bool,
     untouched: bool,
     charging: Charging,
-) -> None:
-    """Judge an occurrence that has a lesson; the lesson itself changes only by following.
+) -> _LessonWrite | None:
+    """Judge an occurrence that has a lesson; the lesson itself changes only by following: the write returned.
 
     - The title names another student or another subject (``named``) - by the rules' answer, or by its name where the
       rules stop before it: flagged at every import, whatever was acknowledged; once the lesson, the title or an alias
@@ -428,34 +450,49 @@ async def _check(
         named.student_id != lesson.student_party_id or named.subject not in (None, lesson.subject)
     ):
         event.changed = True
-        return
+        return None
     match proposal:
         case NoLesson():
             if not event.dismissed:
                 event.changed = True
-            return
+            return None
     if not differs:
         if event.cancelled and lesson.status in _AGAINST_A_CANCELLATION and not event.dismissed:
             event.changed = True
-        return
+        return None
     if not untouched:
         event.changed = True
-        return
+        return None
 
     status = LessonStatus.CANCELLED if proposal.status is ProposedStatus.CANCELLED else None
     if (lesson.starts_at, lesson.minutes, status) == (event.starts_at, proposal.minutes, None):
-        return
+        return None
+    # The values, not the rows: a write that is refused leaves the lesson expired.
+    return partial(_follow, session, lesson.id, event.starts_at, proposal.minutes, status, counts, charging=charging)
+
+
+async def _follow(
+    session: AsyncSession,
+    lesson_id: uuid.UUID,
+    starts_at: datetime,
+    minutes: int,
+    status: LessonStatus | None,
+    counts: ImportCounts,
+    *,
+    charging: Charging,
+) -> bool:
+    """Move an untouched lesson with its appointment (``_LessonWrite``)."""
     try:
         await lessons.update_lesson(
-            session, lesson.id, starts_at=event.starts_at, minutes=proposal.minutes, status=status, charging=charging
+            session, lesson_id, starts_at=starts_at, minutes=minutes, status=status, charging=charging
         )
     except LessonAlreadyExistsError:
-        event.changed = True
-        return
+        return False
     counts.lessons_updated += 1
+    return True
 
 
-async def _propose(
+def _propose(
     session: AsyncSession,
     event: CalendarEvent,
     occurrence: Occurrence,
@@ -463,42 +500,56 @@ async def _propose(
     counts: ImportCounts,
     *,
     charging: Charging,
-) -> None:
-    """Run the rules for an occurrence without a lesson; a lesson they propose is created through the lesson services.
-
-    The name is kept only for the reasons that wait (``NoLesson.title``). Of the lesson services' errors two are the
-    occurrence's, not the import's: a student who has a lesson at that start already - added by hand - gets no
-    second one, and the occurrence is flagged ``changed`` until the maintainer assigns or dismisses it; a student who
-    lost the role after the roster was read is ``unmatched``, as the rules answer from then on. Any other error is a
-    bug and fails the whole import.
-    """
+) -> _LessonWrite | None:
+    """Run the rules for an occurrence without a lesson; return the write that creates a lesson they propose. The name
+    is kept only for the reasons that wait (``NoLesson.title``)."""
     match propose(occurrence, roster):
         case NoLesson(reason=reason, title=title):
             event.reason = reason
             event.title_name = title.name if title is not None else None
+            return None
         case LessonProposal() as proposal:
             event.reason, event.title_name = None, None
-            try:
-                lesson = await lessons.create_lesson(
-                    session,
-                    student_id=proposal.student_id,
-                    subject=proposal.subject,
-                    starts_at=occurrence.starts_at,
-                    minutes=proposal.minutes,
-                    calendar_event_id=event.id,
-                    charging=charging,
-                )
-            except LessonAlreadyExistsError:
-                event.changed = True
-                return
-            except UnknownStudentError:
-                title = parse_title(occurrence.title)
-                event.reason = NoLessonReason.UNMATCHED
-                event.title_name = title.name if title is not None else None
-                return
-            if proposal.status is ProposedStatus.CANCELLED:
-                await lessons.update_lesson(session, lesson.id, status=LessonStatus.CANCELLED, charging=charging)
-            counts.lessons_created += 1
+            return partial(_create, session, event, event.id, occurrence, proposal, counts, charging=charging)
+
+
+async def _create(
+    session: AsyncSession,
+    event: CalendarEvent,
+    event_id: uuid.UUID,
+    occurrence: Occurrence,
+    proposal: LessonProposal,
+    counts: ImportCounts,
+    *,
+    charging: Charging,
+) -> bool:
+    """Create the lesson the rules propose, through the lesson services (``_LessonWrite``).
+
+    Of their errors two are the occurrence's, not the import's: a student who has a lesson at that start already - added
+    by hand - gets no second one, and the occurrence is flagged ``changed`` until the maintainer assigns or dismisses
+    it; a student who lost the role after the roster was read is ``unmatched``, as the rules answer from then on. Any
+    other error is a bug and fails the whole import."""
+    try:
+        lesson = await lessons.create_lesson(
+            session,
+            student_id=proposal.student_id,
+            subject=proposal.subject,
+            starts_at=occurrence.starts_at,
+            minutes=proposal.minutes,
+            calendar_event_id=event_id,
+            charging=charging,
+        )
+    except LessonAlreadyExistsError:
+        return False
+    except UnknownStudentError:
+        title = parse_title(occurrence.title)
+        event.reason = NoLessonReason.UNMATCHED
+        event.title_name = title.name if title is not None else None
+        return True
+    if proposal.status is ProposedStatus.CANCELLED:
+        await lessons.update_lesson(session, lesson.id, status=LessonStatus.CANCELLED, charging=charging)
+    counts.lessons_created += 1
+    return True
 
 
 async def _vanished(
