@@ -269,7 +269,7 @@ async def _settle(
             if route_lesson(payer_id, berlin_day(lesson.starts_at), marks) is LessonRoute.PREPAID:
                 due[lesson.id] = marks.prepaid[payer_id].account_id
     charged_to = {charge.prepaid_account_id for charge in active.values() if charge.prepaid_account_id is not None}
-    held = await _hold(session, set(due.values()) | charged_to)
+    held = await hold_accounts(session, set(due.values()) | charged_to)
     due = {lesson_id: account_id for lesson_id, account_id in due.items() if held[account_id].closed_on is None}
     rates = await student_rates(session, {lesson.student_party_id for lesson in lessons if lesson.id in due})
 
@@ -375,7 +375,7 @@ class _HeldAccount:
     closed_on: date | None
 
 
-async def _hold(session: AsyncSession, account_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, _HeldAccount]:
+async def hold_accounts(session: AsyncSession, account_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, _HeldAccount]:
     """Hold the accounts ``FOR KEY SHARE`` until the transaction ends, and return them as they are once held. A close
     holding one ``FOR UPDATE`` makes this wait; once it committed, the row is read again and shows its ``closed_on``.
     """
@@ -419,7 +419,7 @@ async def add_adjustment(
     The account is held ``FOR KEY SHARE`` and checked, as a tick holds it: a close under way makes this wait, and a
     closed account is ``PrepaidAccountClosedError`` - it stays at balance 0 (decision S). An unknown id is
     ``PrepaidAccountNotFoundError``."""
-    account = (await _hold(session, [account_id])).get(account_id)
+    account = (await hold_accounts(session, [account_id])).get(account_id)
     if account is None:
         raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
     if account.closed_on is not None:
@@ -449,7 +449,7 @@ async def void_adjustment(
     The account is held ``FOR KEY SHARE`` and the entry ``FOR UPDATE``: a close under way makes this wait, and two voids
     of one entry run one after the other - the second is ``PrepaidEntryAlreadyVoidedError``. On a closed account it is
     ``PrepaidAccountClosedError``."""
-    account = (await _hold(session, [account_id])).get(account_id)
+    account = (await hold_accounts(session, [account_id])).get(account_id)
     if account is None:
         raise PrepaidAccountNotFoundError(f"No credit account with id {account_id}")
     entry = await session.scalar(

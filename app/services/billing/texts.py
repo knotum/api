@@ -10,6 +10,10 @@ POSITION_DESCRIPTION = "<Wt>, <TT>.<MM>.<JJJJ> → <HH:MM>–<HH:MM>"
 """A lesson's position."""
 POSITION_DESCRIPTION_WITH_NAME = "<Vorname> / <Wt>, <TT>.<MM>.<JJJJ> → <HH:MM>–<HH:MM>"
 """A lesson's position on an invoice that holds lessons of several children."""
+TOPUP_POSITION_DESCRIPTION = "Vorauszahlung für kommende Unterrichtsstunden"
+"""A top-up's position, for one child (M4)."""
+TOPUP_POSITION_DESCRIPTION_WITH_NAME = "<Vorname> / Vorauszahlung für kommende Unterrichtsstunden"
+"""A top-up's position on a top-up for several children (M4)."""
 WEEKDAYS = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 """``<Wt>``, Monday first, as ``date.weekday()`` counts."""
 
@@ -28,7 +32,16 @@ FOOT_TEXT = (
     "Mit freundlichen Grüßen<br>\n"
     "{Kontaktperson}"
 )
-"""The one foot text, for every invoice (decision K)."""
+"""The one foot text, for every invoice (decision K); a top-up's has one more line (``topup_foot_text``)."""
+TOPUP_HEAD_TEXT = (
+    "{Vollanrede},<br>\n"
+    "vielen Dank für Ihr Vertrauen. Hier ist die Rechnung über Ihre Vorauszahlung für die kommenden Nachhilfestunden:"
+)
+"""A top-up's head text, instead of ``HEAD_TEXT`` (M3)."""
+TOPUP_CREDIT_SENTENCE = (
+    "Der Rechnungsbetrag wird Ihrem Guthaben gutgeschrieben und mit den kommenden Unterrichtsstunden verrechnet.<br>"
+)
+"""The line a top-up's foot text has more (M2)."""
 
 _SEVDESK_PLACEHOLDERS = {
     "{Vollanrede}": "[%VOLLEANREDE%]",
@@ -37,6 +50,12 @@ _SEVDESK_PLACEHOLDERS = {
     "{Kontaktperson}": "[%KONTAKTPERSON%]",
 }
 """What the spec's ``{...}`` stand for: sevDesk's placeholders, which it resolves when it renders (Q2)."""
+
+
+def topup_foot_text() -> str:
+    """``FOOT_TEXT`` with ``TOPUP_CREDIT_SENTENCE`` immediately before "Bei Fragen ..." (M2)."""
+    at = FOOT_TEXT.index("Bei Fragen")
+    return f"{FOOT_TEXT[:at]}{TOPUP_CREDIT_SENTENCE}\n{FOOT_TEXT[at:]}"
 
 
 def for_sevdesk(text: str) -> str:

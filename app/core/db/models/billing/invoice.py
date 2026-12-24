@@ -2,7 +2,19 @@ import enum
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import UUID, CheckConstraint, Date, DateTime, Enum, ForeignKey, Index, Text, UniqueConstraint, false
+from sqlalchemy import (
+    UUID,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Text,
+    UniqueConstraint,
+    false,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..shared import TimestampMixin
@@ -28,16 +40,29 @@ class InvoiceState(enum.StrEnum):
     """The draft is gone in sevDesk: the charges are voided."""
 
 
+class InvoiceKind(enum.StrEnum):
+    """What an invoice bills (billing spec, "Tables"; SFP-2a)."""
+
+    LESSONS = "lessons"
+    """Lessons: its positions are its ``LessonCharge`` rows."""
+    TOPUP = "topup"
+    """Credit for a credit account: its positions are its ``TopupPosition`` rows, and it bills no lesson."""
+
+
 def _enum_values(enum_type: type[enum.StrEnum]) -> list[str]:
     return [item.value for item in enum_type]
+
+
+CK_INVOICE_TOPUP_ACCOUNT = "ck_invoice_topup_account"
 
 
 class Invoice(TimestampMixin, BillingBase):
     """An invoice of one payer, as the knotum API created it in sevDesk (billing spec, "Pricing, charges and invoices").
 
-    Its lessons are its ``LessonCharge`` rows; no lesson points at its invoice, and "billed" is derived from the active
-    charges. Head and foot text are frozen as sent. ``payer_party_id`` is ``RESTRICT``: the CRM's delete guard names a
-    party with an invoice before the database refuses it (PD9).
+    A lessons invoice's positions are its ``LessonCharge`` rows; no lesson points at its invoice, and "billed" is
+    derived from the active charges. A top-up's are its ``TopupPosition`` rows, and it names its credit account. Head
+    and foot text are frozen as sent. ``payer_party_id`` is ``RESTRICT``: the CRM's delete guard names a party with an
+    invoice before the database refuses it (PD9).
     """
 
     __tablename__ = "invoice"
@@ -49,8 +74,12 @@ class Invoice(TimestampMixin, BillingBase):
             "num_nonnulls(sevdesk_paid_cents, sevdesk_gross_cents, due_on) IN (0, 3)", name="ck_invoice_payment_read"
         ),
         CheckConstraint("sevdesk_paid_cents >= 0", name="ck_invoice_sevdesk_paid_cents"),
+        # A top-up names its credit account, and only a top-up does (SFP-2a).
+        CheckConstraint("(kind = 'topup') = (prepaid_account_id IS NOT NULL)", name=CK_INVOICE_TOPUP_ACCOUNT),
         # The delete guard asks for a party's invoices.
         Index("ix_invoice_payer_party_id", "payer_party_id"),
+        # The proposal reads an account's last top-up.
+        Index("ix_invoice_prepaid_account_id", "prepaid_account_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -69,7 +98,7 @@ class Invoice(TimestampMixin, BillingBase):
     foot_text: Mapped[str] = mapped_column(Text, nullable=False)
     """Exactly what was sent."""
     total_cents: Mapped[int] = mapped_column(nullable=False)
-    """The sum of the invoice's charges, in cents."""
+    """The sum of the invoice's charges - a top-up's positions -, in cents."""
     sevdesk_invoice_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     sevdesk_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     """sevDesk's number; final once the invoice is issued."""
@@ -95,6 +124,16 @@ class Invoice(TimestampMixin, BillingBase):
     successful read clears it."""
     refresh_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     """When a refresh last tried to read the invoice, whatever its outcome: the scheduled refresh's order (SF6-5)."""
+    kind: Mapped[InvoiceKind] = mapped_column(
+        Enum(InvoiceKind, name="invoice_kind", schema="billing", values_callable=_enum_values),
+        nullable=False,
+        default=InvoiceKind.LESSONS,
+        server_default=text("'lessons'"),
+    )
+    prepaid_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("billing.prepaid_account.id"), nullable=True
+    )
+    """The credit account a top-up adds credit to; ``None`` for a lessons invoice (``ck_invoice_topup_account``)."""
     principal_type: Mapped[str] = mapped_column(Text, nullable=False)
     """Who created the invoice, as in ``auth.auth_audit_log``."""
     principal_id: Mapped[str] = mapped_column(Text, nullable=False)

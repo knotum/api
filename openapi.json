@@ -1739,7 +1739,7 @@
             "type": "string"
           },
           "delivery_from": {
-            "description": "The first lesson's Berlin day.",
+            "description": "The first lesson's Berlin day; a top-up's is the day of its draft.",
             "format": "date",
             "title": "Delivery From",
             "type": "string"
@@ -1754,7 +1754,7 @@
                 "type": "null"
               }
             ],
-            "description": "The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`.",
+            "description": "The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`, and for a top-up.",
             "title": "Delivery Until"
           },
           "display_state": {
@@ -1799,8 +1799,12 @@
             "title": "Invoice Date",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/InvoiceKind",
+            "description": "What the invoice bills: `lessons`, or `topup` - credit for a credit account, with no lesson."
+          },
           "lesson_count": {
-            "description": "The invoice's lessons: its charges, voided ones included - a cancelled invoice still counts its lessons.",
+            "description": "The invoice's lessons: its charges, voided ones included - a cancelled invoice still counts its lessons; 0 for a\ntop-up.",
             "title": "Lesson Count",
             "type": "integer"
           },
@@ -1840,12 +1844,25 @@
             "type": "string"
           },
           "positions": {
-            "description": "Every charge of the invoice by the lesson's start, voided ones included.",
+            "description": "Every charge of the invoice by the lesson's start, voided ones included; a top-up's positions in the order they\nwere sent.",
             "items": {
               "$ref": "#/components/schemas/InvoicePositionResponse"
             },
             "title": "Positions",
             "type": "array"
+          },
+          "prepaid_account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the credit account a top-up adds credit to - its statement's section shows the top-up's use; `null` for\n`lessons`.",
+            "title": "Prepaid Account Id"
           },
           "sevdesk_invoice_id": {
             "anyOf": [
@@ -1892,6 +1909,18 @@
             "$ref": "#/components/schemas/InvoiceState",
             "description": "`pending` (stored, the sevDesk call has no outcome yet), `created` (the draft exists in sevDesk), `failed`\n(sevDesk rejected it or it was never sent: its lessons are open again), `unknown` (the draft may exist: its\nlessons stay charged until a reconcile decides), `issued`, `cancelled` or `discarded`."
           },
+          "topup_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A top-up's positions' minutes summed - the credit bought, in minutes; `null` for `lessons`.",
+            "title": "Topup Minutes"
+          },
           "total_cents": {
             "description": "The sum of the invoice's positions as the knotum API sent them, in cents.",
             "title": "Total Cents",
@@ -1905,10 +1934,13 @@
           "payer_name",
           "sevdesk_invoice_id",
           "sevdesk_number",
+          "kind",
+          "prepaid_account_id",
           "invoice_date",
           "delivery_from",
           "delivery_until",
           "lesson_count",
+          "topup_minutes",
           "total_cents",
           "sevdesk_total_cents",
           "drift",
@@ -2002,8 +2034,17 @@
         "title": "InvoiceHistoryEntryResponse",
         "type": "object"
       },
+      "InvoiceKind": {
+        "description": "What an invoice bills (billing spec, \"Tables\"; SFP-2a).",
+        "enum": [
+          "lessons",
+          "topup"
+        ],
+        "title": "InvoiceKind",
+        "type": "string"
+      },
       "InvoicePositionResponse": {
-        "description": "A lesson of the invoice as its charge froze it at the create; a voided charge stays, with `voided_at`.",
+        "description": "A lesson of the invoice as its charge froze it at the create; a voided charge stays, with `voided_at`. On a\ntop-up: a child's and subject's position as sent, with no lesson.",
         "properties": {
           "amount_cents": {
             "description": "The position's amount as frozen, in cents.",
@@ -2011,18 +2052,25 @@
             "type": "integer"
           },
           "description": {
-            "description": "The position's description as sent: the lesson's day and time.",
+            "description": "The position's description as sent: the lesson's day and time; on a top-up, the prepayment's text.",
             "title": "Description",
             "type": "string"
           },
           "lesson_id": {
-            "description": "ID of the lesson.",
-            "format": "uuid",
-            "title": "Lesson Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the lesson; `null` on a top-up.",
+            "title": "Lesson Id"
           },
           "minutes": {
-            "description": "The lesson's minutes as charged.",
+            "description": "The lesson's minutes as charged; on a top-up, the minutes bought (whole hours, quarter hours in a remainder\ntop-up).",
             "title": "Minutes",
             "type": "integer"
           },
@@ -2032,13 +2080,20 @@
             "type": "string"
           },
           "starts_at": {
-            "description": "When the lesson starts now: a charge stores no start. While the charge counts, the lesson cannot be edited;\nonce it is voided - the invoice cancelled, discarded or failed - the lesson may move, and this shows the new start\nwhile `description` keeps the text that was sent.",
-            "format": "date-time",
-            "title": "Starts At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the lesson starts now: a charge stores no start. While the charge counts, the lesson cannot be edited;\nonce it is voided - the invoice cancelled, discarded or failed - the lesson may move, and this shows the new start\nwhile `description` keeps the text that was sent. `null` on a top-up.",
+            "title": "Starts At"
           },
           "student_id": {
-            "description": "ID of the lesson's student when it was charged.",
+            "description": "ID of the lesson's student when it was charged; on a top-up, the child the credit is bought for.",
             "format": "uuid",
             "title": "Student Id",
             "type": "string"
@@ -2049,7 +2104,7 @@
             "type": "string"
           },
           "subject": {
-            "description": "The lesson's subject label (`Mathe`) now: a charge stores no subject, so after a void it may differ from what\nwas sent, as `starts_at` may.",
+            "description": "The lesson's subject label (`Mathe`) now: a charge stores no subject, so after a void it may differ from what\nwas sent, as `starts_at` may. On a top-up, the label as requested.",
             "title": "Subject",
             "type": "string"
           },
@@ -2063,7 +2118,7 @@
                 "type": "null"
               }
             ],
-            "description": "When the charge stopped counting - the invoice failed, was discarded or cancelled; `null` while it counts.",
+            "description": "When the charge stopped counting - the invoice failed, was discarded or cancelled; `null` while it counts, and\nalways on a top-up, whose positions are never voided.",
             "title": "Voided At"
           }
         },
@@ -2343,7 +2398,7 @@
             "type": "string"
           },
           "delivery_from": {
-            "description": "The first lesson's Berlin day.",
+            "description": "The first lesson's Berlin day; a top-up's is the day of its draft.",
             "format": "date",
             "title": "Delivery From",
             "type": "string"
@@ -2358,7 +2413,7 @@
                 "type": "null"
               }
             ],
-            "description": "The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`.",
+            "description": "The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`, and for a top-up.",
             "title": "Delivery Until"
           },
           "display_state": {
@@ -2395,8 +2450,12 @@
             "title": "Invoice Date",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/InvoiceKind",
+            "description": "What the invoice bills: `lessons`, or `topup` - credit for a credit account, with no lesson."
+          },
           "lesson_count": {
-            "description": "The invoice's lessons: its charges, voided ones included - a cancelled invoice still counts its lessons.",
+            "description": "The invoice's lessons: its charges, voided ones included - a cancelled invoice still counts its lessons; 0 for a\ntop-up.",
             "title": "Lesson Count",
             "type": "integer"
           },
@@ -2434,6 +2493,19 @@
             "description": "The payer's name as the CRM shows it: first and last name of a person, or the company's name.",
             "title": "Payer Name",
             "type": "string"
+          },
+          "prepaid_account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the credit account a top-up adds credit to - its statement's section shows the top-up's use; `null` for\n`lessons`.",
+            "title": "Prepaid Account Id"
           },
           "sevdesk_invoice_id": {
             "anyOf": [
@@ -2480,6 +2552,18 @@
             "$ref": "#/components/schemas/InvoiceState",
             "description": "`pending` (stored, the sevDesk call has no outcome yet), `created` (the draft exists in sevDesk), `failed`\n(sevDesk rejected it or it was never sent: its lessons are open again), `unknown` (the draft may exist: its\nlessons stay charged until a reconcile decides), `issued`, `cancelled` or `discarded`."
           },
+          "topup_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A top-up's positions' minutes summed - the credit bought, in minutes; `null` for `lessons`.",
+            "title": "Topup Minutes"
+          },
           "total_cents": {
             "description": "The sum of the invoice's positions as the knotum API sent them, in cents.",
             "title": "Total Cents",
@@ -2493,10 +2577,13 @@
           "payer_name",
           "sevdesk_invoice_id",
           "sevdesk_number",
+          "kind",
+          "prepaid_account_id",
           "invoice_date",
           "delivery_from",
           "delivery_until",
           "lesson_count",
+          "topup_minutes",
           "total_cents",
           "sevdesk_total_cents",
           "drift",
@@ -4941,6 +5028,182 @@
         "title": "PlannedRequestResponse",
         "type": "object"
       },
+      "PlannedTopupDraftResponse": {
+        "description": "What a top-up's create in `dry_run` answers: the draft it would have created, nothing stored or sent.",
+        "properties": {
+          "account_id": {
+            "description": "ID of the credit account.",
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "The fingerprint the create compared.",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "invoice": {
+            "$ref": "#/components/schemas/PlannedTopupResponse",
+            "description": "The planned top-up."
+          },
+          "payer_id": {
+            "description": "ID of the payer, the invoice's recipient.",
+            "format": "uuid",
+            "title": "Payer Id",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/PlannedRequestResponse",
+            "description": "The `saveInvoice` request it would have sent."
+          }
+        },
+        "required": [
+          "account_id",
+          "payer_id",
+          "invoice",
+          "fingerprint",
+          "request"
+        ],
+        "title": "PlannedTopupDraftResponse",
+        "type": "object"
+      },
+      "PlannedTopupPositionResponse": {
+        "description": "One child's and subject's position of a planned top-up, its rate frozen; it carries no date.",
+        "properties": {
+          "amount_cents": {
+            "description": "The position's amount in cents: `minutes // 15 * (rate_cents_per_hour // 4)`.",
+            "title": "Amount Cents",
+            "type": "integer"
+          },
+          "description": {
+            "description": "The position's text: the prepayment, with the child's first name when the top-up holds several children.",
+            "title": "Description",
+            "type": "string"
+          },
+          "minutes": {
+            "description": "The minutes bought.",
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "part_name": {
+            "description": "The position's name: the sevDesk part's name for the subject, as sevDesk holds it now.",
+            "title": "Part Name",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "Hours as an exact decimal string (`3`, `1.25`): `minutes` / 60.",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "rate_cents_per_hour": {
+            "description": "The child's rate on the draft's Berlin day, frozen on the position, in cents per hour.",
+            "title": "Rate Cents Per Hour",
+            "type": "integer"
+          },
+          "rate_source": {
+            "$ref": "#/components/schemas/RateSource",
+            "description": "Where the rate comes from: `student` (the child's rate valid on the draft's Berlin day) or `default`."
+          },
+          "student_id": {
+            "description": "ID of the child.",
+            "format": "uuid",
+            "title": "Student Id",
+            "type": "string"
+          },
+          "subject": {
+            "description": "The subject's label as requested.",
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "student_id",
+          "subject",
+          "part_name",
+          "description",
+          "minutes",
+          "quantity",
+          "rate_cents_per_hour",
+          "rate_source",
+          "amount_cents"
+        ],
+        "title": "PlannedTopupPositionResponse",
+        "type": "object"
+      },
+      "PlannedTopupResponse": {
+        "description": "The top-up invoice a create would send, texts as sevDesk receives them.",
+        "properties": {
+          "delivery_from": {
+            "description": "The day of the draft, as `invoice_date`.",
+            "format": "date",
+            "title": "Delivery From",
+            "type": "string"
+          },
+          "delivery_until": {
+            "description": "Always `null`: a top-up has no delivery range.",
+            "title": "Delivery Until",
+            "type": "null"
+          },
+          "foot_text": {
+            "description": "The text below the positions: the payment request with due date and invoice number, as HTML.",
+            "title": "Foot Text",
+            "type": "string"
+          },
+          "head_text": {
+            "description": "The text above the positions, as HTML.",
+            "title": "Head Text",
+            "type": "string"
+          },
+          "header": {
+            "description": "The document title.",
+            "title": "Header",
+            "type": "string"
+          },
+          "invoice_date": {
+            "description": "The Berlin day of the preview: a create on another day plans another top-up.",
+            "format": "date",
+            "title": "Invoice Date",
+            "type": "string"
+          },
+          "positions": {
+            "description": "One per child and subject: by the child's first name, then the subject.",
+            "items": {
+              "$ref": "#/components/schemas/PlannedTopupPositionResponse"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "tax_text": {
+            "description": "The section 19 line sevDesk requires with tax rule 11.",
+            "title": "Tax Text",
+            "type": "string"
+          },
+          "time_to_pay_days": {
+            "description": "The payment term in days.",
+            "title": "Time To Pay Days",
+            "type": "integer"
+          },
+          "total_cents": {
+            "description": "The sum of the positions' amounts, in cents.",
+            "title": "Total Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "invoice_date",
+          "delivery_from",
+          "delivery_until",
+          "header",
+          "head_text",
+          "foot_text",
+          "tax_text",
+          "time_to_pay_days",
+          "positions",
+          "total_cents"
+        ],
+        "title": "PlannedTopupResponse",
+        "type": "object"
+      },
       "PreferredMeetingTool": {
         "enum": [
           "discord",
@@ -6302,6 +6565,224 @@
           "workers"
         ],
         "title": "SystemHealthCheckResponse",
+        "type": "object"
+      },
+      "TopupBlocker": {
+        "description": "What stops a top-up from being created; reported all at once, in this order.",
+        "enum": [
+          "no_sevdesk_contact",
+          "subject_without_part"
+        ],
+        "title": "TopupBlocker",
+        "type": "string"
+      },
+      "TopupCreateRequest": {
+        "description": "Body of `POST /prepaid-accounts/{account_id}/topups`: a preview's positions and its fingerprint.",
+        "properties": {
+          "fingerprint": {
+            "description": "The `fingerprint` of the preview of these positions: a top-up that would differ now is `preview_outdated`.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "positions": {
+            "$ref": "#/components/schemas/TopupPositions",
+            "description": "The positions of the preview, one per child and subject."
+          }
+        },
+        "required": [
+          "positions",
+          "fingerprint"
+        ],
+        "title": "TopupCreateRequest",
+        "type": "object"
+      },
+      "TopupPositionRequest": {
+        "description": "A top-up's position: a child of the credit account, a subject and the minutes bought.",
+        "properties": {
+          "minutes": {
+            "description": "The minutes bought: whole hours (a multiple of 60; 60 is \"1 x\"); quarter hours only in a remainder top-up,\nwhose total equals the account's minus exactly.",
+            "exclusiveMinimum": 0,
+            "maximum": 2147483640,
+            "multipleOf": 15,
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "student_id": {
+            "description": "ID of the child: one of the account read's `students`.",
+            "format": "uuid",
+            "title": "Student Id",
+            "type": "string"
+          },
+          "subject": {
+            "description": "A subject's label, as `GET /subjects` lists it (`Mathe`).",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "student_id",
+          "subject",
+          "minutes"
+        ],
+        "title": "TopupPositionRequest",
+        "type": "object"
+      },
+      "TopupPositions": {
+        "items": {
+          "$ref": "#/components/schemas/TopupPositionRequest"
+        },
+        "maxItems": 100,
+        "minItems": 1,
+        "type": "array"
+      },
+      "TopupPreviewPosition": {
+        "description": "A position of the preview as the create takes it back, with the child's name.",
+        "properties": {
+          "minutes": {
+            "description": "The minutes bought: whole hours (a multiple of 60; 60 is \"1 x\"); quarter hours only in a remainder top-up,\nwhose total equals the account's minus exactly.",
+            "exclusiveMinimum": 0,
+            "maximum": 2147483640,
+            "multipleOf": 15,
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "student_id": {
+            "description": "ID of the child: one of the account read's `students`.",
+            "format": "uuid",
+            "title": "Student Id",
+            "type": "string"
+          },
+          "student_name": {
+            "description": "The child's name as the CRM shows it.",
+            "title": "Student Name",
+            "type": "string"
+          },
+          "subject": {
+            "description": "A subject's label, as `GET /subjects` lists it (`Mathe`).",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "student_id",
+          "subject",
+          "minutes",
+          "student_name"
+        ],
+        "title": "TopupPreviewPosition",
+        "type": "object"
+      },
+      "TopupPreviewRequest": {
+        "description": "Body of `POST /prepaid-accounts/{account_id}/topups/preview`: the positions, or none for the proposal.",
+        "properties": {
+          "positions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TopupPositions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One per child and subject, at most 100; leave it out for the proposal: the positions of the last top-up in\nwhole hours, at today's rates."
+          }
+        },
+        "title": "TopupPreviewRequest",
+        "type": "object"
+      },
+      "TopupPreviewResponse": {
+        "description": "What a top-up would make: its positions, its sum beside the account's default top-up, and the planned invoice\nwith its fingerprint - or its blockers.",
+        "properties": {
+          "account_id": {
+            "description": "ID of the credit account.",
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "blockers": {
+            "description": "Every blocker, in this order: `no_sevdesk_contact` (the payer has no sevDesk contact), `subject_without_part`\n(no sevDesk part for a position's subject). Empty when the top-up can be created.",
+            "items": {
+              "$ref": "#/components/schemas/TopupBlocker"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "default_topup_cents": {
+            "description": "The account's default top-up, shown beside the sum; it is never applied.",
+            "title": "Default Topup Cents",
+            "type": "integer"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the create compares to refuse an outdated preview: it changes with the payer, its sevDesk contact, any\nrate, minutes, part name, text or the day, and with any top-up of the account stored since - so one preview\ncreates one top-up. `null` without an invoice.",
+            "title": "Fingerprint"
+          },
+          "invoice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlannedTopupResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The planned top-up; `null` without positions or while a blocker is reported."
+          },
+          "payer_id": {
+            "description": "ID of the account's payer, the invoice's recipient.",
+            "format": "uuid",
+            "title": "Payer Id",
+            "type": "string"
+          },
+          "payer_name": {
+            "description": "The payer's display name, as the CRM shows it.",
+            "title": "Payer Name",
+            "type": "string"
+          },
+          "positions": {
+            "description": "What a create sends back with the fingerprint: one per child and subject, by the child's first name, then the\nsubject. Empty for a proposal without a last top-up.",
+            "items": {
+              "$ref": "#/components/schemas/TopupPreviewPosition"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "proposed": {
+            "description": "`true` when the request named no positions: `positions` is the proposal - the children, subjects and\nminutes of the last top-up in whole hours, priced at today's rates; none without such a top-up.",
+            "title": "Proposed",
+            "type": "boolean"
+          },
+          "total_cents": {
+            "description": "The positions priced at today's rates, in cents; 0 without positions.",
+            "title": "Total Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "payer_id",
+          "payer_name",
+          "proposed",
+          "positions",
+          "total_cents",
+          "default_topup_cents",
+          "blockers",
+          "invoice",
+          "fingerprint"
+        ],
+        "title": "TopupPreviewResponse",
         "type": "object"
       },
       "TutorRole": {
@@ -11671,7 +12152,7 @@
     },
     "/api/v1/billing/invoices": {
       "get": {
-        "description": "List the invoices of one view, newest first: by invoice date, then by when they were stored, then by id, so\npaging is stable. Each carries its payer's name, its lesson count, and its display state and open amount as of\ntoday in Berlin; the view selects by that same display state, so a view, its count in `GET /invoices/summary` and\nits items agree. Only the invoices the knotum API created are listed. Calls no sevDesk.",
+        "description": "List the invoices of one view, newest first: by invoice date, then by when they were stored, then by id, so\npaging is stable. Each carries its kind, its payer's name, its lesson count - a top-up's minutes instead -, and its\ndisplay state and open amount as of today in Berlin; the view selects by that same display state, so a view, its\ncount in `GET /invoices/summary` and its items agree. Only the invoices the knotum API created are listed. Calls no\nsevDesk.",
         "operationId": "billing_list_invoices",
         "parameters": [
           {
@@ -11750,6 +12231,24 @@
               ],
               "description": "Only the invoices of this payer's party.",
               "title": "Payer Id"
+            }
+          },
+          {
+            "description": "Only the invoices of this kind: `lessons`, or `topup` - a credit account's top-ups.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/InvoiceKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the invoices of this kind: `lessons`, or `topup` - a credit account's top-ups.",
+              "title": "Kind"
             }
           }
         ],
@@ -12269,7 +12768,7 @@
     },
     "/api/v1/billing/invoices/{invoice_id}": {
       "get": {
-        "description": "One invoice as listed, with its positions - every charge by the lesson's start, voided ones included, each\nnaming its student - and a history derived from stored columns only: created, sent, partly paid, paid, overdue,\ncancelled or discarded. Calls no sevDesk.",
+        "description": "One invoice as listed, with its positions - every charge by the lesson's start, voided ones included, each naming\nits student; a top-up's positions per child and subject, in the order they were sent - and a history derived from\nstored columns only: created, sent, partly paid, paid, overdue, cancelled or discarded. Calls no sevDesk.",
         "operationId": "billing_get_invoice",
         "parameters": [
           {
@@ -16762,6 +17261,424 @@
           }
         ],
         "summary": "Get Prepaid Statement",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/prepaid-accounts/{account_id}/topups": {
+      "post": {
+        "description": "Create the sevDesk draft of a top-up with a preview's positions and fingerprint. The draft carries no credit:\nno balance changes until sevDesk issues it.\n\nThe preview is repeated: its errors answer as there, a blocker is `invoice_blocked`, and a top-up that would\ndiffer now - a rate, a part name, the payer's contact or the day changed, or a top-up of the account was stored\nsince, so a second create with one preview's fingerprint - is `preview_outdated`; none of them stores or sends\nanything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly once.\nThe answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum or number\nof positions differs or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a\nreconcile decides). In `dry_run` it answers `200` with the planned draft and stores nothing. The `Location` header\nof a `201` points to the invoice. A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a\nrefused configuration - no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a\ndatabase that is not local - `sevdesk_refused`.",
+        "operationId": "billing_create_topup",
+        "parameters": [
+          {
+            "description": "ID of the credit account.",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit account.",
+              "examples": [
+                "6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopupCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlannedTopupDraftResponse"
+                }
+              }
+            },
+            "description": "In `dry_run`: the draft it would have created; nothing stored, nothing sent."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceResponse"
+                }
+              }
+            },
+            "description": "The top-up invoice as stored: `created`, `failed` or `unknown`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_found": {
+                    "value": {
+                      "code": "prepaid_account_not_found",
+                      "detail": "Credit account not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Credit account not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
+                    }
+                  },
+                  "preview_outdated": {
+                    "value": {
+                      "code": "preview_outdated",
+                      "detail": "The invoice would differ from its preview: preview it again"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The credit account is closed / The invoice would differ from its preview: preview it again"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invoice_blocked": {
+                    "value": {
+                      "code": "invoice_blocked",
+                      "detail": "The lessons cannot be invoiced: their preview reports a blocker"
+                    }
+                  },
+                  "mixed_payers": {
+                    "value": {
+                      "code": "mixed_payers",
+                      "detail": "The lessons belong to more than one payer"
+                    }
+                  },
+                  "topup_amount_out_of_range": {
+                    "value": {
+                      "code": "topup_amount_out_of_range",
+                      "detail": "The top-up's amount is out of range: at least 1 cent, whole hours unless it pays the minus exactly"
+                    }
+                  },
+                  "validation_error": {
+                    "value": {
+                      "code": "validation_error",
+                      "detail": "Request validation failed",
+                      "errors": [
+                        {
+                          "loc": [
+                            "query",
+                            "limit"
+                          ],
+                          "message": "Input should be less than or equal to 100",
+                          "type": "less_than_equal"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The lessons belong to more than one payer / The top-up's amount is out of range: at least 1 cent, whole hours unless it pays the minus exactly / The lessons cannot be invoiced: their preview reports a blocker"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Create Topup",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/prepaid-accounts/{account_id}/topups/preview": {
+      "post": {
+        "description": "Preview a top-up invoice for the account: one position per child and subject - the subject's part, the minutes\nas hours, the child's rate valid today in Berlin, no date -, the sum beside the account's default top-up, the\ntexts and a fingerprint - or its blockers, with no invoice. Stores nothing and changes no balance.\n\nWithout `positions` it proposes the children, subjects and minutes of the last top-up in whole hours at today's\nrates (`proposed`) - a remainder top-up in quarter hours is skipped; without one, as before the account's first\ntop-up, it proposes none, with a total of 0, and no error. `minutes` are whole hours; quarter hours only when the\ntotal pays the account's minus exactly - else, or with a total below 1 cent,\n`topup_amount_out_of_range`. A child the account's payer does not pay for now - not among the account's `students`\n- is `mixed_payers`. A closed account takes no top-up: `prepaid_account_closed`. Only a top-up without a\nblocker reads sevDesk, for the parts' names: a read that fails is `sevdesk_unavailable`, a refused configuration\n`sevdesk_refused`.",
+        "operationId": "billing_preview_topup",
+        "parameters": [
+          {
+            "description": "ID of the credit account.",
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the credit account.",
+              "examples": [
+                "6f0b2d4e-8a1c-4e3f-9b5d-1c3e5a7b9d0f"
+              ],
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopupPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopupPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_not_found": {
+                    "value": {
+                      "code": "prepaid_account_not_found",
+                      "detail": "Credit account not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Credit account not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "prepaid_account_closed": {
+                    "value": {
+                      "code": "prepaid_account_closed",
+                      "detail": "The credit account is closed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The credit account is closed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "mixed_payers": {
+                    "value": {
+                      "code": "mixed_payers",
+                      "detail": "The lessons belong to more than one payer"
+                    }
+                  },
+                  "topup_amount_out_of_range": {
+                    "value": {
+                      "code": "topup_amount_out_of_range",
+                      "detail": "The top-up's amount is out of range: at least 1 cent, whole hours unless it pays the minus exactly"
+                    }
+                  },
+                  "validation_error": {
+                    "value": {
+                      "code": "validation_error",
+                      "detail": "Request validation failed",
+                      "errors": [
+                        {
+                          "loc": [
+                            "query",
+                            "limit"
+                          ],
+                          "message": "Input should be less than or equal to 100",
+                          "type": "less_than_equal"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The lessons belong to more than one payer / The top-up's amount is out of range: at least 1 cent, whole hours unless it pays the minus exactly"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "Preview Topup",
         "tags": [
           "billing"
         ]

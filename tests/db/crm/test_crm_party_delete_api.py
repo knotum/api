@@ -16,6 +16,7 @@ from app.core.db.models import (
     ContactInfo,
     DiscordAccount,
     Invoice,
+    InvoiceKind,
     InvoiceState,
     Lesson,
     LessonCharge,
@@ -37,6 +38,7 @@ from app.core.db.models import (
     Student,
     StudentSubject,
     Subject,
+    TopupPosition,
     Tutor,
     TutorSubject,
 )
@@ -47,12 +49,16 @@ pytestmark = pytest.mark.db
 START = datetime(2026, 11, 2, 15, tzinfo=UTC)
 # A charge needs its lesson and its invoice; they belong to another party, so only the charge names the one deleted.
 OTHER_PARTY_ID, OTHER_LESSON_ID, OTHER_INVOICE_ID = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+# A top-up position needs its top-up, and the top-up its credit account; they belong to the other party too.
+OTHER_ACCOUNT_ID, OTHER_TOPUP_ID = uuid.uuid4(), uuid.uuid4()
 
 
-def _invoice(invoice_id: uuid.UUID, payer_id: uuid.UUID) -> Invoice:
+def _invoice(invoice_id: uuid.UUID, payer_id: uuid.UUID, *, account_id: uuid.UUID | None = None) -> Invoice:
     return Invoice(
         id=invoice_id,
         payer_party_id=payer_id,
+        kind=InvoiceKind.LESSONS if account_id is None else InvoiceKind.TOPUP,
+        prepaid_account_id=account_id,
         state=InvoiceState.CREATED,
         sevdesk_contact_id="1",
         invoice_date=date(2026, 11, 3),
@@ -98,6 +104,16 @@ LINKS = {
     "payer_deferral": lambda party_id: PayerDeferral(
         payer_party_id=party_id, until=date(2026, 12, 24), principal_type="application", principal_id="operator"
     ),
+    "topup_position": lambda party_id: TopupPosition(
+        invoice_id=OTHER_TOPUP_ID,
+        student_party_id=party_id,
+        subject="Mathe",
+        part_name="Synthetic part",
+        minutes=60,
+        rate_cents_per_hour=3000,
+        amount_cents=3000,
+        description="Synthetic prepayment",
+    ),
 }
 # The rows a link needs before it can be written, each flushed in turn: nothing orders unrelated models.
 NEEDS = {
@@ -105,6 +121,11 @@ NEEDS = {
         Party(id=OTHER_PARTY_ID, type=PartyType.PERSON),
         Lesson(id=OTHER_LESSON_ID, student_party_id=OTHER_PARTY_ID, subject="Mathe", starts_at=START, minutes=60),
         _invoice(OTHER_INVOICE_ID, OTHER_PARTY_ID),
+    ],
+    "topup_position": lambda: [
+        Party(id=OTHER_PARTY_ID, type=PartyType.PERSON),
+        PrepaidAccount(id=OTHER_ACCOUNT_ID, payer_party_id=OTHER_PARTY_ID, opened_on=date(2026, 11, 1)),
+        _invoice(OTHER_TOPUP_ID, OTHER_PARTY_ID, account_id=OTHER_ACCOUNT_ID),
     ],
 }
 

@@ -7,6 +7,10 @@ billed in ``Europe/Berlin``, daylight saving included (money rule 9): a lesson's
 and its end is its start plus its minutes as an instant, read in Berlin. Three choices families see are the
 maintainer's (2026-12-21, billing spec), each in one place: the positions' order (``_billing_order``), a one-day
 delivery (``_delivery_range``) and the quantity's form (``money.QUARTER_HOUR_DIGITS``).
+
+A top-up (SFP-2a, decision T) is planned the same way from its requested positions - a child, a subject, the minutes -
+at each child's rate valid on the draft's Berlin day (``build_topup``), with a head text and a credit line of its own;
+its positions' order (``topup_order``) awaits the sign-off of the golden top-ups (#472).
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -121,12 +125,15 @@ class PlannedInvoice:
 
 
 def resolve_rate(lesson: BillableLesson, rates: Iterable[StudentRate], default_cents_per_hour: int) -> ResolvedRate:
-    """The lesson's own rate, else its student's rate with the latest ``valid_from`` on or before the lesson's Berlin
-    day, else the default (decision E)."""
+    """The lesson's own rate, else its student's rate on the lesson's Berlin day (``rate_on``) (decision E)."""
     if lesson.rate_cents_per_hour is not None:
         return ResolvedRate(lesson.rate_cents_per_hour, RateSource.LESSON)
-    day = berlin_day(lesson.starts_at)
-    valid = [rate for rate in rates if rate.student_id == lesson.student_id and rate.valid_from <= day]
+    return rate_on(lesson.student_id, berlin_day(lesson.starts_at), rates, default_cents_per_hour)
+
+
+def rate_on(student_id: UUID, day: date, rates: Iterable[StudentRate], default_cents_per_hour: int) -> ResolvedRate:
+    """The student's rate with the latest ``valid_from`` on or before ``day``, else the default (decision E)."""
+    valid = [rate for rate in rates if rate.student_id == student_id and rate.valid_from <= day]
     if valid:
         return ResolvedRate(max(valid, key=lambda rate: rate.valid_from).cents_per_hour, RateSource.STUDENT)
     return ResolvedRate(default_cents_per_hour, RateSource.DEFAULT)
@@ -219,6 +226,126 @@ def build_invoice(
         time_to_pay_days=TIME_TO_PAY_DAYS,
         positions=tuple(positions),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class TopupRequest:
+    """A top-up's position as requested, or as ``billing.topup_position`` stores it: a child, a subject's label of
+    ``SEVDESK__PART_IDS`` and the minutes bought."""
+
+    student_id: UUID
+    subject: str
+    minutes: int
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedTopupPosition:
+    """One child's and subject's position of a top-up (decision T): no lesson and no date; the rate frozen on it."""
+
+    student_id: UUID
+    subject: str
+    part_id: int
+    part_name: str
+    description: str
+    minutes: int
+    quantity: str
+    rate_cents_per_hour: int
+    rate_source: RateSource
+    amount_cents: int
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedTopup:
+    """The top-up invoice a preview shows and a create sends, texts as sevDesk receives them; its delivery date is the
+    day of the draft (Q15), with no range."""
+
+    invoice_date: date
+    delivery_from: date
+    delivery_until: None
+    header: str
+    head_text: str
+    foot_text: str
+    tax_text: str
+    time_to_pay_days: int
+    positions: tuple[PlannedTopupPosition, ...]
+
+    @property
+    def total_cents(self) -> int:
+        return sum(position.amount_cents for position in self.positions)
+
+
+def topup_price(position: TopupRequest, rates: Iterable[StudentRate], default_cents_per_hour: int, day: date) -> Price:
+    """A top-up position's price: ``amount_cents`` over the child's rate on the draft's Berlin day ``day``. A top-up
+    bills no lesson, so no lesson's own rate applies."""
+    return price_at(rate_on(position.student_id, day, rates, default_cents_per_hour), position.minutes)
+
+
+def topup_order(position: TopupRequest, first_names: Mapping[UUID, str]) -> tuple[str, str, str]:
+    """By the child's first name, then the subject's label (it awaits #472's sign-off): the request's order and
+    the stored rows' alike, so a proposal comes back in the order its top-up was sent. The student id only orders two
+    children with one first name."""
+    return first_names[position.student_id], position.subject, str(position.student_id)
+
+
+def build_topup(
+    positions: Sequence[TopupRequest],
+    *,
+    rates: Iterable[StudentRate],
+    default_cents_per_hour: int,
+    first_names: Mapping[UUID, str],
+    parts: Mapping[str, Part],
+    as_of: datetime,
+) -> PlannedTopup:
+    """The top-up for ``positions``, one per child and subject, each priced at its child's rate on the Berlin day of
+    ``as_of`` (``topup_price``).
+
+    ``first_names`` holds each child's CRM first name, whole; a description names the child only when the top-up holds
+    several children. A subject without a part is refused here as by the preview's blocker; whether the minutes and
+    the total are allowed is the service's check (``topups.py``)."""
+    if not positions:
+        raise ValueError("a top-up needs a position")
+    if any(position.subject not in parts for position in positions):
+        raise ValueError("a position's subject has no sevDesk part (PD4)")
+
+    rates = tuple(rates)
+    day = berlin_day(as_of)
+    several_children = len({position.student_id for position in positions}) > 1
+    planned = []
+    for position in sorted(positions, key=lambda position: topup_order(position, first_names)):
+        priced = topup_price(position, rates, default_cents_per_hour, day)
+        part = parts[position.subject]
+        planned.append(
+            PlannedTopupPosition(
+                student_id=position.student_id,
+                subject=position.subject,
+                part_id=part.id,
+                part_name=part.name,
+                description=topup_description(first_names[position.student_id] if several_children else None),
+                minutes=position.minutes,
+                quantity=quantity(position.minutes),
+                rate_cents_per_hour=priced.rate.cents_per_hour,
+                rate_source=priced.rate.source,
+                amount_cents=priced.amount_cents,
+            )
+        )
+    return PlannedTopup(
+        invoice_date=day,
+        delivery_from=day,
+        delivery_until=None,
+        header=texts.DOCUMENT_TITLE,
+        head_text=texts.for_sevdesk(texts.TOPUP_HEAD_TEXT),
+        foot_text=texts.for_sevdesk(texts.topup_foot_text()),
+        tax_text=texts.TAX_TEXT,
+        time_to_pay_days=TIME_TO_PAY_DAYS,
+        positions=tuple(planned),
+    )
+
+
+def topup_description(first_name: str | None = None) -> str:
+    """``TOPUP_POSITION_DESCRIPTION``, ``TOPUP_POSITION_DESCRIPTION_WITH_NAME`` with a first name (M4)."""
+    if first_name is None:
+        return texts.TOPUP_POSITION_DESCRIPTION
+    return _fill(texts.TOPUP_POSITION_DESCRIPTION_WITH_NAME, [("<Vorname>", first_name)])
 
 
 def _billing_order(lesson: BillableLesson, first_name: str | None) -> tuple[datetime, str, str]:

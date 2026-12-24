@@ -179,6 +179,12 @@ PREPAID_ACCOUNT_NOT_SETTLED: Error = (
     "prepaid_account_not_settled",
     "A credit account closes only at balance 0",
 )
+TOPUP_AMOUNT_OUT_OF_RANGE: Error = (
+    billing.TopupAmountOutOfRangeError(INTERNAL),
+    422,
+    "topup_amount_out_of_range",
+    "The top-up's amount is out of range: at least 1 cent, whole hours unless it pays the minus exactly",
+)
 UNKNOWN_STUDENT: Error = (billing.UnknownStudentError(INTERNAL), 422, "unknown_student", "Unknown student")
 NOT_QUARTER_HOUR: Error = (
     billing.RateNotQuarterHourError(INTERNAL),
@@ -729,6 +735,39 @@ ROUTES: dict[tuple[str, str], Route] = {
         ),
         PREPAID_ACCOUNT_NOT_SETTLED,
     ),
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/topups/preview"): _billing(
+        "topups.preview_topup",
+        PREPAID_ACCOUNT_NOT_FOUND,
+        PREPAID_ACCOUNT_CLOSED,
+        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", "The lessons belong to more than one payer"),
+        TOPUP_AMOUNT_OUT_OF_RANGE,
+        SEVDESK_UNAVAILABLE,
+        SEVDESK_REFUSED,
+        scope=Scope.BILLING_READ,
+        json={},
+    ),
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/topups"): _billing(
+        "topups.create_topup",
+        PREPAID_ACCOUNT_NOT_FOUND,
+        PREPAID_ACCOUNT_CLOSED,
+        (billing.MixedPayersError(INTERNAL), 422, "mixed_payers", "The lessons belong to more than one payer"),
+        TOPUP_AMOUNT_OUT_OF_RANGE,
+        (
+            billing.InvoiceBlockedError(INTERNAL),
+            422,
+            "invoice_blocked",
+            "The lessons cannot be invoiced: their preview reports a blocker",
+        ),
+        (
+            billing.PreviewOutdatedError(INTERNAL),
+            409,
+            "preview_outdated",
+            "The invoice would differ from its preview: preview it again",
+        ),
+        SEVDESK_UNAVAILABLE,
+        SEVDESK_REFUSED,
+        json={"positions": [{"student_id": ID, "subject": "Mathe", "minutes": 60}], "fingerprint": "0" * 64},
+    ),
     ("POST", "/api/v1/billing/calendar/aliases"): _billing(
         "calendar_aliases.create_alias",
         UNKNOWN_STUDENT,
@@ -777,10 +816,11 @@ SCOPE_EXCEPTIONS: dict[tuple[str, str], Scope] = {
     ("POST", "/api/v1/billing/lessons/{lesson_id}/cancellation/preview"): Scope.BILLING_READ,
     ("POST", "/api/v1/billing/invoices/preview"): Scope.BILLING_READ,
     ("POST", "/api/v1/billing/lessons/quote"): Scope.BILLING_READ,
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/topups/preview"): Scope.BILLING_READ,
 }
 """Routes of a domain that demand another scope than its rule, each on purpose: the payment-request lookup is knotum
 Site's application grant, which neither `billing:read` nor `billing:write` stands in for (billing spec, decision X);
-a preview or a quote is a `POST` that stores nothing, so it reads (SF2-5, SF5-4, SF5-5)."""
+a preview or a quote is a `POST` that stores nothing, so it reads (SF2-5, SF5-4, SF5-5, SFP-2a)."""
 
 HIDDEN = {("POST", "/graph/notifications"), ("POST", "/graph/lifecycle")}
 """Microsoft Graph's webhooks: out of `openapi.json` on purpose (CAL-13, `test_graph_notifications.py`)."""
@@ -871,6 +911,10 @@ REFUSED_BODIES: dict[tuple[str, str], dict[str, Any]] = {
     ("PATCH", "/api/v1/billing/prepaid-accounts/{account_id}"): {"default_topup_cents": None},
     ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/entries"): {"amount_cents": 0, "note": "Synthetic"},
     ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/entries/{entry_id}/void"): {"reason": "  "},
+    ("POST", "/api/v1/billing/prepaid-accounts/{account_id}/topups"): {
+        "positions": [{"student_id": ID, "subject": "Mathe", "minutes": 60}] * 2,
+        "fingerprint": "0" * 64,
+    },
     ("POST", "/api/v1/billing/invoices"): {"lesson_ids": [ID], "fingerprint": "0" * 63},
     ("POST", "/api/v1/billing/lessons/quote"): {
         "student_id": ID,

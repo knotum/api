@@ -21,6 +21,7 @@ from .billing import (
     CancellationKind,
     CancellationReason,
     Invoice,
+    InvoiceKind,
     InvoiceState,
     Lesson,
     LessonCharge,
@@ -35,6 +36,7 @@ from .billing import (
     SyncFailure,
     SyncSource,
     SyncState,
+    TopupPosition,
 )
 from .calendar import Mailbox
 from .core import (
@@ -91,6 +93,7 @@ __all__ = [
     "CancellationKind",
     "CancellationReason",
     "Invoice",
+    "InvoiceKind",
     "InvoiceState",
     "LessonCharge",
     "RateSource",
@@ -103,6 +106,7 @@ __all__ = [
     "SyncFailure",
     "SyncSource",
     "SyncState",
+    "TopupPosition",
     "Mailbox",
     "ClockodoCustomer",
     "ClockodoProject",

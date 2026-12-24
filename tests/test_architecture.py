@@ -369,6 +369,7 @@ def test_the_contact_link_lookup_covers_every_unique_key_of_its_table():
         "app/services/billing/invoice_create.py",
         "app/services/billing/invoice_actions.py",
         "app/services/billing/payment_state.py",
+        "app/services/billing/topups.py",
     ],
 )
 def test_a_money_module_holds_no_float(path: str):
@@ -392,9 +393,9 @@ def test_a_money_module_holds_no_float(path: str):
     assert found == []
 
 
-OWN_SESSIONS = {"app/api/v1/billing/invoices.py": {"create_invoice"}}
-"""The billing endpoints whose service opens its own sessions: the create commits its pending row before the sevDesk
-call and stores the outcome after it (billing spec, SF6-1)."""
+OWN_SESSIONS = {"app/api/v1/billing/invoices.py": {"create_invoice"}, "app/api/v1/billing/prepaid.py": {"create_topup"}}
+"""The billing endpoints whose service opens its own sessions: the create - of a top-up too - commits its pending row
+before the sevDesk call and stores the outcome after it (billing spec, SF6-1, SFP-2a)."""
 DATABASE_NAMES = {"BillingDatabase", "Database", "get_database"}
 
 

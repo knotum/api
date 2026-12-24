@@ -330,6 +330,7 @@ billing.cancellation_reason = ('emergency', 'school', 'other')
 billing.invoice_state = ('pending', 'created', 'failed', 'unknown', 'issued', 'cancelled', 'discarded')
 billing.rate_source = ('default', 'student', 'lesson')
 billing.prepaid_entry_kind = ('topup', 'adjustment')
+billing.invoice_kind = ('lessons', 'topup')
 
 -- billing.rate  (a student's own rate from a day on)
 id UUID PRIMARY KEY DEFAULT uuid4
@@ -415,6 +416,8 @@ created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 -- billing.invoice  (an invoice of one payer, as created in sevDesk)
 id UUID PRIMARY KEY DEFAULT uuid4
 payer_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT
+kind invoice_kind NOT NULL DEFAULT 'lessons'  -- a top-up bills no lesson: its positions are billing.topup_position
+prepaid_account_id UUID NULL REFERENCES billing.prepaid_account(id)  -- the credit account a top-up adds credit to
 state invoice_state NOT NULL
 sevdesk_contact_id TEXT NOT NULL          -- the payer's contact, frozen at the create
 invoice_date DATE NOT NULL
@@ -441,8 +444,10 @@ refresh_attempted_at TIMESTAMPTZ NULL     -- the last refresh's attempt, whateve
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 CHECK (num_nonnulls(sevdesk_paid_cents, sevdesk_gross_cents, due_on) IN (0, 3))  -- ck_invoice_payment_read: a
                                           --   refresh stores the payment state whole or not at all (PD7)
+CHECK ((kind = 'topup') = (prepaid_account_id IS NOT NULL))  -- ck_invoice_topup_account: exactly a top-up names one
 UNIQUE (sevdesk_invoice_id)               -- uq_invoice_sevdesk_invoice_id
 INDEX (payer_party_id)                    -- ix_invoice_payer_party_id
+INDEX (prepaid_account_id)                -- ix_invoice_prepaid_account_id: an account's top-ups, the last for a proposal
 
 -- billing.lesson_charge  (the frozen price of one lesson: an invoice position or a debit on a credit account; never
 --                         deleted, voided instead)
@@ -497,6 +502,20 @@ void_reason TEXT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 UNIQUE (invoice_id) WHERE voided_at IS NULL  -- uq_prepaid_entry_invoice_active: one active credit per top-up
 INDEX (prepaid_account_id)                -- ix_prepaid_entry_prepaid_account_id
+
+-- billing.topup_position  (a top-up's position as sent, one per child and subject; never changed or deleted)
+id UUID PRIMARY KEY DEFAULT uuid4
+invoice_id UUID NOT NULL REFERENCES billing.invoice(id) ON DELETE RESTRICT
+student_party_id UUID NOT NULL REFERENCES core.party(id) ON DELETE RESTRICT  -- the child the credit is bought for
+subject TEXT NOT NULL                     -- the subject's label as requested: the next proposal's
+part_name TEXT NOT NULL                   -- the position's name as sent
+minutes INTEGER NOT NULL CHECK (minutes > 0 AND minutes % 15 = 0)  -- ck_topup_position_quarter_hour_minutes
+rate_cents_per_hour INTEGER NOT NULL      -- ck_topup_position_quarter_hour_cents: >= 0 AND % 4 = 0; frozen
+amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)  -- ck_topup_position_amount_cents
+description TEXT NOT NULL                 -- the position's text as sent
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+INDEX (invoice_id)                        -- ix_topup_position_invoice_id
+INDEX (student_party_id)                  -- ix_topup_position_student_party_id
 ```
 
 `lesson.payer_party_id` is the CRM's payer at the moment the lesson became billable, so a later change of `pays_for`

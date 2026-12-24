@@ -31,8 +31,8 @@ class LessonChargedError(ConflictError):
 
 class PrepaidAccountClosedError(ConflictError):
     """The write would change what a closed credit account holds: an edit of a lesson charged on it that would void,
-    rebook or re-rate the charge. An account closes at balance 0 and stays there (billing spec, "Credit accounts",
-    decision S). Nothing was changed."""
+    rebook or re-rate the charge, an adjustment or the void of one, a top-up - at its preview already. An account closes
+    at balance 0 and stays there (billing spec, "Credit accounts", decision S). Nothing was changed."""
 
     message = "The credit account is closed"
 
@@ -137,7 +137,8 @@ class CalendarUnavailableError(UpstreamError):
 
 class MixedPayersError(DomainValidationError):
     """The lessons named for one invoice have more than one stored payer (billing spec, decision C): an invoice is
-    one payer's. The message names no party."""
+    one payer's. A top-up's child for whom the CRM does not resolve the account's payer now - another payer's, one with
+    a second payer, a person without the student role - answers it too (SFP-2a). The message names no party."""
 
     message = "The lessons belong to more than one payer"
 
@@ -210,6 +211,14 @@ class PrepaidEntryNotVoidableError(DomainValidationError):
     (``mark-cancelled``), a lesson's charge follows its lesson (billing spec, "Credit accounts")."""
 
     message = "Only an adjustment can be voided here"
+
+
+class TopupAmountOutOfRangeError(DomainValidationError):
+    """A top-up whose total is below 1 cent - there is no upper bound (M28) beyond what the columns hold - or whose
+    positions leave the whole hour outside a remainder top-up, whose total equals the account's minus exactly (M6).
+    Nothing was stored or sent. The message names no sum."""
+
+    message = "The top-up's amount is out of range: at least 1 cent, whole hours unless it pays the minus exactly"
 
 
 class InvoiceNotFoundError(NotFoundError):
