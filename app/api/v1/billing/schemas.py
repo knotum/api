@@ -11,6 +11,7 @@ from typing import Annotated, Literal, Self
 from pydantic import MISSING, AfterValidator, AwareDatetime, Field, StringConstraints, model_validator
 
 from app.api.v1.common import ApiModel
+from app.api.v1.common.pagination import MAX_PAGE_LIMIT
 from app.core.db.models import (
     CalendarAlias,
     CancellationChannel,
@@ -20,16 +21,19 @@ from app.core.db.models import (
     LessonStatus,
     ManualPayer,
     Rate,
+    RateSource,
     SevdeskContact,
     SyncFailure,
     SyncSource,
 )
+from app.services.billing.builder import PlannedInvoice, PlannedPosition
 from app.services.billing.calendar import ImportCounts, ListedEvent
 from app.services.billing.calendar_rules import NoLessonReason, is_on_the_minute, normalize_name
 from app.services.billing.invoices import BillableLesson, LessonRoute
 from app.services.billing.lessons import CalendarState, LessonRead, Notice, minutes_before, suggestion
 from app.services.billing.payers import StudentPayer
 from app.services.billing.payment_requests import PaymentRequestState, PaymentState, PayPalPermission
+from app.services.billing.preview import Finding, InvoicePreview, PreviewBlocker, PreviewWarning
 from app.services.billing.sync_state import SyncStatus
 from app.services.crm.inputs import require_storable_text
 
@@ -750,4 +754,160 @@ class SyncStatusResponse(ApiModel):
                 failure=invoices.failure,
                 counts=None if invoices.counts is None else dict(invoices.counts),
             ),
+        )
+
+
+def _distinct(ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    if len(set(ids)) != len(ids):
+        raise ValueError("Value must name each lesson once")
+    return ids
+
+
+class InvoicePreviewRequest(ApiModel):
+    """Body of `POST /invoices/preview`: the lessons of one payer for one invoice - a block's `lesson_ids`, or some
+    of them."""
+
+    lesson_ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=MAX_PAGE_LIMIT), AfterValidator(_distinct)]
+    """IDs of the lessons, each once, at most 100."""
+
+
+class PreviewBlockerItem(ApiModel):
+    """A blocker of the closed list, with the lessons it concerns."""
+
+    code: PreviewBlocker
+    """`lesson_not_open` (not billable, or charged already), `lesson_not_ended`, `payer_ambiguous` (the student has
+    several payers in the CRM), `payer_missing` (billable without a stored payer: `resolve-payer`),
+    `no_sevdesk_contact`, `manual_payer` (billed by hand), `prepaid_payer` (a credit account's lesson; from SFP-1a) or
+    `subject_without_part` (no sevDesk part for the subject)."""
+    lesson_ids: list[uuid.UUID]
+    """IDs of the lessons of the selection it concerns, by start."""
+
+    @classmethod
+    def from_model(cls, finding: Finding[PreviewBlocker]) -> Self:
+        return cls(code=finding.code, lesson_ids=list(finding.lesson_ids))
+
+
+class PreviewWarningItem(ApiModel):
+    """A warning of the closed list, with the lessons it concerns; it blocks nothing."""
+
+    code: PreviewWarning
+    """`payer_changed`: the payer stored on the lesson is not the one the CRM resolves now. Creating keeps the stored
+    payer; `POST /lessons/{lesson_id}/resolve-payer` takes the CRM's, and a new preview shows it."""
+    lesson_ids: list[uuid.UUID]
+    """IDs of the lessons of the selection it concerns, by start."""
+
+    @classmethod
+    def from_model(cls, finding: Finding[PreviewWarning]) -> Self:
+        return cls(code=finding.code, lesson_ids=list(finding.lesson_ids))
+
+
+class PlannedPositionResponse(ApiModel):
+    """One lesson's position as it would be sent, its rate frozen."""
+
+    lesson_id: uuid.UUID
+    """ID of the lesson."""
+    student_id: uuid.UUID
+    """ID of the lesson's student."""
+    part_name: str
+    """The position's name: the sevDesk part's name for the subject, as sevDesk holds it now."""
+    description: str
+    """The position's text: the lesson's Berlin day and time, with the child's first name when the invoice holds
+    several children."""
+    minutes: int
+    """The billed duration."""
+    quantity: str
+    """Hours as an exact decimal string (`1`, `0.75`, `1.5`): `minutes` / 60."""
+    rate_cents_per_hour: int
+    """The rate frozen on the position, in cents per hour."""
+    rate_source: RateSource
+    """Where the rate comes from: `lesson` (its own rate), `student` (the student's rate valid on the lesson's Berlin
+    day) or `default`."""
+    amount_cents: int
+    """The position's amount in cents: `minutes // 15 * (rate_cents_per_hour // 4)`."""
+
+    @classmethod
+    def from_model(cls, position: PlannedPosition) -> Self:
+        return cls(
+            lesson_id=position.lesson_id,
+            student_id=position.student_id,
+            part_name=position.part_name,
+            description=position.description,
+            minutes=position.minutes,
+            quantity=position.quantity,
+            rate_cents_per_hour=position.rate_cents_per_hour,
+            rate_source=RateSource(position.rate_source.value),
+            amount_cents=position.amount_cents,
+        )
+
+
+class PlannedInvoiceResponse(ApiModel):
+    """The invoice a create would send, texts as sevDesk receives them: sevDesk fills its `[%...%]` placeholders
+    when it renders."""
+
+    invoice_date: date
+    """The Berlin day of the preview: a create on another day plans another invoice."""
+    delivery_from: date
+    """The first lesson's Berlin day."""
+    delivery_until: date | None
+    """The last lesson's Berlin day; `null` when every lesson falls on `delivery_from`."""
+    header: str
+    """The document title."""
+    head_text: str
+    """The text above the positions: the salutation and the thanks, as HTML."""
+    foot_text: str
+    """The text below the positions: the payment request with due date and invoice number, as HTML."""
+    tax_text: str
+    """The section 19 line sevDesk requires with tax rule 11."""
+    time_to_pay_days: int
+    """The payment term in days."""
+    positions: list[PlannedPositionResponse]
+    """One per lesson, by start."""
+    total_cents: int
+    """The sum of the positions' amounts, in cents."""
+
+    @classmethod
+    def from_model(cls, invoice: PlannedInvoice) -> Self:
+        return cls(
+            invoice_date=invoice.invoice_date,
+            delivery_from=invoice.delivery_from,
+            delivery_until=invoice.delivery_until,
+            header=invoice.header,
+            head_text=invoice.head_text,
+            foot_text=invoice.foot_text,
+            tax_text=invoice.tax_text,
+            time_to_pay_days=invoice.time_to_pay_days,
+            positions=[PlannedPositionResponse.from_model(position) for position in invoice.positions],
+            total_cents=invoice.total_cents,
+        )
+
+
+class InvoicePreviewResponse(ApiModel):
+    """What the selection would make: the planned invoice and its fingerprint, or every blocker at once."""
+
+    lesson_ids: list[uuid.UUID]
+    """IDs of the selection, by start: what a create sends with the fingerprint."""
+    payer_id: uuid.UUID | None
+    """ID of the lessons' stored payer, the invoice's recipient; `null` when no lesson has one."""
+    payer_name: str | None
+    """The payer's display name, as the CRM shows it; `null` without a payer."""
+    blockers: list[PreviewBlockerItem]
+    """Every blocker, in the order of the closed list; empty when the invoice can be created."""
+    warnings: list[PreviewWarningItem]
+    """Every warning; a warning blocks nothing."""
+    invoice: PlannedInvoiceResponse | None
+    """The planned invoice; `null` while a blocker is reported."""
+    fingerprint: str | None
+    """What the create compares to refuse an outdated preview: it changes with the payer, its sevDesk contact, any
+    rate, duration, part name, text or date of the invoice. `null` while a blocker is reported."""
+
+    @classmethod
+    def from_model(cls, preview: InvoicePreview) -> Self:
+        return cls(
+            lesson_ids=list(preview.lesson_ids),
+            payer_id=preview.payer_id,
+            payer_name=preview.payer_name,
+            blockers=[PreviewBlockerItem.from_model(finding) for finding in preview.blockers],
+            warnings=[PreviewWarningItem.from_model(finding) for finding in preview.warnings],
+            invoice=PlannedInvoiceResponse.from_model(preview.invoice) if preview.invoice is not None else None,
+            fingerprint=preview.fingerprint,
         )

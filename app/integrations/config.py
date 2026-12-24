@@ -2,7 +2,7 @@ from enum import StrEnum
 from typing import Annotated
 
 from knotum_core.config import CoreSettings
-from pydantic import BeforeValidator
+from pydantic import AfterValidator, BeforeValidator
 from pydantic_core import PydanticUseDefault
 
 
@@ -13,6 +13,10 @@ class IntegrationMode(StrEnum):
     """Reads go out, writes do not: a write returns the request it would have sent."""
     LIVE = "live"
     """Reads and writes go out."""
+    FAKE = "fake"
+    """sevDesk only: nothing goes out - the billing services get the in-process fake client instead of the real one
+    (``app/integrations/sevdesk/fake.py``), with synthetic data; refused with a ``live`` account and by every other
+    integration's settings, and the transport refuses to open in it."""
 
 
 class IntegrationAccount(StrEnum):
@@ -32,6 +36,16 @@ def _default_if_empty(value: object) -> object:
 
 EmptyIsDefault = BeforeValidator(_default_if_empty)
 """An empty variable (``SEVDESK__HOUR_UNIT_ID=``, as ``.env.example`` lists it) means unset: the default applies."""
+
+
+def _not_fake(mode: IntegrationMode) -> IntegrationMode:
+    if mode is IntegrationMode.FAKE:
+        raise ValueError("fake is a mode of sevDesk only")
+    return mode
+
+
+type RealMode = Annotated[IntegrationMode, EmptyIsDefault, AfterValidator(_not_fake)]
+"""The mode of an integration without a fake client: ``dry_run`` or ``live``."""
 
 
 class IntegrationSettings(CoreSettings):

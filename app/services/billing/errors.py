@@ -123,3 +123,10 @@ class CalendarUnavailableError(UpstreamError):
     The instance message names the integration error's class, never a name, a title or a mailbox."""
 
     message = "The lesson calendar could not be read"
+
+
+class MixedPayersError(DomainValidationError):
+    """The lessons named for one invoice have more than one stored payer (billing spec, decision C): an invoice is
+    one payer's. The message names no party."""
+
+    message = "The lessons belong to more than one payer"
