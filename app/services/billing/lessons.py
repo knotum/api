@@ -187,8 +187,9 @@ async def quote_lesson(
     rules (``_changed``, ``_reprices``, ``_resolves_payer``, ``price_after_edit``): ``UNSET`` keeps the stored own rate,
     ``None`` clears it, and a lesson charged to a credit account keeps its frozen rate unless the change re-prices it.
     An unknown lesson is ``LessonNotFoundError``; a change the write would refuse is refused alike, by a charge on an
-    invoice (``LessonChargedError``) or on a closed account (``PrepaidAccountClosedError``). One exception: a start at
-    which the student already has a lesson is quoted, and only the write is ``LessonAlreadyExistsError``.
+    invoice (``LessonChargedError``) or on a closed account (``PrepaidAccountClosedError``). Two exceptions are
+    quoted, and only the write refuses them: a start at which the student already has a lesson
+    (``LessonAlreadyExistsError``) and a ``held`` lesson moved ahead (``LessonNotStartedError``; ``holdable``).
 
     A party that is no student is ``UnknownStudentError``, an own rate off rule G ``RateNotQuarterHourError`` - as
     for ``create_lesson``."""

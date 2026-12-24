@@ -150,7 +150,7 @@ class MixedPayersError(DomainValidationError):
     one payer's. A top-up's child for whom the CRM does not resolve the account's payer now - another payer's, one with
     a second payer, a person without the student role - answers it too (SFP-2a). The message names no party."""
 
-    message = "The lessons belong to more than one payer"
+    message = "The lessons or positions do not all belong to the payer billed"
 
 
 class DeferralNotAfterTodayError(DomainValidationError):

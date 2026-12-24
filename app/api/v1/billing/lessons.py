@@ -203,8 +203,9 @@ async def quote_lesson(request: LessonQuoteRequest, session: DBSession, settings
     lesson charged to a credit account keeps the charge's rate for new minutes and takes the rate valid now for a new
     student, day or own rate. A change the `PATCH` would refuse is refused alike: `lesson_charged` for a lesson charged
     on an invoice, `prepaid_account_closed` for one charged on a closed credit account; without a change such a lesson
-    answers the price frozen on its charge. Only `lesson_already_exists` is the `PATCH`'s alone: a start at which the
-    student already has a lesson is quoted."""
+    answers the price frozen on its charge. Two refusals are the `PATCH`'s alone, and the quote answers a price: a start
+    at which the student already has a lesson (`lesson_already_exists`), and a `held` lesson that starts more than 30
+    minutes ahead (`lesson_not_started`), which `holdable` `false` shows."""
     quote = await lessons_service.quote_lesson(
         session,
         default_cents_per_hour=settings.default_rate_cents_per_hour,

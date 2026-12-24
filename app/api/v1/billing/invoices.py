@@ -240,7 +240,8 @@ async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: 
     invoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice
     names. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;
     none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is,
-    and the answer lists them as `candidates` to compare in sevDesk.
+    and the answer lists them as `candidates` to compare in sevDesk. An invoice written by hand for the contact in the
+    meantime is a candidate too and may keep this one undecided: reconcile first, then write by hand.
     A `pending` invoice stored less than three minutes ago (its create may still be running) and an `unknown` one stored
     less than 15 minutes ago (sevDesk may still be saving its draft) are `invoice_reconcile_too_early`: try later. Any
     other state is `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`
@@ -263,13 +264,14 @@ async def refresh_invoice(
     successful read clears the flag. A refresh never changes a lesson's charge, and the scheduled refresh does exactly
     the same once a day.
 
-    A top-up sevDesk reports issued gets its credit: one entry on its account with sevDesk's gross sum and invoice
-    date, posted once - a second refresh posts nothing. Its `drift` stays `false`, whatever its positions:
-    `sevdesk_amount_differs` shows when sevDesk's sum and the credit differ later, or when its account closed before
-    the issue and it got none. An invoice without a sevDesk draft is `invoice_state`; a sevDesk read that fails is
-    `sevdesk_unavailable` and stores nothing, and so is an issued invoice's read that lacks the invoice date, the gross
-    sum or the paid amount, or reports a paid amount below 0 or a payment term that is no whole number of days; a
-    draft's such read stores no payment state and answers as usual."""
+    The refresh that first reads a top-up issued posts its credit: one entry on its account with sevDesk's gross sum and
+    invoice date. A later refresh posts nothing. No credit is posted for a sum of 0 or below, for a top-up sevDesk
+    reports cancelled (status 1000 with nothing paid) or on a closed account. An issued top-up's `drift` stays `false`,
+    whatever its positions: `sevdesk_amount_differs` shows when sevDesk's sum and the credit differ or a credit is
+    missing. An invoice without a sevDesk draft is `invoice_state`; a sevDesk read that fails is `sevdesk_unavailable`
+    and stores nothing, and so is an issued invoice's read that lacks the invoice date, the gross sum or the paid
+    amount, or reports a paid amount below 0 or a payment term that is no whole number of days; a draft's such read
+    stores no payment state and answers as usual."""
     refreshed = await actions_service.refresh_invoice(
         session,
         sevdesk,
@@ -339,10 +341,11 @@ async def accept_sevdesk_amount(
     nothing. Afterwards the top-up carries neither `drift` nor `sevdesk_amount_differs` and leaves `attention`. Two
     calls at once leave one active credit. Only reads sevDesk: up to three requests.
 
-    An invoice that is no issued top-up, or one sevDesk does not know or no longer reports issued, is `invoice_state`,
-    and so is a sum of 0 or below; a closed account, which stays at balance 0, is `prepaid_account_closed`; a read
-    that fails or does not parse is `sevdesk_unavailable`, a refused configuration `sevdesk_refused`. Each changes
-    nothing."""
+    An invoice that is no issued top-up, or one sevDesk does not know, reports cancelled (settle it with
+    `mark-cancelled`) or no longer reports issued, is `invoice_state`, and so is a sum of 0 or below, and a read that
+    another one stored meanwhile contradicts: refresh and try again. A closed account, which stays at balance 0, is
+    `prepaid_account_closed`; a read that fails or does not parse is `sevdesk_unavailable`, a refused configuration
+    `sevdesk_refused`. Each changes nothing."""
     await actions_service.accept_sevdesk_amount(
         session,
         sevdesk,
