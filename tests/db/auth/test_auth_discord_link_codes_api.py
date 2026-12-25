@@ -60,6 +60,7 @@ async def test_issuing_answers_the_code_once_and_stores_only_its_digest(
 
     body = response.json()
     assert (response.status_code, set(body)) == (201, {"token", "expires_at"})
+    assert response.headers["cache-control"] == "no-store"
     assert body["token"].startswith("sf_ua_")
     lifetime = timedelta(hours=auth_settings.discord_link_code_expire_hours)
     assert timedelta(0) <= datetime.fromisoformat(body["expires_at"]) - before - lifetime < timedelta(minutes=1)
@@ -97,6 +98,7 @@ async def test_an_unknown_account_gets_no_code(operator: AsyncClient):
     response = await operator.post(f"/users/{uuid4()}/discord-link-code")
 
     assert (response.status_code, response.json()["code"]) == (404, "user_account_not_found")
+    assert response.headers["cache-control"] == "no-store"
 
 
 # --- Purposes stay apart -------------------------------------------------------------------------

@@ -577,6 +577,11 @@ The catalog is closed: a requirement that seems to need another class or `code` 
 - **Lockout is per account.** The knotum API sees only the portal's address; limiting by client IP is the job of the
   portal and the reverse proxy. Accepted trade-off: whoever knows an e-mail can keep its password login locked (15
   minutes per attempt); existing sessions are unaffected.
+- **No cache keeps a plaintext secret** (decided 2026-12-21). A response schema types every plaintext secret - access,
+  refresh and action token, client secret - as `PlaintextSecret`, and each response of its route, the success, an
+  OAuth2 denial or an error, the catch-all 500 excepted (it carries no secret), says `Cache-Control: no-store`
+  (RFC 6749, section 5.1), without `Pragma`, which has no defined meaning in a response and which RFC 9111 deprecates
+  (`app/api/v1/common/no_store.py`, #163).
 - **Plaintext exists once.** Refresh and action tokens appear in the response that creates them and are stored as
   digests only; never in logs, audit details or error messages.
 - **Denials are returned** (decision O). `create_token` turns a denial into an `ApiError` response for every grant,
