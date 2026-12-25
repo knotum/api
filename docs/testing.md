@@ -233,6 +233,21 @@ From [`crm-api.md`](specs/crm-api.md) and [ADR 0007](decisions/0007-crm-system-o
 | CRM-15 $ | Concurrent writes on one person or relation pair wait for each other, never a 500 or a deadlock. | DB |
 | CRM-16 $ | Text Postgres cannot store (NUL, a lone surrogate, oversize) is a 422, never a 500 that logs the value. | Unit (API) |
 
+### Messaging
+
+Planned contract for the [WhatsApp inbox](specs/whatsapp-inbox.md). These rows describe future coverage.
+Use synthetic observations only. The first demonstration has no live receiver, provider calls or model calls.
+
+| Id | Contract | Layer |
+|---|---|---|
+| MSG-1 | The latest eligible direction by original time determines reply status. An acknowledgement reopens a thread. A tied incoming event stays open. Viewing the chat or receiving a status does nothing. | Unit |
+| MSG-2 $ | Imported history alone creates no open work. A live duplicate counts once in either delivery order. Concurrent retries and restart preserve the same messages and launch cutoff. | Unit for eligibility, DB for uniqueness and restart |
+| MSG-3 $ | Only a unique person matches automatically. Unknown or shared numbers remain separate. An authorized manual link survives replay, refuses a competing choice and never edits the CRM. | DB |
+| MSG-4 $ | Group authorized sources before status, filtering, counting and paging. A reply to a linked second number can answer the first. A different parent stays separate. Recompute after assignment. | DB |
+| MSG-5 $ | A password session needs the approved read grants. Assignment also needs its own grant. Application and vouched access fail. Reads have no external effect. Check the proposed cache extension alongside AUTH-25. | Unit (API) for declarations, DB for access |
+| MSG-6 $ | Customer, prospect and unassigned deadlines follow the approved lifecycle and original times. Before deletion, recheck changed facts. Restore and replay cannot recover expired content. | Unit for clocks, DB for races and recovery |
+| MSG-7 $ | Verified inbound work belongs to the expected account. A success response follows durable acceptance. Jobs tolerate repeats, suppress revoked content and report gaps without exposing message content. | Unit for parsing, DB for atomicity, Workers for recovery |
+
 ### API conventions and operations
 
 From [`api-conventions.md`](specs/api-conventions.md), [ADR 0006](decisions/0006-error-envelope.md),
