@@ -119,6 +119,7 @@ and [`bot-decoupling.md`](specs/bot-decoupling.md).
 | AUTH-22 $ | Housekeeping deletes sessions and one-time tokens 30 days after `expires_at`, in a bounded batch that skips locked rows; a failing pass degrades the beat and leaves the other passes alone. | DB, workers |
 | AUTH-23 $ | Refresh tokens and client secrets are stored only as digests or hashes, never in plain text. | DB |
 | AUTH-24 $ | A person changes their own password only with the current one; a wrong one counts toward the login lock and commits, and while locked the right one is refused too; one of more than 128 characters is refused uncounted; refusing the current password costs one verification, right or wrong; a change ends every other session and the unused invitations and resets, never the caller's session. A person lists and ends only the live sessions of their own account; another's is a 404 like an unknown one. A session that has ended or expired loses all of this at once, even while its access token is valid or its request runs. | Unit (API), DB |
+| AUTH-25 $ | Every answer of a route whose response schema carries a plaintext secret - the success, an OAuth2 denial, an error, the catch-all 500 excepted (it carries no secret) - says `Cache-Control: no-store`; this rule adds it to no other route; a response's `token`/`secret` string is typed `PlaintextSecret`. | Unit (API), DB |
 
 ### Data-protection guards
 
