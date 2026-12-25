@@ -238,10 +238,10 @@ async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: 
 
     Reads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for
     invoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice
-    names. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;
-    none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is,
-    and the answer lists them as `candidates` to compare in sevDesk. An invoice written by hand for the contact in the
-    meantime is a candidate too and may keep this one undecided: reconcile first, then write by hand.
+    names. Exactly one whose gross and net sums and positions (quantity, price, description) equal the invoice's makes
+    it `created`; none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it
+    as it is, and the answer lists them as `candidates` to compare in sevDesk. An invoice written by hand for the
+    contact in the meantime is a candidate too and may keep this one undecided: reconcile first, then write by hand.
     A `pending` invoice stored less than three minutes ago (its create may still be running) and an `unknown` one stored
     less than 15 minutes ago (sevDesk may still be saving its draft) are `invoice_reconcile_too_early`: try later. Any
     other state is `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`
@@ -258,8 +258,8 @@ async def refresh_invoice(
 
     A draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,
     the day it was paid, the due day and when it was sent are stored, and the display state follows from them.
-    `drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is
-    cleared when they agree again. An invoice sevDesk does not know - a draft deleted there, which `discard` then
+    `drift` is set when a sum, gross or net, or the positions differ from what was sent, and `differences` names which;
+    it is cleared when they agree again. An invoice sevDesk does not know - a draft deleted there, which `discard` then
     records - is flagged `sevdesk_missing` and keeps everything else as last read, with empty `differences`; the next
     successful read clears the flag. A refresh never changes a lesson's charge, and the scheduled refresh does exactly
     the same once a day.

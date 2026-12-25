@@ -430,9 +430,9 @@ sevdesk_invoice_id TEXT NULL              -- uq_invoice_sevdesk_invoice_id
 sevdesk_number TEXT NULL                  -- final once issued
 sevdesk_status INTEGER NULL
 sevdesk_total_cents INTEGER NULL          -- sumGross as last read, by a create's read-back and a reconcile too
-drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's sum or its positions differ from what was sent; never on an
-                                          --   issued top-up, whose active credit against sevdesk_gross_cents is
-                                          --   the derived sevdesk_amount_differs (no column)
+drift BOOLEAN NOT NULL DEFAULT false      -- sevDesk's gross sum, net sum or positions differ from what was sent;
+                                          --   never on an issued top-up, whose active credit against
+                                          --   sevdesk_gross_cents is the derived sevdesk_amount_differs (no column)
 refreshed_at TIMESTAMPTZ NULL
 principal_type TEXT NOT NULL              -- who created it, as in auth.auth_audit_log
 principal_id TEXT NOT NULL

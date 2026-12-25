@@ -11,16 +11,16 @@ nothing.
 - **Reconcile** resolves ``pending`` or ``unknown``. It reads the invoices of the contact frozen on the invoice whole -
   never the payer's current link - and keeps as candidates those of type ``RE`` that no invoice row names and that
   sevDesk created no earlier than ``CANDIDATE_LEAD`` before the pending row; one whose type or creation sevDesk does not
-  report stays a candidate. A candidate matches when its ``sumGross`` is the invoice's total and its positions equal the
-  charges - a top-up's ``topup_position`` rows - in quantity, price and description. Exactly one match: ``created``. No
-  candidate at all: ``failed``, its charges voided. Anything else leaves the invoice as it is and answers the candidates
-  (SF6-4). A ``pending`` row younger than ``RECONCILE_GRACE`` is refused (``invoice_reconcile_too_early``): its create
-  may still be waiting for sevDesk. So is an ``unknown`` row younger than ``UNKNOWN_RECONCILE_GRACE``: its create gave
-  up, but sevDesk may still be saving the draft, and a draft saved after a reconcile found none would stand behind a
-  ``failed`` row.
+  report stays a candidate. A candidate matches when its ``sumGross`` and its ``sumNet`` are the invoice's total and its
+  positions equal the charges - a top-up's ``topup_position`` rows - in quantity, price and description. Exactly one
+  match: ``created``. No candidate at all: ``failed``, its charges voided. Anything else leaves the invoice as it is and
+  answers the candidates (SF6-4). A ``pending`` row younger than ``RECONCILE_GRACE`` is refused
+  (``invoice_reconcile_too_early``): its create may still be waiting for sevDesk. So is an ``unknown`` row younger than
+  ``UNKNOWN_RECONCILE_GRACE``: its create gave up, but sevDesk may still be saving the draft, and a draft saved after a
+  reconcile found none would stand behind a ``failed`` row.
 - **Refresh** reads a draft's or an issued invoice's status, number, positions and sums, sets ``drift`` when the
-  positions or the sum differ from the charges - a top-up's ``topup_position`` rows - and names the difference, and
-  turns a draft whose status is 200 or more ``issued``. It stores the payment state sevDesk reports
+  positions or a sum, gross or net, differ from the charges - a top-up's ``topup_position`` rows - and names the
+  difference, and turns a draft whose status is 200 or more ``issued``. It stores the payment state sevDesk reports
   (``payment_state.py``) - or, when an issued invoice's read lacks it, nothing at all; a draft without one stores
   none. A ``404`` stores only ``sevdesk_missing``, which the next successful read clears; either moves
   ``refresh_attempted_at``. It never changes a charge (PD7) - the route and the scheduled refresh (``jobs.py``) alike.
@@ -100,7 +100,8 @@ class InvoiceDifference(StrEnum):
     """What a refresh found to differ from the invoice as the knotum API sent it (``drift``)."""
 
     SUM = "sum"
-    """sevDesk's ``sumGross`` is not the invoice's total, or its positions' gross sums do not add up to it."""
+    """sevDesk's ``sumGross`` or ``sumNet`` is not the invoice's total, or its positions' gross sums do not add up to
+    it."""
     POSITIONS = "positions"
     """sevDesk's positions differ from the charges in number, quantity, price or description."""
 
@@ -425,9 +426,9 @@ async def _candidates(session: AsyncSession, listed: list[SevdeskInvoice], *, si
 async def _matches(
     client: SevdeskApi, candidate: SevdeskInvoice, total_cents: int, charged: Counter[_Position]
 ) -> bool:
-    """Whether the candidate's ``sumGross`` is the total and its positions are the charges; its positions are read
-    only when its sum fits."""
-    if candidate.sum_gross_cents != total_cents:
+    """Whether the candidate's ``sumGross`` and ``sumNet`` are the total and its positions are the charges; its
+    positions are read only when both sums fit."""
+    if candidate.sum_gross_cents != total_cents or candidate.sum_net_cents != total_cents:
         return False
     return _positions(await client.invoice_positions(candidate.id)) == charged
 
@@ -438,7 +439,12 @@ def _differences(
     sums = [position.sum_gross_cents for position in positions]
     positions_cents = sum(cents for cents in sums if cents is not None)
     differences: list[InvoiceDifference] = []
-    if None in sums or read.sum_gross_cents != total_cents or positions_cents != total_cents:
+    if (
+        None in sums
+        or positions_cents != total_cents
+        or read.sum_gross_cents != total_cents
+        or read.sum_net_cents != total_cents
+    ):
         differences.append(InvoiceDifference.SUM)
     if _positions(positions) != charged:
         differences.append(InvoiceDifference.POSITIONS)

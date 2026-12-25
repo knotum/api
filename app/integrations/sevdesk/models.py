@@ -138,6 +138,7 @@ class Invoice(SevdeskObject):
     tax_rule: ObjectRef | None = None
     small_settlement: bool | None = None
     sum_net_cents: Money | None = Field(default=None, alias="sumNet")
+    """Compared only, never stored: without VAT it equals ``sumGross``, so another value shows a changed tax."""
     sum_gross_cents: Money | None = Field(default=None, alias="sumGross")
     paid_amount_cents: Money | None = Field(default=None, alias="paidAmount")
     """What has been paid; sevDesk sends it as a JSON number (Q14), which ``Reply.json`` reads as a ``Decimal``."""

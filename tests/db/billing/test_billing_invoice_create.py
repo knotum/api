@@ -477,6 +477,7 @@ async def test_an_outdated_or_blocked_preview_stores_nothing_and_sends_nothing(
         ("60", ["30", "29.99"], True),
         ("60.01", ["30", "30"], True),
         (("71.40", "60"), ["30", "30"], True),
+        (("60", "50.42"), ["30", "30"], True),
         ("60", [("35.70", "30"), ("35.70", "30")], True),
         ("60", ["60"], True),
         ("60", ["30", "30", "0"], True),
@@ -488,6 +489,7 @@ async def test_an_outdated_or_blocked_preview_stores_nothing_and_sends_nothing(
         "positions differ from the total and sumGross",
         "sumGross differs from the positions and the total",
         "VAT on the invoice: its net sum alone is the total",
+        "the tax changed: its gross sum alone is the total",
         "VAT on the positions: their net sum alone is the total",
         "a position fewer, the sums equal",
         "a position of 0 more, the sums equal",
@@ -504,7 +506,7 @@ async def test_the_read_back_sum_equals_the_local_total_to_the_cent_or_sets_drif
 ):
     """Money rule 10 (S19): a difference of one cent, another number of positions than the two submitted, or a
     read-back that fails flags the draft; it stays `created`. The number alone shows a position of 0 cents lost. The
-    sums are sevDesk's gross ones (#493), and the draft keeps the one read."""
+    gross sums and the invoice's net one must equal the total, and the draft keeps the gross one read (#493)."""
     if total is None:
         fake.on("GET", f"/Invoice/{SEVDESK_INVOICE}", httpx.ConnectError("synthetic: the read failed"))
     else:
@@ -699,7 +701,7 @@ def _unreadable(fake: FakeSevdesk, sent: Sent) -> None:
     ("setup", "status", "state", "active", "sevdesk_id", "candidates"),
     [
         (_drafts((901, "60", 0), d901=list), 200, "created", 2, "901", []),
-        (_drafts((901, ("60", "50.42"), 0), d901=list), 200, "created", 2, "901", []),
+        (_drafts((901, ("60", "50.42"), 0), d901=list), 200, "unknown", 2, None, [("901", 6000)]),
         (_drafts((901, ("71.40", "60"), 0), d901=list), 200, "unknown", 2, None, [("901", 7140)]),
         (
             _drafts((901, "60", 0), (902, "60", 0), (903, "45", 0), d901=list, d902=_edited),
@@ -725,7 +727,7 @@ def _unreadable(fake: FakeSevdesk, sent: Sent) -> None:
     ],
     ids=[
         "one match",
-        "one match by its gross sum, its net sum lower",
+        "a candidate whose gross sum alone is the total",
         "a candidate whose net sum alone is the total",
         "one match among candidates that differ",
         "one match sevDesk created four minutes before the row",
@@ -748,9 +750,9 @@ async def test_a_reconcile_binds_exactly_one_matching_draft_and_fails_only_on_a_
     sevdesk_id: str | None,
     candidates: list[tuple[str, int]] | None,
 ):
-    """S20, money rule 8: a draft matches by its gross sum (#493) and its positions' quantity, price and description;
-    only a whole listing of the contact frozen on the invoice - not the payer's contact now - proves that none exists.
-    An invoice left undecided answers every candidate with its gross sum (SF6-4)."""
+    """S20, money rule 8: a draft matches by its gross and net sums (#493) and its positions' quantity, price and
+    description; only a whole listing of the contact frozen on the invoice - not the payer's contact now - proves that
+    none exists. An invoice left undecided answers every candidate with its gross sum (SF6-4)."""
     invoice = await _unknown(api, db, fake, family.lesson_ids)
     setup(fake, await _sent(db, invoice))
     await _relink(db, family)
@@ -868,6 +870,8 @@ def _answer(answer: httpx.Response | Exception) -> Setup:
         (_reads(status="200"), 200, "issued", []),
         (_reads(total="60.01"), 200, "created", ["sum"]),
         (_reads(total=("71.40", "60")), 200, "created", ["sum"]),
+        (_reads(total=("60", "50.42")), 200, "created", ["sum"]),
+        (_reads(sumNet=None), 200, "created", ["sum"]),
         (_reads(vat="0.19"), 200, "created", ["sum"]),
         (
             _reads(total="60.25", edit=lambda sent: [*sent, ("0.25", "1.00", "added")]),
@@ -887,6 +891,8 @@ def _answer(answer: httpx.Response | Exception) -> Setup:
         "issued",
         "the sum differs",
         "VAT on the invoice: its net sum alone is the total",
+        "the tax changed: its gross sum alone is the total",
+        "no net sum",
         "VAT on the positions: their net sum alone is the total",
         "a position added",
         "a description edited",
