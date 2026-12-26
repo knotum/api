@@ -1,7 +1,8 @@
 # Spec: Calendar categories (events get their category by medium, driven by Graph notifications)
 
-> Status: In progress - P0-1 to P0-12 implemented; the probes SP-1 to SP-3 have not run, and decisions P, S, T and W
-> wait for them | Arc `calendar`
+> Status: In progress - P0-1 to P0-12 implemented and live since 2026-12-24; the maintainer's test rounds of December
+> 2026 confirmed decisions P, S and W as far as they reached; parts of SP-1 to SP-3 are open, decision T's check on the
+> tutoring mailbox among them | Arc `calendar`
 > Tests moved on 2026-12-05 ([`test-budget.md`](test-budget.md), B2): the architecture tests of every domain live in
 > `tests/test_architecture.py`, one table row per boundary; the slices below name the files they had then.
 > Tests moved on 2026-12-07 ([`test-budget.md`](test-budget.md), B6): the status, scope and error tests of every route
@@ -12,6 +13,10 @@
 > ([`billing.md`](billing.md), decision AD, SF2-7). Goal 3, the non-goals "Setting `Abgesagt`" and "Touching an
 > occurrence or an exception of a series", and CAL-1 and CAL-2 hold for this arc's tagging, not for billing's job;
 > decision N leaves an event with a category alone, so the write's echo changes nothing.
+> **Amended 2026-12-26:** the maintainer's test rounds of 2026-12-23 and 2026-12-24 stand in "Verified behavior", with
+> what they did not show. For the stage with the test mailbox the maintainer let them stand for SP-2 and SP-3 on
+> 2026-12-24. The sentence in "Rules" on what the default rules change for billing is corrected; no decision changed.
+> How to work in the calendar is in [`lesson-calendar.md`](../lesson-calendar.md).
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -72,23 +77,30 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 | **M - Rules are configuration** | `CALENDAR__CATEGORIES` and `CALENDAR__RULES` (JSON) hold the categories with their colours and the ordered rules, each a title pattern with the conditions `teams`, `phone` and `location`; a mailbox's `rules` replace the global rules for it. The defaults are the maintainer's rules, in the settings class. A `title` is a wildcard pattern matched against the whole stripped title, ignoring case - `*` is any run of characters, every other character is literal - with 1 to 200 characters, at most 8 `*` and not blank. A `location` is such a pattern for the whole stripped location within the same bounds, except that it may be empty: `""` matches only an event without a location. | Patterns and categories change without a code change; the app still works unconfigured. A regular expression can backtrack for seconds on a short title and hold the jobs worker's loop, so its beat goes stale and `/health` fails; a wildcard pattern is matched without backtracking. |
 | **N - What stays code** | An event with any category is left alone; only `singleInstance` and `seriesMaster` are written; a rule may not name a category marked `manual`. | These are the promises of goals 2 and 3, not preferences. |
 | **O - Teams** | An event is a Teams meeting when `isOnlineMeeting` is true or `onlineMeetingProvider` is `teamsForBusiness`. | The maintainer's rule; SP-CAL found both set on every Teams lesson. |
-| **P - Series** | The category goes on the series master. Before and after that write the job reads the master with `$expand=exceptionOccurrences`; a category that changed on an exception, or an exception that vanished, is reported through the failure report as `ExceptionCategoryChanged`, and a read after the write that fails as `ExceptionCategoryUnchecked`; the job succeeds either way, and nothing is written back. | Whether a master update keeps an exception's category is not documented (SP-2). |
+| **P - Series** | The category goes on the series master. Before and after that write the job reads the master with `$expand=exceptionOccurrences`; a category that changed on an exception, or an exception that vanished, is reported through the failure report as `ExceptionCategoryChanged`, and a read after the write that fails as `ExceptionCategoryUnchecked`; the job succeeds either way, and nothing is written back. | Whether a master update keeps an exception's category is not documented (SP-2). _Confirmed by the test rounds: an exception with a category of its own kept it; one without, changed before the series got its category, took the series' category over, and that raised `ExceptionCategoryChanged` although nothing was lost. The maintainer decided on 2026-12-26 that the alert stays as it is ([Verified behavior](#series-and-their-exceptions))._ |
 | **Q - Delta** | `GET /users/{mailbox}/calendarView/delta` from 7 days back to 365 days ahead. The `@odata.deltaLink` is stored; a round that began more than `SYNC_WINDOW_MAX_AGE` (30 days) ago - its stored window start lies more than 37 days back -, a `410` or `syncStateNotFound`, a `400` on a continued round, or a stored link the client refuses starts a new round, at most one in a run. An item marked `@removed` is skipped. | The window is fixed in the token. A new round also is the backfill: no extra code for it, none against it. |
 | **R - Delta content** | The delta returns whole events; `$select` is not supported. The client reads the fields of `get_event` from each item and drops the rest in memory: nothing else is logged, recorded or stored. | Data protection: the knotum API needs no body, attendee or organizer. |
-| **S - Subscription** | One per active mailbox, for `SUBSCRIPTION_LIFETIME` (6 days), renewed by a job due `RENEW_AHEAD` (3 days) before the expiry Graph answered; an expiry nearer than that is renewed once half of what is left has passed. `ensure` lists the app's subscriptions and deletes every one on the mailbox's resource whose `notificationUrl` is exactly this deployment's and that the mailbox does not name; one with another URL is logged as a warning and left. A subscription the mailbox names under another URL - the base URL changed - is replaced. Whenever `ensure` creates a subscription, it stores `calendar.sync`. | Graph's maximum is 10,080 minutes, and lifecycle notifications do not replace renewing. Another deployment of the same app keeps its subscription. What changed while no subscription existed is found by the sync. |
-| **T - Default calendar** | The lesson calendar is the mailbox's default calendar (the maintainer, 2026-11-28; SP-3 confirms it). Every client for a mailbox row first confirms that the default calendar's owner is the mailbox's address. | v1.0 documents the subscription and the delta only for the mailbox. The check is ADR 0010's identity check for a mailbox that is data. |
+| **S - Subscription** | One per active mailbox, for `SUBSCRIPTION_LIFETIME` (6 days), renewed by a job due `RENEW_AHEAD` (3 days) before the expiry Graph answered; an expiry nearer than that is renewed once half of what is left has passed. `ensure` lists the app's subscriptions and deletes every one on the mailbox's resource whose `notificationUrl` is exactly this deployment's and that the mailbox does not name; one with another URL is logged as a warning and left. A subscription the mailbox names under another URL - the base URL changed - is replaced. Whenever `ensure` creates a subscription, it stores `calendar.sync`. | Graph's maximum is 10,080 minutes, and lifecycle notifications do not replace renewing. Another deployment of the same app keeps its subscription. What changed while no subscription existed is found by the sync. _Confirmed by the test rounds: two subscriptions with different URLs exist side by side, and a listing, percent-decoded by the probe, spells the resource as the code compares it. Not shown yet: the six days and the scheduled renewal._ |
+| **T - Default calendar** | The lesson calendar is the mailbox's default calendar (the maintainer, 2026-11-28; SP-3 confirms it). Every client for a mailbox row first confirms that the default calendar's owner is the mailbox's address. | v1.0 documents the subscription and the delta only for the mailbox. The check is ADR 0010's identity check for a mailbox that is data. _The owner check passed for both mailboxes in production (2026-12-24); for the tutoring mailbox that is inferred from its nine writes, which need it. That the lesson calendar is the tutoring mailbox's default calendar still waits for `sp3` there._ |
 | **U - Category list** | `ensure` creates each configured category the mailbox's list lacks (compared casefolded), with its colour, and changes no existing one. | A new mailbox needs no setup by hand. |
 | **V - Dry run** | With `GRAPH__MODE=dry_run` reads go out and writes are planned: no subscription is created, a `calendar.tag_event` job logs the category it would set, and `calendar.sync` stores no delta state. The preview is those log lines, counted by category. | A preview of the first round before it writes; a wrong category is never corrected by a later run (goal 2). The first `live` round must find everything again. |
-| **W - If subscriptions are refused** | If SP-1 shows that Graph refuses a subscription under the Exchange grants, this spec is amended: a due job reads the delta instead. | ADR 0011, point 6. |
+| **W - If subscriptions are refused** | If SP-1 shows that Graph refuses a subscription under the Exchange grants, this spec is amended: a due job reads the delta instead. | ADR 0011, point 6. _Not needed: Graph creates the subscription (test rounds, 2026-12-24)._ |
 | **X - Routes for Graph** | `POST /graph/notifications` and `POST /graph/lifecycle`, outside `/api/v1`, without a token, not in `openapi.json`. A body above 1 MiB or with more than 1000 notifications is refused before the database is touched: a `413` for the body, a `422` for the batch. Graph retries such a refusal for up to 4 hours and then drops its notifications. | Graph cannot present a knotum API token, and no generated client calls them. Anyone can call them. |
 
 ## Verified behavior
 
-"Docs" means Microsoft Learn, read on 2026-11-28. "Open" is settled by a probe (SP-1 to SP-3). "Dry run" is the
-maintainer's local run of the jobs worker on 2026-12-04: `GRAPH__MODE=dry_run`, no `GRAPH__NOTIFICATION_BASE_URL`,
-one lesson mailbox with the default rules, two delta rounds of 628 items and 25 candidates each, no failed request.
-Per round it planned 10 category writes and sent none. It planned no category for a series master, so it sent no
-`$expand=exceptionOccurrences`, and it exercised no subscription and no notification. It replaces no probe.
+"Docs" means Microsoft Learn, read on 2026-11-28. "Open" is settled by a probe (SP-1 to SP-3), the scheduled renewal by
+a look at the subscription after it. "Dry run" is the maintainer's local run of the jobs worker on 2026-12-04:
+`GRAPH__MODE=dry_run`, no `GRAPH__NOTIFICATION_BASE_URL`, one lesson mailbox with the default rules, two delta rounds of
+628 items and 25 candidates each, no failed request. Per round it planned 10 category writes and sent none. It planned
+no category for a series master, so it sent no `$expand=exceptionOccurrences`, and it exercised no subscription and no
+notification. It replaces no probe.
+
+"Rounds" are the maintainer's test rounds of 2026-12-23 and 2026-12-24: invented appointments in a test mailbox, then
+production on `v0.7.0` with `GRAPH__MODE=live`, first with the test mailbox and from the evening of 2026-12-24 with the
+tutoring mailbox. These answers come from the maintainer's test rounds, and no records were kept. "Seen" was observed
+in a round, "reported" is what the maintainer reported, "code" is read in the code, "inferred" is a conclusion and no
+observation.
 
 | Question | Result |
 |---|---|
@@ -96,18 +108,81 @@ Per round it planned 10 category writes and sent none. It planned no category fo
 | Do lifecycle notifications replace renewing? | Docs ([lifecycle events](https://learn.microsoft.com/en-us/graph/change-notifications-lifecycle-events)): no - "Authorization challenges don't replace the need to renew a subscription before it expires." All three events are sent for Outlook events. `lifecycleNotificationUrl` can only be set when the subscription is created. |
 | What does Graph expect from the endpoint? | Docs ([webhooks](https://learn.microsoft.com/en-us/graph/change-notifications-delivery-webhooks)): the validation request is a `POST` with `validationToken` in the query, answered within 10 seconds with `200`, `text/plain` and the decoded token. A notification wants a `2xx` within 3 seconds; any other answer, or none within 3 seconds, is retried for up to 4 hours. An endpoint where more than 10 % of the answers take longer than 3 seconds is delayed; above 15 % past 10 seconds its notifications are dropped. |
 | What does a notification carry? | Docs ([changeNotification](https://learn.microsoft.com/en-us/graph/api/resources/changenotification?view=graph-rest-1.0)): `subscriptionId`, `clientState`, `changeType` or `lifecycleEvent`, and `resourceData.id`; several notifications of several subscriptions may share one request. `clientState` is at most 128 characters. |
-| May one resource have two subscriptions? | Docs ([create](https://learn.microsoft.com/en-us/graph/api/subscription-post-subscriptions?view=graph-rest-1.0)): "Duplicate subscriptions aren't allowed", a `409`. **Open (SP-1):** whether another `notificationUrl` makes a subscription a different one, and how a listing spells `resource`. |
+| May one resource have two subscriptions? | Docs ([create](https://learn.microsoft.com/en-us/graph/api/subscription-post-subscriptions?view=graph-rest-1.0)): "Duplicate subscriptions aren't allowed", a `409`. Rounds (reported, `sp1` on the test mailbox, 2026-12-24): with another `notificationUrl` the second create answered `201` too, with an id of its own. The listing showed both with the resource `users/{mailbox}/events`, the spelling `_on_resource` in `subscriptions.py` compares with; the probe decodes percent-encoding before it prints (`spell_resource`), so an address the listing encodes would have looked the same, and `_on_resource` would not match it. It showed the change types `created,updated` and no `clientState` (decision L). |
 | Which permission does a subscription need? | Docs (create): a read permission on the resource (`Calendars.Read`); "subscriptions don't support write access permissions when only read access permissions are needed". |
-| Does an Exchange "RBAC for Applications" grant alone authorise a subscription? | **Open (SP-1).** Not documented either way. |
+| Does an Exchange "RBAC for Applications" grant alone authorise a subscription? | Rounds (2026-12-24): yes. Under the grants the app holds - Exchange grants only, by the maintainer's statement - `sp1` created its subscriptions on the test mailbox (`201`) and deleted them again (reported). In production the app created its own for both mailboxes. Test mailbox (reported, from the log lines): sign-in `200`, `POST /subscriptions` `201`, `calendar_mailbox_ensured` with `subscription=created`, no category created, no foreign and no orphaned subscription. Tutoring mailbox (inferred): the status query showed its subscription's expiry; the log lines of its creation were not kept. **Open (SP-1):** the refusal for a mailbox outside the group - `--outside` did not run. |
+| Do real notifications arrive? | Rounds (2026-12-24): yes, for both mailboxes. Test mailbox (reported, from the log lines): three `calendar.tag_event` jobs ran with no sync before them; two were the echo of the app's own write and ended without a write. Tutoring mailbox (inferred): an appointment added after the first live round carried `Discord` soon after; the log excerpt of that round held its nine writes only. |
+| Is a subscription renewed? | Rounds (reported, 2026-12-24): at a worker's start, yes. Two seconds after a deploy Graph refused the renewal of the test mailbox's subscription (`400`); the second attempt a minute later succeeded (`subscription=renewed`, `attempts=2`). The first create that morning took two attempts as well. Assumed, not shown: Graph validates the endpoint on a renewal too, and the API was not reachable from outside yet. No alert came, since a job is reported only after its eighth attempt (decision E). Code: `ensure_mailbox` renews only a subscription listed with exactly this deployment's URL (`_this_deployment`), so that listing returned the URL unchanged. **Open:** the six-day lifetime and the scheduled renewal, due around 2026-12-27 before the expiry on 2026-12-30. |
 | Which roles does the rest need? | Docs ([application RBAC](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac)): `Application Calendars.ReadWrite` to update an event, `Application MailboxSettings.ReadWrite` for the category list. A scope by `MemberOfGroup` counts direct members of a mail-enabled security group only. A change takes 30 minutes to 2 hours to apply. |
-| Does a category on the master overwrite the category of an exception? | **Open (SP-2).** Not documented. |
-| Does an event update honour `If-Match`? | **Open (SP-2).** If it does, `set_categories` sends the event's `@odata.etag`, and a `412` is a retry that reads first. |
+| Does a category on the master overwrite the category of an exception? | Not documented. Rounds (seen): no. An exception without a category of its own shows the series' category afterwards ([below](#series-and-their-exceptions)). |
+| Does an event update honour `If-Match`? | **Open (SP-2):** not run; nothing waits for it. If it does, `set_categories` sends the event's `@odata.etag`, and a `412` is a retry that reads first. |
 | What does `calendarView/delta` return? | Docs ([event: delta](https://learn.microsoft.com/en-us/graph/api/event-delta?view=graph-rest-1.0)): single instances, occurrences and exceptions with all their properties, and removed items as `@removed`; `$select` is not supported; the tokens encode the window. An expired token is a 40x such as `syncStateNotFound`, or a `410` ([delta query](https://learn.microsoft.com/en-us/graph/delta-query-overview)). |
-| Is the lesson calendar the default calendar? | The maintainer: yes, always. **Open (SP-3)** as a check. |
-| Which colours do the existing categories have? | **Open (SP-3).** The defaults follow the maintainer's description. Dry run: the category list answers under the grants the app holds today and has all four names - `calendar.ensure_mailbox` planned no category; it shows no colour. |
+| Is the lesson calendar the default calendar? | The maintainer: yes, always. **Open (SP-3)** as a check: `sp3` did not run on the tutoring mailbox. It is a step before the lesson calendar is named ([README](../../README.md#naming-the-lesson-calendar)). |
+| Which colours do the existing categories have? | Rounds (reported, 2026-12-24): in the test mailbox the four categories were created with the right colours; in production none had to be created there, and for the tutoring mailbox the log line was not kept. **Open (SP-3):** the colours of the categories the tutoring mailbox had already. The defaults follow the maintainer's description. Dry run: the category list answers under the grants the app holds today and has all four names - `calendar.ensure_mailbox` planned no category; it shows no colour. |
 | Where does a meeting link in an event's location arrive? | Dry run: in the location's display name, which `get_event` reads - `Discord` was planned for single instances, and of the default rules only the one on `*discord.gg/*` gives it. |
 | Which characters does an event id hold? | Dry run: every id a round would have sent fits `GRAPH_ID` (`unusable_ids=0`, 25 candidates). SP-2 prints the same for the ids it sees. |
 | What do many notifications cost? | Docs ([throttling](https://learn.microsoft.com/en-us/graph/throttling-limits)): 10,000 requests per 10 minutes and four concurrent requests per app and mailbox. |
+
+### Series and their exceptions
+
+What the rounds showed for SP-2, on the test mailbox:
+
+- **An exception keeps a category of its own** when its series gets one (seen, two cases). In the first the app had
+  written `Abgesagt` on one occurrence, then the series got `Discord`; the occurrence still showed only `Abgesagt`. In
+  the second `Abgesagt` was set in a calendar client on one occurrence of a series without a category, then the series
+  got its first `Discord`; the mark stayed, and no alert came.
+- **An exception without a category of its own shows the series' category afterwards** (seen, two occurrences of one
+  series, read through Graph), although nothing was written to it. Both were changed occurrences already when the series
+  got its category.
+- **That takeover raises the alert** (seen): the warning `calendar_exception_category_changed` and the report
+  `ExceptionCategoryChanged`, although no category was lost. The log names neither the occurrence nor a count. Code
+  (`_tag_master` in `tagging.py`): the job compares each exception's categories before and after its write to the
+  series; a category taken over, one lost and an exception that vanished give the same label. `dry_run` does not
+  announce it, since the comparison runs only after a real write. Inferred from the code and this one observation: in
+  `live` the alert comes for every write to a series that has an exception without a category of its own - as long as
+  Graph always shows the series' category on such an exception, as it did here. The maintainer decided on 2026-12-26 to
+  leave the alert as decision P words it.
+- **A mark set in a calendar client on "this occurrence only"** reached Graph on that occurrence alone, as an exception
+  (seen, two series). In the series that was tagged already the occurrence showed `Abgesagt` and `Discord`.
+- **In Outlook, marking one occurrence put `Abgesagt` on the whole series** (reported; which client and which clicks was
+  not noted).
+- **After `Abgesagt` was removed from a series in Outlook,** two changed occurrences that had shown it showed it no
+  longer, and both had themselves been modified between the two calendar extracts (seen). The maintainer opened "only
+  the one" of them (reported). Not certain is which one, and so whether Outlook wrote an occurrence that was not opened
+  by itself; not shown is whether the two carried a mark of their own or only showed the series'.
+
+Not covered: `If-Match`; a mark set in Outlook that stays on one occurrence; a marked occurrence that is also moved; an
+occurrence moved or otherwise changed after its series was tagged, without a category being set on it; the takeover with
+`Telefon`, and whether a `Telefon` removed from one occurrence of a phone series stays away; anything later than about
+three minutes after the write; a series whose category is removed and set again by the app.
+
+### Mail to invited guests
+
+The rounds found no mail caused by the app's own category writes (reported). An Exchange message trace asked for
+everything the test mailbox sent from 2026-12-23 22:00 to 2026-12-24 12:00. It was run once, at most 28 minutes after
+the app's last write of the local rounds (10:29), and its last entry is from 10:21. It held eight deliveries at five
+points in time. Up to then the app had written to an appointment 16 times, and no mail stands at any of those times.
+That covers a category on a single appointment and on a series, and `Abgesagt` on a single appointment and on one
+occurrence of a series, with a guest inside the tenant and one outside.
+
+For the first live round on the tutoring mailbox - nine writes: six single appointments `Discord`, three `Teams` - the
+trace showed no mail either, also when repeated 30 minutes later; whether those appointments had guests was not noted.
+Code: the write sends the category list only (`set_categories` and `set_lesson_event_categories` in `client.py`), and
+the client drops the attendees a delta item brings (`DeltaEvent`).
+
+**A mark set by hand may send one** (reported, one case). One of the eight deliveries was an update to the guest for
+exactly the occurrence that had just been marked `Abgesagt` by hand in a calendar client, 17 seconds after the
+invitation to the series. No worker of the app ran in those minutes, so the app did not cause it. The probable cause is
+the mark set by hand; that is not proven. Not ruled out: the guest was added only after the mark, so that the mail
+belongs to the invitation, or the client sent only the category and Exchange mailed for another reason.
+
+Both traces list only what the mailbox itself sent: a mail from another organizer or from a booking tool would not show
+there. For the booking tool that is CW-SP3 of [`calendar-week.md`](calendar-week.md).
+
+Not covered: the last minutes before the trace of the test mailbox, and production's two writes to that mailbox later
+the same morning (two single appointments got `Discord` shortly before 12:00); guests who accepted or declined, a series
+with several changed occurrences, appointments organised by someone else or created by a booking tool, and `Telefon` on
+an appointment with guests.
 
 ## Rules
 
@@ -166,11 +241,13 @@ What a `calendar.tag_event` job does, in this order:
 - **Billing reads the same categories.** The import of [`billing.md`](billing.md) treats `Telefon` - and a phone
   number as location - as "no lesson" before it looks at the title (`propose` in `calendar_rules.py`); it reads
   neither `Teams` nor `Discord`. The default rules set `Telefon` only where the location is a phone number, so for a
-  single event they change nothing billing records; for a series it depends on SP-2 (open question 4). A Teams
-  meeting with a phone number as location gets `Teams` here and stays "no lesson" in billing, which reads the
-  location as a phone call whatever the category - as it did before these rules. A rule that
-  set `Telefon` on a lesson would take that lesson out of billing: the comment on `CALENDAR__RULES` in
-  `.env.example` says so.
+  single event they change nothing billing records while the location stays one. When the location later becomes a
+  link, the category stays (decision N) and no lesson appears (seen in the test rounds). The lesson comes once a person
+  removes the category; that follows from `propose` ([`lesson-calendar.md`](../lesson-calendar.md), rule 4). For a
+  series see open question 4. A Teams meeting with a phone number as location gets `Teams` here and stays "no lesson" in
+  billing, which reads the location as a phone call whatever the category - as it did before these rules. A rule that
+  set `Telefon` on a lesson would take that lesson out of billing: the comment on `CALENDAR__RULES` in `.env.example`
+  says so.
 - **The job's own write comes back** as an `updated` notification. Its job reads an event with a category and
   stops.
 
@@ -365,7 +442,13 @@ Standing criteria, for every slice:
   (the series by its `transactionId`) or named, and every leftover gets a hint. Its output holds no address,
   token, `clientState`, id or mailbox title - only the probe's own category names and, in a cleanup hint, its own
   title prefix. A deleted test series lands in the mailbox's Deleted Items, which is fine.
-- _Status:_ both scripts exist; the maintainer's run and its results are open.
+- _Status:_ both scripts exist. On 2026-12-24 the maintainer ran `sp1` on the test mailbox, without `--outside`; for
+  SP-2 and SP-3 the test rounds stand for the stage with the test mailbox (the maintainer, 2026-12-24). The same
+  rounds answer `billing.md`'s Q29 and Q30 (its SP-CAL2). "Verified behavior" holds the results. Open, each the
+  maintainer's: `sp3` on the tutoring mailbox, before the lesson calendar is named; `sp1 --outside`, with notification
+  URLs that differ from production's, since production holds a live subscription; the RBAC script's verdict and its
+  `-Remove -Group` run; a look at the subscription after its scheduled renewal; `If-Match` and whether Graph honours the
+  nested `$select` (step 6), which block nothing.
 - _Maintainer's run,_ in this order; steps 1 and 2 in one Exchange Online PowerShell session (the scripts'
   headers say more):
   1. `Connect-ExchangeOnline -UserPrincipalName <admin-upn>`, then
@@ -378,9 +461,12 @@ Standing criteria, for every slice:
   3. Wait 30 minutes to 2 hours: Graph sees a new grant only after the permission cache resets.
   4. Check that `GRAPH__MAILBOX` in the env file is the `-MemberMailbox` of step 2, then
      `uv run scripts/graph/probe_notifications.py --env-file ~/.config/knotum/graph-spike.env sp3`.
-  5. `... sp1 --notification-url https://<host>/graph/notifications --lifecycle-url https://<host>/graph/lifecycle
-     --outside <other mailbox>` - the `--outside` mailbox lies outside both scopes, the group's and the
-     single-mailbox setup's.
+  5. `... sp1 --notification-url 'https://<host>/graph/notifications?probe=first'
+     --lifecycle-url https://<host>/graph/lifecycle --outside <other mailbox>` - the `--outside` mailbox lies outside
+     both scopes, the group's and the single-mailbox setup's. The query makes the URL differ from production's: with the
+     same URL as its live subscription Graph probably refuses the first create as a duplicate, and the script then ends
+     before the `--outside` part (`probe_subscriptions`). The second URL is built from the first and adds `probe=second`
+     (`second_url`). _Amended 2026-12-26: the query is new._
   6. `... sp2` (it waits about 30 seconds between two readings). It also prints which keys the master and its
      exceptions carry when read with `$expand=exceptionOccurrences($select=id,categories)` (whether Graph honours
      a nested `$select`), and whether every event id it saw fits `[A-Za-z0-9+/=_-]{1,512}` - characters only,
@@ -392,15 +478,19 @@ Standing criteria, for every slice:
   - [ ] The script reuses or creates each object as it does today, checks all three roles with
         `Test-ServicePrincipalAuthorization` for a member and for an outsider, and `-Remove -Group` takes away
         exactly what `-Group` created. The single-mailbox setup stays until the maintainer removes it.
+        _Open: no verdict of the script and no `-Remove -Group` is recorded._
   - [ ] SP-1: the probe creates a subscription for the lesson mailbox, prints `created` or the error code, the
         answer to a second create with another URL and how the listing spells `resource`, and deletes what it
-        created; for a mailbox outside the scope it expects a refusal.
+        created; for a mailbox outside the scope it expects a refusal. _Open: only the refusal; the rest ran on
+        2026-12-24._
   - [ ] SP-2: on a synthetic test series it gives one occurrence the category `Abgesagt`, then the master
         `Discord`, and prints whether the exception kept its category, whether `$expand=exceptionOccurrences`
-        answered and whether a stale `If-Match` was refused; it removes the series.
+        answered and whether a stale `If-Match` was refused; it removes the series. _Open: the stale `If-Match`; the
+        rounds answered the rest without the script._
   - [ ] SP-3: it prints the four category names with their colour presets, and whether the calendar named
-        `GRAPH__CALENDAR_NAME` is the default calendar.
-  - [ ] The results stand in "Verified behavior", and decisions P, S, T and W are confirmed or amended.
+        `GRAPH__CALENDAR_NAME` is the default calendar. _Open: the run on the tutoring mailbox._
+  - [ ] The results stand in "Verified behavior", and decisions P, S, T and W are confirmed or amended. _Open: decision
+        T, until `sp3` ran on the tutoring mailbox; P, S and W are confirmed as far as the rounds reached._
 
 **P0-7 - Calendar client: events.**
 - _Technique:_ `GraphClient.connect(settings, *, mailbox=None)`: without `mailbox` it confirms the named calendar
@@ -474,6 +564,7 @@ Standing criteria, for every slice:
 - _Acceptance criteria:_
   - [x] `README.md` describes the two workers, and every doc named in the standing criteria matches the code.
   - [ ] This spec's status is `Implemented`, with the date - once the probes SP-1 to SP-3 have run.
+        _Open: what SP-1 to SP-3 name as open._
 
 ### Nice-to-have (P1)
 
@@ -527,12 +618,22 @@ Decided by the maintainer on 2026-11-30:
 
 ## Open questions
 
-1. SP-1: does Graph create a subscription under the Exchange grants alone? Otherwise decision W.
-2. SP-2: does an exception keep its category? Otherwise decision P is reopened before `GRAPH__MODE=live`.
-3. SP-3: the colour presets of the existing categories, and the default calendar.
+1. SP-1: does Graph create a subscription under the Exchange grants alone? Otherwise decision W. _Answered 2026-12-24:
+   yes, under the grants the app holds, which by the maintainer's statement are Exchange grants only; decision W is not
+   needed._
+2. SP-2: does an exception keep its category? Otherwise decision P is reopened before `GRAPH__MODE=live`. _Answered by
+   the test rounds: a category of its own stays, so decision P stands; two exceptions without one, changed before the
+   series got its category, took it over ([Series and their exceptions](#series-and-their-exceptions))._
+3. SP-3: the colour presets of the existing categories, and the default calendar. _Open for the tutoring mailbox._
 4. The phone rule on a series master: the category goes on the master (decision P), while billing reads each
-   occurrence's own location. If SP-2 shows that an exception takes the master's category, an exception moved off
-   the phone would read as `Telefon` in billing. Decided with SP-2's answer.
+   occurrence's own location. If SP-2 shows that an exception takes the master's category, an exception moved off the
+   phone would read as `Telefon` in billing. Decided with SP-2's answer. _Open. Seen in the test rounds, with `Discord`:
+   two changed occurrences without a category of their own showed the master's once it was set, and an exception with a
+   category of its own kept that one. Inferred: an occurrence moved online in a phone series most likely reads as
+   `Telefon`; if it does, billing makes no lesson for it (`propose`) until a person changes that. Not shown: an
+   occurrence moved or otherwise changed after its series was tagged, without a category being set on it, the same with
+   `Telefon`, and whether a `Telefon` removed from one occurrence of a phone series stays away. Rule 4 of
+   [`lesson-calendar.md`](../lesson-calendar.md) covers the case by hand._
 
 ## Timeline / phasing
 
@@ -543,8 +644,9 @@ Decided by the maintainer on 2026-11-30:
   and both waves ship together -, makes `/graph/` reachable for Microsoft Graph, creates the group, runs the RBAC
   script and the three probes.
 - **Wave 2:** P0-7 to P0-12, one stack.
-- **Going live:** the maintainer sets `GRAPH__NOTIFICATION_BASE_URL` and `ALERTS__DISCORD_WEBHOOK_URL`, adds the
-  first mailbox with `GRAPH__MODE=dry_run`, reads the preview, then sets `live`.
+- **Going live:** the maintainer sets `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID`, `GRAPH__CERTIFICATE_PEM` and
+  `GRAPH__PRIVATE_KEY_PEM`, then `GRAPH__NOTIFICATION_BASE_URL` and `ALERTS__DISCORD_WEBHOOK_URL`, adds the first
+  mailbox with `GRAPH__MODE=dry_run`, reads the preview, then sets `live`.
 
 ## Rules for implementing agents
 
