@@ -89,11 +89,12 @@ mailbox, and [ADR 0010](../decisions/0010-outbound-integrations.md) allows neith
 
 ## Verified behavior
 
-"Docs" means Microsoft Learn, read on 2026-11-28. "Open" is settled by a probe (SP-1 to SP-3). "Dry run" is the
-maintainer's local run of the jobs worker on 2026-12-04: `GRAPH__MODE=dry_run`, no `GRAPH__NOTIFICATION_BASE_URL`,
-one lesson mailbox with the default rules, two delta rounds of 628 items and 25 candidates each, no failed request.
-Per round it planned 10 category writes and sent none. It planned no category for a series master, so it sent no
-`$expand=exceptionOccurrences`, and it exercised no subscription and no notification. It replaces no probe.
+"Docs" means Microsoft Learn, read on 2026-11-28. "Open" is settled by a probe (SP-1 to SP-3), the scheduled renewal by
+a look at the subscription after it. "Dry run" is the maintainer's local run of the jobs worker on 2026-12-04:
+`GRAPH__MODE=dry_run`, no `GRAPH__NOTIFICATION_BASE_URL`, one lesson mailbox with the default rules, two delta rounds of
+628 items and 25 candidates each, no failed request. Per round it planned 10 category writes and sent none. It planned
+no category for a series master, so it sent no `$expand=exceptionOccurrences`, and it exercised no subscription and no
+notification. It replaces no probe.
 
 "Rounds" are the maintainer's test rounds of 2026-12-23 and 2026-12-24: invented appointments in a test mailbox, then
 production on `v0.7.0` with `GRAPH__MODE=live`, first with the test mailbox and from the evening of 2026-12-24 with the
@@ -151,9 +152,9 @@ What the rounds showed for SP-2, on the test mailbox:
   by itself; not shown is whether the two carried a mark of their own or only showed the series'.
 
 Not covered: `If-Match`; a mark set in Outlook that stays on one occurrence; a marked occurrence that is also moved; an
-occurrence changed after its series was tagged; the takeover with `Telefon`, and whether a `Telefon` removed from one
-occurrence of a phone series stays away; anything later than about three minutes after the write; a series whose
-category is removed and set again by the app.
+occurrence moved or otherwise changed after its series was tagged, without a category being set on it; the takeover with
+`Telefon`, and whether a `Telefon` removed from one occurrence of a phone series stays away; anything later than about
+three minutes after the write; a series whose category is removed and set again by the app.
 
 ### Mail to invited guests
 
@@ -446,7 +447,8 @@ Standing criteria, for every slice:
   rounds answer `billing.md`'s Q29 and Q30 (its SP-CAL2). "Verified behavior" holds the results. Open, each the
   maintainer's: `sp3` on the tutoring mailbox, before the lesson calendar is named; `sp1 --outside`, with notification
   URLs that differ from production's, since production holds a live subscription; the RBAC script's verdict and its
-  `-Remove -Group` run; a look at the subscription after its scheduled renewal; `If-Match`, which blocks nothing.
+  `-Remove -Group` run; a look at the subscription after its scheduled renewal; `If-Match` and whether Graph honours the
+  nested `$select` (step 6), which block nothing.
 - _Maintainer's run,_ in this order; steps 1 and 2 in one Exchange Online PowerShell session (the scripts'
   headers say more):
   1. `Connect-ExchangeOnline -UserPrincipalName <admin-upn>`, then
@@ -624,14 +626,14 @@ Decided by the maintainer on 2026-11-30:
    series got its category, took it over ([Series and their exceptions](#series-and-their-exceptions))._
 3. SP-3: the colour presets of the existing categories, and the default calendar. _Open for the tutoring mailbox._
 4. The phone rule on a series master: the category goes on the master (decision P), while billing reads each
-   occurrence's own location. If SP-2 shows that an exception takes the master's category, an exception moved off
-   the phone would read as `Telefon` in billing. Decided with SP-2's answer. _Open. Seen in the test rounds, with
-   `Discord`: two changed occurrences without a category of their own showed the master's once it was set, and an
-   exception with a category of its own kept that one. Inferred: an occurrence moved online in a phone series most
-   likely reads as `Telefon`; if it does, billing makes no lesson for it (`propose`) until a person changes that. Not
-   shown: an occurrence changed after its series was tagged, the same with `Telefon`, and whether a `Telefon` removed
-   from one occurrence of a phone series stays away. Rule 4 of [`lesson-calendar.md`](../lesson-calendar.md) covers the
-   case by hand._
+   occurrence's own location. If SP-2 shows that an exception takes the master's category, an exception moved off the
+   phone would read as `Telefon` in billing. Decided with SP-2's answer. _Open. Seen in the test rounds, with `Discord`:
+   two changed occurrences without a category of their own showed the master's once it was set, and an exception with a
+   category of its own kept that one. Inferred: an occurrence moved online in a phone series most likely reads as
+   `Telefon`; if it does, billing makes no lesson for it (`propose`) until a person changes that. Not shown: an
+   occurrence moved or otherwise changed after its series was tagged, without a category being set on it, the same with
+   `Telefon`, and whether a `Telefon` removed from one occurrence of a phone series stays away. Rule 4 of
+   [`lesson-calendar.md`](../lesson-calendar.md) covers the case by hand._
 
 ## Timeline / phasing
 

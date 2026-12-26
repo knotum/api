@@ -345,7 +345,7 @@ the vendor's published description.
 | How is an invoice's PDF read? | Recorded (SP-SD, rows S14 and S15): `POST /Invoice/{id}/render` with `forceReload`, then `GET /Invoice/{id}/getPdf` with `download` and `preventSendBy` answers with the document itself, not JSON; a draft's PDF is titled as a draft (Q2). Whether `getPdf` without the `render` write returns the current document, and that `preventSendBy` keeps an issued invoice's send data, is **not verified** (Q24). _Added 2026-12-09._ |
 | Can `GET /Invoice` list invoices without a contact filter? | **Not verified.** Every recorded listing filtered by contact, by `customerInternalNote` or (documented, Q19) by number. The scheduled refresh reads invoice by invoice (`GET /Invoice/{id}`, recorded), so it needs no such listing; Q27 asks it for a later refresh that lists. _Added 2026-12-09._ |
 | What does the import do with a vanished appointment today? | Read in the code (`_vanished` and `_untouched` in `app/services/billing/calendar.py`): an untouched `planned` lesson goes with its occurrence, and so does an occurrence without a lesson; a touched lesson stays and its occurrence is flagged `vanished` and `changed` once. Only an occurrence that starts inside the imported range can vanish. Nothing runs the import but `POST /calendar/import`. _Added 2026-12-09._ |
-| Can billing's Graph client write a category on a lesson? | Read in the code: `GraphClient.set_categories` replaces an event's whole category list with one `PATCH` after the caller read it, so a change made between the read and the write is lost unless `If-Match` is honoured (calendar-categories SP-2 asks); `_require_mailbox_row` refuses every event read and write - on the mailbox-wide path `/users/{mailbox}/events/{id}` - to the client billing uses (the named calendar, `GraphClient.connect` without a mailbox; `test_billing_s_client_reaches_no_event`). Calendar-categories decision T makes the lesson calendar the mailbox's default calendar, the one that arc subscribes to and tags. Seen in the test rounds, on the test mailbox: a `PATCH` of the categories of one occurrence of a series turns it into an exception and leaves the other occurrences alone (Q29), and the write on the calendar-scoped path is accepted under ADR 0011 point 5's grant (Q30). **Not shown:** the same write on the tutoring mailbox. _Added 2026-12-09; amended 2026-12-26, was "Not verified"._ |
+| Can billing's Graph client write a category on a lesson? | Read in the code: `GraphClient.set_categories` replaces an event's whole category list with one `PATCH` after the caller read it, so a change made between the read and the write is lost unless `If-Match` is honoured (calendar-categories SP-2 asks); `_require_mailbox_row` refuses every event read and write - on the mailbox-wide path `/users/{mailbox}/events/{id}` - to the client billing uses (the named calendar, `GraphClient.connect` without a mailbox; `test_billing_s_client_reaches_no_event`). Calendar-categories decision T makes the lesson calendar the mailbox's default calendar, the one that arc subscribes to and tags. Seen in the test rounds, on the test mailbox: a `PATCH` of the categories of one occurrence of a series turns it into an exception and leaves the other occurrences alone (Q29), and the write on the calendar-scoped path is accepted (Q30); that it ran under ADR 0011 point 5's grant is a conclusion. **Not shown:** the same write on the tutoring mailbox. _Added 2026-12-09; amended 2026-12-26, was "Not verified"._ |
 
 ## What exists: reuse, change, rebuild
 
@@ -885,20 +885,23 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   with an unknown outcome when an import ran in between. The lesson is then `cancelled` and not billable, unflagged
   but unconfirmed. And a cancellation taken back and recorded again before the next import is flagged once although
   nothing differs.
-- **An occurrence of a series** is written like a single event: the `PATCH` on its id makes it an exception, as the
-  maintainer's own marking does. The test rounds showed that Graph does exactly that through the app's grant (Q29
-  and Q30, [Decided](#decided-formerly-open-questions)), and using that grant for the write is M27, recorded in
+- **An occurrence of a series** is written like a single event: the `PATCH` on its id makes it an exception, as a
+  mark set in a calendar client on "this occurrence only" does; in Outlook one mark landed on the whole series
+  ([Series and their exceptions](calendar-categories.md#series-and-their-exceptions)). The test rounds showed that the
+  app's write makes the one occurrence an exception and leaves the others alone (Q29 and Q30,
+  [Decided](#decided-formerly-open-questions)), and using ADR 0011 point 5's grant for it is M27, recorded in
   [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) (accepted 2026-12-21). The ADR names two
   conditions before the write leaves. The probe run SP-CAL2 is replaced by the test rounds, which showed the write on
   the test mailbox (the maintainer, 2026-12-26), so the write no longer waits for a probe. The other condition stays:
   `GRAPH__MAILBOX` is a member of the group. The write leaves with `GRAPH__MODE=live` once `GRAPH__MAILBOX` and
   `GRAPH__CALENDAR_NAME` are set.
 - **The first real mark** is looked at once in the calendar, because the write was not yet seen on the tutoring mailbox:
-  `Abgesagt` stands on that one occurrence and on no other. After the next import the lesson is not on the list of
-  flagged appointments; had the occurrence got a new id, its old one would be flagged `vanished`. One message trace is
-  run after the first real mark on an appointment with a guest who accepted - whichever mark that is -, because the
-  rounds did not cover that case ([Mail to invited guests](calendar-categories.md#mail-to-invited-guests)). SP-CAL2's
-  last criterion and its issue #361 track this. _Added 2026-12-26._
+  `Abgesagt` stands on that one occurrence and on no other. After the next import its appointment is not newly on the
+  list of flagged appointments; had the occurrence got a new id, its old one would be flagged `vanished`. A flag from
+  before the mark stays until a dismiss. One message trace is run after the first real mark on an appointment with a
+  guest who accepted - whichever mark that is -, because the rounds did not cover that case ([Mail to invited
+  guests](calendar-categories.md#mail-to-invited-guests)). SP-CAL2's last criterion and its issue #361 track this.
+  _Added 2026-12-26._
 - **The order of the categories** depends on what came first (seen): a series tagged first and an occurrence cancelled
   after show `Discord` and `Abgesagt`; an occurrence cancelled first in a series tagged after shows only `Abgesagt`.
   With `Discord` and `Teams` that shows only in the look: billing reads neither. In a series tagged `Telefon` it can
@@ -3045,8 +3048,8 @@ one._
   - [ ] `calendar-categories.md`'s SP-2 gains one sentence in this slice's PR: its step also answers `billing.md`'s
         Q29 and Q30 (SP-CAL2). _Replaced: SP-2's status there says that the rounds answer both._
   - [ ] _Added 2026-12-26, after the lesson calendar is named:_ the maintainer looked at the first real cancellation mark
-        in the calendar, saw after the next import that its lesson is not flagged, and ran one message trace after the
-        first real mark on an appointment with a guest who accepted ([`Abgesagt` in the
+        in the calendar, saw after the next import that its appointment is not newly flagged, and ran one message
+        trace after the first real mark on an appointment with a guest who accepted ([`Abgesagt` in the
         calendar](#abgesagt-in-the-calendar)).
 
 **SF2-4 - Lesson reads for the screens.** _Needs SF2-2. Can start at once._
@@ -3719,7 +3722,7 @@ SP-CAL and SP-SD move each answered question here, with the fixture that shows i
 | Q18 | Which listings answer `countAll=true` with `total`? | `/Part`, `/ContactCustomField` and `/Invoice` do; `/Invoice/{id}/getPositions` does not (`total` null). | `discovery-07`, `payment-methods-19` to `-21`, `read-back-29`, `-30` |
 | Q19 | Does `GET /Invoice` filter by `invoiceNumber` - exactly, every type and status included - and what does it answer for a number that does not exist? | Yes, exactly: in the maintainer's read-only `just sevdesk-doctor live --invoice-number` run of 2026-12-15 on the real account, an open, a paid and a cancelled invoice's number each listed one entry - an exact match, type `RE`, status 200, 1000 and 1000 - and a number no invoice carries listed nothing (`info`). No draft shared a number in the run. | None: the doctor prints counts, match, type and status only; the listing's shape stays the documented one in `tests/fixtures/sevdesk/documented/`. |
 | Q29 | Does a `PATCH` of `categories` on an occurrence of a series through the app's grant make it an exception carrying `Abgesagt`, and keep the other occurrences as they are? | Yes: seen in the test rounds, on one occurrence each in two series and again in two later rounds. Exactly one occurrence becomes an exception with `Abgesagt`; categories, times and ids of the others stay. Only the `lastModifiedDateTime` of the unchanged occurrences moves along; the import does not use it. _Answered 2026-12-26._ | None: no records were kept. |
-| Q30 | Does the location's Exchange grant (ADR 0011 point 5) cover a write to the lesson calendar of `GRAPH__MAILBOX`? | Yes, for the test mailbox: seen in the test rounds, the write on the calendar-scoped path was accepted. Not shown for the tutoring mailbox, where the write is armed only once the lesson calendar is named; the tagging's category writes there went out on the mailbox-wide path; that they used the same grant is a conclusion from ADR 0011, not an observation. _Answered 2026-12-26._ | None: no records were kept. |
+| Q30 | Does the location's Exchange grant (ADR 0011 point 5) cover a write to the lesson calendar of `GRAPH__MAILBOX`? | Yes, for the test mailbox: seen in the test rounds, the write on the calendar-scoped path was accepted. Not shown for the tutoring mailbox, where the write is armed only once the lesson calendar is named; the tagging's category writes there went out on the mailbox-wide path. That the writes on both mailboxes used this grant is a conclusion from ADR 0011, not an observation. _Answered 2026-12-26._ | None: no records were kept. |
 
 ## Open questions
 
