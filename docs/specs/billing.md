@@ -137,7 +137,8 @@
 > **Amended 2026-12-26** (decided by the maintainer in the session): the maintainer's calendar test rounds of
 > 2026-12-23 and 2026-12-24 replace the probe run SP-CAL2 that
 > [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) names before the `Abgesagt` write goes out,
-> and the hold on that write is lifted. Q29 and Q30 are answered ([Decided](#decided-formerly-open-questions)); what the
+> and the write no longer waits for it; the ADR's other condition, that `GRAPH__MAILBOX` is a member of the group, stays.
+> Q29 and Q30 are answered ([Decided](#decided-formerly-open-questions)); what the
 > import showed is in [What the test rounds showed](#what-the-test-rounds-showed), and how to work in the calendar in
 > [`lesson-calendar.md`](../lesson-calendar.md). These answers come from the maintainer's test rounds, and no records
 > were kept. No decision, requirement or money rule of the import changed.
@@ -817,8 +818,8 @@ the code.
   After the category was removed, all seven stayed `cancelled`. The six whose appointment still existed were flagged
   `changed`; the seventh was flagged `vanished`, because its appointment had been deleted.
 - Code, not seen in a round: a mark set on a series whose lessons are imported already cancels every lesson in the
-  import window that nobody touched, past ones too, without a flag (`_check`, `_follow`). The only trace is the count
-  `lessons_updated`.
+  import window that nobody touched, past ones too, without a flag (`_check`, `_follow`). The only traces are the count
+  `lessons_updated` and the lessons' missing confirmation (decision AA): once ended they are in "not confirmed yet".
 - Code: a `cancelled` lesson counts as touched (`_untouched`) and no longer follows its appointment. A lesson set back
   to `planned` gets no flag if the category is gone too before the next import, at most `IMPORT_INTERVAL` (15 minutes)
   later (`_agrees`).
