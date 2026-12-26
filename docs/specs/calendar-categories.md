@@ -153,7 +153,7 @@ The rounds found no mail caused by a category (reported). The Exchange message t
 2026-12-23 22:00 to 2026-12-24 12:00 held eight deliveries at five points in time, each belonging to an appointment
 created or changed by hand; the app wrote to an appointment 16 times in that period, and no mail stands at any of those
 times. That covers a category on a single appointment and on a series, and `Abgesagt` on a single appointment and on one
-occurrence of a series, each with a guest inside the tenant and one outside. For the first live round on the tutoring
+occurrence of a series, with a guest inside the tenant and one outside. For the first live round on the tutoring
 mailbox - nine writes: six single appointments `Discord`, three `Teams` - the trace showed no mail either, also when
 repeated 30 minutes later; whether those appointments had guests was not noted. Code: the write sends the category list
 only (`set_categories` and `set_lesson_event_categories` in `client.py`), and the client drops the attendees a delta
@@ -451,7 +451,7 @@ Standing criteria, for every slice:
   - [ ] The script reuses or creates each object as it does today, checks all three roles with
         `Test-ServicePrincipalAuthorization` for a member and for an outsider, and `-Remove -Group` takes away
         exactly what `-Group` created. The single-mailbox setup stays until the maintainer removes it.
-        _Open: the rounds left no record of the script's verdict or of a `-Remove -Group`._
+        _Open: no verdict of the script and no `-Remove -Group` is recorded._
   - [ ] SP-1: the probe creates a subscription for the lesson mailbox, prints `created` or the error code, the
         answer to a second create with another URL and how the listing spells `resource`, and deletes what it
         created; for a mailbox outside the scope it expects a refusal. _Open: only the refusal; the rest ran on
@@ -603,7 +603,9 @@ Decided by the maintainer on 2026-11-30:
    exception without a category of its own takes the master's, and an occurrence of a series tagged before shows the
    series' category anyway. So an occurrence moved online in a phone series reads as `Telefon`, and billing makes no
    lesson for it until a person removes the category. An exception with a category of its own keeps that one. The
-   rounds saw this with `Discord`; for `Telefon` it follows from the same write. Rule 4 of [`lesson-calendar.md`](../lesson-calendar.md) covers the case by hand._
+   rounds saw this with `Discord`; for `Telefon` it follows from the same write. Not shown: whether a `Telefon` removed
+   from one occurrence of a phone series stays away. Rule 4 of [`lesson-calendar.md`](../lesson-calendar.md) covers the
+   case by hand._
 
 ## Timeline / phasing
 

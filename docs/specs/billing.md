@@ -689,8 +689,8 @@ What happens to an occurrence, first match wins:
 - **Idempotent.** An occurrence is upserted by `external_id`; importing the same range twice changes nothing.
 - **A lesson nobody touched follows the calendar** - while the title rules still give that student and subject. A
   lesson is untouched while it is `planned`, carries no note and no own rate, and has the start and length of its
-  occurrence as last seen, that occurrence not cancelled (decided 2026-12-21); it follows a move, a resize or a cancellation, also after the lesson has started, and it goes when its occurrence vanishes
-  before the lesson starts, whatever the title said (decision AF; _amended 2026-12-09_). An appointment moved to a start or end off the whole minute gives no lesson, so its
+  occurrence as last seen, that occurrence not cancelled (decided 2026-12-21); it follows a move, a resize or a cancellation, also after the lesson
+  has started, and it goes when its occurrence vanishes before the lesson starts, whatever the title said (decision AF; _amended 2026-12-09_). An appointment moved to a start or end off the whole minute gives no lesson, so its
   lesson does not follow and the occurrence is flagged `changed`. Only an occurrence that starts inside the imported
   range can vanish. An appointment cancelled early is deleted from the calendar and so never shows.
 - **A ticked or charged lesson is never changed.** If its appointment moved, shrank or vanished, the import sets
@@ -806,6 +806,7 @@ the code.
   while a new `planned` lesson stood on the same day without a hint.
 - Code: only a student and an exact start are unique (`uq_lesson_student_start`), and the invoice preview does not warn
   about two lessons of one student on one day (`PreviewWarning` in `preview.py`).
+- Not covered: a series that was ended and replaced by a new one.
 
 **`Abgesagt` on a whole series**
 
@@ -883,7 +884,8 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   the write back any more: it leaves with `GRAPH__MODE=live` once `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set.
 - **The first real mark** is looked at once in the calendar: `Abgesagt` stands on that one occurrence and on no other. If
   the appointment has a guest who accepted, one message trace is run for the time of the write, because the rounds did
-  not cover that case ([Mail to invited guests](calendar-categories.md#mail-to-invited-guests)). SP-CAL2's last criterion
+  not cover that case ([Mail to invited guests](calendar-categories.md#mail-to-invited-guests)). The next import shows
+  whether the occurrence kept its id: with a new one the lesson's old occurrence is flagged `vanished`. SP-CAL2's last criterion
   and its issue #361 track this. _Added 2026-12-26._
 - **The order shows only in the look** (seen). A series tagged first and an occurrence cancelled after show `Discord` and
   `Abgesagt`; an occurrence cancelled first in a series tagged after shows only `Abgesagt`. Billing reads neither
@@ -3697,7 +3699,7 @@ SP-CAL and SP-SD move each answered question here, with the fixture that shows i
 | Q17 | A draft deleted in the UI. | `GET /Invoice/{id}` answers `404`, and it is gone from the contact's list. | `deleted-read-125`, `-126` |
 | Q18 | Which listings answer `countAll=true` with `total`? | `/Part`, `/ContactCustomField` and `/Invoice` do; `/Invoice/{id}/getPositions` does not (`total` null). | `discovery-07`, `payment-methods-19` to `-21`, `read-back-29`, `-30` |
 | Q19 | Does `GET /Invoice` filter by `invoiceNumber` - exactly, every type and status included - and what does it answer for a number that does not exist? | Yes, exactly: in the maintainer's read-only `just sevdesk-doctor live --invoice-number` run of 2026-12-15 on the real account, an open, a paid and a cancelled invoice's number each listed one entry - an exact match, type `RE`, status 200, 1000 and 1000 - and a number no invoice carries listed nothing (`info`). No draft shared a number in the run. | None: the doctor prints counts, match, type and status only; the listing's shape stays the documented one in `tests/fixtures/sevdesk/documented/`. |
-| Q29 | Does a `PATCH` of `categories` on an occurrence of a series through the app's grant make it an exception carrying `Abgesagt`, and keep the other occurrences as they are? | Yes: seen in the test rounds, on one occurrence each in two series and again in two later rounds. Exactly one occurrence becomes an exception with `Abgesagt`; categories, times and ids of the others stay. Only the `lastModifiedDateTime` of the unchanged occurrences moves along; the import does not read it. _Answered 2026-12-26._ | None: no records were kept. |
+| Q29 | Does a `PATCH` of `categories` on an occurrence of a series through the app's grant make it an exception carrying `Abgesagt`, and keep the other occurrences as they are? | Yes: seen in the test rounds, on one occurrence each in two series and again in two later rounds. Exactly one occurrence becomes an exception with `Abgesagt`; categories, times and ids of the others stay. Only the `lastModifiedDateTime` of the unchanged occurrences moves along; the import does not use it. _Answered 2026-12-26._ | None: no records were kept. |
 | Q30 | Does the location's Exchange grant (ADR 0011 point 5) cover a write to the lesson calendar of `GRAPH__MAILBOX`? | Yes, for the test mailbox: seen in the test rounds, the write on the calendar-scoped path was accepted. Not shown for the tutoring mailbox, where the write is armed only once the lesson calendar is named; the tagging's category writes there went out under the same grant on the mailbox-wide path. _Answered 2026-12-26._ | None: no records were kept. |
 
 ## Open questions

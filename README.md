@@ -78,7 +78,7 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
 5. Read the preview in the jobs worker's log: `calendar_write_planned` names each write to the subscription and
    the category list, `calendar_tag_planned` each event's category, to be counted by category. A category once
    set is never corrected by a later run.
-6. Set `GRAPH__MODE=live` and restart the jobs worker with it: it reads its settings at its start, and its start jobs
+6. Set `GRAPH__MODE=live` and deploy again: the jobs worker reads its settings at its start, and its start jobs
    create the subscription and read the calendar anew. `live` also arms billing's one write to the calendar, `Abgesagt`
    on the appointment of a late cancellation or a no-show, as soon as the lesson calendar is named: if it is named
    already, go through the next section first.
@@ -90,17 +90,18 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
 
 1. The pull request for issue [#503](https://github.com/knotum/api/issues/503) is merged, and the deployed release is
    later than `v0.7.0`, which has neither the import job nor the `Abgesagt` write.
-2. The maintainer runs the read-only probe `sp3` against the tutoring mailbox, with that mailbox and the exact calendar
-   name in the env file
+2. The maintainer runs the read-only probe `sp3` against the tutoring mailbox - a member of the group from step 2
+   above -, with that mailbox and the exact calendar name in the env file
    ([_Maintainer's run_](docs/specs/calendar-categories.md#must-have-p0), step 4):
    `uv run scripts/graph/probe_notifications.py --env-file ~/.config/knotum/graph-spike.env sp3`. It should find the four
-   categories, and the calendar with `isDefaultCalendar true, owner equals the mailbox true`. Copy the name from the
-   calendar: the script accepts another upper or lower case spelling without saying so, the app does not.
+   categories, and the calendar with `isDefaultCalendar true, owner equals the mailbox true`; if the
+   calendar's line says anything else, stop: the spec's decision T would not hold. Copy the name from the calendar: the
+   script accepts another upper or lower case spelling without saying so, the app does not.
 3. Look once through the calendar, from 28 days back to 63 days ahead: no running series carries `Abgesagt` as a whole,
    and no appointment marked `Telefon`, or with a phone number as location, is really an online lesson. The reasons are
    in [`lesson-calendar.md`](docs/lesson-calendar.md), rules 2 and 4.
-4. Set both settings, to the real calendar only, and restart the jobs worker with them. It imports at once and then
-   every 15 minutes. With `GRAPH__MODE=live` this also arms the `Abgesagt` write. A calendar that cannot be confirmed
+4. Set both settings, to the real calendar only, and deploy again, so that the API and the jobs worker start with
+   them. The worker imports at once and then every 15 minutes. With `GRAPH__MODE=live` this also arms the `Abgesagt` write. A calendar that cannot be confirmed
    changes nothing; the worker then reports `CalendarImportFailing`.
 5. After the first import look at the counts (`GET /api/v1/billing/sync-status`) and at the flagged and unassigned
    appointments (`GET /api/v1/billing/calendar/events`).
