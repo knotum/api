@@ -88,8 +88,7 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
 `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` name the one calendar billing imports lessons from
 ([billing spec](docs/specs/billing.md#calendar-import)). The categories above work without them. In this order:
 
-1. The pull request for issue [#503](https://github.com/knotum/api/issues/503) is merged, and the deployed release is
-   later than `v0.7.0`, which has neither the import job nor the `Abgesagt` write.
+1. The deployed release is later than `v0.7.0`, which has neither the import job nor the `Abgesagt` write.
 2. The maintainer runs the read-only probe `sp3` against the tutoring mailbox, a member of the group from step 2 of the
    previous section, with that mailbox and the exact calendar name in the env file
    ([_Maintainer's run_](docs/specs/calendar-categories.md#must-have-p0), step 4):
@@ -99,20 +98,28 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
    hold. Copy the name from the calendar: the script accepts another upper or lower case spelling without saying so, the
    app does not.
 3. Look once through the calendar, from 28 days back to 63 days ahead: no running series carries `Abgesagt` as a whole,
-   and no appointment marked `Telefon`, or with a phone number as location, is really an online lesson. The reasons are
-   in [`lesson-calendar.md`](docs/lesson-calendar.md), rules 2 and 4.
+   no appointment marked `Telefon`, or with a phone number as location, is really an online lesson, and no appointment
+   shown as tentative is really an agreed lesson. The reasons are in [`lesson-calendar.md`](docs/lesson-calendar.md),
+   rules 2 and 4.
 4. Set both settings, to the real calendar only, and deploy again, so that the API and the jobs worker start with
    them. The worker imports at once and then every 15 minutes. With `GRAPH__MODE=live` this also arms the `Abgesagt`
    write. A calendar that cannot be confirmed changes nothing; the worker then reports `CalendarImportFailing`.
-5. After the first import look at the counts (`GET /api/v1/billing/sync-status`) and at the flagged and unassigned
-   appointments (`GET /api/v1/billing/calendar/events`).
+5. Within 15 minutes after the first import look at its counts (`GET /api/v1/billing/sync-status`): the next import
+   overwrites them. Later the jobs worker's log has them, one line `calendar_imported` per successful run. Then go
+   through the flagged and unassigned appointments (`GET /api/v1/billing/calendar/events`): assign every unassigned one
+   that is a lesson, and dismiss only what rule 3 of [`lesson-calendar.md`](docs/lesson-calendar.md) lets you dismiss.
+   The first import also brings the appointments of the last 28 days as planned or, with `Abgesagt`, cancelled lessons.
+   If one was already billed elsewhere, do not tick it and record no billed cancellation for it: it would be billed
+   again. What to do with it instead is the maintainer's decision.
 6. From then on, do not point the settings at another calendar: the next import would remove the future lessons nobody
-   touched and flag the others, without a limit, and not everything comes back
+   touched and flag most of the others - the appointment of a lesson set to not held is only marked as vanished -,
+   without a limit, and not everything comes back
    ([_What the test rounds showed_](docs/specs/billing.md#what-the-test-rounds-showed)). `GRAPH__MODE=dry_run` does not
    protect the database: the import writes lessons in both modes.
 7. After the first real cancellation mark, look at that appointment once in the calendar, and run one message trace if it
-   has a guest who accepted ([billing spec](docs/specs/billing.md#abgesagt-in-the-calendar); tracked in
-   [#361](https://github.com/knotum/api/issues/361)).
+   has a guest who accepted; the trace is due after the first mark on such an appointment, also if that is a later one.
+   After the next import check that the lesson is not on the list of flagged appointments ([billing
+   spec](docs/specs/billing.md#abgesagt-in-the-calendar); tracked in [#361](https://github.com/knotum/api/issues/361)).
 
 Day to day, [Working in the lesson calendar](docs/lesson-calendar.md) says how to change series, mark cancellations and
 handle flagged appointments.
