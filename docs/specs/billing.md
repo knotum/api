@@ -1,6 +1,6 @@
 # Spec: Billing (lessons, rates, invoice drafts in sevDesk, prepaid credit)
 
-> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves only after SP-CAL2), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) and SF6-3 (the payment state: `payment_state.py`, the invoice columns of revision `0032_billing_invoice_payment`, `display_state`, `paid_cents`, `open_cents` and `due_on` on every invoice response) and SF6-4 (the invoice list: `view`, `q` and `payer_id` on `GET /invoices`, `GET /invoices/summary`, the detail's positions and history, reconcile's candidates; `words_match` and `party_ids_matching` in `app/services/crm/names.py`; no migration) and SFP-1c (the statement in `statement.py`, adjustments and their void, the close in `prepaid.py`; `ck_prepaid_account_window`, revision `0033_billing_prepaid_close`; `just billing-backfill` opens credit accounts) and SF6-5 (the scheduled refresh: `billing.refresh_invoices`, `refresh_invoices_job` in `jobs.py`, the invoice columns `sevdesk_missing` and `refresh_attempted_at` of revision `0034_billing_invoice_refresh`, `sevdesk_missing` in `attention`, ADR 0013 accepted; the refresh route's `404` now flags instead of answering `invoice_state`; `HANDLER_TIMEOUT` moved to `app/services/jobs/handler.py`) and SFP-2a (top-up invoices: `topups.py`, `build_topup` and `rate_on` in `builder.py`, `invoice.kind` and `invoice.prepaid_account_id` and `billing.topup_position` of revision `0035_billing_topup`, the routes `POST /prepaid-accounts/{account_id}/topups/preview` and `.../topups`, `kind`, `prepaid_account_id` and `topup_minutes` on every invoice response and the list's filter `kind`; `refuse_unsendable`, `save_draft` and `store_outcome` in `invoice_create.py` and `read_parts` and `first_names` in `preview.py` are shared with the top-up's create and preview, and `prepaid.py`'s `_hold` is `hold_accounts`) and SFP-2b (credit at issue: `post_topup_credit`, `rebook_topup_credit` and `void_topup_credit` in `prepaid.py`, `accept_sevdesk_amount` in `invoice_actions.py` and the route `POST /invoices/{invoice_id}/accept-sevdesk-amount`, `sevdesk_amount_differs` and `unpaid_over_14_days` on every invoice response, `topup_pending`, `low_credit` and the filter `low_credit` on the account read, the statement's payment badge; `paid_students` in `app/services/crm/payers.py` is the one rule of `students_paid_by`; no migration) and SFP-2c (credit in hours: `hours_left` on the account read, from `account_rate_cents` - the one rate `low_credit` compares with - and `hours_left` in `prepaid.py`, `hours_total` on every invoice response, `hours_text` in `money.py`; no migration) and SF2-8 (held only from 30 minutes before the start: `HELD_WINDOW`, `require_started` and `LessonNotStartedError` in the lesson services, `holdable` as a filter of `GET /lessons` and on the quote; no migration) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open; the golden top-ups await #472's sign-off. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
+> Status: Accepted, 2026-11 - SF0, SF1-1 to SF1-4, SF2-1 to SF2-3, SF2-4, SF2-5, SF2-5b, SF2-6, SF2-7 (its write leaves in `live` once the lesson calendar is named; SP-CAL2 is replaced, 2026-12-26), SF3-1, SF3-2, SF4-1 to SF4-5, SF5-3 done (SF5-3 ticked the charge boxes of SF2-3 and SF2-5); SF4-6 (minutes and the student's name on the calendar occurrences) built, in review; SF-PAY built and checked against the real account (Q19, 2026-12-15); SP-CAL done (Q9 and Q16 answered). SF5-1 (the golden scenarios), SF5-2 (texts, `money.py`, `builder.py`) and SF5-4 (the preview, the fake sevDesk mode, `SEVDESK__PART_IDS`) and SF5-5 (prices on the lesson reads, the open lessons and the quote; `GET /subjects`) and SF5-6 (payer blocks and deferrals; `billing.payer_deferral`, revision `0029_billing_payer_deferral`), SFP-1a (credit accounts; `billing.prepaid_account` and `billing.prepaid_entry`, revision `0030_billing_prepaid`; the route `prepaid`), SF6-1 (the create of a draft, `GET /invoices` and `GET /invoices/{invoice_id}`; `invoice_create.py`), SF6-2 (reconcile, refresh, discard and mark-cancelled; `invoice_actions.py`, `InvoiceStateError`, no migration) and SFP-1b (charging at the tick: `settle_prepaid` and `settle_account` in `prepaid.py`, `lesson_charge.prepaid_account_id` and `ck_lesson_charge_target`, revision `0031_billing_prepaid_charge`; `POST /prepaid-accounts/{account_id}/settle`) and SF6-3 (the payment state: `payment_state.py`, the invoice columns of revision `0032_billing_invoice_payment`, `display_state`, `paid_cents`, `open_cents` and `due_on` on every invoice response) and SF6-4 (the invoice list: `view`, `q` and `payer_id` on `GET /invoices`, `GET /invoices/summary`, the detail's positions and history, reconcile's candidates; `words_match` and `party_ids_matching` in `app/services/crm/names.py`; no migration) and SFP-1c (the statement in `statement.py`, adjustments and their void, the close in `prepaid.py`; `ck_prepaid_account_window`, revision `0033_billing_prepaid_close`; `just billing-backfill` opens credit accounts) and SF6-5 (the scheduled refresh: `billing.refresh_invoices`, `refresh_invoices_job` in `jobs.py`, the invoice columns `sevdesk_missing` and `refresh_attempted_at` of revision `0034_billing_invoice_refresh`, `sevdesk_missing` in `attention`, ADR 0013 accepted; the refresh route's `404` now flags instead of answering `invoice_state`; `HANDLER_TIMEOUT` moved to `app/services/jobs/handler.py`) and SFP-2a (top-up invoices: `topups.py`, `build_topup` and `rate_on` in `builder.py`, `invoice.kind` and `invoice.prepaid_account_id` and `billing.topup_position` of revision `0035_billing_topup`, the routes `POST /prepaid-accounts/{account_id}/topups/preview` and `.../topups`, `kind`, `prepaid_account_id` and `topup_minutes` on every invoice response and the list's filter `kind`; `refuse_unsendable`, `save_draft` and `store_outcome` in `invoice_create.py` and `read_parts` and `first_names` in `preview.py` are shared with the top-up's create and preview, and `prepaid.py`'s `_hold` is `hold_accounts`) and SFP-2b (credit at issue: `post_topup_credit`, `rebook_topup_credit` and `void_topup_credit` in `prepaid.py`, `accept_sevdesk_amount` in `invoice_actions.py` and the route `POST /invoices/{invoice_id}/accept-sevdesk-amount`, `sevdesk_amount_differs` and `unpaid_over_14_days` on every invoice response, `topup_pending`, `low_credit` and the filter `low_credit` on the account read, the statement's payment badge; `paid_students` in `app/services/crm/payers.py` is the one rule of `students_paid_by`; no migration) and SFP-2c (credit in hours: `hours_left` on the account read, from `account_rate_cents` - the one rate `low_credit` compares with - and `hours_left` in `prepaid.py`, `hours_total` on every invoice response, `hours_text` in `money.py`; no migration) and SF2-8 (held only from 30 minutes before the start: `HELD_WINDOW`, `require_started` and `LessonNotStartedError` in the lesson services, `holdable` as a filter of `GET /lessons` and on the quote; no migration) built, in review: the answers on order, delivery day and quantity are in (2026-12-21), the maintainer's sign-off of the scenarios is open; the golden top-ups await #472's sign-off. With SF5-4 `berlin.py` is the one home of `BILLING_TIME_ZONE`, `berlin_day` and `berlin_midnight` (moved from `lessons.py`); with SF5-5 `LessonRoute` and `route_lesson` live in `payers.py` (moved from `invoices.py`), and `builder.price` is the one price of a position, a lesson read and a quote; with SF5-6 `lesson_findings` in `preview.py` is the one rule of the blockers and warnings that need no sevDesk read, for the preview and the payer blocks, and `resolve_payers` in `app/services/crm/payers.py` the batch form of `resolve_payer` over one rule; with SFP-1a `route_lesson` reads `RouteMarks` (`route_marks`: the manual marks and `prepaid_windows`) and the lesson's Berlin day, `students_paid_by` beside `resolve_payer` is the same rule from the payer's side, and only an open account's window routes to `prepaid` (a closed one routes nothing, as [Credit accounts](#credit-accounts) has it for lessons inside a closed window); `violated_constraint` moved to `app/core/db/integrity.py` (from `lessons.py` and `app/services/auth/users.py`), shared by the services that translate a unique violation; the Route bullet of [Pricing, charges and invoices](#pricing-charges-and-invoices) names `route_lesson(payer_id, day, marks)`, the signature SFP-1a built (it said `(lesson, payer, accounts)`); with SFP-1b `PrepaidWindow` and `prepaid_windows` live in `payers.py` beside `manual_payers` (moved from `prepaid.py`, which now reads the route rule), `resolve_lesson_payer` in `lessons.py` (moved from `payers.py`: it is a lesson write, so it ends with `settle_prepaid`) and `as_billable` in `rates.py` (moved from `lessons.py`), and `settle_prepaid` takes the writes' `Charging` - the default rate and the principal a charge stores - and `reprice` (it said `settle_prepaid(session, lesson)`). SP-SD done (2026-11-11, run
 > `run202611112124164167`): every question is answered and the spec is frozen; a change needs the maintainer's
 > approval.
 > **Amended 2026-11-25** (approved by the maintainer in the session): every invoice uses one sevDesk layout that
@@ -134,6 +134,13 @@
 > `held` only from 30 minutes before its start - `POST /lessons` and `PATCH /lessons/{lesson_id}` answer a later tick
 > `422 lesson_not_started`, and a cancellation is never refused for its time (decision AO, SF2-8, new test row
 > BIL-53); `GET /lessons` filters by `holdable` and the quote answers it (_decided 2026-12-21_).
+> **Amended 2026-12-26** (decided by the maintainer in the session): the maintainer's calendar test rounds of
+> 2026-12-23 and 2026-12-24 replace the probe run SP-CAL2 that
+> [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) names before the `Abgesagt` write goes out,
+> and the hold on that write is lifted. Q29 and Q30 are answered ([Decided](#decided-formerly-open-questions)); what the
+> import showed is in [What the test rounds showed](#what-the-test-rounds-showed), and how to work in the calendar in
+> [`lesson-calendar.md`](../lesson-calendar.md). These answers come from the maintainer's test rounds, and no records
+> were kept. No decision, requirement or money rule of the import changed.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -337,7 +344,7 @@ the vendor's published description.
 | How is an invoice's PDF read? | Recorded (SP-SD, rows S14 and S15): `POST /Invoice/{id}/render` with `forceReload`, then `GET /Invoice/{id}/getPdf` with `download` and `preventSendBy` answers with the document itself, not JSON; a draft's PDF is titled as a draft (Q2). Whether `getPdf` without the `render` write returns the current document, and that `preventSendBy` keeps an issued invoice's send data, is **not verified** (Q24). _Added 2026-12-09._ |
 | Can `GET /Invoice` list invoices without a contact filter? | **Not verified.** Every recorded listing filtered by contact, by `customerInternalNote` or (documented, Q19) by number. The scheduled refresh reads invoice by invoice (`GET /Invoice/{id}`, recorded), so it needs no such listing; Q27 asks it for a later refresh that lists. _Added 2026-12-09._ |
 | What does the import do with a vanished appointment today? | Read in the code (`_vanished` and `_untouched` in `app/services/billing/calendar.py`): an untouched `planned` lesson goes with its occurrence, and so does an occurrence without a lesson; a touched lesson stays and its occurrence is flagged `vanished` and `changed` once. Only an occurrence that starts inside the imported range can vanish. Nothing runs the import but `POST /calendar/import`. _Added 2026-12-09._ |
-| Can billing's Graph client write a category on a lesson? | Read in the code: `GraphClient.set_categories` replaces an event's whole category list with one `PATCH` after the caller read it, so a change made between the read and the write is lost unless `If-Match` is honoured (calendar-categories SP-2 asks); `_require_mailbox_row` refuses every event read and write - on the mailbox-wide path `/users/{mailbox}/events/{id}` - to the client billing uses (the named calendar, `GraphClient.connect` without a mailbox; `test_billing_s_client_reaches_no_event`). Calendar-categories decision T makes the lesson calendar the mailbox's default calendar, the one that arc subscribes to and tags. **Not verified:** whether a `PATCH` of the categories of one occurrence of a series in the lesson calendar turns it into an exception and leaves the other occurrences alone, and whether the app's Exchange grant lets it write in `GRAPH__MAILBOX` at all - ADR 0010 point 9 gave it `Application Calendars.Read` there, ADR 0011 point 5 `Application Calendars.ReadWrite` on the group of lesson mailboxes (Q29, Q30, SP-CAL2, which extends calendar-categories' SP-2). _Added 2026-12-09._ |
+| Can billing's Graph client write a category on a lesson? | Read in the code: `GraphClient.set_categories` replaces an event's whole category list with one `PATCH` after the caller read it, so a change made between the read and the write is lost unless `If-Match` is honoured (calendar-categories SP-2 asks); `_require_mailbox_row` refuses every event read and write - on the mailbox-wide path `/users/{mailbox}/events/{id}` - to the client billing uses (the named calendar, `GraphClient.connect` without a mailbox; `test_billing_s_client_reaches_no_event`). Calendar-categories decision T makes the lesson calendar the mailbox's default calendar, the one that arc subscribes to and tags. Seen in the test rounds, on the test mailbox: a `PATCH` of the categories of one occurrence of a series turns it into an exception and leaves the other occurrences alone (Q29), and the write on the calendar-scoped path is accepted under ADR 0011 point 5's grant (Q30). **Not shown:** the same write on the tutoring mailbox. _Added 2026-12-09; amended 2026-12-26, was "Not verified"._ |
 
 ## What exists: reuse, change, rebuild
 
@@ -638,6 +645,9 @@ Berlin days - a bound the request model of the import route checks - through `ca
 into occurrences. It asks for times in UTC and converts with `Europe/Berlin`. It requests only the fields of
 fixture G1 - never a body, attendees or an organizer.
 
+How to work in the calendar so that lessons and appointments stay together is in
+[`lesson-calendar.md`](../lesson-calendar.md): five working rules, each with its reason.
+
 What happens to an occurrence, first match wins:
 
 | Occurrence | Result |
@@ -679,7 +689,7 @@ What happens to an occurrence, first match wins:
 - **Idempotent.** An occurrence is upserted by `external_id`; importing the same range twice changes nothing.
 - **A lesson nobody touched follows the calendar** - while the title rules still give that student and subject. A
   lesson is untouched while it is `planned`, carries no note and no own rate, and has the start and length of its
-  occurrence as last seen, that occurrence not cancelled (decided 2026-12-21); it follows a move, a resize or a cancellation, and it goes when its occurrence vanishes
+  occurrence as last seen, that occurrence not cancelled (decided 2026-12-21); it follows a move, a resize or a cancellation, also after the lesson has started, and it goes when its occurrence vanishes
   before the lesson starts, whatever the title said (decision AF; _amended 2026-12-09_). An appointment moved to a start or end off the whole minute gives no lesson, so its
   lesson does not follow and the occurrence is flagged `changed`. Only an occurrence that starts inside the imported
   range can vanish. An appointment cancelled early is deleted from the calendar and so never shows.
@@ -751,6 +761,7 @@ taken place without anyone seeing it.
 | Any other touched lesson | Flagged `vanished` and `changed` once, as before. |
 
 A flag clears only by a dismiss (decided 2026-12-21): editing, confirming or cancelling the lesson leaves it.
+What the test rounds saw of vanished appointments is [below](#what-the-test-rounds-showed).
 
 A lesson is removed only at the import that first misses the appointment. One that outlived its appointment - started,
 touched or `not_held` then - is never removed, also when an edit makes it untouched again, before or after a dismiss: an
@@ -767,6 +778,71 @@ a lesson by its own start or by the last-seen start of the `billing.calendar_eve
 [`calendar-series.md`](calendar-series.md) removes an occurrence or a single appointment it created only when the
 answer is not `flags` (its CS-1, billing code). _Added 2026-12-10._
 
+### What the test rounds showed
+
+_Added 2026-12-26._ Observations from the maintainer's test rounds of 2026-12-23 and 2026-12-24 - invented appointments
+in the test mailbox, imported locally into a throwaway database - and what the code says about them. They explain the rules of
+[`lesson-calendar.md`](../lesson-calendar.md) and are no requirements. "Seen" was observed in a round, "code" is read in
+the code.
+
+**Moved and deleted appointments**
+
+- Seen: a past appointment nobody had ticked was moved by one hour, and its lesson followed: still `planned`, the same
+  id, no flag. A future lesson followed the same way. The import reports both only in `lessons_updated`.
+- Code: following asks for no time. `_check`, `_follow` and `_untouched` in `app/services/billing/calendar.py` compare
+  nothing with now, so an untouched past lesson follows to another day as well
+  (`test_the_moved_occurrence_of_g2_is_the_same_occurrence_and_its_planned_lesson_follows`).
+- Seen: past lessons whose appointments were deleted stayed `planned` with the calendar state `vanished`, on the list of
+  flagged appointments. Five future lessons nobody had touched went with their appointments; the only trace is the count
+  `lessons_removed`.
+
+**A series changed as a whole**
+
+- Seen: a series changed in a calendar client to a new time - "all occurrences", as far as the maintainer remembers -
+  came back with a new series id and new appointment ids. Future lessons nobody had touched were removed and new ones
+  created; two of the new ones already lay in the past, `planned` and without a flag. A day deleted from the old series
+  was back.
+- Seen: on three days an old and a new lesson stood side by side. A recorded cancellation stayed on the old appointment,
+  while a new `planned` lesson stood on the same day without a hint.
+- Code: only a student and an exact start are unique (`uq_lesson_student_start`), and the invoice preview does not warn
+  about two lessons of one student on one day (`PreviewWarning` in `preview.py`).
+
+**`Abgesagt` on a whole series**
+
+- Seen: with `Abgesagt` on all occurrences of a series the import created seven lessons as `cancelled`, without a flag.
+  After the category was removed, the lessons stayed `cancelled` and were flagged `changed`.
+- Code: a `cancelled` lesson counts as touched (`_untouched`) and no longer follows its appointment. A lesson set back
+  to `planned` gets no flag if the category is gone too before the next import, at most `IMPORT_INTERVAL` (15 minutes)
+  later (`_agrees`).
+
+**Flags**
+
+- Seen: one flag stood for two differences - the lesson at one time and its appointment at another, and `Abgesagt` gone.
+  A flag stayed although lesson and calendar agreed again.
+- Code: a dismiss changes nothing in the lesson (`dismiss_event`). `changed` in an import's result counts the flagged
+  occurrences of the imported range as they stand, not what is new; `GET /api/v1/billing/calendar/events` lists them
+  all, whatever their date, beside the unassigned ones.
+
+**Phone appointments**
+
+- Seen: a single appointment marked `Telefon` whose location was changed to a link kept `Telefon`. The import made no
+  lesson for it, and no list and no log line points to it.
+- Code: billing makes no lesson while one category of the appointment is `Telefon` or its location is a phone number
+  (`propose`), and `phone` is no reason that waits for an assignment (`WAITING`). The automatic import reaches 28 days
+  back and 63 ahead.
+
+**The settings**
+
+- Seen: with `GRAPH__MODE=dry_run` too the import moved lessons and set flags; the mode does not act on it.
+- Code: a wrong calendar name or a mailbox that cannot be read removes nothing. `verify_calendar` in
+  `app/integrations/graph/identity.py` wants exactly one calendar of that name, owned by the mailbox; otherwise the
+  import stops and the job reports `CalendarImportFailing`.
+- Code: a setting that points at another readable calendar removes, at the worker's next start, every future lesson in
+  the import window that nobody touched, and flags the others there, without a limit; a `not_held` lesson's occurrence is
+  only marked `vanished`. The very first import has nothing to remove. With the right calendar back, lessons are created
+  anew; assignments made by hand, a corrected student or subject on a removed `planned` lesson, and the dismissals of
+  removed occurrences are gone.
+
 ### `Abgesagt` in the calendar
 
 _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the lesson calendar.
@@ -779,7 +855,7 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   event's categories through the lesson-calendar client (`lesson_event_categories`) and stops if the event is gone
   (`None`) or already carries `Abgesagt` (`LATE_CANCELLATION_CATEGORY`); otherwise it sends the categories it read
   plus `Abgesagt` once (`set_lesson_event_categories`). The `PATCH` replaces the whole list, so a category set
-  between the read and the write would be lost: if calendar-categories' SP-2 shows that Graph honours `If-Match`,
+  between the read and the write would be lost: if calendar-categories' SP-2 shows that Graph honours `If-Match` (not run),
   the write sends the read's `@odata.etag`, and a `412` raises, so the retry reads again. A repeat reads again, so
   it never writes twice. A write with an unknown outcome raises; the retry is its reconcile.
 - **Nothing is removed.** A cancellation taken back leaves the category, and the maintainer removes it in Outlook.
@@ -800,9 +876,18 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   but unconfirmed. And a cancellation taken back and recorded again before the next import is flagged once although
   nothing differs.
 - **An occurrence of a series** is written like a single event: the `PATCH` on its id makes it an exception, as the
-  maintainer's own marking does. Whether Graph does exactly that through the app's grant is Q29 and Q30 (SP-CAL2),
-  and using that grant for the write is M27, recorded in [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md)
-  (accepted 2026-12-21); the release that lets the write leave waits for Q29 and Q30.
+  maintainer's own marking does. The test rounds showed that Graph does exactly that through the app's grant (Q29
+  and Q30, [Decided](#decided-formerly-open-questions)), and using that grant for the write is M27, recorded in
+  [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) (accepted 2026-12-21). The ADR names the
+  probe run SP-CAL2 before `live`; the maintainer decided on 2026-12-26 that the test rounds replace it, so nothing holds
+  the write back any more: it leaves with `GRAPH__MODE=live` once `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set.
+- **The first real mark** is looked at once in the calendar: `Abgesagt` stands on that one occurrence and on no other. If
+  the appointment has a guest who accepted, one message trace is run for the time of the write, because the rounds did
+  not cover that case ([Mail to invited guests](calendar-categories.md#mail-to-invited-guests)). SP-CAL2's last criterion
+  and its issue #361 track this. _Added 2026-12-26._
+- **The order shows only in the look** (seen). A series tagged first and an occurrence cancelled after show `Discord` and
+  `Abgesagt`; an occurrence cancelled first in a series tagged after shows only `Abgesagt`. Billing reads neither
+  `Discord` nor `Teams`.
 - **The categories arc sees it.** The lesson calendar is the mailbox's default calendar (calendar-categories
   decision T), so the write comes back to that arc as a notification and a delta item. Its tagging then reads an
   event that carries a category, which decision N leaves alone, and decision P's exception checks run only around
@@ -821,8 +906,9 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   `/users/{mailbox}/calendars/{calendar_id}/events/{event_id}` (`CALENDAR_EVENT_TEMPLATE`, under
   `_require_lesson_calendar`, shared with `calendar-week.md`'s CW-3); billing's code calls only
   `lesson_event_categories` and `set_lesson_event_categories` of it. The path names the confirmed calendar; its ids
-  come from that calendar's `calendarView`. Whether Graph refuses an id of another calendar of the mailbox on it, and
-  whether an occurrence keeps its id once the `PATCH` makes it an exception, are checks of SP-CAL2's run. The
+  come from that calendar's `calendarView`. Two checks of SP-CAL2's run were not shown by the test rounds: whether Graph
+  refuses an id of another calendar of the mailbox on it - billing uses ids of its own calendar only -, and whether an
+  occurrence keeps its id once the `PATCH` makes it an exception; one that is moved keeps it (Q16). The
   mailbox-row
   methods (`get_event`, `set_categories`, subscriptions, the category list, the delta) keep `_require_mailbox_row`
   untouched.
@@ -2916,7 +3002,8 @@ the session; an agent then runs `just sevdesk-spike` and writes the answers here
   - [ ] Decision R and [Sending](#sending) are settled for SF6-8, or SF6-8 stays pending with the reason.
 
 **SP-CAL2 - `Abgesagt` questions in calendar-categories' SP-2.** _Script change by an agent, run by the maintainer.
-Needed before the release that lets SF2-7's write leave._
+Needed before the release that lets SF2-7's write leave. Replaced 2026-12-26: the maintainer decided that the calendar
+test rounds stand for this run, so the script is not extended and SF2-7's write waits for nothing here._
 
 - _Technique:_ SP-2 of `scripts/graph/probe_notifications.py` already gives one occurrence of a synthetic series
   `Abgesagt` through the app and asks whether a stale `If-Match` is refused; SP-CAL2 extends that step instead of a
@@ -2931,11 +3018,15 @@ Needed before the release that lets SF2-7's write leave._
 - _Tests:_ DP-9.
 - _Acceptance criteria:_
   - [ ] Tests on a mock transport show one request per write, the cleanup after an interrupt, and a summary without
-        an id, title or address.
+        an id, title or address. _Not built: the extended step served only the replaced run._
   - [ ] The maintainer ran it; Q29 and Q30 are answered in this spec from its summary, and calendar-categories' SP-2
-        answers stay that spec's.
+        answers stay that spec's. _Replaced: the test rounds answered both
+        ([Decided](#decided-formerly-open-questions)), without the script's summary._
   - [ ] `calendar-categories.md`'s SP-2 gains one sentence in this slice's PR: its step also answers `billing.md`'s
-        Q29 and Q30 (SP-CAL2).
+        Q29 and Q30 (SP-CAL2). _Replaced: SP-2's status there says that the rounds answer both._
+  - [ ] _Added 2026-12-26, after the lesson calendar is named:_ the maintainer looked at the first real cancellation mark
+        in the calendar and, if its appointment has a guest who accepted, ran one message trace
+        ([`Abgesagt` in the calendar](#abgesagt-in-the-calendar)).
 
 **SF2-4 - Lesson reads for the screens.** _Needs SF2-2. Can start at once._
 
@@ -3039,7 +3130,7 @@ proposed):
   - [x] Mutation probe: with `<=` for `<`, a named test fails.
 
 **SF2-7 - `Abgesagt` in the calendar.** _Needs SF2-5 and SF4-4 (billing's first job). Its write leaves only once
-SP-CAL2 answered Q29 and Q30 and `GRAPH__MODE` is `live`. Its PR carries M27's ADR on the lesson mailbox's grant,
+Q29 and Q30 are answered (they are, 2026-12-26) and `GRAPH__MODE` is `live`. Its PR carries M27's ADR on the lesson mailbox's grant,
 [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md), accepted by the maintainer on 2026-12-21._
 
 - _Technique:_ `MARK_CANCELLED_CATEGORY` (in `app/services/billing/lessons.py`, amended 2026-12-16) and
@@ -3606,13 +3697,15 @@ SP-CAL and SP-SD move each answered question here, with the fixture that shows i
 | Q17 | A draft deleted in the UI. | `GET /Invoice/{id}` answers `404`, and it is gone from the contact's list. | `deleted-read-125`, `-126` |
 | Q18 | Which listings answer `countAll=true` with `total`? | `/Part`, `/ContactCustomField` and `/Invoice` do; `/Invoice/{id}/getPositions` does not (`total` null). | `discovery-07`, `payment-methods-19` to `-21`, `read-back-29`, `-30` |
 | Q19 | Does `GET /Invoice` filter by `invoiceNumber` - exactly, every type and status included - and what does it answer for a number that does not exist? | Yes, exactly: in the maintainer's read-only `just sevdesk-doctor live --invoice-number` run of 2026-12-15 on the real account, an open, a paid and a cancelled invoice's number each listed one entry - an exact match, type `RE`, status 200, 1000 and 1000 - and a number no invoice carries listed nothing (`info`). No draft shared a number in the run. | None: the doctor prints counts, match, type and status only; the listing's shape stays the documented one in `tests/fixtures/sevdesk/documented/`. |
+| Q29 | Does a `PATCH` of `categories` on an occurrence of a series through the app's grant make it an exception carrying `Abgesagt`, and keep the other occurrences as they are? | Yes: seen in the test rounds, on one occurrence each in two series and again in two later rounds. Exactly one occurrence becomes an exception with `Abgesagt`; categories, times and ids of the others stay. Only the `lastModifiedDateTime` of the unchanged occurrences moves along; the import does not read it. _Answered 2026-12-26._ | None: no records were kept. |
+| Q30 | Does the location's Exchange grant (ADR 0011 point 5) cover a write to the lesson calendar of `GRAPH__MAILBOX`? | Yes, for the test mailbox: seen in the test rounds, the write on the calendar-scoped path was accepted. Not shown for the tutoring mailbox, where the write is armed only once the lesson calendar is named; the tagging's category writes there went out under the same grant on the mailbox-wide path. _Answered 2026-12-26._ | None: no records were kept. |
 
 ## Open questions
 
 ### For the spikes
 
 SP-CAL and SP-SD answered every question of their time ([Decided](#decided-formerly-open-questions)). _Amended
-2026-12-09:_ the admin's goal 1 asks new ones; SP-SD2 answers Q20 to Q28 and Q31 on a new trial, SP-CAL2 (in calendar-categories' SP-2) Q29 and Q30. A
+2026-12-09:_ the admin's goal 1 asks new ones; SP-SD2 answers Q20 to Q28 and Q31 on a new trial. Q29 and Q30 are answered (2026-12-26). A
 slice that needs one does not start before its answer is here.
 
 | Id | Question | Answered by | Blocks |
@@ -3626,8 +3719,6 @@ slice that needs one does not start before its answer is here.
 | Q26 | How do a part payment and the rest read: `paidAmount`, `payDate` after each, and status 750 then 1000? | SP-SD2, S31 | none (SF6-3 is built on `read-back-195` and `-163`; a mismatch is recorded again) |
 | Q27 | Does `GET /Invoice` without a contact filter page by status, with `total`? | SP-SD2, S32 | none (P2) |
 | Q28 | What does a second send of an issued invoice do? | SP-SD2, S33 | none (M16) |
-| Q29 | Does a `PATCH` of `categories` on an occurrence of a series through the app's grant make it an exception carrying `Abgesagt`, and keep the other occurrences as they are? | SP-CAL2 | The release of SF2-7's write |
-| Q30 | Does the location's Exchange grant (ADR 0011 point 5) cover a write to the lesson calendar of `GRAPH__MAILBOX`? | SP-CAL2 | The release of SF2-7's write |
 | Q31 | What do `invoiceDate` and `timeToPay` read on an invoice the knotum API created (`timeToPay` 14) after the old editor's issue and after the API's send? Every issued invoice of SP-SD's run reads `timeToPay` `null`. | SP-SD2, S26 and S30 | none (SF6-3 falls back to 14 days, decision L; a different answer changes `due_on`'s source) |
 | Q32 | Does an invoice read carry its `currency`, and what does a top-up switched to another currency in sevDesk read? The recorded fixtures scrub `currency`, so the refresh reads none and credits a top-up's gross sum as euro cents. _Added 2026-12-17 by SFP-2b's review._ | A new recording on the trial | none (until then a top-up is issued in euro only; a different answer adds a currency check before the credit) |
 
@@ -3738,8 +3829,8 @@ No slice waits for a merge: dependent PRs form a stack ([`AGENTS.md`](../../AGEN
 | **SF2-6** | SF2-5 | _Added 2026-12-09._ M12 is approved (2026-12-13). |
 | **SF4-4**, **SF4-5** | SF4-3; SF4-5 also SF4-4 and SF2-4 | _Added 2026-12-09._ Can start at once. |
 | **SF4-6** | SF4-3, SF2-4 | _Added 2026-12-16_ (knotum/site#411). Stacked on SF5-5. |
-| **SF2-7** | SF2-5, SF4-4 | _Added 2026-12-09._ Its write leaves only after SP-CAL2 (Q29, Q30), in `live`; M27's ADR 0012 is accepted (2026-12-21). |
-| **SP-CAL2** | SF4-1 | _Added 2026-12-09._ Extends calendar-categories' SP-2 step; can be written at once, ideally before the maintainer runs SP-2, so one run answers both; the maintainer runs it before the release of SF2-7's write. |
+| **SF2-7** | SF2-5, SF4-4 | _Added 2026-12-09._ Its write leaves in `live`; Q29 and Q30 are answered (2026-12-26), and M27's ADR 0012 is accepted (2026-12-21). |
+| **SP-CAL2** | SF4-1 | _Added 2026-12-09._ Extends calendar-categories' SP-2 step; can be written at once, ideally before the maintainer runs SP-2, so one run answers both; the maintainer runs it before the release of SF2-7's write. _Replaced 2026-12-26 by the calendar test rounds; open is the look at the first real mark._ |
 | **SF5-5**, **SF5-6** | SF5-4 and SF2-4; each the one before | _Added 2026-12-09._ |
 | **SF6-3**, **SF6-4** | SF6-2 and SF-PAY; SF6-4 also SF6-3 and SF5-5 | _Added 2026-12-09._ |
 | **SF6-5** | SF6-3, SF4-4 | _Added 2026-12-09._ M17 is approved (2026-12-13), with one run a day; its ADR 0013 is accepted (2026-12-21). M23 is approved (2026-12-13): whichever of SF6-5 and SFP-2b lands second proves the job's credit at issue (BIL-33). |

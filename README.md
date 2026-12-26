@@ -61,21 +61,59 @@ set, posted to the operations channel. The details are in [`ARCHITECTURE.md`](do
 
 The jobs worker gives the events of the lesson mailboxes their category by medium
 ([calendar-categories spec](docs/specs/calendar-categories.md)). Its settings, with what each accepts, are in
-[`.env.example`](.env.example): `GRAPH__MODE` (`dry_run` by default: writes to Graph are only planned and logged),
+[`.env.example`](.env.example): the app's sign-in (`GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID`, `GRAPH__CERTIFICATE_PEM`,
+`GRAPH__PRIVATE_KEY_PEM`), `GRAPH__MODE` (`dry_run` by default: writes to Graph are only planned and logged),
 `GRAPH__NOTIFICATION_BASE_URL`, `ALERTS__DISCORD_WEBHOOK_URL`, and `CALENDAR__CATEGORIES` and `CALENDAR__RULES`
 only to change the defaults. Going live, in this order (the spec's _Timeline / phasing_):
 
 1. Deploy the release with `GRAPH__MODE=dry_run` (the default) and `/graph/` reachable for Microsoft Graph. Without
-   a mailbox no job reads or writes a calendar yet.
+   a mailbox and with `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` unset, no job reads or writes a calendar yet.
 2. The maintainer's run of the spec's probe block (_Maintainer's run_): the group, the RBAC script, then the probes
-   SP-3, SP-1 and SP-2. Their results confirm or amend decisions P, S, T and W first.
-3. Set `GRAPH__NOTIFICATION_BASE_URL` and `ALERTS__DISCORD_WEBHOOK_URL`, keep `GRAPH__MODE=dry_run`, deploy.
-4. Add the first mailbox (`POST /api/v1/calendar/mailboxes`, scope `calendar:manage`).
+   SP-3, SP-1 and SP-2. What the test rounds of December 2026 answered, and what is still open, is in the spec's
+   [_Verified behavior_](docs/specs/calendar-categories.md#verified-behavior).
+3. Set `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID`, `GRAPH__CERTIFICATE_PEM` and `GRAPH__PRIVATE_KEY_PEM`, then
+   `GRAPH__NOTIFICATION_BASE_URL` and `ALERTS__DISCORD_WEBHOOK_URL`, keep `GRAPH__MODE=dry_run`, deploy.
+4. Add the first mailbox (`POST /api/v1/calendar/mailboxes`, scope `calendar:manage`), a member of the group from
+   step 2.
 5. Read the preview in the jobs worker's log: `calendar_write_planned` names each write to the subscription and
    the category list, `calendar_tag_planned` each event's category, to be counted by category. A category once
    set is never corrected by a later run.
-6. Set `GRAPH__MODE=live` and restart the jobs worker: it reads its settings at its start, and its start jobs
-   create the subscription and read the calendar anew.
+6. Set `GRAPH__MODE=live` and restart the jobs worker with it: it reads its settings at its start, and its start jobs
+   create the subscription and read the calendar anew. `live` also arms billing's one write to the calendar, `Abgesagt`
+   on the appointment of a late cancellation or a no-show, as soon as the lesson calendar is named: if it is named
+   already, go through the next section first.
+
+### Naming the lesson calendar
+
+`GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` name the one calendar billing imports lessons from
+([billing spec](docs/specs/billing.md#calendar-import)). The categories above work without them. In this order:
+
+1. The pull request for issue [#503](https://github.com/knotum/api/issues/503) is merged, and the deployed release is
+   later than `v0.7.0`, which has neither the import job nor the `Abgesagt` write.
+2. The maintainer runs the read-only probe `sp3` against the tutoring mailbox, with that mailbox and the exact calendar
+   name in the env file
+   ([_Maintainer's run_](docs/specs/calendar-categories.md#must-have-p0), step 4):
+   `uv run scripts/graph/probe_notifications.py --env-file ~/.config/knotum/graph-spike.env sp3`. It should find the four
+   categories, and the calendar with `isDefaultCalendar true, owner equals the mailbox true`. Copy the name from the
+   calendar: the script accepts another upper or lower case spelling without saying so, the app does not.
+3. Look once through the calendar, from 28 days back to 63 days ahead: no running series carries `Abgesagt` as a whole,
+   and no appointment marked `Telefon`, or with a phone number as location, is really an online lesson. The reasons are
+   in [`lesson-calendar.md`](docs/lesson-calendar.md), rules 2 and 4.
+4. Set both settings, to the real calendar only, and restart the jobs worker with them. It imports at once and then
+   every 15 minutes. With `GRAPH__MODE=live` this also arms the `Abgesagt` write. A calendar that cannot be confirmed
+   changes nothing; the worker then reports `CalendarImportFailing`.
+5. After the first import look at the counts (`GET /api/v1/billing/sync-status`) and at the flagged and unassigned
+   appointments (`GET /api/v1/billing/calendar/events`).
+6. From then on, do not point the settings at another calendar: the next import would remove the future lessons nobody
+   touched and flag the others, without a limit, and not everything comes back
+   ([_What the test rounds showed_](docs/specs/billing.md#what-the-test-rounds-showed)). `GRAPH__MODE=dry_run` does not
+   protect the database: the import writes lessons in both modes.
+7. After the first real cancellation mark, look at that appointment once in the calendar, and run one message trace if it
+   has a guest who accepted ([billing spec](docs/specs/billing.md#abgesagt-in-the-calendar); tracked in
+   [#361](https://github.com/knotum/api/issues/361)).
+
+Day to day, [Working in the lesson calendar](docs/lesson-calendar.md) says how to change series, mark cancellations and
+handle flagged appointments.
 
 ## API
 
@@ -121,6 +159,7 @@ revision before `0022_calendar_mailbox` drops the lesson mailboxes, before `0021
 - [`PROJECT.md`](docs/PROJECT.md) - what the knotum API is for, its borders and principles
 - [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) - how it is built today
 - [`DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md) - the database
+- [`lesson-calendar.md`](docs/lesson-calendar.md) - working rules for the person who runs the lesson calendar
 - [`decisions/`](docs/decisions/) - why things were decided (ADRs)
 - [`specs/`](docs/specs/) - work orders, one per arc
 - [`AGENTS.md`](AGENTS.md) - commands, conventions and working rules for agents

@@ -83,7 +83,7 @@ def _utc_now() -> datetime:
 
 def _on_resource(subscription: Subscription, address: str) -> bool:
     """Decision S: whether a listed subscription is on the mailbox's resource - ``users/{address}/events``, as
-    ``create_subscription`` sends it, compared casefolded. How a listing spells it is open (SP-1): change it here."""
+    ``create_subscription`` sends it, compared casefolded. A listing spells it the same way (SP-1)."""
     return subscription.resource.casefold() == f"users/{address}/events".casefold()
 
 
