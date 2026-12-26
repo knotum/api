@@ -328,12 +328,12 @@ async def create_topup(
     differ now - a rate, a part name, the payer's contact or the day changed, or a top-up of the account was stored
     since, so a second create with one preview's fingerprint - is `preview_outdated`; none of them stores or sends
     anything. Then the invoice and its positions are stored as `pending` before `saveInvoice` is sent, exactly once.
-    The answer is `201` with the invoice in the state the call proved: `created` (`drift` when sevDesk's sum or number
-    of positions differs or could not be read back), `failed` (rejected or never sent) or `unknown` (not proven: a
-    reconcile decides). In `dry_run` it answers `200` with the planned draft and stores nothing. The `Location` header
-    of a `201` points to the invoice. A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a
-    refused configuration - no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a
-    database that is not local - `sevdesk_refused`."""
+    The answer is `201` with the invoice in the state the call proved: `created` (`drift` when a sum, gross or net, or
+    the number of positions differs from what was sent, or they could not be read back to prove them equal), `failed`
+    (rejected or never sent) or `unknown` (not proven: a reconcile decides). In `dry_run` it answers `200` with the
+    planned draft and stores nothing. The `Location` header of a `201` points to the invoice. A sevDesk read that fails
+    before anything is stored is `sevdesk_unavailable`; a refused configuration - no token, the account not confirmed,
+    no hour unit or contact person, the fake sevDesk on a database that is not local - `sevdesk_refused`."""
     created = await topups_service.create_topup(
         database,
         sevdesk,
