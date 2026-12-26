@@ -106,11 +106,11 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
    write. A calendar that cannot be confirmed changes nothing; the worker then reports `CalendarImportFailing`.
 5. Within 15 minutes after the first import look at its counts (`GET /api/v1/billing/sync-status`): the next import
    overwrites them. Later the jobs worker's log has them, one line `calendar_imported` per successful run. Then go
-   through the flagged and unassigned appointments (`GET /api/v1/billing/calendar/events`): assign every unassigned one
-   that is a lesson, and dismiss only what rule 3 of [`lesson-calendar.md`](docs/lesson-calendar.md) lets you dismiss.
-   The first import also brings the appointments of the last 28 days as planned or, with `Abgesagt`, cancelled lessons.
-   If one was already billed elsewhere, do not tick it and record no billed cancellation for it: it would be billed
-   again. What to do with it instead is the maintainer's decision.
+   through the flagged and unassigned appointments (`GET /api/v1/billing/calendar/events`, in pages of 50): assign every
+   unassigned one that is a lesson, and dismiss only what rule 3 of [`lesson-calendar.md`](docs/lesson-calendar.md) lets
+   you dismiss. The first import also brings the appointments of the last 28 days as planned or, with `Abgesagt`,
+   cancelled lessons. If one was already billed elsewhere, do not tick it and record no billed cancellation for it: it
+   would be billed again. What to do with it instead is the maintainer's decision.
 6. From then on, do not point the settings at another calendar: the next import would remove the future lessons nobody
    touched and flag most of the others - the appointment of a lesson set to not held is only marked as vanished -,
    without a limit, and not everything comes back
@@ -118,7 +118,7 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
    protect the database: the import writes lessons in both modes.
 7. After the first real cancellation mark, look at that appointment once in the calendar, and run one message trace if it
    has a guest who accepted; the trace is due after the first mark on such an appointment, also if that is a later one.
-   After the next import check that the lesson is not on the list of flagged appointments ([billing
+   After the next import check that this appointment is not newly on the list of flagged ones ([billing
    spec](docs/specs/billing.md#abgesagt-in-the-calendar); tracked in [#361](https://github.com/knotum/api/issues/361)).
 
 Day to day, [Working in the lesson calendar](docs/lesson-calendar.md) says how to change series, mark cancellations and
