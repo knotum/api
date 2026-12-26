@@ -14,6 +14,7 @@ still wait for a lesson, and that list is "the list" below.
 | To | Route |
 |---|---|
 | See the list: flagged appointments and those without a lesson | `GET /api/v1/billing/calendar/events` |
+| See when the last successful import started, `succeeded_at` of `calendar_import` | `GET /api/v1/billing/sync-status` |
 | Dismiss an appointment | `POST /api/v1/billing/calendar/events/{event_id}/dismiss` |
 | Assign an appointment to its student | `POST /api/v1/billing/calendar/events/{event_id}/assign` |
 | Tick or correct a lesson, set it to not held or back to planned | `PATCH /api/v1/billing/lessons/{lesson_id}` |
@@ -22,6 +23,9 @@ still wait for a lesson, and that list is "the list" below.
 | List ended lessons nobody has decided on: neither ticked, cancelled by a person nor set to not held | `GET /api/v1/billing/lessons?ended=true&confirmed=false` |
 | List cancelled lessons nobody has decided on; there is no filter for a series | `GET /api/v1/billing/lessons?status=cancelled&confirmed=false`, with `student_id` for one student |
 
+- "After the next import" means: `succeeded_at` is later than your last change in the calendar.
+- Never tick a lesson that was already billed elsewhere, before the lesson calendar was named
+  ([README](../README.md#naming-the-lesson-calendar), step 5), and record no billed cancellation for it.
 - The portal cannot set a lesson back to planned yet ([knotum/site#467](https://github.com/knotum/site/issues/467));
   until then that goes through the knotum API.
 - Always record a late cancellation or a no-show with its own route. Changing only the status to cancelled leaves the
@@ -34,9 +38,8 @@ still wait for a lesson, and that list is "the list" below.
 ## 1. Changing a series
 
 - First settle the past lessons that are still planned: tick them, record a late cancellation, or set them to not held;
-  flagged ones by rule 3. Never tick one that was already billed elsewhere
-  ([README](../README.md#naming-the-lesson-calendar), step 5). Leave past lessons that are already cancelled as they
-  are; whether one without a recorded cancellation is billed is decided by rule 2.
+  flagged ones by rule 3. Leave past lessons that are already cancelled as they are; whether one without a recorded
+  cancellation is billed is decided by rule 2.
 - Then end the old series and start a new one from a future day, with no lesson day left out between the two.
 - Never change all occurrences of a series - the one exception is removing `Abgesagt` by rule 2 -, and never drag a past
   appointment to a new date.
@@ -50,10 +53,10 @@ still wait for a lesson, and that list is "the list" below.
   started, set it to not held.
 - On a coming day with a recorded cancellation, keep the old lesson with its cancellation, delete the new appointment
   more than 15 minutes before it starts, then dismiss the old one.
-- If a coming lesson has an own rate or a note, move both to the new lesson, set the old one to not held, then dismiss
-  the old appointment. If the new appointment starts at exactly the old time, it gets no lesson: keep the old lesson,
-  and once the old appointment is gone from the calendar, dismiss both. From then on that lesson no longer follows the
-  calendar: correct it by hand.
+- If a coming lesson has an own rate, a note or a length corrected by hand, move them to the new lesson, set the old one
+  to not held, then dismiss the old appointment. If the new appointment starts at exactly the old time, it gets no
+  lesson: keep the old lesson, and once the old appointment is gone from the calendar, dismiss both. From then on that
+  lesson no longer follows the calendar: correct it by hand.
 
 **Why:** in a test round a series changed to a new time - as far as the maintainer remembers with "all occurrences" -
 came back with new appointments. The import then made new lessons, some in the past, beside the old ones; deleted days
@@ -102,28 +105,36 @@ is known about mail is in [mail to invited guests](specs/calendar-categories.md#
   import, and compare once more right before.
   - If you took a cancellation back, remove `Abgesagt` from the appointment and leave the lesson.
   - If a late cancellation lost its mark, set the mark again (rule 2) and leave the lesson.
-  - If both are right, because the appointment was moved to a new date or given to another student after a late
-    cancellation: leave the lesson, enter the new lesson as an appointment of its own, delete the old one, and dismiss
-    it after the next import.
+  - If both are right, because the appointment was moved to a new date or given to another student after the lesson was
+    held, cancelled late or not attended: leave the lesson, enter the new lesson as an appointment of its own, delete
+    the old one, and dismiss it after the next import.
+  - Never move a past appointment to another day (rule 1). If only its place in the calendar is wrong, leave it and
+    dismiss it.
   - If the appointment is gone, decide what happened: tick the lesson, record a cancellation, or set it to not held.
     Leave a lesson that is already ticked or has a recorded cancellation as it is, if that is what happened. If a new
     lesson took its place, go by rule 1.
 - An appointment on the list without a lesson: if it was or will be a lesson, assign it to its student, or correct its
-  title, its times or the student's name. For a series, do not correct the series (rule 1): assign with an `alias`,
-  which the import then knows for every occurrence. After a correction, check that the next import made the lesson; if
-  not, assign it.
-  - If two appointments stand in the calendar at that start, delete the surplus one first. If the one on the list stays,
-    assign it after the next import.
-  - If the student has a lesson at that start that was set to not held, correct that lesson instead.
+  title, its times or the student's name. After a correction, check that the next import made the lesson; if not, assign
+  it.
+  - If you changed anything in the calendar, wait for the next import before you assign or dismiss here.
+  - For a series, do not correct the series (rule 1). If the name can only mean this student, assign with an `alias`:
+    from then on the import gives every appointment with that name to this student, in other series too. If it can mean
+    two students, or the length or the title is the reason, assign each occurrence without an alias.
+  - If two appointments of this student stand in the calendar at that start, delete the surplus one first. If the one on
+    the list stays, assign it after the next import; if the student's lesson is still there then, dismiss the
+    appointment instead.
+  - If the student has a lesson at that start that was set to not held: if it takes place after all, set that one back
+    to planned or tick it instead of assigning. If the day stays cancelled, delete the appointment.
   - Dismiss the appointment only if it is no lesson, or if the student already has the lesson it stands for - at exactly
     that start, or added by hand at a corrected time - and that lesson does not belong to another appointment that is
     still in the calendar. The import never proposes a dismissed appointment again.
 - For a payer with prepaid credit, do this before ticking.
 - Go by the list, not by the number of changes an import reports.
 
-**Why:** either side can be the wrong one, or neither. The knotum API never removes `Abgesagt`, so a lesson that did
-take place can stand beside a marked appointment; and a recorded late cancellation set back to planned is no longer
-billed ([`Abgesagt` in the calendar](specs/billing.md#abgesagt-in-the-calendar), [a lesson's
+**Why:** either side can be the wrong one, or neither. An alias belongs to the name, not to the series, and wins over
+the students' names, so a wrong one bills the wrong family without a flag. The knotum API never removes `Abgesagt`, so a
+lesson that did take place can stand beside a marked appointment; and a recorded late cancellation set back to planned
+is no longer billed ([`Abgesagt` in the calendar](specs/billing.md#abgesagt-in-the-calendar), [a lesson's
 life](specs/billing.md#a-lessons-life)). One flag can stand for several differences, and for an appointment with a
 lesson, a dismiss only takes it off the list; it changes nothing in the lesson ([what the test rounds
 showed](specs/billing.md#what-the-test-rounds-showed)). An appointment that was flagged because its student had a lesson
@@ -150,8 +161,8 @@ whose title names a student becomes a planned lesson.
   automatic import no longer reads the appointment, so always add it by hand. Give it exactly the appointment's start,
   and leave the appointment unchanged after that.
 - Before each billing run, look through last month's appointments that are marked `Telefon`, have a phone number as
-  location or are still shown as tentative. If one is really an agreed lesson, correct it as above; show a tentative one
-  as busy.
+  location or are still shown as tentative. If one is really an agreed lesson and its lesson was not added by hand,
+  correct it as above; show a tentative one as busy.
 
 **Why:** an appointment marked `Telefon`, with a phone number as location or shown as tentative gives no lesson, and no
 list shows it ([what the test rounds showed](specs/billing.md#what-the-test-rounds-showed)). The app never removes a
