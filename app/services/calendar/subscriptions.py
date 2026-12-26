@@ -83,7 +83,8 @@ def _utc_now() -> datetime:
 
 def _on_resource(subscription: Subscription, address: str) -> bool:
     """Decision S: whether a listed subscription is on the mailbox's resource - ``users/{address}/events``, as
-    ``create_subscription`` sends it, compared casefolded. A listing spells it the same way (SP-1)."""
+    ``create_subscription`` sends it, compared casefolded. SP-1 printed a listing's spelling as the same one, but only
+    after decoding percent-encoding (``spell_resource``): an address a listing encodes would not match here."""
     return subscription.resource.casefold() == f"users/{address}/events".casefold()
 
 
