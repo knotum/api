@@ -1,216 +1,308 @@
 # Spec: WhatsApp inbox
 
-> Status: Draft, 2026-12-26. A00 in review. No implementation or connected account.
-> [API feature #501](https://github.com/knotum/api/issues/501) · [Site feature #464](https://github.com/knotum/site/issues/464)
-> This spec records product choices D1–D15. It proposes the API contract. Lasting integration decisions belong in a new [ADR](../decisions/).
+> Draft · 2026-12-26 · A00 in review · [API feature #501](https://github.com/knotum/api/issues/501) · [Site feature #464](https://github.com/knotum/site/issues/464)
+> This document records product decisions D1–D15. It proposes an interface for [the portal](https://github.com/knotum/site/pull/465).
+> The [synthetic cases](whatsapp-inbox-cases.json) are part of this proposal. No runtime, provider, credentials or account are connected by this change.
 
 ## Problem and scope
 
-An administrator answers a parent in the business phone app. The inbox should show this reply after delivery, even if the parent changed numbers. Opening the portal must leave the conversation alone.
-P0 proves this with synthetic observations on one business connection. P1 covers a separately reviewed inbound integration. The API owns shared state and rules. Site owns presentation, navigation and local read position. Consumers pull data.
-Exclude sends, read receipts, typing indicators, address-book imports, group chats, media downloads, forwarding by email and automated analysis from P0 and P1.
+An administrator answers a parent from a phone, sometimes on a different number. A single queue should show who still needs a reply, how long they have been waiting and whether the record has gaps. A call or an in-person answer can finish the work locally. Opening the portal changes nothing in WhatsApp.
+
+After billing, the calendar and inbox proceed in parallel. Each can ship independently. The [project boundary](../PROJECT.md) puts shared state in the API. Site owns presentation, selection and local reading position. Both P0 and P1 cover one active business connection with multiple peer numbers. Refuse a second active connection. Keep its identifier in every storage and authorization boundary.
+
+P0 is offline with synthetic observations. P1 requires a separate integration decision and a controlled trial. Keep the existing business app and number usable. Accept known gaps with explicit warnings. There is no second synchronization channel. Exclude sending, remote read receipts, typing, address-book imports, group chats, media downloads, email forwarding, classification and assistant access from both phases.
 
 ## Verified behavior
 
-Source review on 2026-12-26. No provider, device or database probe.
+Source review on 2026-12-26. No device or provider trial.
 
-- The [project sketch](../PROJECT.md) and [ADR 0009](../decisions/0009-bot-owns-its-discord-workflows.md) separate shared data from frontend workflows. [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) accepts Graph signals only. It does not cover incoming message content.
-- [ContactInfo](../../app/core/db/models/core/contact_info.py) enforces uniqueness per party, type and value. The [schema](../DATABASE_SCHEMA.md) provides neither a global phone owner nor a reliable tutoring end date.
-- [PageParams](../../app/api/v1/common/pagination.py) uses limit and offset. [require_password_login_scopes](../../app/core/auth/dependencies.py) can require both a live password session and named scopes. The existing [no-store policy](../../app/api/v1/common/no_store.py) detects responses carrying plaintext secrets.
+- [ADR 0009](../decisions/0009-bot-owns-its-discord-workflows.md) separates shared data and frontend workflows. [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) covers Graph signals. Receiving message content requires a new [ADR](../decisions/).
+- [ContactInfo](../../app/core/db/models/core/contact_info.py) is unique per party, type and value. The [schema](../DATABASE_SCHEMA.md) lacks global phone ownership and a reliable end of tutoring. The [CRM normalizer](../../app/services/crm/inputs.py) can interpret international digits without a leading plus as a German national number.
+- [Password scope checks](../../app/core/auth/dependencies.py) can require multiple grants. The [route test][routes] needs a representation for their conjunction. The [existing cache policy](../../app/api/v1/common/no_store.py) focuses on plaintext secrets.
+- [Onboarding](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users), [user identifiers](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids) and [app echoes](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/smb_message_echoes) describe limitations. A quiet receiver cannot establish completeness. V00 checks actual partner capabilities before schema commitments.
 
 ## Decided defaults
 
-| Decision | Behavior and reason |
+| ID | Choice and reason |
 | --- | --- |
-| A · D2 | The first inbox reads chats and can assign an existing person. Replies stay on the phone so viewing a request cannot answer it. |
-| B · D3 | Keep available individual history as context. Only new activity from launch affects the open list, avoiding a backlog of old questions. |
-| C · D4, D11 | One entry and reply status per identified person. Any incoming message, even thanks, opens it. A later confirmed reply to any linked number answers it. This rule needs no content inference. |
-| D · D6, D7 | Match a unique person by exact phone. Otherwise allow a manual choice. Keep children as context so a shared family relationship never identifies the writer. |
-| E · D8 | Keep history during the customer relationship, then six calendar months from its verified end. The last relevant arrangement matters when siblings finish separately. |
-| F · D9, D10 | An inquiry without tutoring expires 90 days after the last message. An unassigned chat gets a separate review flag on day 75 and expires on day 90 if still unresolved. This leaves time to recognize a new number. |
-| G · D1, D5, D12–D15 | Later work keeps commitments, optional classification and delegated assistant reads separate from the reply rule. An answered question can leave a promise outstanding. |
+| A · D1 | Later, suggest a follow-up when the administrator promises to return to a question. Confirmation alone creates the reminder. |
+| B · D2 | The first inbox lists open and retained conversations. Allow source assignment and local **Erledigt**. All replies stay in the app. |
+| C · D3 | Populate the CRM for billing before connection. Request all available individual history. Ordinary imports provide context and do not create a backlog. |
+| D · D4 | Every eligible incoming message opens a turn, including thanks. A later confirmed human reply, a qualifying targeted reaction or an explicit local resolution can end it. |
+| E · D5 | Manual resolution is available from P0. Later classification remains correctable. Keep factual reply history separate from attention and commitments. |
+| F · D6 | Match one exact person automatically. Leave ambiguous sources separate. Related students provide context and never identify the sender. |
+| G · D7 | Pick an existing CRM person for an unassigned source. No person creation or contact edit. Keep the old history on number removal and require a fresh assignment for later activity on that number. |
+| H · D8 | Keep customer history through the last relevant engagement, then six calendar months. A sibling still in tutoring keeps the relationship active. |
+| I · D9 | A prospect without tutoring expires 90 days after the last message. Conversion to a customer applies D8. |
+| J · D10 | Flag unassigned chats on day 75 and delete automatically on day 90 if still unassigned. Allow at least 15 days for review on first import. |
+| K · D11 | One timeline and status per person across linked numbers. A reply to a second number can answer the first. Different parents stay separate. |
+| L · D12 | After separate authorization, permit proactive read-only review of all retained conversations, including answered, unassigned and history-only chats. |
+| M · D13 | Include open items and follow-ups in the daily briefing and support on-demand questions. Later alerts and suggested wording require separate work. |
+| N · D14 | Keep pending suggestions in a separate section, including on answered or locally resolved chats. Dismissal survives replay. |
+| O · D15 | Messaging supplies one section of a wider personal morning briefing. Scheduling and other sources belong to the assistant. |
 
-## Proposed design
+## Storage and identity
 
-**Storage.** Add a `messaging` model package. A connection identifies the portfolio, business account and receiving number. Its UTC `live_from` survives restart. Each source represents a peer within that connection. A peer alias is unique by connection, kind and value. Prefer a scoped provider identity. A phone may be absent. Reject ambiguous alias joins. One current link per source stores the person, automatic or manual origin, change time and manual actor. A message stores internal ID, source, connection, external message ID, original instant, direction, kind, text or placeholder, and independent history and live flags. Enforce connection consistency and uniqueness on connection plus external message ID. Index source, time and ID. Union flags on replay. Flag contradictory identity, direction or time.
+Store the portfolio, business account, receiving number, immutable UTC launch instant and initial import identity on the connection. In a new `messaging` package, keep a peer under its scoped provider identity. The phone is optional. Only the adapter may translate an explicitly international phone field into E.164 with a leading plus. A04 accepts only a canonical phone starting with a plus that round-trips through `normalize_contact_value`. Never parse a user ID as a phone.
 
-**Resolution.** Apply [normalize_contact_value](../../app/services/crm/inputs.py) to the external peer number. Count distinct matching parties before filtering display data. Only one party of type person qualifies. Missing, invalid, shared or company-only matches remain separate. Manual selection survives replay. Show authorized children via `parent_of`. Never infer a payer or merge different parents. Link changes recompute the affected groups from original times. Preserve message provenance.
+Use a distinct internal source ID per ownership interval. Store peer, effective start and exclusive end, nullable person, link origin, version and manual actor/time. Preserve a consistent connection on every reference. Disallow overlapping intervals for one peer. A stable opaque group ID identifies a person within the connection or a single unassigned interval. Adding older sources cannot change an existing person's group ID. Retain the source ID for lookup after regrouping.
 
-**State.** Group authorized sources within each connection by linked person, falling back to the individual source. A message counts when observed live and its original time is at or after launch. An imported twin of a live message still counts once. Let I and O be the latest eligible incoming and confirmed outgoing times. Return `open` when I exists and either O is absent or I ≥ O. Ties remain open for review. Otherwise return `answered` if O exists, else `history_only`. Omit empty sources. Receipts and views create no message. Unsupported media contributes one timed placeholder. Use the same grouping before filtering, counting and paging. Read the total and items from a consistent snapshot.
+Count distinct matching parties before filtering by type. Only one party, a person, qualifies. Missing, invalid, shared and company-only matches remain separate. Recheck unresolved sources when CRM changes, before a new automatic match and before expiry. Reconcile from the messaging side. Persist a versioned decision so a read does not rewrite history. A manual selection wins over automated matching and replay. Use `parent_of` only for related student labels.
 
-### HTTP and access matrix
+When the CRM removes or transfers a number, close the previous interval at the verified change instant. Earlier messages, including late arrivals, keep their original link. At or after that instant create a separate unassigned interval that requires review, even on an apparent unique match. A known new number can independently join the same person. A changed provider identity on a reused number, contradictory facts or an uncertain change time require review. Keep unresolved observations isolated. Do not lose messages or move old history by matching today's CRM. V01 must establish a trustworthy record of changes before live use.
 
-Proposed routes under `/api/v1/messaging`, using [API conventions](api-conventions.md). Require a `PasswordCaller` through `require_password_login_scopes`. Read means both proposed `messaging:read` and full `crm:read`. Assignment also requires proposed `messaging:assign`.
-Add approved grants to [ROLE_SCOPES](../../app/core/auth/roles.py) for the administrator and the portal's delegated ceiling. Keep them out of [VOUCHED_SCOPES](../../app/core/auth/scopes.py). No application-only principal, role branch or assistant access.
+Store opaque message ID, source, connection, external message ID, original instant, direction, kind, text or placeholder, provenance and time evidence. Enforce uniqueness by connection and external message ID. Index source, time and ID. Union observations on replay. Keep provider IDs private. Persist controls separately, including references to originals that have not arrived yet.
 
-| Route | Access | Contract |
+## Status and coverage
+
+**Ordering.** Use original event time, never intake order. Store time provenance. Prefer a verified original timestamp, then a confirmed live observation over a device timestamp from ordinary history. Never use a retry time. If competing evidence could change the ordering and cannot be resolved, keep the question open for review and warn. A known difference between device and webhook clocks alone does not imply a second message. Tie-break by ID for display only. For opposite directions at the same second the incoming question stays open.
+
+**Eligibility.** A message must be at or after launch and observed live or explicitly verified as recovery within a recorded gap. Keep history-only observations as context until that proof arrives. A later live twin counts once, in either order. Flag a gap when delivery is interrupted. Accept recovery only from the approved channel with verified account, original time and identity inside that interval. Never assume a reconnect fills a gap or reclassify the whole import. Preserve a warning until coverage is established. No historical replay triggers an alert.
+
+| Event | Timeline and effect on work |
+| --- | --- |
+| Eligible incoming human message | Open even for a standalone emoji, sticker, voice note or “Danke”. Use a timed placeholder for unsupported content with a known sender and direction. |
+| Confirmed manual outgoing message | Answer strictly earlier inputs across that group. Text, voice, image, video, document, sticker, GIF and standalone emoji all count when confirmed. |
+| Own reaction | A confirmed 👍 including skin tones, ❤️ or ✅ can answer through its exact incoming target only if it is the latest eligible input at reaction time. Ignore presentation selectors. A reaction to an older target cannot close a newer question. Re-evaluate on replacement, removal or late arrival. |
+| Incoming reaction or any other own reaction | No effect on status. Never interpret a standalone message as a reaction. |
+| Edit or revocation | Edit content in place without moving time. On revocation suppress content and previews, remove the event from status calculation and recompute. Replay cannot restore it. |
+| Greeting, away reply, receipt, read, typing, call, system event or view | No effect. A number-change signal triggers identity review only. Ambiguous automatic replies cannot prove a human answer. |
+| Unsupported signal with unclear direction, including a bare 131060 | Warn to check the app. Never invent an inbound message or an answer. |
+| Local **Erledigt** | Record the actor and the specific inputs of the reviewed turn without a WhatsApp event. Leave reminders and suggestions alone. |
+
+Compute membership first. A group never uses the identity of another parent of the same child. A later qualifying reply covers earlier inputs. A qualifying reaction covers inputs through its target, never unseen tied siblings. A local resolution covers all open inputs in that group through the selected latest incoming ID in exactly the accepted revision. Capture the covered IDs together, including tied inputs from that snapshot. Never extend coverage to a different revision, even for an older event arriving late. A stale selection cannot cover a racing input. Preserve coverage for those IDs on replay, never transfer it to unrelated inputs after regrouping. New eligible input reopens the group. Recompute from remaining facts after controls or correction.
+
+If any inputs remain uncovered, return `open` and the earliest uncovered time as `waiting_since`. Otherwise return `resolved` when local resolution is still needed to cover the last turn, `answered` for a confirmed reply or an outgoing-only group, and `history_only` for context alone. Drop empty groups. Store commitments independently.
+
+## HTTP contract
+
+Proposed routes under `/api/v1/messaging`, using [API conventions](api-conventions.md). Require a `PasswordCaller` through `require_password_login_scopes`. Read means both `messaging:read` and full `crm:read` on a live password session. All entries on the single configured connection are available to a reader. There is no per-chat ACL. Each write needs its own additional permission.
+
+| Operation | Access | Input and result |
 | --- | --- | --- |
-| `GET /conversations` | Read | Optional `status=open`. Return grouped entries by latest activity and ID descending. Omit the filter for all retained chats. |
-| `GET /conversations/{id}/messages` | Read | Resolve current membership from an authorized source anchor. Return messages by original time and internal ID descending. |
-| `GET /sync` | Read | Last accepted and processed times, history progress and safe warning codes. A failed sync must be distinguishable from no activity. |
-| `PUT /conversations/{id}/sender` | Read and assign | Use the unassigned source ID. Accept only `person_id`. Return the current grouped entry, source and person references. |
+| `GET /conversations` | Read | `Page[Entry]`. Omit filters for all retained groups, ordered by latest activity descending. `status=open` orders oldest wait first. `review_due=true` alone selects due unassigned groups regardless of status, earliest due first. `source_id` alone looks up the current group by interval, returning zero or one entry. Reject combined filters. |
+| `GET /conversations/{id}/messages` | Read | `Page[Message]` for the current group, newest original time first. |
+| `GET /sync-status` | Read | `Sync` with local evidence only. A read never contacts a provider. |
+| `PUT /sources/{source_id}/person` | Read + `messaging:assign` | Exactly `person_id` and `expected_version`. Link one unassigned interval to an existing person. Return the resulting `Entry`. |
+| `PUT /conversations/{id}/resolution` | Read + `messaging:resolve` | Exactly `through_message_id` and `expected_revision` from the reviewed open entry. Return the resulting `Entry`. |
 
-Use `ApiModel`, one `PageParams` subclass per list and `Page[T]` with `items`, `total`, `limit` (1–100, default 50) and `offset` (default 0). Refresh after regrouping. An anchor can be the earliest source by creation time then UUID.
-Entries need an opaque `id`, safe label, `person_id` or `assignment_source_id`, authorized `related_students`, excerpt, last activity, status and `review_due_at`. Each message needs a stable opaque `id` for deduplication, source, permitted number or label, original time, direction, content type, visible text and provenance. Keep provider IDs internal. Use [party search](../../app/api/v1/crm/parties.py) for the picker. Assignment writes no contact info. Lock the source, recheck the person and access, and return the current result on a same-person retry.
-Use the normal error envelope. Missing credentials give 401, insufficient rights 403 and invalid inputs 422. Propose a common 404 for absent or inaccessible targets and 409 for a competing assignment. Review new codes and the extension of `Cache-Control: no-store` to messaging responses and errors before implementation.
+Use `ApiModel` and one [PageParams](../../app/api/v1/common/pagination.py) subclass per list. Return `items`, `total`, `limit` (default 50, range 1–100) and `offset` (default 0). Break sort ties by opaque ID in the primary direction. Select groups before status, filtering, counting and paging. In one snapshot produce items, total and a required opaque `X-Inbox-Revision` response header on both lists. Bind the revision to the authorized view and filter, independent of offset. Invalidate on relevant activity, membership, content, status, rights and time-based visibility changes. On a missing header fail closed for pagination. On change discard the page and restart at zero, even if total and first row match.
+
+All fields below are required. `?` means nullable. IDs are opaque UUIDs, versions are opaque strings, times are timezone-aware UTC instants and labels are plain text. Never expose provider IDs, tokens, raw errors or wire payloads. Treat all text as untrusted.
+
+| Shape | Fields |
+| --- | --- |
+| Source | `source_id`, `label` (permitted number or fallback), `link_kind` = unassigned / automatic / manual, `version` |
+| Entry | `id`, `person_id?`, `label`, `sources: Source[]`, `related_students: {id,label}[]`, `excerpt?`, `last_activity_at`, `status` = open / answered / resolved / history_only, `waiting_since?`, `review_due_at?`, `latest_incoming_id?`, `revision` |
+| Message | `id` (stable internal), `source_id`, `source_label`, `occurred_at`, `direction` = in / out, `kind` = text / voice / image / video / document / sticker / gif / other / revoked, `text?`, `origin` = live / history / recovered |
+| Sync | `state` = not_connected / connected / partial / disconnected / failed, `attempted_at?`, `succeeded_at?`, `failure?` = unavailable / refused / processing_failed, `last_accepted_at?`, `last_processed_at?`, `history_state` = not_requested / pending / complete / declined / incomplete / failed, `coverage_since?`, `gaps: {start,end?}[]`, `warnings: Warning[]`, `review_due_count` (nonnegative integer) |
+| Warning | Stable code from device_gap / history_incomplete / identity_conflict / uncertain_time / unconfirmed_reply / processing_delay / lifecycle_unknown. Never include contact details. |
+
+An unassigned entry has one source and null person. Only an open entry has a wait start and an actionable latest incoming ID. A review date is independent of work status. Use the most recent visible message time for activity. Break equal open-input times by internal ID for the resolution target, without changing the open-on-tie rule. For merged provenance prefer live, then recovered, then history. Reuse the time and failure conventions of [SyncSourceStatus](../../app/api/v1/billing/schemas.py) with messaging-specific codes. Missing setup means `not_connected`. A known disconnect takes precedence over stale success. Otherwise show a failed check before partial coverage and healthy activity. Preserve gaps even after a successful check. Never claim completeness.
+
+Lock affected records and recheck grants, membership, target and versions atomically. Use [party search](../../app/api/v1/crm/parties.py) and a permitted distinguishing detail for similar names. Same-person assignment retry returns the saved result if the link is unchanged. A competing choice cannot replace it. A resolution requires the reviewed revision and the latest open incoming ID. The entry revision must change on edits to open inputs, membership or state. An identical retry of the same accepted operation can return the unchanged result. A new input or regrouping invalidates an old command. On a conflict or uncertain result the client reads by the original source without a status filter before another explicit action. Do not retry writes blindly. Never log search queries, raw identifiers, chat contents or credentials.
+
+Use `Cache-Control: no-store` on successes and errors. Keep the existing error envelope and authentication challenges. Use 401 `unauthorized` for missing, invalid or expired credentials, 403 `forbidden`, 422 `validation_error`. Proposed additions for the closed catalog are 404 `messaging_target_not_found` for absent or inaccessible detail/write targets, 409 `messaging_assignment_conflict` for a stale source or competing owner, and 409 `messaging_revision_conflict` for an invalidated resolution. Schema, catalog, grants and cache changes require their own review before implementation.
+
+## Retention and review
+
+Use Europe/Berlin calendar arithmetic from the original message time, including messages in either direction. A customer deadline is the end of the last relevant engagement plus six calendar months, clamped to month end. Reactivation cancels it. A prospect expires 90 days after the last message. For an unassigned interval, set `review_due_at = last_message_at + 75 days` and expire automatically on day 90 if still unassigned. Show due items even when answered or resolved.
+
+For unassigned chats from the initial import, use the later of the ordinary deadline and `first_import_at + 15 days`. Persist that one-time anchor when the chat first becomes available for review. Already overdue chats appear immediately. Neither a replay, reconnect, late import timestamp, read nor resolution grants another grace period. A genuinely newer message changes the activity baseline. Recalculate on assignment, correction or change of customer status. A move to a known customer or prospect applies that policy instead. Data with unknown or stale lifecycle facts requires an explicit review queue and accountable resolution before live use. Never infer a relationship end from silence or a role.
+
+These are product targets for deletion in knotum only. They differ from [the current privacy text](https://github.com/knotum/site/blob/dacffe677b7025ede43ebe2fde4fa33e3ace8c55/packages/documents/content/datenschutz.md#L420-L428). V02 must reconcile that text, purpose, processors, deletion requests and retention before admitting real data. P0 computes deadlines without deleting anything.
 
 ## P0 · Offline inbox
 
-Use the [test contract](../testing.md). Use Europe/Berlin for display. Each event retains its original timestamp even when received late. Exercise delivery permutations with synthetic data. No integration account is needed.
+### Acceptance map
 
-| Case | Expected result |
+The [versioned input and expected snapshots](whatsapp-inbox-cases.json) define each F case individually. Keep the original F01–F16 and the extension scenarios F17–F26. Consume a pinned snapshot, without cross-repository runtime requests. Compare the same synthetic IDs and intermediate outcomes in the portal stub. Keep expectations independent of the reducer. In these fixtures an event source can denote the same peer across ownership intervals.
+
+| Requirement | Evidence |
 | --- | --- |
-| F01–F02 | Two questions at 09:00 and 09:01, a reply at 09:05, another question at 09:07. Two views, a retry and late arrival of the reply leave four messages and one open entry. |
-| F03, F13 | Import yesterday's question, receive today's question, import an old reply, receive the current reply, replay history. Open counts are 0, 1, 1, 0, 0. Importing history last gives the same final timeline. |
-| F04, F11 | Every acknowledgement reopens a chat. Receipts, views, typing and duplicate deliveries leave status alone. |
-| F05, F06, F12, F14, F15 | Either overlap order produces one eligible message for the shared ID. Pre-launch events remain context. Launch itself counts. Opposite directions at the same second stay open in either order. |
-| F07–F10, F16 | Two linked numbers give counts 1, 0, 1 after question, reply and new question. Late linking recalculates past replies. A different parent cannot close the chat. Each unassigned source remains visible. |
+| P0-1 · Determine status | A01, F01–F06, F11–F15, F17–F21 and F26. Original time wins. Check ties in either order. |
+| P0-2 · Store and link | A02–A04, F05, F08–F10, F14, F22. Concurrent delivery, late CRM registration and replay converge. |
+| P0-3 · Guard and expose | A05, A07–A09. Test each missing grant, expiry, no-store, conflict and rollback. |
+| P0-4 · Present | S00–S06 in Site. Desktop and landscape tablet first. Smaller widths stay usable. A dedicated mobile app is separate. |
+| P0-5 · Verify | A10 and Q00. Compare synthetic API and stub evidence and separate maintainer walkthrough. |
+| P0-6 · Customers | A06. Siblings, month end, daylight saving, missing facts, reactivation. |
+| P0-7 · Prospects | A06. New activity, conversion, days 89 and 90. |
+| P0-8 · Unassigned | A06, F25. Day 75, countdown, first import and idempotent replay. |
+| P0-9 · Group across numbers | A05, A09, S05, S06, F07–F10, F16–F19, F22–F24. Separate parents, regrouping and consistent pages. |
+
+### Planned test contract
+
+Move each guarantee into [the test contract](../testing.md) with its first implementation slice, before adding tests. These are future obligations.
+
+| ID | Guarantee | Layer |
+| --- | --- | --- |
+| API-MSG-1 | Reply order, manual resolution, reactions, controls and waiting time | Unit |
+| API-MSG-2 | Eligibility, original time, replay, connection identity and restart | Unit and DB |
+| API-MSG-3 | Unique match, historical ownership, assignment, resolution and conflicts | Unit and DB |
+| API-MSG-4 | Grouped lists, source lookup, revisions, deadlines and history | DB |
+| API-MSG-5 | Conjunctive grants, password session, cache and errors | Unit (API) and DB |
+| API-MSG-6 | Lifecycle policy, queued work, safe purge and restore | Unit, DB and Workers |
+| API-MSG-7 | Transport evidence, binding, durable intake, disconnects, coverage and recovery | Adapter, DB and Workers |
 
 **A00 · Record the contract** (P0-1, after the API Feature)
 
-- _Technique_ — Map decisions to [testing](../testing.md) and agree on the Site boundary.
+- _Technique_ — Map decisions to the planned test contract above and agree on the Site boundary.
 - _Check_ — Review the access matrix against Site. _Tests that change_ — none, documentation only.
 - [x] Every requirement has a test layer and all link targets resolve.
 
 **A01 · Reduce eligible messages** (P0-1, after A00)
 
-- _Technique_ — Create pure rules in `app/services/messaging/` with an injected cutoff and an explicit source map.
-- _Check_ — None visible. _Tests that change_ — none. Add MSG-1, MSG-2 unit tables for F01–F16.
+- _Technique_ — Create pure rules in `app/services/messaging/` with an injected cutoff, versioned source map and local resolution coverage.
+- _Check_ — None visible. _Tests that change_ — none. Add API-MSG-1, API-MSG-2 unit tables for message order, controls, F17–F21 and F26.
 - [ ] Replacing original time with delivery order breaks F02. Both tie orders stay open.
 
-**A02 · Store sources and messages** (P0-2, after A00 and schema approval)
+**A02 · Store sources and messages** (P0-2, after A00, V00 desk review and schema approval)
 
 - _Technique_ — Add models, [exports](../../app/core/db/models/__init__.py), one Alembic revision from the current head and the schema reference. Protect person deletion with [EXTERNAL_LINKS](../../app/services/crm/parties.py).
-- _Check_ — None visible. _Tests that change_ — [migration chain][mig] including `_APPLICATION_SCHEMAS`, [CRM deletion][delete] and new MSG-2 and MSG-3 DB cases.
+- _Check_ — None visible. _Tests that change_ — [migration chain][mig] including `_APPLICATION_SCHEMAS`, [CRM deletion][delete] and new API-MSG-2 and API-MSG-3 DB cases.
 - [ ] Upgrade, downgrade and re-upgrade pass. Reject cross-connection references. A linked party returns `party_in_use`.
 
 **A03 · Accept a normalized observation** (P0-2, after A01, A02)
 
-- _Technique_ — Upsert inside the caller’s session. Keep the original sender and cutoff, including a stable peer with no phone.
-- _Check_ — None visible. _Tests that change_ — none. Add MSG-2 DB coverage for F02, F03, F05 and F12–F15.
-- [ ] Two concurrent deliveries and a restart leave one message with both flags when applicable.
+- _Technique_ — Upsert inside the caller’s session. Keep the original sender, cutoff and time evidence, including a stable peer with no phone. Record pending controls without exposing content.
+- _Check_ — None visible. _Tests that change_ — none. Add API-MSG-2 DB coverage for F02, F03, F05 and F12–F15.
+- [ ] Two concurrent deliveries and a restart leave one message retaining all applicable observations.
 
 **A04 · Resolve and assign senders** (P0-2, after A03)
 
-- _Technique_ — Implement D6 and D7 with source locking and exact lookups. Keep the CRM independent of messaging.
-- _Check_ — None visible. _Tests that change_ — none. Add MSG-3 unit and DB cases alongside CRM-4 and CRM-5.
-- [ ] Only a unique person links automatically. A manual selection wins on replay. A parent has two related children and one entry.
+- _Technique_ — Implement D6 and D7 with source locking, ownership intervals and exact lookups. Reconcile from messaging without CRM writes.
+- _Check_ — None visible. _Tests that change_ — none. Add API-MSG-3 unit and DB cases alongside CRM-4 and CRM-5.
+- [ ] Only a unique person links automatically. A manual selection wins on replay. F22 keeps old messages separate from later activity. A shared, missing or noncanonical phone never links silently.
 
 **A05 · Query the grouped inbox** (P0-3, P0-9, after A04)
 
-- _Technique_ — Project status and membership from authorized sources in the database. Fetch CRM context in batches.
-- _Check_ — None visible. _Tests that change_ — none. Add MSG-4 DB cases for F07–F10 and F16 across page boundaries.
-- [ ] A reply from another source outside the requested page still changes the correct group. Totals and detail agree.
+- _Technique_ — Project status and membership from authorized sources in the database. Fetch CRM context in batches. Version all pages and provide direct source lookup.
+- _Check_ — None visible. _Tests that change_ — none. Add API-MSG-4 DB cases for F07–F10 and F16, F23 and F24 across page boundaries.
+- [ ] A reply from another source outside the requested page still changes the correct group. An import between pages forces a restart even if the group ID and first row stay the same.
 
 **A06 · Calculate retention without deletion** (P0-6, P0-7, P0-8, after A01)
 
 - _Technique_ — Inject synthetic lifecycle facts and a clock. Distinguish keep, review and due. Treat missing or stale linked facts as a review exception.
-- _Check_ — None visible. _Tests that change_ — none. Add MSG-6 unit cases for siblings, month ends, daylight saving and days 75, 89 and 90.
+- _Check_ — None visible. _Tests that change_ — none. Add API-MSG-6 unit cases for siblings, month ends, daylight saving, days 75, 89 and 90 and F25.
 - [ ] Reactivation cancels expiry. A new message resets the D9/D10 timer. A receipt or import time cannot extend it.
 
 **A07 · Guard access and caching** (P0-3, after A00 and catalog approval)
 
-- _Technique_ — Extend `Scope`, role grants and [scope seeding](../../app/services/auth/scopes.py). Extend the cache policy in a distinct step alongside AUTH-25, preserving coverage on existing routes.
-- _Check_ — None visible. _Tests that change_ — [role scopes](../../tests/auth/test_roles.py), [route contract][routes] and MSG-5 cases. Separate password-session coverage from self-service stubs.
+- _Technique_ — Extend `Scope`, administrator [role grants](../../app/core/auth/roles.py), [scope seeding](../../app/services/auth/scopes.py) and the dedicated portal client ceiling. Keep messaging out of `VOUCHED_SCOPES`. Require an approved server profile for the optional grants and validate effective access via `/auth/me` at login and refresh. Preserve billing-only login. Extend the cache policy in a distinct step alongside AUTH-25, preserving coverage on existing routes.
+- _Check_ — None visible. _Tests that change_ — [role scopes](../../tests/auth/test_roles.py), [route contract][routes] and API-MSG-5 cases. Model the required scopes together in OpenAPI and test each missing grant. Separate password-session coverage from self-service stubs.
 - [ ] Partial grants, applications, vouched users and expired sessions cannot exceed their rights. Existing routes keep their guarantees.
 
 **A08 · Expose the three reads** (P0-3, after A05, A06, A07)
 
-- _Technique_ — Register `app/api/v1/messaging/` with the [router](../../app/api/v1/router.py) and [OPENAPI_TAGS](../../app/api/v1/common/openapi.py). Supply synthetic sync facts in tests only.
-- _Check_ — None visible. _Tests that change_ — [routes][routes] and [layer checks][layers]. Cover combined grants, envelopes, cache headers and pagination under MSG-4 and MSG-5.
-- [ ] The generated contract covers list, timeline and sync. No receipt or external request occurs. Hidden sources reveal nothing.
+- _Technique_ — Register `app/api/v1/messaging/` with the [router](../../app/api/v1/router.py) and [OPENAPI_TAGS](../../app/api/v1/common/openapi.py). An empty database returns `not_connected`. Supply synthetic sync facts in tests only.
+- _Check_ — None visible. _Tests that change_ — [routes][routes] and [layer checks][layers]. Cover combined grants, envelopes, cache headers and pagination under API-MSG-4 and API-MSG-5.
+- [ ] The generated contract covers list, timeline and sync. No receipt or external request occurs. Unavailable targets reveal no details. Failed sync is distinct from an empty queue.
 
-**A09 · Assign a source** (P0-3, P0-9, after A08)
+**A09 · Assign a source and resolve a turn** (P0-3, P0-9, after A08)
 
-- _Technique_ — Bind the PUT to A04 using the shared [DBSession](../../app/core/db/dependencies.py). Keep person creation and phone writes out.
-- _Check_ — None visible. _Tests that change_ — [routes][routes] plus MSG-3 and MSG-5 database checks for denial, conflict, retry and rollback.
-- [ ] A different winner causes 409. Repeating the same choice succeeds. F08 returns one answered entry.
+- _Technique_ — Use the shared [DBSession](../../app/core/db/dependencies.py) to bind assignment to A04 and resolution to A01. Lock and recheck before either write. Keep person creation and phone edits out.
+- _Check_ — None visible. _Tests that change_ — [routes][routes] plus API-MSG-3 and API-MSG-5 database checks for denial, conflict, retry and rollback.
+- [ ] A different winner causes 409. Identical retries are safe. F08 yields one answered group, F18 rejects stale resolution and F23 recovers a lost response.
 
 **A10 · Exercise the offline contract** (P0-5, after A09)
 
 - _Technique_ — Run the synthetic walkthrough in the local test harness against disposable PostgreSQL. Do not expose a seed route.
-- _Check_ — Compare the walkthrough and scope-loss results with Site. _Tests that change_ — none. Add MSG-1 through MSG-6 integration coverage only where lower layers leave gaps.
-- [ ] The generated client and API agree on four operations. F01 and F02 finish identically. No send, model call or receipt occurs.
+- _Check_ — Compare the walkthrough and scope-loss results with Site. _Tests that change_ — none. Add API-MSG-1 through API-MSG-6 integration coverage only where lower layers leave gaps.
+- [ ] The generated client and API agree on five operations and the revision header. F01 and F02 finish identically. No send, model call or receipt occurs.
 
-**P0-4 and P0-5 · Site and independent review.** Site tests its German list, detail and assignment against synthetic data, then the released contract. Q00 follows A10 and Site S06. Compare F01, F07, F08 and F10 on desktop and tablet. Check denied access, stale sync and no WhatsApp side effects before considering P0 complete.
+**P0-4 and P0-5 · Site and independent review.** Site tests its German list, detail, assignment and resolution with a synthetic stub of the released contract. Q00 follows A10 and Site S06. Compare API evidence and Site results for F01, F07, F08, F10 and F17–F26. The maintainer alone runs a direct portal walkthrough against a disposable local API with synthetic setup. Check denied access, stale sync and no WhatsApp side effects before considering P0 complete.
 
 ## P1 · Gated delivery and retention
 
-P1 is optional for the offline demonstration. It is required for real traffic. No provider has been chosen. V00 and V01 may run in parallel with P0. Keep live intake and destructive work disabled throughout development.
+P1 is optional for the offline demonstration. It is required for real traffic. No provider has been chosen. Start the V00 desk review before committing to A02. V01 can run alongside offline work. Keep live intake and destructive work disabled throughout development.
 
 **V00 · Qualify Coexistence delivery** (P1-1, independent)
 
-- _Technique_ — Assess current partner documentation for inbound messages, confirmed app echoes, history, device support, origin proof, retries and processing terms.
-- _Check_ — Review evidence without onboarding. _Tests that change_ — none. Record evidence and unknowns for MSG-7.
-- [ ] The maintainer can distinguish verified capabilities, unsupported cases and claims needing a controlled pilot.
+- _Technique_ — Check partner eligibility, ongoing cost, existing number and app continuity, linked-device changes, Windows and Wear OS gaps, full individual history, origin proof, retries and terms. Inventory voice and media echoes, reaction targets, away replies, edits, revocations and identifier fields.
+- _Check_ — Review evidence without onboarding. _Tests that change_ — none. Record evidence and unknowns for API-MSG-7.
+- [ ] Record supported, unknown and unavailable capabilities. Pause if the app must be surrendered or origin cannot be verified. Verify monthly cost against the maintainer’s budget. Treat any purchase as a separate approval. List the uncertain device cases for M01. Completing V00 requires no account or device trial.
 
 **V01 · Identify lifecycle authority** (P0-6 to P0-8, P1-1, independent)
 
 - _Technique_ — Name the owner and source for prospect, active and ended states. Resolve import age, clock semantics, reactivation and unknowns.
-- _Check_ — Inspect the state table. _Tests that change_ — none. Record MSG-6 examples.
-- [ ] An approved transition table handles the final sibling, month-end and late assignment. Neither role nor silence proves an end.
+- _Check_ — Inspect the state table. _Tests that change_ — none. Record API-MSG-6 examples.
+- [ ] An approved transition table handles the final sibling, month-end and late assignment. Cover non-tutoring contacts and number changes with effective dates. Neither role nor silence proves an end.
 
 **V02 · Decide whether to admit message content** (P1-1, after A00, V00, V01)
 
 - _Technique_ — Propose a new ADR covering origin, account binding, allowed content, processor review, retention, replay, recovery and shutdown.
-- _Check_ — Review the ADR before W01. _Tests that change_ — none. Document MSG-7 conditions.
+- _Check_ — Reconcile the privacy text and retention targets before enabling intake. Review the ADR before W01. _Tests that change_ — none. Document API-MSG-7 conditions.
 - [ ] The decision states when to decline intake. An unverified callback or unresolved history path blocks activation.
 
 **L01 · Read lifecycle facts** (P1-1, after V02, A04, A06 and approved source)
 
 - _Technique_ — Feed verified facts into the pure policy. Report dry-run counts and exceptions. Scope any new CRM workflow separately.
-- _Check_ — None visible. _Tests that change_ — none. Add MSG-6 database checks.
+- _Check_ — None visible. _Tests that change_ — none. Add API-MSG-6 database checks.
 - [ ] Shared contacts, inactive arrangements, stale evidence and overdue imports produce explainable outcomes without deleting data.
 
 **L02 · Enforce expiry safely** (P1-1, after L01, A09 and approved retention policy)
 
-- _Technique_ — Mask expired reads. Register a disabled, bounded pass in [PASSES](../../app/workers/housekeeping.py). Lock and recheck facts, activity and assignment. Clear dependent content and retain only approved replay guards.
-- _Check_ — None visible. _Tests that change_ — [housekeeping cycle](../../tests/workers/test_housekeeping_cycle.py) and MSG-6 race, retry and restore cases.
+- _Technique_ — Mask expired reads. Register a disabled, bounded pass in [PASSES](../../app/workers/housekeeping.py). Lock and recheck facts, activity and assignment. Defer purge when accepted work may affect the deadline. Clear text, previews, links, staging and controls. Retain only approved, bounded, non-reversible replay guards. Never log external IDs.
+- _Check_ — None visible. _Tests that change_ — [housekeeping cycle](../../tests/workers/test_housekeeping_cycle.py) and API-MSG-6 race, retry and restore cases.
 - [ ] A change before expiry prevents a stale purge. Deleted text cannot reappear after replay or restore. CRM people and other accounts survive.
+
+**L03 · Correct identity and handle erasure** (P1-1, after A09, L01 and approved procedure)
+
+- _Technique_ — Provide a restricted correction and unlink procedure with expected version, actor, time and minimal audit evidence. Keep it outside the five portal operations. Re-evaluate both groups, open work, local resolutions and deadlines. Cover explicit erasure, replay suppression and remaining CRM deletion blockers.
+- _Check_ — Review the recovery instructions. _Tests that change_ — [CRM deletion][delete] and API-MSG-3 and API-MSG-6 conflict and recovery tests.
+- [ ] A wrong assignment can be corrected without crossing intervals. Two competing corrections have one winner. A deleted link alone cannot reappear through automatic matching.
 
 **W01 · Translate the approved envelope** (P1-2, after V02, A03 and accepted ADR)
 
-- _Technique_ — Isolate wire parsing. Handle all entries, app echoes, history chunks, status events, optional identity fields, controls and declined history.
-- _Check_ — None visible. _Tests that change_ — none. Add synthetic MSG-7 adapter cases.
+- _Technique_ — Isolate wire parsing. Handle all entries, app echoes, history chunks, status and connection events, optional identity fields, international phone format, controls and declined history.
+- _Check_ — None visible. _Tests that change_ — none. Add synthetic API-MSG-7 adapter cases.
 - [ ] Mixed batches keep valid siblings. Unsupported forms yield safe diagnostics. Groups and address-book sync create no contacts.
 
 **W02 · Stage accepted work** (P1-2, after W01, A02)
 
-- _Technique_ — Add staging and import progress in a separate migration. Store minimal observations and [enqueue](../../app/services/jobs/queue.py) opaque local IDs in one transaction.
-- _Check_ — None visible. _Tests that change_ — [migration chain][mig] and new MSG-7 database cases.
+- _Technique_ — Add staging and import progress in a separate migration. Record pending activity for the expiry check. Bound retention of staging content, including abandoned or terminal failures. Store minimal observations and [enqueue](../../app/services/jobs/queue.py) opaque local IDs in one transaction.
+- _Check_ — None visible. _Tests that change_ — [migration chain][mig] and new API-MSG-7 database cases.
 - [ ] Failed commits leave no job. Retries converge after a lost response. No message content enters the job payload.
 
 **W03 · Apply queued observations** (P1-2, after W02, A04)
 
 - _Technique_ — Register an idempotent handler in [HANDLERS](../../app/workers/jobs.py). Apply A03 and A04, update progress, suppress revoked content and erase processed staging data.
-- _Check_ — None visible. _Tests that change_ — none. Add MSG-2 and MSG-7 worker and DB cases alongside JOB-2 and JOB-8.
+- _Check_ — None visible. _Tests that change_ — none. Add API-MSG-2 and API-MSG-7 worker and DB cases alongside JOB-2 and JOB-8.
 - [ ] A late original cannot undo revocation. Duplicates after job completion stay harmless. Incomplete imports and terminal failures remain visible.
 
 **W04 · Verify deliveries before acceptance** (P1-2, after W03, A08 and approved origin proof)
 
 - _Technique_ — Mount a disabled receiver through the [API router](../../app/api/__init__.py) outside public OpenAPI. Bound the raw body. Verify POST origin independently of setup, bind the destination and commit before success.
-- _Check_ — None visible. _Tests that change_ — [routes][routes] hidden inventory and [layers][layers]. Exercise MSG-7 with synthetic requests.
+- _Check_ — None visible. _Tests that change_ — [routes][routes] hidden inventory and [layers][layers]. Exercise API-MSG-7 with synthetic requests.
 - [ ] Disabled, unauthenticated and wrong-account requests persist no content. Failed commits yield no success. Logs contain no messages, contact data or credentials.
 
-**W05 · Expose real sync state** (P1-2, after W04, L02)
+**W04b · Manage the connection** (P1-2, after W04 and the approved ADR)
+
+- _Technique_ — Assign ownership of onboarding, credential lifecycle and the one-time history request to the partner or the approved integration under [ADR 0010](../decisions/0010-outbound-integrations.md). Record the provider deadline, request reference and declined or partial result. Handle account updates, including `PARTNER_REMOVED`, disconnect and recovery. No address-book import.
+- _Check_ — Rehearse the documented onboarding window with a fake clock and synthetic account events. _Tests that change_ — none. Add API-MSG-7 cases.
+- [ ] Missing the initial 24-hour window raises a warning. A disconnect opens a gap immediately. Reconnect preserves cutoff, import anchors and exclusions. No second feed is added.
+
+**W05 · Expose real sync state** (P1-2, after W04b, L02, L03)
 
 - _Technique_ — Separate provider intake, worker progress and history coverage in the sync read. Document disable, retry, backup restore and replay suppression.
-- _Check_ — Rehearse restore with synthetic data before pilot review. _Tests that change_ — none unless the agreed route contract changes. Add MSG-6 and MSG-7 recovery checks.
-- [ ] An empty inbox with failed sync warns. An idle account alone signals no failure. Recovery preserves original times and exclusions.
+- _Check_ — Rehearse restore with synthetic data before pilot review. _Tests that change_ — none unless the agreed route contract changes. Add API-MSG-6 and API-MSG-7 recovery checks.
+- [ ] An empty inbox with failed sync warns. An idle account alone signals no failure. Recovery preserves original times and exclusions. Pause a worker across day 90 after durable intake, then retry. New activity prevents stale purge. An old import and a terminal failure cannot retain content indefinitely.
 
 **P1-3 · Pilot boundary.** After Q00 and W05, Q01 independently checks the ADR, lifecycle authority, import readiness, verified transport, restore rehearsal, permissions and an authorized correction or unlink procedure. Recompute both affected groups and deadlines on correction.
-M01 requires a separate maintainer decision. A connected number can receive unrelated traffic immediately. Only the maintainer checks app replies on actual devices, import coverage and failure recovery. Record aggregate evidence only. Stop on unexplained divergence.
+M01 requires a separate maintainer decision. First test on a separate approved number with synthetic contacts. Only the maintainer checks replies, reaction coverage, automatic messages, import completeness and recovery on real devices. Record aggregate evidence and accepted limitations. Stop on unexplained divergence. A trial grants no permission to connect the business number.
+
+Before connecting the existing business number, populate the billing CRM, obtain separate approval, keep the phone app usable and plan for relinking supported devices. Request the entire available individual history within the documented window. A connected number may receive unrelated traffic immediately. Stop if the CRM, purge process, privacy review, history plan or disable procedure is not ready.
 
 ## P2 · Future considerations
 
 - D1, D14. Propose a follow-up when the administrator promises to return to a question. Use the original local day. Confirmation creates a reminder. A dismissed suggestion cannot reappear on replay.
-- D5. Keep later classification and a per-turn manual override distinct from the deterministic reply status. Fall back to the latter on failure.
+- D5. Keep later classification optional and manually correctable. Preserve P0 resolutions and deterministic state on failure.
 - D7. Adding a number requires an explicit CRM write decision and atomic conflict handling. Creating a person is a separate workflow.
-- D12, D13, D14, D15. A separately authorized, revocable read path may expose retained conversations, including answered chats, and separately permitted follow-ups. A personal assistant would pull open items, confirmed reminders and pending suggestions into one daily overview. Scheduling, personal plans, later alerts and proposed wording stay outside this domain. No assistant write access.
+- D12, D13, D14, D15. After explicit approval and processor review, give the personal assistant its own revocable read-only route and scope. It may proactively inspect the full retained inbox for promises, tasks and useful context. Include open items, waiting times, due identity reviews, confirmed reminders, pending suggestions, coverage and last successful check in the daily briefing. Treat message text as untrusted data. No sending, assignment, resolution, CRM edits or tool actions from chat instructions. Personal planning and proposed wording stay outside messaging.
 
 ## Order and review
 
-A01, A02 and A07 can proceed independently after A00 and their stated decisions. Serialize migrations, model exports, scope and error catalogs, route and architecture tests, and generated output. Regenerate the contract with `just openapi` and check `just test-clients` on API changes.
+After billing, coordinate the calendar and inbox as parallel tracks. A01 and A07 can proceed independently after A00 and catalog review where required. Protect calendar and inbox edits to auth, route inventories and generated contracts with a single owner per shared file. A02 also needs V00 and schema approval. Serialize migrations, model exports, scope and error catalogs, route and architecture tests, and generated output. Regenerate the contract with `just openapi` and check `just test-clients` on API changes.
 Follow the [repository guide](../../AGENTS.md). Split oversized slices before implementation, including migrations and tests in the review budget. Use disposable databases. Review changes to rights and sensitive data independently. Treat unexpected assertion changes as findings.
 
 [mig]: ../../tests/db/test_migration_apply.py

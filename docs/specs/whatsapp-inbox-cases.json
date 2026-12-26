@@ -1,0 +1,350 @@
+{
+  "format": "knotum-inbox-acceptance/1",
+  "purpose": "Synthetic provider-neutral acceptance examples for D3, D4, D7 and D11. No real identifiers, phone numbers, account access or transport data.",
+  "clock": "Europe/Berlin on a fictional winter day with no clock change. HH:MM:SS is original event time. The prefix -1/ means yesterday. Array order is delivery order. Launch is inclusive.",
+  "launch": "08:00:00",
+  "mapping": "One business account and receiving number per independent case. Initial links map a source chat to a CRM person. Missing links remain separate under their own source keys. No number matching is simulated.",
+  "actions": "live and history carry message ids. live/out is a confirmed phone reply. A replay uses the same id. status, view and cancel are observations only. assign updates the source link.",
+  "expectations": "Each step has a hand-specified expected snapshot after delivery. states maps each visible person or unassigned source to open, answered or history_only. unique_messages counts the whole case. Final timelines use original time then synthetic id for display. A tied display order never decides reply status.",
+  "scope": "These files express examples, not provider payloads or a product implementation. Validate persistence, authorization, read receipts, CRM lookup and retention separately.",
+  "cases": [
+    {
+      "id": "F01",
+      "name": "Walkthrough with two portal views and a replay",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m2", "time": "09:01:00", "direction": "in", "example": "preferred_time", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "view", "source": "old", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "view", "source": "old", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 0, "unique_messages": 3, "states": {"p": "answered"}}},
+        {"kind": "live", "source": "old", "id": "m4", "time": "09:07:00", "direction": "in", "expect": {"open": 1, "unique_messages": 4, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 1, "unique_messages": 4, "states": {"p": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1", "m2", "m3", "m4"]}
+    },
+    {
+      "id": "F02",
+      "name": "The 09:05 echo arrives after the 09:07 question",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m2", "time": "09:01:00", "direction": "in", "example": "preferred_time", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m4", "time": "09:07:00", "direction": "in", "expect": {"open": 1, "unique_messages": 3, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 1, "unique_messages": 4, "states": {"p": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1", "m2", "m3", "m4"]},
+      "equivalent_to": "F01"
+    },
+    {
+      "id": "F03",
+      "name": "Yesterday’s question, delayed old reply and replay",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "history", "source": "old", "id": "y1", "time": "-1/11:00:00", "direction": "in", "expect": {"open": 0, "unique_messages": 1, "states": {"p": "history_only"}}},
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "history", "source": "old", "id": "y2", "time": "-1/11:01:00", "direction": "out", "expect": {"open": 1, "unique_messages": 3, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 0, "unique_messages": 4, "states": {"p": "answered"}}},
+        {"kind": "history", "source": "old", "id": "y1", "time": "-1/11:00:00", "direction": "in", "expect": {"open": 0, "unique_messages": 4, "states": {"p": "answered"}}}
+      ],
+      "expected_timeline": {"p": ["y1", "y2", "m1", "m3"]}
+    },
+    {
+      "id": "F04",
+      "name": "All acknowledgements open the chat regardless of wording",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "out", "example": "offer", "expect": {"open": 0, "unique_messages": 1, "states": {"p": "answered"}}},
+        {"kind": "live", "source": "old", "id": "m2", "time": "09:01:00", "direction": "in", "example": "thanks_and_goodbye", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "view", "source": "old", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "status", "source": "old", "signal": "delivered", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 0, "unique_messages": 3, "states": {"p": "answered"}}},
+        {"kind": "live", "source": "old", "id": "m4", "time": "09:06:00", "direction": "in", "example": "thanks", "expect": {"open": 1, "unique_messages": 4, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m5", "time": "09:07:00", "direction": "out", "expect": {"open": 0, "unique_messages": 5, "states": {"p": "answered"}}},
+        {"kind": "live", "source": "old", "id": "m6", "time": "09:08:00", "direction": "in", "example": "thanks_and_question", "expect": {"open": 1, "unique_messages": 6, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m7", "time": "09:09:00", "direction": "out", "expect": {"open": 0, "unique_messages": 7, "states": {"p": "answered"}}}
+      ],
+      "expected_timeline": {"p": ["m1", "m2", "m3", "m4", "m5", "m6", "m7"]}
+    },
+    {
+      "id": "F05",
+      "name": "A live event promotes its imported twin",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "history", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 0, "unique_messages": 1, "states": {"p": "history_only"}}},
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "history", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1"]}
+    },
+    {
+      "id": "F06",
+      "name": "Opposite directions in one second stay open",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m2", "time": "09:00:00", "direction": "out", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1", "m2"]}
+    },
+    {
+      "id": "F07",
+      "name": "A reply to the second number closes the merged chat",
+      "links": {"old": "p", "new": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "new", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 0, "unique_messages": 2, "states": {"p": "answered"}}},
+        {"kind": "live", "source": "old", "id": "m4", "time": "09:07:00", "direction": "in", "expect": {"open": 1, "unique_messages": 3, "states": {"p": "open"}}},
+        {"kind": "live", "source": "new", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 1, "unique_messages": 3, "states": {"p": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1", "m3", "m4"]}
+    },
+    {
+      "id": "F08",
+      "name": "Late assignment recalculates both groups from original times",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "new", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open", "new": "answered"}}},
+        {"kind": "assign", "source": "new", "person": "p", "expect": {"open": 0, "unique_messages": 2, "states": {"p": "answered"}}},
+        {"kind": "assign", "source": "new", "person": "p", "expect": {"open": 0, "unique_messages": 2, "states": {"p": "answered"}}}
+      ],
+      "expected_timeline": {"p": ["m1", "m3"]}
+    },
+    {
+      "id": "F09",
+      "name": "Two parents of the same child keep separate states",
+      "links": {"old": "p", "new": "q"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "new", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open", "q": "answered"}}},
+        {"kind": "live", "source": "new", "id": "m4", "time": "09:07:00", "direction": "in", "expect": {"open": 2, "unique_messages": 3, "states": {"p": "open", "q": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1"], "q": ["m3", "m4"]}
+    },
+    {
+      "id": "F10",
+      "name": "Unassigned sources stay separate after cancellation",
+      "links": {},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"old": "open"}}},
+        {"kind": "cancel", "source": "old", "expect": {"open": 1, "unique_messages": 1, "states": {"old": "open"}}},
+        {"kind": "live", "source": "new", "id": "m2", "time": "09:01:00", "direction": "in", "expect": {"open": 2, "unique_messages": 2, "states": {"old": "open", "new": "open"}}},
+        {"kind": "assign", "source": "old", "person": "p", "expect": {"open": 2, "unique_messages": 2, "states": {"p": "open", "new": "open"}}},
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 2, "unique_messages": 2, "states": {"p": "open", "new": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1"], "new": ["m2"]}
+    },
+    {
+      "id": "F11",
+      "name": "Signals alone create no chat and repeated delivery has no effect",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "status", "source": "old", "signal": "delivered", "expect": {"open": 0, "unique_messages": 0, "states": {}}},
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "status", "source": "old", "signal": "read", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "status", "source": "old", "signal": "typing", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 0, "unique_messages": 2, "states": {"p": "answered"}}},
+        {"kind": "live", "source": "old", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 0, "unique_messages": 2, "states": {"p": "answered"}}}
+      ],
+      "expected_timeline": {"p": ["m1", "m3"]}
+    },
+    {
+      "id": "F12",
+      "name": "Pre-launch live events are context only. Launch itself counts.",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "07:59:59", "direction": "in", "expect": {"open": 0, "unique_messages": 1, "states": {"p": "history_only"}}},
+        {"kind": "live", "source": "old", "id": "m2", "time": "08:00:00", "direction": "in", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m0", "time": "07:59:58", "direction": "out", "expect": {"open": 1, "unique_messages": 3, "states": {"p": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m0", "m1", "m2"]}
+    },
+    {
+      "id": "F13",
+      "name": "History arrives after current activity",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 0, "unique_messages": 2, "states": {"p": "answered"}}},
+        {"kind": "history", "source": "old", "id": "y2", "time": "-1/11:01:00", "direction": "out", "expect": {"open": 0, "unique_messages": 3, "states": {"p": "answered"}}},
+        {"kind": "history", "source": "old", "id": "y1", "time": "-1/11:00:00", "direction": "in", "expect": {"open": 0, "unique_messages": 4, "states": {"p": "answered"}}}
+      ],
+      "expected_timeline": {"p": ["y1", "y2", "m1", "m3"]},
+      "equivalent_to": "F03"
+    },
+    {
+      "id": "F14",
+      "name": "An imported duplicate cannot demote a live message",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "history", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1"]},
+      "equivalent_to": "F05"
+    },
+    {
+      "id": "F15",
+      "name": "Same-second tie with the reply delivered first",
+      "links": {"old": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m2", "time": "09:00:00", "direction": "out", "expect": {"open": 0, "unique_messages": 1, "states": {"p": "answered"}}},
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1", "m2"]},
+      "equivalent_to": "F06"
+    },
+    {
+      "id": "F16",
+      "name": "Cross-number reply arrives late",
+      "links": {"old": "p", "new": "p"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "time": "09:00:00", "direction": "in", "example": "reschedule", "expect": {"open": 1, "unique_messages": 1, "states": {"p": "open"}}},
+        {"kind": "live", "source": "old", "id": "m4", "time": "09:07:00", "direction": "in", "expect": {"open": 1, "unique_messages": 2, "states": {"p": "open"}}},
+        {"kind": "live", "source": "new", "id": "m3", "time": "09:05:00", "direction": "out", "expect": {"open": 1, "unique_messages": 3, "states": {"p": "open"}}}
+      ],
+      "expected_timeline": {"p": ["m1", "m3", "m4"]},
+      "equivalent_to": "F07"
+    }
+  ],
+  "extension_format": "knotum-inbox-extensions/1",
+  "extension_notes": {
+    "fixtures": "Each extension starts from given. Steps run in array order. Each expect asserts only the named fields after the step. Times inherit the launch clock.",
+    "observations": "All outbound messages and reactions are confirmed unless marked automatic. A reaction refers to its target message. Repeated IDs denote the same event.",
+    "identities": "IDs are symbolic. A name such as old identifies the original channel. In F22 unassigned denotes its new segment. The old link ends at crm_remove.",
+    "versions": "Revision labels stand for X-Inbox-Revision or the matching write precondition. Distinct labels require distinct versions within the same case.",
+    "writes": "Use the current precondition unless a stale value is explicit. For a failed write, status refers to the subsequent authorized read. No external actions.",
+    "retention": "F25 evaluates the policy without deletion. Dates use day offsets at a fixed local hour. Due sources leave the review list. Replays preserve the first import date.",
+    "coverage": "F26 identifies a previously recorded gap. A gap warning stays visible while coverage is unverified. Only a verified recovery can substitute for live input."
+  },
+  "extensions": [
+    {
+      "id": "F17",
+      "name": "Resolving locally covers the seen turn only",
+      "given": {"links": {"old": "p", "new": "p"}, "pending_follow_up": "f"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open", "revision": "r1"}},
+        {"kind": "resolve", "through_message_id": "m1", "expected_revision": "r1", "expect": {"status": "resolved", "pending_follow_up": "f", "sends": 0, "receipts": 0}},
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "resolved", "unique_messages": 1}},
+        {"kind": "live", "source": "new", "id": "m2", "direction": "in", "time": "09:03:00", "expect": {"status": "open", "waiting_since": "09:03:00", "unique_messages": 2}}
+      ]
+    },
+    {
+      "id": "F18",
+      "name": "A new question wins the race against an old resolution",
+      "given": {"links": {"old": "p"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open", "revision": "r1"}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "in", "time": "09:01:00", "expect": {"status": "open", "revision": "r2", "waiting_since": "09:00:00"}},
+        {"kind": "resolve", "through_message_id": "m1", "expected_revision": "r1", "expect": {"http": 409, "code": "messaging_revision_conflict", "status": "open", "waiting_since": "09:00:00"}}
+      ]
+    },
+    {
+      "id": "F19",
+      "name": "A confirmed outbound reaction covers its current target only",
+      "given": {"links": {"old": "p", "new": "p"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open"}},
+        {"kind": "live", "source": "new", "id": "m2", "direction": "in", "time": "09:01:00", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "old", "direction": "out", "id": "a1", "target": "m1", "emoji": "👍", "time": "09:02:00", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "new", "direction": "out", "id": "a2", "target": "m2", "emoji": "😂", "time": "09:03:00", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "new", "direction": "out", "id": "a3", "target": "m2", "emoji": "👍🏽", "time": "09:04:00", "expect": {"status": "answered"}},
+        {"kind": "live", "source": "old", "id": "m3", "direction": "in", "time": "09:05:00", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "old", "direction": "out", "id": "a4", "target": "m3", "emoji": "❤️", "time": "09:06:00", "expect": {"status": "answered"}},
+        {"kind": "live", "source": "old", "id": "m4", "direction": "in", "time": "09:07:00", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "old", "direction": "out", "id": "a5", "target": "m4", "emoji": "✅", "time": "09:08:00", "expect": {"status": "answered"}},
+        {"kind": "live", "source": "old", "id": "m5", "direction": "in", "time": "09:09:00", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "old", "direction": "out", "id": "a6", "target": "m5", "emoji": "👍", "time": "09:10:00", "expect": {"status": "answered"}}
+      ]
+    },
+    {
+      "id": "F20",
+      "name": "An inbound reaction is distinct from a standalone emoji",
+      "given": {"links": {"old": "p"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "out", "time": "09:00:00", "expect": {"status": "answered"}},
+        {"kind": "reaction", "source": "old", "direction": "in", "id": "a1", "target": "m1", "emoji": "👍", "time": "09:01:00", "expect": {"status": "answered"}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "in", "time": "09:02:00", "text": "👍", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "old", "direction": "in", "id": "a2", "target": "m1", "emoji": "❓", "time": "09:03:00", "expect": {"status": "open", "waiting_since": "09:02:00"}}
+      ]
+    },
+    {
+      "id": "F21",
+      "name": "Auto-replies do not close a turn and revoked content stays suppressed",
+      "given": {"links": {"old": "p"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open"}},
+        {"kind": "auto_reply", "source": "old", "id": "a1", "direction": "out", "time": "09:01:00", "expect": {"status": "open"}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "out", "time": "09:02:00", "text": "reply", "expect": {"status": "answered"}},
+        {"kind": "edit", "source": "old", "id": "e1", "target": "m1", "time": "09:03:00", "text": "revised", "expect": {"status": "answered"}},
+        {"kind": "revoke", "source": "old", "id": "e2", "target": "m2", "time": "09:04:00", "expect": {"status": "open", "waiting_since": "09:00:00", "hidden_content": ["m2"]}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "out", "time": "09:02:00", "text": "reply", "expect": {"status": "open", "hidden_content": ["m2"]}}
+      ]
+    },
+    {
+      "id": "F22",
+      "name": "Removing a CRM number closes its link for later activity only",
+      "given": {"links": {"old": "p", "new": "p"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"groups": {"p": ["m1"]}}},
+        {"kind": "crm_remove", "source": "old", "person": "p", "time": "09:05:00", "expect": {"groups": {"p": ["m1"]}}},
+        {"kind": "live", "source": "old", "id": "m3", "direction": "in", "time": "09:06:00", "expect": {"groups": {"p": ["m1"], "unassigned": ["m3"]}, "open": 2}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "in", "time": "09:04:00", "expect": {"groups": {"p": ["m1", "m2"], "unassigned": ["m3"]}, "open": 2}},
+        {"kind": "live", "source": "new", "id": "m4", "direction": "out", "time": "09:07:00", "expect": {"groups": {"p": ["m1", "m2", "m4"], "unassigned": ["m3"]}, "states": {"p": "answered", "unassigned": "open"}, "open": 1}}
+      ]
+    },
+    {
+      "id": "F23",
+      "name": "Recover the current group from a source after a lost assignment response",
+      "given": {"links": {"old": "p"}, "group_ids": {"p": "g1", "new": "g2"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open"}},
+        {"kind": "live", "source": "new", "id": "m2", "direction": "out", "time": "09:05:00", "expect": {"open": 1}},
+        {"kind": "assign", "source": "new", "person": "p", "lose_response_after_commit": true, "expect": {"open": 0, "group_count": 1}},
+        {"kind": "list", "query": {"status": "open"}, "expect": {"total": 0}},
+        {"kind": "list", "query": {"source_id": "new"}, "expect": {"total": 1, "id": "g1", "person_id": "p", "status": "answered"}},
+        {"kind": "assign", "source": "new", "person": "q", "expect": {"http": 409}},
+        {"kind": "list", "query": {"source_id": "new"}, "expect": {"total": 1, "id": "g1", "person_id": "p", "status": "answered"}}
+      ]
+    },
+    {
+      "id": "F24",
+      "name": "Reload on a changed revision even with an unchanged total and first row",
+      "given": {"open_order": ["A", "B", "C", "D"], "revision": "r1"},
+      "steps": [
+        {"kind": "list", "query": {"status": "open", "offset": 0, "limit": 2}, "expect": {"revision": "r1", "total": 4, "ids": ["A", "B"]}},
+        {"kind": "change", "answered": "B", "opened": "E", "open_order": ["A", "C", "D", "E"], "expect": {"revision": "r2"}},
+        {"kind": "list", "query": {"status": "open", "offset": 2, "limit": 2}, "expect": {"revision": "r2", "total": 4, "ids": ["D", "E"], "client_action": "discard_and_restart"}},
+        {"kind": "list", "query": {"status": "open", "offset": 0, "limit": 2}, "expect": {"revision": "r2", "total": 4, "ids": ["A", "C"]}},
+        {"kind": "list", "query": {"status": "open", "offset": 2, "limit": 2}, "expect": {"revision": "r2", "total": 4, "ids": ["D", "E"], "displayed_ids": ["A", "C", "D", "E"]}}
+      ]
+    },
+    {
+      "id": "F25",
+      "name": "First import gives unassigned chats at least fifteen days for review",
+      "given": {"links": {}, "day_zero": "first_import_at", "last_message_day": {"older": -100, "recent": -60}},
+      "steps": [
+        {"kind": "first_import", "day": 0, "expect": {"review_due_day": {"older": -25, "recent": 15}, "expiry_day": {"older": 15, "recent": 30}, "review_ids": ["older"]}},
+        {"kind": "replay_import", "day": 14, "expect": {"expiry_day": {"older": 15, "recent": 30}, "review_ids": ["older"]}},
+        {"kind": "evaluate", "day": 15, "expect": {"due_ids": ["older"], "review_ids": ["recent"]}},
+        {"kind": "evaluate", "day": 29, "expect": {"due_ids": ["older"], "review_ids": ["recent"]}},
+        {"kind": "evaluate", "day": 30, "expect": {"due_ids": ["older", "recent"], "review_ids": []}}
+      ]
+    },
+    {
+      "id": "F26",
+      "name": "Only verified recovery inside a known gap can promote a missing post-launch event",
+      "given": {"links": {"old": "p"}, "gap": {"start": "08:45:00", "end": "09:30:00"}},
+      "steps": [
+        {"kind": "history", "source": "old", "id": "m0", "direction": "in", "time": "07:59:59", "expect": {"status": "history_only", "gap_warning": true}},
+        {"kind": "history", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "history_only", "gap_warning": true}},
+        {"kind": "verified_recovery", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open", "unique_messages": 2, "waiting_since": "09:00:00"}},
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open", "unique_messages": 2, "waiting_since": "09:00:00"}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "out", "time": "09:01:00", "expect": {"status": "answered"}},
+        {"kind": "history", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "answered", "unique_messages": 3}}
+      ]
+    }
+  ]
+}
