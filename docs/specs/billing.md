@@ -1058,8 +1058,8 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   differ from the snapshot - either sum is the difference `sum` _(the net sum too: decided 2026-12-25, #493)_ -, and
   it changes no charge (PD7). An invoice of kind `manual` (SF6-9, M19) is the
   exception: sevDesk holds the maintainer's aggregated position while billing holds one charge per lesson, so its
-  refresh reads no positions and sets `drift` only when sevDesk's `sumGross` (#493; was `sumNet`; gross alone:
-  decided 2026-12-25) differs from `total_cents` to the cent. _Added 2026-12-10 (knotum Site's ask A-B26)._ From SFP-2b an issued top-up is the
+  refresh reads no positions and sets `drift` only when sevDesk's `sumGross` (amended 2026-12-24, #493; was
+  `sumNet`; gross alone: decided 2026-12-25) differs from `total_cents` to the cent. _Added 2026-12-10 (knotum Site's ask A-B26)._ From SFP-2b an issued top-up is the
   other exception: what counts is its credit, not its positions, so its refresh sets `drift` to false, a draft's mark
   included, and
   `sevdesk_amount_differs` - its active credit against the sum read ([Credit accounts](#credit-accounts)), which
@@ -1068,8 +1068,8 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
 - **`discard` and `mark-cancelled` read first.** After the identity check, `discard` reads the draft and proceeds
   only if sevDesk answers `404` (Q17). `mark-cancelled` reads the frozen contact's invoices whole and proceeds only
   if one of type `SR` names the invoice as its `origin` and its `sumGross` is exactly the original's `sumGross`, as
-  sevDesk lists it, negated (#493; both were `sumNet`; gross alone: decided 2026-12-25); the original's own status stays 1000 and
-  proves nothing (Q12). A partial cancellation is the maintainer's by hand.
+  sevDesk lists it, negated (amended 2026-12-24, #493; both were `sumNet`; gross alone: decided 2026-12-25); the
+  original's own status stays 1000 and proves nothing (Q12). A partial cancellation is the maintainer's by hand.
   Anything else is `invoice_state`; a read that fails changes nothing.
 - **Drift on a draft** means the maintainer edited it in sevDesk. The way out is to make sevDesk match again, or to
   delete the draft there, discard it here and create a new one. Drift compares positions (quantity, price,
@@ -2469,8 +2469,8 @@ write (`invoices.py`)._
   pending row and charges, commit, one call, outcome, read-back; `GET /invoices...`. The billing services never
   set `customer_internal_note` (decision R) and send each position's frozen part name (PD4). `invoice_positions` in
   the sevDesk client reads with `limit=1000` instead of `countAll`, which `getPositions` ignores (Q18), and refuses
-  a listing as long as the limit; read-back and refresh compare the positions' sum with `sumGross` (#493; was
-  `sumNet`), and the invoice's `sumNet` with `total_cents` as well _(decided 2026-12-25, #493)_. The
+  a listing as long as the limit; read-back and refresh compare the positions' sum with `sumGross` (amended
+  2026-12-24, #493; was `sumNet`), and the invoice's `sumNet` with `total_cents` as well _(decided 2026-12-25, #493)_. The
   client's module docstring no longer speaks of validation errors as `500` (Q14).
   The client reads an error's message from both recorded shapes (`{"error": {"message"}}` and the `401`'s `{"message"}`, S21). The create
   service takes the `Database`, not the request's `DBSession`, and opens two short sessions; the billing architecture test names
