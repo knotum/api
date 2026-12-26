@@ -109,7 +109,7 @@ class FakeSevdeskClient:
                 "unity": {"id": position.unity_id, "objectName": "Unity"},
                 "quantity": hours(position.minutes),
                 "price": euros(position.price_cents),
-                "sumNet": euros(cents),
+                "sumGross": euros(cents),
                 "positionNumber": number,
                 "name": position.name,
                 "text": position.text,

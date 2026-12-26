@@ -146,11 +146,11 @@ async def create_invoice(
     `lesson_charged`, and a selection that would make another invoice now - a changed rate, duration, payer, part
     name or day - `preview_outdated`; none of them stores or sends anything. Then the invoice and one charge per lesson
     are stored as `pending` before `saveInvoice` is sent, exactly once. The answer is `201` with the invoice in the
-    state the call proved: `created` - read back, `drift` set when sevDesk's sum or number of positions differs
-    from what was sent or could not be read -, `failed` when sevDesk rejected the draft or it was never sent (the
-    lessons are open again), or `unknown` when the outcome is not proven (the lessons stay charged until a reconcile
-    decides). In `dry_run` it answers `200` with the planned draft and the request it would have sent, and stores
-    nothing. The `Location` header of a `201` points to the invoice.
+    state the call proved: `created` - read back, `drift` set when a sum, gross or net, or the number of positions
+    differs from what was sent, or they could not be read back to prove them equal -, `failed` when sevDesk rejected
+    the draft or it was never sent (the lessons are open again), or `unknown` when the outcome is not proven (the
+    lessons stay charged until a reconcile decides). In `dry_run` it answers `200` with the planned draft and the
+    request it would have sent, and stores nothing. The `Location` header of a `201` points to the invoice.
 
     A sevDesk read that fails before anything is stored is `sevdesk_unavailable`; a configuration that is refused -
     no token, the account not confirmed, no hour unit or contact person, the fake sevDesk on a database that is not
@@ -238,10 +238,10 @@ async def reconcile_invoice(invoice_id: InvoiceId, session: DBSession, sevdesk: 
 
     Reads every invoice of the sevDesk contact frozen on the invoice - not the payer's contact now - and looks for
     invoices of type `RE` sevDesk created at most five minutes before the invoice was stored that no other invoice
-    names. Exactly one whose sum and positions (quantity, price, description) equal the invoice's makes it `created`;
-    none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it as it is,
-    and the answer lists them as `candidates` to compare in sevDesk. An invoice written by hand for the contact in the
-    meantime is a candidate too and may keep this one undecided: reconcile first, then write by hand.
+    names. Exactly one whose gross and net sums and positions (quantity, price, description) equal the invoice's makes
+    it `created`; none at all makes it `failed` and opens its lessons again; several, or invoices that differ, leave it
+    as it is, and the answer lists them as `candidates` to compare in sevDesk. An invoice written by hand for the
+    contact in the meantime is a candidate too and may keep this one undecided: reconcile first, then write by hand.
     A `pending` invoice stored less than three minutes ago (its create may still be running) and an `unknown` one stored
     less than 15 minutes ago (sevDesk may still be saving its draft) are `invoice_reconcile_too_early`: try later. Any
     other state is `invoice_state`. A sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`
@@ -258,8 +258,8 @@ async def refresh_invoice(
 
     A draft sevDesk reports issued (status 200 or more) becomes `issued`. What sevDesk reports paid, its gross sum,
     the day it was paid, the due day and when it was sent are stored, and the display state follows from them.
-    `drift` is set when the sum or the positions differ from what was sent, and `differences` names which; it is
-    cleared when they agree again. An invoice sevDesk does not know - a draft deleted there, which `discard` then
+    `drift` is set when a sum, gross or net, or the positions differ from what was sent, and `differences` names which;
+    it is cleared when they agree again. An invoice sevDesk does not know - a draft deleted there, which `discard` then
     records - is flagged `sevdesk_missing` and keeps everything else as last read, with empty `differences`; the next
     successful read clears the flag. A refresh never changes a lesson's charge, and the scheduled refresh does exactly
     the same once a day.
@@ -311,11 +311,11 @@ async def mark_invoice_cancelled(invoice_id: InvoiceId, session: DBSession, sevd
     """Record that an issued invoice was cancelled in sevDesk (Storno): `cancelled`, and its lessons are open again.
 
     Only when the invoices of the sevDesk contact frozen on the invoice, read whole, hold exactly one cancellation
-    (`SR`) that names the invoice as its origin and whose sum is the invoice's sum negated, to the cent. A partial
-    cancellation, none, and an invoice that is not issued are `invoice_state`; a sevDesk read that fails or lists less
-    than it counts is `sevdesk_unavailable`. Neither changes a charge. This is the one way an issued invoice's charges
-    change. A cancelled top-up's credit is voided; on a closed account, which stays at balance 0, that is
-    `prepaid_account_closed` and changes nothing."""
+    (`SR`) that names the invoice as its origin and whose gross sum (`sumGross`) is the invoice's gross sum negated, to
+    the cent; the net sums are not compared. A partial cancellation, none, and an invoice that is not issued are
+    `invoice_state`; a sevDesk read that fails or lists less than it counts is `sevdesk_unavailable`. Neither changes a
+    charge. This is the one way an issued invoice's charges change. A cancelled top-up's credit is voided; on a closed
+    account, which stays at balance 0, that is `prepaid_account_closed` and changes nothing."""
     await actions_service.mark_invoice_cancelled(session, sevdesk, invoice_id)
     return InvoiceResponse.from_model(await _read(session, invoice_id))
 

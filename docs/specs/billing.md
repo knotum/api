@@ -487,8 +487,9 @@ total_cents INTEGER NOT NULL CHECK (total_cents >= 0)
 sevdesk_invoice_id TEXT NULL UNIQUE                      -- uq_invoice_sevdesk_invoice_id; SF6-9 translates it
 sevdesk_number TEXT NULL                                 -- final once issued
 sevdesk_status INTEGER NULL
-sevdesk_total_cents INTEGER NULL                         -- as last read back
-drift BOOLEAN NOT NULL DEFAULT false                     -- kind manual: the sum only (SF6-9, M19);
+sevdesk_total_cents INTEGER NULL                         -- sumGross as last read (amended 2026-12-24, #493;
+                                                         --   was sumNet)
+drift BOOLEAN NOT NULL DEFAULT false                     -- kind manual: the gross sum only (SF6-9, M19);
                                                          -- an issued top-up: never (SFP-2b)
 refreshed_at TIMESTAMPTZ NULL
 principal_type TEXT NOT NULL                             -- who created it
@@ -985,7 +986,10 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   `drift`; nothing is corrected silently. Fewer positions are drift also when the sums match, since a position of 0
   cents (PD3) can be lost without a trace in them _(decided 2026-12-21)_; more are drift too, as a refresh has it.
   `getPositions` answers without `total` (Q18): a read-back that `invoice_positions` refuses, or positions whose
-  sum differs from the invoice's `sumNet`, sets `drift` as well.
+  sum differs from the invoice's `sumGross`, sets `drift` as well. The positions' sums and the sum stored are
+  sevDesk's gross ones _(decided 2026-12-22, #493; was net)_. The invoice's `sumNet` must equal `total_cents` too, and
+  a missing one is a difference: the knotum API sends no VAT, so a net sum that differs alone shows a tax changed in
+  sevDesk that kept the gross sum _(decided 2026-12-25, #493)_.
 - **The sevDesk request** follows today's invoices: `invoiceType` `RE`, `status` 100, `currency` `EUR`, the
   contact from `ext.sevdesk_contact`, the contact person and the hour unit from configuration, `taxRule` 11 with
   the § 19 text, the invoice's `taxRate` and `discount` 0, `timeToPay` 14, `invoiceDate`, `deliveryDate` and
@@ -1037,9 +1041,9 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   invoice (`sevdesk_contact_id`, never the payer's current link) whole - every status and type, `total` equal to the
   count (Q10, `deleted-read-187`) - and keeps as candidates those of type `RE` that no invoice row of the knotum API
   names and that sevDesk created no earlier than five minutes before the pending row. A candidate matches when its
-  sum equals the snapshot's and its positions equal the charges - for a top-up its `topup_position` rows - in
-  quantity, price and description (`text`, which
-  carries the lesson's day and time). Exactly one candidate matches: `created`, with its id. No candidate at all:
+  `sumGross` and its `sumNet` both equal the snapshot's sum _(the net sum too: decided 2026-12-25, #493)_ and its
+  positions equal the charges - for a top-up its `topup_position` rows - in quantity, price and description (`text`,
+  which carries the lesson's day and time). Exactly one candidate matches: `created`, with its id. No candidate at all:
   `failed`. Anything else - several matches, candidates that differ - leaves the invoice `unknown`, and from SF6-4 on
   reconcile's answer lists the candidates (sevDesk id, number, sum, created), which the admin app shows. _Amended
   2026-12-09: was "the helper shows the candidates"._ A listing that is not complete or cannot be read changes
@@ -1050,20 +1054,22 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   `failed` would bill its lessons twice. Both count on the database clock from the row's insert (decided 2026-12-21;
   was "a `pending` row younger than the transport's write timeout plus one minute"). The call's
   own outcome is stored only on a row that is still `pending`.
-- **Refresh** reads status, number, positions and sums. It sets `drift` when positions or the sum differ from the
-  snapshot, and it changes no charge (PD7). An invoice of kind `manual` (SF6-9, M19) is the
+- **Refresh** reads status, number, positions and sums. It sets `drift` when the positions, `sumGross` or `sumNet`
+  differ from the snapshot - either sum is the difference `sum` _(the net sum too: decided 2026-12-25, #493)_ -, and
+  it changes no charge (PD7). An invoice of kind `manual` (SF6-9, M19) is the
   exception: sevDesk holds the maintainer's aggregated position while billing holds one charge per lesson, so its
-  refresh reads no positions and sets `drift` only when sevDesk's `sumNet` differs from `total_cents` to the cent.
-  _Added 2026-12-10 (knotum Site's ask A-B26)._ From SFP-2b an issued top-up is the other exception: what counts is
-  its credit, not its positions, so its refresh sets `drift` to false, a draft's mark included, and
+  refresh reads no positions and sets `drift` only when sevDesk's `sumGross` (amended 2026-12-24, #493; was
+  `sumNet`; gross alone: decided 2026-12-25) differs from `total_cents` to the cent. _Added 2026-12-10 (knotum Site's ask A-B26)._ From SFP-2b an issued top-up is the
+  other exception: what counts is its credit, not its positions, so its refresh sets `drift` to false, a draft's mark
+  included, and
   `sevdesk_amount_differs` - its active credit against the sum read ([Credit accounts](#credit-accounts)), which
   `accept-sevdesk-amount` clears - takes the place of `drift`; `sevdesk_missing` and `needs_check` count as for any
   invoice. A top-up draft keeps `drift` as any draft. _Added 2026-12-10 (knotum Site's ask A-B28)._
 - **`discard` and `mark-cancelled` read first.** After the identity check, `discard` reads the draft and proceeds
   only if sevDesk answers `404` (Q17). `mark-cancelled` reads the frozen contact's invoices whole and proceeds only
-  if one of type `SR` names the invoice as its `origin` and its `sumNet` is exactly the original's `sumNet`, as
-  sevDesk lists it, negated; the original's own status stays 1000 and proves nothing (Q12). A partial cancellation
-  is the maintainer's by hand.
+  if one of type `SR` names the invoice as its `origin` and its `sumGross` is exactly the original's `sumGross`, as
+  sevDesk lists it, negated (amended 2026-12-24, #493; both were `sumNet`; gross alone: decided 2026-12-25); the
+  original's own status stays 1000 and proves nothing (Q12). A partial cancellation is the maintainer's by hand.
   Anything else is `invoice_state`; a read that fails changes nothing.
 - **Drift on a draft** means the maintainer edited it in sevDesk. The way out is to make sevDesk match again, or to
   delete the draft there, discard it here and create a new one. Drift compares positions (quantity, price,
@@ -1348,9 +1354,10 @@ billing services translate them; no endpoint catches one.
   a sum, the credit waits for `accept-sevdesk-amount`; both show `sevdesk_amount_differs`.
 - **After issue.** A changed amount in sevDesk raises a warning with one action, `accept-sevdesk-amount` (void and
   rebook) - never by itself. The warning is `sevdesk_amount_differs` on the invoice: an issued top-up whose active
-  credit differs from the sum the last refresh read (`sevdesk_total_cents`; § 19 makes net and gross equal),
-  derived, never stored. `accept-sevdesk-amount` reads first (money rule 13): after the identity check it reads the
-  invoice and its positions as a refresh does; then, in one short transaction, it locks the invoice row, stores what
+  credit differs from the sum the last refresh read (`sevdesk_gross_cents`; _amended 2026-12-24, #493; was
+  `sevdesk_total_cents`_), derived, never stored.
+  `accept-sevdesk-amount` reads first (money rule 13): after the identity check it reads the invoice and its
+  positions as a refresh does; then, in one short transaction, it locks the invoice row, stores what
   it read, compares the read sum with the active credit and, only if they differ on an issued top-up, voids the
   credit and posts one with the sum read. No row lock waits on sevDesk. The same sum changes nothing; an invoice
   that is no issued top-up is `invoice_state`; a read that fails or does not parse is `502 sevdesk_unavailable`
@@ -1470,7 +1477,7 @@ part. _Amended 2026-12-12:_ A-B29 comes from its mockup B4 (its Q11, for its L6)
 | A-B6 Create and tick in one call | Adopted: `status` (`planned` or `held`) on `POST /lessons` (SF2-4). |
 | A-B7 Billable subjects | Adopted: `GET /subjects` under `/api/v1/billing` (SF5-5). |
 | A-B8 Deferral | Adapted: `PUT`, `DELETE /parties/{party_id}/deferral`, beside `manual-billing` and `sevdesk-contact` (decision AB, SF5-6). |
-| A-B9 Recording a hand-written invoice (BuT) | Adapted (M19): decision V stands - the BuT block shows "bill by hand", not "Rechnung erstellen" as A2 shows it - and `POST /invoices/manual` records the issued invoice the maintainer wrote in sevDesk as kind `manual` (SF6-9). _Amended 2026-12-10 (its refusal):_ a sevDesk number that is not one issued `RE` invoice of the payer's linked contact, whose sevDesk id an invoice row already holds (also when two records race), or whose `sumNet` differs from the lessons' charges is `422 sevdesk_invoice_not_recordable` (`SevdeskInvoiceNotRecordableError`; [Error catalog](#error-catalog), SF6-9). |
+| A-B9 Recording a hand-written invoice (BuT) | Adapted (M19): decision V stands - the BuT block shows "bill by hand", not "Rechnung erstellen" as A2 shows it - and `POST /invoices/manual` records the issued invoice the maintainer wrote in sevDesk as kind `manual` (SF6-9). _Amended 2026-12-10 (its refusal):_ a sevDesk number that is not one issued `RE` invoice of the payer's linked contact, whose sevDesk id an invoice row already holds (also when two records race), or whose `sumGross` (amended 2026-12-24, #493; was `sumNet`) differs from the lessons' charges is `422 sevdesk_invoice_not_recordable` (`SevdeskInvoiceNotRecordableError`; [Error catalog](#error-catalog), SF6-9). |
 | A-B10, A-B13 Sending, its mode readable | Adapted: `POST /invoices/{invoice_id}/send` and the switch `BILLING__SEND_INVOICES` (on or off, not a mode), readable as `sending_enabled` on `GET /invoices/summary` (SF6-4); "Create all" is one create per ready block, then one send each ([Sending](#sending); SF6-8, pending SP-SD2). |
 | A-B11 Invoice list | Adapted: `display_state` (with `needs_check` and `discarded`), `drift`, `sevdesk_missing`, `due_on`, `paid_cents`, `open_cents`, `dunning_level` (SF6-6), `kind`, `payer_name`, `lesson_count`, `topup_minutes`; the filter is `view` instead of `state`, with `q`; newest first - sorting by urgency is declined, the `overdue` and `attention` views hold it; `GET /invoices/summary` ([The invoice list](#the-invoice-list); SF6-3, SF6-4, SF6-5). |
 | A-B12 Detail, history, PDF, sevDesk id, candidates, top-up use | Adopted: positions with the student, a history from stored columns, `sevdesk_invoice_id`; reconcile answers its candidates when it leaves `unknown` (SF6-4); a top-up's `prepaid_account_id`, whose use is the statement's section (SFP-1c), and hours left are the account's `hours_left` (M20; SFP-2c). `GET /invoices/{invoice_id}/pdf` after Q24, and the PDF route against ADR 0010 point 1 is decision AM (M24; SF6-7). |
@@ -1487,7 +1494,7 @@ part. _Amended 2026-12-12:_ A-B29 comes from its mockup B4 (its Q11, for its L6)
 | A-B23 A top-up whose sevDesk amount changed | Adopted: `sevdesk_amount_differs` on the invoice (SFP-2b). `accept-sevdesk-amount` reads sevDesk first (money rule 13) and rebooks with the sum read, locking the row only after the read; it only reads - up to three requests, each bounded by the transport's per-phase `DEFAULT_TIMEOUT_SECONDS` - and a failure is `502 sevdesk_unavailable` or `sevdesk_refused` with nothing changed ([Credit accounts](#credit-accounts)). _Added 2026-12-10._ |
 | A-B24 The `attention` view | Adopted: `pending`, `unknown`, `needs_check`; `drift` and `sevdesk_missing` on a `created` or `issued` invoice; a draft whose `send_state` is `pending`, `unknown` or `failed` (SF6-8); from SFP-2b an issued top-up through `sevdesk_amount_differs` instead of `drift`; a final invoice only under `all` ([The invoice list](#the-invoice-list); SF6-4, SF6-5, SF6-8, SFP-2b). _Added 2026-12-10._ |
 | A-B25 "Helper" and the sketch's draft | Adopted: M6 and M11 say the admin app; `PROJECT.md`'s "Draft" follows decision B, and its roadmap's Portal arc names the admin app, in this amendment's PR. _Added 2026-12-10; the Portal arc added the same day._ |
-| A-B26 A hand-written BuT invoice in the refresh | Adopted, inside SF6-9 (M19): the refresh of an invoice of kind `manual` reads no positions and sets `drift` only when sevDesk's `sumNet` differs from `total_cents`; the record itself refuses a differing sum (A-B9), so a drift mark means sevDesk's sum changed afterwards ([Invoice states](#invoice-states); SF6-9). _Added 2026-12-10._ |
+| A-B26 A hand-written BuT invoice in the refresh | Adopted, inside SF6-9 (M19): the refresh of an invoice of kind `manual` reads no positions and sets `drift` only when sevDesk's `sumGross` (amended 2026-12-24, #493; was `sumNet`) differs from `total_cents`; the record itself refuses a differing sum (A-B9), so a drift mark means sevDesk's sum changed afterwards ([Invoice states](#invoice-states); SF6-9). _Added 2026-12-10._ |
 | A-B27 The children of a first top-up | Adopted: the credit account read carries `students` (`id`, `name`) - every student for whom `resolve_payer` answers the account's payer now, the children a top-up accepts - through `students_paid_by` in `app/services/crm/payers.py` (SFP-1a). Declined: the preview's alternative of listing them with 0 minutes, a proposal the create would refuse (`topup_amount_out_of_range`) ([Credit accounts](#credit-accounts)). _Added 2026-12-10._ |
 | A-B28 Drift on an issued top-up | Adopted: from SFP-2b an issued top-up's refresh sets `drift` to false; `sevdesk_amount_differs` takes the place of `drift`, and `accept-sevdesk-amount` clears it; `needs_check` and `sevdesk_missing` count as for any invoice. A top-up draft keeps `drift` as any draft ([Invoice states](#invoice-states), [The invoice list](#the-invoice-list); SFP-2b). _Added 2026-12-10._ |
 | A-B29 A reason for a goodwill decision (B4) | Adopted as M21 (the maintainer's answer knotum Site reported on 2026-12-12, its Q11, "Grund" in B4 for its L6; confirmed here on 2026-12-13): an optional `reason` on `PUT /lessons/{lesson_id}/cancellation` and on `LessonResponse.cancellation` - `CancellationReason`: `emergency`, `school` or `other`, which the admin app shows as "Notfall", "Schule", "Sonstiges"; no free text, no health value, illness goes under `emergency` or `other`. The API adds: only with status `cancelled` - a late family cancellation or a no-show - else a `422` of the request model; a `PUT` without it clears it. In a slice of its own after SF2-5, so SF2-4 and SF2-5 ship without it ([Cancellations](#cancellations); SF2-5b). _Added 2026-12-12._ |
@@ -1804,8 +1811,8 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
   sevDesk number is not exactly one invoice of type `RE` of the payer's linked contact with status 200, 750, or
   1000 with `paidAmount` above 0, whose sevDesk id an invoice row already holds (`sevdesk_invoice_id`), also when
   two records race (the `uq_invoice_sevdesk_invoice_id` violation is translated to the same error), or whose
-  `sumNet` differs from the lessons' charges to the cent - the pattern of `UnknownStudentError`, a reference in the
-  body that does not fit.
+  `sumGross` (amended 2026-12-24, #493; was `sumNet`) differs from the lessons' charges to the cent - the
+  pattern of `UnknownStudentError`, a reference in the body that does not fit.
   Its message says which condition failed, never the number, a sevDesk id or a sum. Lessons of more than one payer
   are `MixedPayersError`; a lesson with an active charge, also one charged meanwhile, is `LessonChargedError`; a
   lesson not open for another reason, or whose payer is not billed by hand, is `InvoiceBlockedError`.
@@ -2462,9 +2469,10 @@ write (`invoices.py`)._
   pending row and charges, commit, one call, outcome, read-back; `GET /invoices...`. The billing services never
   set `customer_internal_note` (decision R) and send each position's frozen part name (PD4). `invoice_positions` in
   the sevDesk client reads with `limit=1000` instead of `countAll`, which `getPositions` ignores (Q18), and refuses
-  a listing as long as the limit; read-back, refresh and reconcile compare the positions' sum with `sumNet`. The
-  client's module docstring no longer speaks of validation errors as `500` (Q14). The client reads an error's
-  message from both recorded shapes (`{"error": {"message"}}` and the `401`'s `{"message"}`, S21). The create
+  a listing as long as the limit; read-back and refresh compare the positions' sum with `sumGross` (amended
+  2026-12-24, #493; was `sumNet`), and the invoice's `sumNet` with `total_cents` as well _(decided 2026-12-25, #493)_. The
+  client's module docstring no longer speaks of validation errors as `500` (Q14).
+  The client reads an error's message from both recorded shapes (`{"error": {"message"}}` and the `401`'s `{"message"}`, S21). The create
   service takes the `Database`, not the request's `DBSession`, and opens two short sessions; the billing architecture test names
   this route as the one that may.
 - _Tests that change:_ none - and no scenario or golden file. _Built (2026-12-17): the client's row "invoice
@@ -2489,7 +2497,8 @@ write (`invoices.py`)._
   - [x] An outdated fingerprint is `preview_outdated`: nothing stored, nothing sent.
   - [x] The request equals each scenario's planned request (SF5-1). _The scenarios' order, delivery
         date and quantity form are decided (2026-12-21, #450)._
-  - [x] The read-back sum equals the local total to the cent; a difference sets `drift` (S19), and so do fewer
+  - [x] The read-back sum, gross and net _(decided 2026-12-25, #493)_, equals the local total to the cent; a
+        difference sets `drift` (S19), and so do fewer
         positions than submitted, also with equal sums _(decided 2026-12-21)_, and more. _A read-back that
         fails sets `drift` as well: the sum is not proven (money rule 10)._
   - [x] In `dry_run` the answer is `200` with a `PlannedDraft`; nothing is stored and nothing is sent (PD10).
@@ -2508,7 +2517,8 @@ write (`invoices.py`)._
   [Invoice states](#invoice-states)). No migration._
 - _Tests:_ BIL-20, BIL-51. _Added with the slice: the actions had no contract row._
 - _Acceptance criteria:_
-  - [x] Reconcile: exactly one matching candidate - `created`; no candidate in a complete listing - `failed`,
+  - [x] Reconcile: exactly one matching candidate, its gross and net sums included _(decided 2026-12-25, #493)_ -
+        `created`; no candidate in a complete listing - `failed`,
         charges voided; several matches, a candidate that differs, an incomplete listing or a failed read -
         unchanged (S20, one test each). `find_invoices` and its `customerInternalNote` filter leave the sevDesk
         client. _A failed or incomplete read answers `502 sevdesk_unavailable`._
@@ -2519,15 +2529,16 @@ write (`invoices.py`)._
         plus one minute, and an `unknown` row younger than 15 minutes (`invoice_reconcile_too_early`;
         decided 2026-12-21).
   - [x] Refresh never changes a charge - not on a `404`, a `401` or a `5xx` (one test each).
-  - [x] Refresh sets `drift` when positions or the sum differ, and names the difference (S16).
+  - [x] Refresh sets `drift` when positions or a sum, gross or net _(decided 2026-12-25, #493)_, differ, and names
+        the difference (S16).
   - [x] No route changes the charges or the snapshot of an issued invoice, except `mark-cancelled`.
   - [x] `discard` voids only after sevDesk answered that the draft does not exist (S25); a draft that still exists
         is `invoice_state`, a failed read is a `502`, and neither changes a charge.
   - [x] `discard` on an issued invoice is `invoice_state`, whatever sevDesk says.
   - [x] `mark-cancelled` voids only when the frozen contact's complete invoice list holds an `SR` whose `origin` is
-        the invoice and whose `sumNet` negates its sum exactly (S17); status 1000 without one, or a partial `SR`, is
-        `invoice_state`; a failed or incomplete read changes nothing. _Exactly one `SR` naming the invoice: an exact
-        one beside a partial one is `invoice_state` too._
+        the invoice and whose `sumGross` negates its sum exactly (S17; amended 2026-12-24, #493; was `sumNet`);
+        status 1000 without one, or a partial `SR`, is `invoice_state`; a failed or incomplete read changes nothing.
+        _Exactly one `SR` naming the invoice: an exact one beside a partial one is `invoice_state` too._
   - [x] The sevDesk client offers no call that sends, enshrines, cancels, books or deletes (architecture test).
         _Amended 2026-12-09: from SF6-8 the test allows exactly one more write, the send call SP-SD2 chose, used
         only by the send service; cancel, book, remind and delete stay refused (decision B as superseded by the
@@ -2814,8 +2825,8 @@ total has its lower bound only: the maintainer answered M28 with no upper bound 
   `effective_on` - sevDesk's invoice date -, else from the draft's `invoice_date`. A refresh posts only on a read that
   shows the top-up issued too: one reset to a draft in sevDesk posts nothing. Proposed in the slice's PR:
   `sevdesk_amount_differs` compares the active credit with `sevdesk_gross_cents`, the sum the credit is posted with
-  (§ 19 makes it equal to `sevdesk_total_cents`), and a top-up without an active credit shows it too; a gross sum of 0 or
-  below posts nothing at a refresh and is `invoice_state` for `accept-sevdesk-amount` (the PR's open Decide). Decided
+  (`sevdesk_total_cents` holds the same sum since #493), and a top-up without an active credit shows it too; a gross sum of 0
+  or below posts nothing at a refresh and is `invoice_state` for `accept-sevdesk-amount` (the PR's open Decide). Decided
   2026-12-21: a refresh on a closed account posts nothing and flags the top-up; `accept-sevdesk-amount` and
   `mark-cancelled` that would change a closed account's balance are `prepaid_account_closed`; the close is
   `prepaid_account_topup_outstanding` while a top-up is outstanding (`UNCREDITED_STATES`, the rule `topup_pending`
@@ -3270,7 +3281,8 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
   `open_cents_expression` in `payment_state.py`; the invoice reads (`InvoiceRead` in `invoices.py`) select both
   expressions, and every invoice response carries `display_state`, `paid_cents`, `open_cents` and `due_on`. The
   revision `0032_billing_invoice_payment` also stores `sumGross` (`sevdesk_gross_cents`, decided 2026-12-21:
-  `open_cents` counts from it, and no other column holds it) and adds `ck_invoice_payment_read` (paid amount, gross sum
+  `open_cents` counts from it; `sevdesk_total_cents` holds `sumGross` too since #493, also where no payment state is
+  stored) and adds `ck_invoice_payment_read` (paid amount, gross sum
   and due day stored together) and `ck_invoice_sevdesk_paid_cents`; its downgrade refuses while an invoice holds a
   payment state. An issued invoice's read without an invoice date, a gross sum or a paid amount, with a paid amount
   below 0 or a `timeToPay` that is no whole number of days, is `sevdesk_unavailable` and stores nothing; a draft's
@@ -3468,13 +3480,14 @@ route._
     an invoice whose sevDesk id an invoice row already holds (`sevdesk_invoice_id`, not `sevdesk_number`, which
     stays `NULL` on a created invoice until a refresh reads its number), also when two records race - the insert
     runs in a SAVEPOINT and a `uq_invoice_sevdesk_invoice_id` violation is translated to the same `422`, as
-    `violated_constraint` in `app/core/db/integrity.py` reads `uq_lesson_student_start` for `lessons.py` - or a `sumNet`
-    other than the charges' sum to the cent is `422 sevdesk_invoice_not_recordable`
+    `violated_constraint` in `app/core/db/integrity.py` reads `uq_lesson_student_start` for `lessons.py` - or a `sumGross`
+    (amended 2026-12-24, #493; was `sumNet`) other than the charges' sum to the cent is
+    `422 sevdesk_invoice_not_recordable`
     (`SevdeskInvoiceNotRecordableError`), with nothing stored; a different authority rate is set first as the
     lessons' own rate (PD3). The refresh of a `manual` invoice - a person's or
-    the job's - reads no positions and sets `drift` only on a sum that differs ([Invoice states](#invoice-states)). The
-    revision adds `manual` to `billing.invoice_kind`; its downgrade recreates the type without it and refuses while a
-    row holds it.
+    the job's - reads no positions and sets `drift` only on a gross sum that differs _(gross alone: decided 2026-12-25,
+    #493)_ ([Invoice states](#invoice-states)). The revision adds `manual` to `billing.invoice_kind`; its
+    downgrade recreates the type without it and refuses while a row holds it.
   - _Tests that change:_ the refresh tests of SF6-2 and SF6-5 gain a `manual` invoice; the registries of the billing
     route tests gain the route and the new error.
   - _Tests:_ BIL-14, BIL-37, MIG-1 to MIG-4.
@@ -3484,13 +3497,14 @@ route._
     - [ ] Each of these is `sevdesk_invoice_not_recordable` with nothing stored (one test each): no invoice under the
           number, several, another type, another contact, a payer without a linked contact, a draft, status 1000
           with nothing paid, a number already recorded, the number of a created invoice whose `sevdesk_number` is
-          still `NULL`, a `sumNet` one cent off. The message names no number, id or sum.
+          still `NULL`, a `sumGross` (amended 2026-12-24, #493; was `sumNet`) one cent off. The message
+          names no number, id or sum.
     - [ ] Two records of one number with different lessons race: one is stored, the other is
           `sevdesk_invoice_not_recordable` with nothing stored (DB test with two sessions).
     - [ ] A failed or refused read is `502` with nothing stored; no sevDesk write is sent (the transport sees only
           reads).
     - [ ] A refresh of a `manual` invoice whose sum still matches leaves `drift` unset although its positions differ;
-          a sum one cent off sets it; it changes no charge.
+          a gross sum one cent off sets it _(gross alone: decided 2026-12-25, #493)_; it changes no charge.
     - [ ] `mark-cancelled` reopens the lessons as for any invoice; reconcile, `discard` and send are `invoice_state`.
     - [ ] Mutation probes: with the sum check dropped from the record, with positions compared on a `manual`
           refresh, and with the duplicate check made on `sevdesk_number` instead of `sevdesk_invoice_id`, a named
@@ -3544,7 +3558,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-34 $ | The PDF read never marks an invoice sent, and stores and logs nothing of the document. | Integrations | SF6-7 |
 | BIL-35 $ | A send happens only with the switch on, only for an unsent draft without `drift`, also after its refresh inside the send (M22), as ADR 0010's four steps under a row lock, sent once even for two clicks; its outcome is stored only while pending, also when a refresh issued the invoice meanwhile; `unknown` is resolved only by reconcile; `dry_run` sends nothing. | Integrations, DB | SF6-8 |
 | BIL-36 $ | The dunning level is what sevDesk reports, or nothing. | Integrations, DB | SF6-6 |
-| BIL-37 $ | An invoice written by hand (M19) is recorded only after sevDesk shows it, issued, for the payer's contact with the sum of its lessons' charges, and charges its lessons once; its refresh compares the sum only. | Integrations, DB | SF6-9 |
+| BIL-37 $ | An invoice written by hand (M19) is recorded only after sevDesk shows it, issued, for the payer's contact with the sum of its lessons' charges, and charges its lessons once; its refresh compares the gross sum only _(gross alone: decided 2026-12-25, #493)_. | Integrations, DB | SF6-9 |
 | BIL-41 | `hours_left` is the balance divided by the highest rate valid today among the account's children, rounded down to whole quarter hours, `null` on a negative balance; nothing stores hours. | Unit, DB | SFP-2c |
 | BIL-42 $ | A credit account's balance on its read equals its own entries minus its own charges, also beside other accounts; its `students` are exactly the students for whom `resolve_payer` answers its payer; a payer is billed by hand or has an open account, never both, also when the two writes race (`payer_billed_by_hand`, `prepaid_account_already_open`); `low_credit` is the hint of M11 - never on a closed account or with a top-up pending - and its filter agrees with the item. | DB | SFP-1a, SFP-1b, SFP-2b |
 | BIL-43 $ | A top-up's credit is rebooked only by `accept-sevdesk-amount`, after its own read of sevDesk shows the issued top-up with another sum; a read that fails, one that another read stored meanwhile contradicts, or the same sum changes nothing; a top-up cancelled in sevDesk gets no credit; an issued top-up's refresh never sets `drift`. | Integrations, DB | SFP-2b |
@@ -3554,8 +3568,8 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-47 $ | A lesson has at most one active charge (`uq_lesson_charge_active`), and a voided charge frees it (money rule 5). A lesson is open while it is billable, has ended and has no active charge; `GET /billable-lessons` lists every open lesson once, with its route (`invoice`, or `manual` for a payer billed by hand); a lesson with an active charge on an invoice cannot be edited (`lesson_charged`); the import never changes or deletes a lesson with a charge, a voided one included; a rate change touches no charge. | DB | SF5-3 |
 | BIL-48 $ | The invoice preview changes no row and reads sevDesk only for a selection without a blocker; the same state gives the same fingerprint, and a changed rate, duration, payer, sevDesk contact or part name another (money rule 2); every blocker of the closed list is reported at once with its lessons, `payer_changed` warns and blocks nothing, lessons of two payers are `mixed_payers`; a failed sevDesk read is `502 sevdesk_unavailable`, a refusal - no token, another account - `502 sevdesk_refused`, and neither stores anything; `SEVDESK__MODE=fake` answers from the fake client and sends nothing, and is refused with `SEVDESK__ACCOUNT=live`; the fake mode previews, creates and reads back in-process and sends nothing, and creates only on a local database (_proposed in SF6-1's PR_). | DB, Unit (integrations) | SF5-4 |
 | BIL-49 | An item of the calendar list carries the appointment's length as a lesson's minutes - `null` for an all-day entry and a length no lesson can have - and its lesson's student's name, `null` without a lesson, at a fixed number of statements per page. | DB | SF4-6 |
-| BIL-50 $ | Creating a draft commits its pending row and charges before `saveInvoice` leaves, sends it once and never again, and stores its outcome only on a row still `pending`: `failed` - charges voided - only for a `4xx` or a refusal before sending, `unknown` - charges kept - for anything else; two creates of one lesson charge it once, the other is `lesson_charged` before any call; a blocker or an outdated fingerprint - also one a change committed while the create waits for its lessons makes - stores and sends nothing, and so does a create that could not send its draft (no hour unit, no contact person), which is `sevdesk_refused`; the sum read back equals the local total to the cent and the number of positions the one submitted, else `drift`; `dry_run` answers the planned draft and stores and sends nothing; only the create takes the `Database`. | DB, Unit | SF6-1 |
-| BIL-51 $ | An action on a stored invoice voids only on proof read from sevDesk, and a read that fails or is incomplete changes nothing: reconcile reads the frozen contact's whole list, binds exactly one draft whose sum and positions - quantity, price, description - equal the charges, fails the invoice only when the list holds no candidate, and refuses a `pending` row while its create's sevDesk calls may still run and an `unknown` row for 15 minutes from its insert; refresh never changes a charge and sets `drift` exactly when the sum or the positions differ, naming which; discard voids a draft only after sevDesk's `404`; mark-cancelled voids an issued invoice only on one `SR` that names it and negates its sum exactly; no other action changes an issued invoice's charges or snapshot. | DB | SF6-2 |
+| BIL-50 $ | Creating a draft commits its pending row and charges before `saveInvoice` leaves, sends it once and never again, and stores its outcome only on a row still `pending`: `failed` - charges voided - only for a `4xx` or a refusal before sending, `unknown` - charges kept - for anything else; two creates of one lesson charge it once, the other is `lesson_charged` before any call; a blocker or an outdated fingerprint - also one a change committed while the create waits for its lessons makes - stores and sends nothing, and so does a create that could not send its draft (no hour unit, no contact person), which is `sevdesk_refused`; the gross and the net sum read back each equal the local total to the cent and the number of positions the one submitted, else `drift`; `dry_run` answers the planned draft and stores and sends nothing; only the create takes the `Database`. | DB, Unit | SF6-1 |
+| BIL-51 $ | An action on a stored invoice voids only on proof read from sevDesk, and a read that fails or is incomplete changes nothing: reconcile reads the frozen contact's whole list, binds exactly one draft whose gross sum, net sum and positions - quantity, price, description - equal the charges, fails the invoice only when the list holds no candidate, and refuses a `pending` row while its create's sevDesk calls may still run and an `unknown` row for 15 minutes from its insert; refresh never changes a charge and sets `drift` exactly when the gross sum, the net sum or the positions differ, naming which; discard voids a draft only after sevDesk's `404`; mark-cancelled voids an issued invoice only on one `SR` that names it and negates its gross sum exactly; no other action changes an issued invoice's charges or snapshot. | DB | SF6-2 |
 | BIL-52 $ | A top-up's preview refuses quarter hours unless its total pays the account's minus exactly, a total below 1 cent (`topup_amount_out_of_range`), a child the account's payer does not pay for now - another payer's, one with a second payer, a person without the student role (`mixed_payers`) - and a closed account (`prepaid_account_closed`), all before sevDesk is read; it reports a payer without a sevDesk contact and a subject without a part as blockers, with no invoice and no sevDesk read; without positions it proposes the composition of the last top-up that sevDesk may hold - not a failed one - and that is in whole hours, no remainder top-up, at today's rates, and none without one. | DB | SFP-2a |
 | BIL-53 $ | A person's write leaves a lesson `held` only from 30 minutes before its start - exactly 30 minutes included - on create, tick and move alike; one that starts later is `lesson_not_started` and stores and charges nothing; a cancellation is never refused for its time; the list's and the quote's `holdable` answer the same rule. | DB | SF2-8 |
 
@@ -3671,7 +3685,7 @@ day, and M13, M17 and M20 in a third; no M question is open.
 | M16 | Sending again (mockup A3 "Erneut senden"). | Approved 2026-12-13, as proposed: not in v1; the screen opens the invoice in sevDesk. Reason: a second send's effect is Q28, and a resend from the knotum API needs its own idempotency. |
 | M17 | A scheduled read of sevDesk (the payment state's refresh job). ADR 0011 already amends ADR 0010 point 4 for the knotum API's own integration work as jobs, but it was written for Microsoft Graph, and its sevDesk sentence closes its bullet on write retries. | Approved 2026-12-13, with one run a day: the roadmap's "reconciled on a schedule" is the maintainer's decision that ADR 0011's grant reaches scheduled sevDesk reads, and ADR 0013, accepted on 2026-12-21, says so for sevDesk reads only (it also records decision AM, M24). The spec sets the job due once a day at `REFRESH_AT`, 09:00 Berlin, a constant in `app/services/billing/jobs.py`; a run cut short by `REFRESH_BATCH` or the timeout stores its successor at once, one that reached every due invoice its successor at the next `REFRESH_AT`; `POST /invoices/{invoice_id}/refresh` stays the way to a same-day state (decision AH, [Payment state](#payment-state)). Reason: an accepted ADR's body never changes, deviating from an ADR is asked first, and the screens need the state without a click; writes stay as ADR 0010 decided. Once a day because sevDesk updates payment states mostly once a day - on 2026-12-13 it showed its last bank sync at about 08:30 and PayPal's at about 22:15 - so reading every 15 minutes would read mostly nothing new; the maintainer may fine-tune it later, a code change. The calendar import job runs under ADR 0011 as it stands. _Amended 2026-12-13: decision AH had the job every 15 minutes (`REFRESH_INTERVAL`)._ |
 | M18 | Invoices not created by the knotum API. | Approved 2026-12-13, and no import: the list holds only the knotum API's invoices; older ones and any the maintainer writes by hand in sevDesk stay in sevDesk, and none is imported, not even later (P2 no longer lists it). `POST /invoices/manual` (M19) still records a hand-written invoice for lessons the knotum API holds. Reason: the admin app needs nothing it did not create; an imported invoice has no charges and no positions of the knotum API's, and its state would need rules of its own. _Amended 2026-12-13: the proposal was "older ones stay in sevDesk, and importing them is P2"._ |
-| M19 | Billing an authority (BuT). Decision V bills it by hand with no draft, but mockup A2 shows a BuT block with "Rechnung erstellen", and mockup A3 lists a BuT invoice (RE-1868) with one aggregated position for a month and the history "Versendet per Mail mit Stundenzettel"; the roadmap's nine deviations do not name it. Does decision V stand, and should billing record the invoice written by hand? | Approved 2026-12-13, as proposed: decision V stands; the BuT block shows "bill by hand", not "Rechnung erstellen". `POST /invoices/manual` records the sevDesk invoice the maintainer wrote, by number, after sevDesk shows it for the payer's contact with status >= 200, and charges the lessons at their frozen rates as an invoice of kind `manual` (SF6-9); the aggregated position and the timesheet stay sevDesk's. Reason: lessons leave the open list only with a charge (money rule 5); the charges must equal what sevDesk billed, and comparing positions would mark every BuT invoice with drift, since sevDesk holds one aggregated position. _Amended 2026-12-10 (knotum Site's asks A-B9 and A-B26):_ the record also refuses a `sumNet` other than the charges' sum, a number already recorded (by its sevDesk id, also in a race), and a draft or a cancelled original, all as `422 sevdesk_invoice_not_recordable` - an authority's other rate is set first as the lessons' own rate (PD3); the refresh of a `manual` invoice compares only its sum. |
+| M19 | Billing an authority (BuT). Decision V bills it by hand with no draft, but mockup A2 shows a BuT block with "Rechnung erstellen", and mockup A3 lists a BuT invoice (RE-1868) with one aggregated position for a month and the history "Versendet per Mail mit Stundenzettel"; the roadmap's nine deviations do not name it. Does decision V stand, and should billing record the invoice written by hand? | Approved 2026-12-13, as proposed: decision V stands; the BuT block shows "bill by hand", not "Rechnung erstellen". `POST /invoices/manual` records the sevDesk invoice the maintainer wrote, by number, after sevDesk shows it for the payer's contact with status >= 200, and charges the lessons at their frozen rates as an invoice of kind `manual` (SF6-9); the aggregated position and the timesheet stay sevDesk's. Reason: lessons leave the open list only with a charge (money rule 5); the charges must equal what sevDesk billed, and comparing positions would mark every BuT invoice with drift, since sevDesk holds one aggregated position. _Amended 2026-12-10 (knotum Site's asks A-B9 and A-B26):_ the record also refuses a `sumGross` (amended 2026-12-24, #493; was `sumNet`) other than the charges' sum, a number already recorded (by its sevDesk id, also in a race), and a draft or a cancelled original, all as `422 sevdesk_invoice_not_recordable` - an authority's other rate is set first as the lessons' own rate (PD3); the refresh of a `manual` invoice compares only its sum. |
 | M20 | Credit shown in hours (mockups A2 "Vorkasse bald aufgebraucht" and A3 "Vorkasse"; knotum Site's ask A-B16). | Approved 2026-12-13, as proposed: `hours_left` is the balance at the account's rate, in quarter hours rounded down - a family's children always share one rate, so "the highest rate valid today among the account's children" stays only as the tie-breaker should two rates ever differ - and a top-up's `hours_total` from its positions; the balance stays money (decision S), and the rate model stays one rate per student (decision E). Reason: hours need a rate, and the rate of M11's hint is the only one the spec already uses; the maintainer: a price is per family, so two children of one family always have the same rate. |
 | M21 | The reason for a goodwill decision ("krank", "Notfall" in mockup B4). | Approved 2026-12-13, as amended on 2026-12-12: an optional, closed `reason` on `PUT /lessons/{lesson_id}/cancellation` and on `LessonResponse.cancellation`: `emergency`, `school` or `other` (knotum Site shows "Notfall", "Schule", "Sonstiges"); no free text, no health value - illness goes under `emergency` or `other`. The knotum API adds: only on a `cancelled` lesson - a late family cancellation or a no-show (SF2-5b). Reason: a closed list without a health value records why goodwill was granted and stores no diagnosis about a minor, and nothing computes with it; the lesson's `note` stays free text, and what still must not go into it is the maintainer's call. _Amended 2026-12-12 (knotum Site's ask A-B29): was "Not stored; the maintainer may write the lesson's free-text note", for the reason that it can be health data of a minor, and nothing computes with it._ |
 | M22 | A send of a draft that changed after its preview (`drift`: edited in sevDesk) or was not refreshed lately. The roadmap creates the invoice "only while it still matches the preview". | Approved 2026-12-13, as proposed: the send refuses (`invoice_state`) while `drift` is set, and reads the draft once more (a refresh) inside the send before it commits `pending`, refusing if that read sets `drift`. Reason: a send cannot be undone and reaches a family, so sending something other than what the maintainer confirmed is money logic the spec does not settle. |

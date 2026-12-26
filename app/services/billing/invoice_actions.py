@@ -11,16 +11,16 @@ nothing.
 - **Reconcile** resolves ``pending`` or ``unknown``. It reads the invoices of the contact frozen on the invoice whole -
   never the payer's current link - and keeps as candidates those of type ``RE`` that no invoice row names and that
   sevDesk created no earlier than ``CANDIDATE_LEAD`` before the pending row; one whose type or creation sevDesk does not
-  report stays a candidate. A candidate matches when its ``sumNet`` is the invoice's total and its positions equal the
-  charges - a top-up's ``topup_position`` rows - in quantity, price and description. Exactly one match: ``created``. No
-  candidate at all: ``failed``, its charges voided. Anything else leaves the invoice as it is and answers the candidates
-  (SF6-4). A ``pending`` row younger than ``RECONCILE_GRACE`` is refused (``invoice_reconcile_too_early``): its create
-  may still be waiting for sevDesk. So is an ``unknown`` row younger than ``UNKNOWN_RECONCILE_GRACE``: its create gave
-  up, but sevDesk may still be saving the draft, and a draft saved after a reconcile found none would stand behind a
-  ``failed`` row.
+  report stays a candidate. A candidate matches when its ``sumGross`` and its ``sumNet`` are the invoice's total and its
+  positions equal the charges - a top-up's ``topup_position`` rows - in quantity, price and description. Exactly one
+  match: ``created``. No candidate at all: ``failed``, its charges voided. Anything else leaves the invoice as it is and
+  answers the candidates (SF6-4). A ``pending`` row younger than ``RECONCILE_GRACE`` is refused
+  (``invoice_reconcile_too_early``): its create may still be waiting for sevDesk. So is an ``unknown`` row younger than
+  ``UNKNOWN_RECONCILE_GRACE``: its create gave up, but sevDesk may still be saving the draft, and a draft saved after a
+  reconcile found none would stand behind a ``failed`` row.
 - **Refresh** reads a draft's or an issued invoice's status, number, positions and sums, sets ``drift`` when the
-  positions or the sum differ from the charges - a top-up's ``topup_position`` rows - and names the difference, and
-  turns a draft whose status is 200 or more ``issued``. It stores the payment state sevDesk reports
+  positions or a sum, gross or net, differ from the charges - a top-up's ``topup_position`` rows - and names the
+  difference, and turns a draft whose status is 200 or more ``issued``. It stores the payment state sevDesk reports
   (``payment_state.py``) - or, when an issued invoice's read lacks it, nothing at all; a draft without one stores
   none. A ``404`` stores only ``sevdesk_missing``, which the next successful read clears; either moves
   ``refresh_attempted_at``. It never changes a charge (PD7) - the route and the scheduled refresh (``jobs.py``) alike.
@@ -31,7 +31,7 @@ nothing.
   keeps ``drift`` as any draft.
 - **Discard** voids a draft's charges only after sevDesk answered ``404`` for it (Q17).
 - **Mark-cancelled** voids an issued invoice's charges only when the frozen contact's complete invoice list holds one
-  cancellation (``SR``) whose ``origin`` is the invoice and whose ``sumNet`` is the original's, as listed, negated
+  cancellation (``SR``) whose ``origin`` is the invoice and whose ``sumGross`` is the original's, as listed, negated
   (Q12). It is the one action that changes an issued invoice's charges (money rule 4) - and a top-up's credit, which
   it voids.
 - **Accept-sevdesk-amount** rebooks an issued top-up's credit with the gross sum sevDesk shows. It reads first, holding
@@ -100,14 +100,15 @@ class InvoiceDifference(StrEnum):
     """What a refresh found to differ from the invoice as the knotum API sent it (``drift``)."""
 
     SUM = "sum"
-    """sevDesk's ``sumNet`` is not the invoice's total, or its positions' sums do not add up to it."""
+    """sevDesk's ``sumGross`` or ``sumNet`` is not the invoice's total, or its positions' gross sums do not add up to
+    it."""
     POSITIONS = "positions"
     """sevDesk's positions differ from the charges in number, quantity, price or description."""
 
 
 @dataclass(frozen=True, slots=True)
 class Candidate:
-    """A draft a reconcile considered, as sevDesk lists it: its id, number, ``sumNet`` and creation."""
+    """A draft a reconcile considered, as sevDesk lists it: its id, number, ``sumGross`` and creation."""
 
     sevdesk_invoice_id: str
     sevdesk_number: str | None
@@ -166,7 +167,7 @@ async def reconcile_invoice(session: AsyncSession, connect: SevdeskConnect, invo
                 invoice.sevdesk_invoice_id = str(match.id)
                 invoice.sevdesk_number = match.invoice_number
                 invoice.sevdesk_status = match.status
-                invoice.sevdesk_total_cents = match.sum_net_cents
+                invoice.sevdesk_total_cents = match.sum_gross_cents
                 invoice.drift = False
                 invoice.refreshed_at = datetime.now(UTC)
                 await session.flush()
@@ -182,7 +183,7 @@ async def reconcile_invoice(session: AsyncSession, connect: SevdeskConnect, invo
             "invoice_reconcile_undecided", invoice_id=str(invoice.id), candidates=len(candidates), matches=len(matches)
         )
         undecided = tuple(
-            Candidate(str(item.id), item.invoice_number, item.sum_net_cents, item.created) for item in candidates
+            Candidate(str(item.id), item.invoice_number, item.sum_gross_cents, item.created) for item in candidates
         )
     logger.info("invoice_reconciled", invoice_id=str(invoice.id), state=invoice.state.value)
     return Reconciled(await _stored(session, invoice), undecided)
@@ -313,7 +314,7 @@ def _store_read(
     counts, not its positions (``sevdesk_amount_differs``)."""
     invoice.sevdesk_status = read.status
     invoice.sevdesk_number = read.invoice_number
-    invoice.sevdesk_total_cents = read.sum_net_cents
+    invoice.sevdesk_total_cents = read.sum_gross_cents
     invoice.sevdesk_paid_cents = None if payment is None else payment.paid_cents
     invoice.sevdesk_gross_cents = None if payment is None else payment.gross_cents
     invoice.sevdesk_pay_date = None if payment is None else payment.paid_on
@@ -353,7 +354,7 @@ async def discard_invoice(session: AsyncSession, connect: SevdeskConnect, invoic
 async def mark_invoice_cancelled(session: AsyncSession, connect: SevdeskConnect, invoice_id: uuid.UUID) -> Invoice:
     """Record the cancellation of an issued invoice: ``cancelled``, its charges - a top-up's credit - voided, only when
     the frozen contact's complete invoice list holds exactly one ``SR`` whose ``origin`` is the invoice, and its
-    ``sumNet`` negates the original's exactly. Anything else, a partial cancellation included, is ``invoice_state``; a
+    ``sumGross`` negates the original's exactly. Anything else, a partial cancellation included, is ``invoice_state``; a
     top-up's credit on a closed account is ``prepaid_account_closed``."""
     invoice = await _locked(session, invoice_id)
     if invoice.state is not InvoiceState.ISSUED or invoice.sevdesk_invoice_id is None:
@@ -425,9 +426,9 @@ async def _candidates(session: AsyncSession, listed: list[SevdeskInvoice], *, si
 async def _matches(
     client: SevdeskApi, candidate: SevdeskInvoice, total_cents: int, charged: Counter[_Position]
 ) -> bool:
-    """Whether the candidate's ``sumNet`` is the total and its positions are the charges; its positions are read only
-    when its sum fits."""
-    if candidate.sum_net_cents != total_cents:
+    """Whether the candidate's ``sumGross`` and ``sumNet`` are the total and its positions are the charges; its
+    positions are read only when both sums fit."""
+    if candidate.sum_gross_cents != total_cents or candidate.sum_net_cents != total_cents:
         return False
     return _positions(await client.invoice_positions(candidate.id)) == charged
 
@@ -435,9 +436,15 @@ async def _matches(
 def _differences(
     read: SevdeskInvoice, positions: list[InvoicePosition], total_cents: int, charged: Counter[_Position]
 ) -> tuple[InvoiceDifference, ...]:
-    sums = [position.sum_net_cents for position in positions]
+    sums = [position.sum_gross_cents for position in positions]
+    positions_cents = sum(cents for cents in sums if cents is not None)
     differences: list[InvoiceDifference] = []
-    if read.sum_net_cents != total_cents or None in sums or sum(s for s in sums if s is not None) != read.sum_net_cents:
+    if (
+        None in sums
+        or positions_cents != total_cents
+        or read.sum_gross_cents != total_cents
+        or read.sum_net_cents != total_cents
+    ):
         differences.append(InvoiceDifference.SUM)
     if _positions(positions) != charged:
         differences.append(InvoiceDifference.POSITIONS)
@@ -446,7 +453,7 @@ def _differences(
 
 def _cancelled_exactly(sevdesk_invoice_id: str, listed: list[SevdeskInvoice]) -> bool:
     """Whether ``listed`` holds the original and exactly one cancellation naming it as its ``origin``, whose
-    ``sumNet`` is the original's negated; the original's own status proves nothing (Q12)."""
+    ``sumGross`` is the original's negated; the original's own status proves nothing (Q12)."""
     originals = [item for item in listed if str(item.id) == sevdesk_invoice_id]
     cancellations = [
         item
@@ -459,4 +466,4 @@ def _cancelled_exactly(sevdesk_invoice_id: str, listed: list[SevdeskInvoice]) ->
     if len(originals) != 1 or len(cancellations) != 1:
         return False
     [original], [cancellation] = originals, cancellations
-    return original.sum_net_cents is not None and cancellation.sum_net_cents == -original.sum_net_cents
+    return original.sum_gross_cents is not None and cancellation.sum_gross_cents == -original.sum_gross_cents
