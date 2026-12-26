@@ -913,8 +913,9 @@ async def test_a_refresh_stores_what_sevdesk_reports_names_each_difference_and_n
     state: str,
     differences: list[str] | None,
 ):
-    """S16, PD7: `drift` is set exactly when sevDesk's sum or positions differ from what was sent; a read that fails
-    or does not parse - its payment state included - stores nothing; a `404` stores only `sevdesk_missing` (SF6-5)."""
+    """S16, PD7: `drift` is set exactly when a sum, gross or net, or the positions differ from what was sent; a read
+    that fails or does not parse - its payment state included - stores nothing; a `404` stores only `sevdesk_missing`
+    (SF6-5)."""
     invoice = (await _create(api, family.lesson_ids)).json()["id"]
     setup(fake, await _sent(db, invoice))
 
@@ -1111,7 +1112,7 @@ async def test_no_action_but_mark_cancelled_changes_an_issued_invoices_charges_o
 @pytest.mark.parametrize(
     ("cancellations", "total", "status", "state", "active"),
     [
-        ([_cancellation(902, SEVDESK_INVOICE, ("-60", "-50.42"))], None, 200, "cancelled", 0),
+        ([_cancellation(902, SEVDESK_INVOICE, "-60")], None, 200, "cancelled", 0),
         ([_cancellation(902, SEVDESK_INVOICE, "-50.42")], None, 409, "issued", 2),
         ([_cancellation(902, SEVDESK_INVOICE, "-30")], None, 409, "issued", 2),
         ([], None, 409, "issued", 2),
@@ -1147,7 +1148,8 @@ async def test_mark_cancelled_voids_only_on_one_cancellation_that_negates_the_in
     active: int,
 ):
     """S17, Q12: the frozen contact's whole list, read after relinking the payer; the original's status 1000 proves
-    nothing. The gross sums decide (#493): the original's net sum is below its gross one."""
+    nothing. The gross sums alone decide (#493): the original's net sum is below its gross one, and the exact SR's net
+    sum does not negate it."""
     invoice = await _issued(api, db, family)
     _listed(fake, _draft(SEVDESK_INVOICE, ("60", "50.42"), status="1000"), *cancellations, total=total)
     await _relink(db, family)
