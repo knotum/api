@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.8.0](https://github.com/knotum/api/compare/v0.7.0...v0.8.0) (2026-12-26)
+
+
+### Features
+
+* **auth:** let people change their password and manage their sessions ([#474](https://github.com/knotum/api/issues/474)) ([a36846d](https://github.com/knotum/api/commit/a36846d3cfb9935a9b9e41cda6d71130880fc4b0))
+* **billing:** charge prepaid lessons at the tick ([#464](https://github.com/knotum/api/issues/464)) ([e1fef75](https://github.com/knotum/api/commit/e1fef75ec12a02c554db8d79877cec208bd53f5d))
+* **billing:** create the invoice draft ([#463](https://github.com/knotum/api/issues/463)) ([4ee8e2a](https://github.com/knotum/api/commit/4ee8e2ac3ffd11154320e21c86bfd62c85cfe147))
+* **billing:** credit accounts ([#462](https://github.com/knotum/api/issues/462)) ([0a91458](https://github.com/knotum/api/commit/0a91458b43afa88c82db37cce26137e9ce52956a))
+* **billing:** credit statement, adjustments and close ([#469](https://github.com/knotum/api/issues/469)) ([5f19403](https://github.com/knotum/api/commit/5f1940335006c3b04558cb1cb4af7892b9ffe673))
+* **billing:** hold a lesson only from 30 minutes before its start ([#481](https://github.com/knotum/api/issues/481)) ([c7bfe35](https://github.com/knotum/api/commit/c7bfe3555a0eeeb2abcf207082928adcead4807a))
+* **billing:** keep a started lesson whose appointment vanished ([#452](https://github.com/knotum/api/issues/452)) ([a0db8ea](https://github.com/knotum/api/commit/a0db8ea9f8c9e1caca5744fd9fa9781645639cf7))
+* **billing:** lesson charges and the open lessons ([#456](https://github.com/knotum/api/issues/456)) ([59d3fb8](https://github.com/knotum/api/commit/59d3fb8c939124eb454a8b5c363da21e53181eaa))
+* **billing:** lesson reads for the admin screens ([#446](https://github.com/knotum/api/issues/446)) ([528255e](https://github.com/knotum/api/commit/528255e771eb6590467caf06ca96f8f311ab5274))
+* **billing:** list, count and open the invoices for the screens ([#470](https://github.com/knotum/api/issues/470)) ([723d847](https://github.com/knotum/api/commit/723d847655fbace3bc299388e0621ecff8e2c829))
+* **billing:** mark a cancelled lesson Abgesagt in the calendar ([#454](https://github.com/knotum/api/issues/454)) ([5e9475f](https://github.com/knotum/api/commit/5e9475fe4bf37661d6ca9ea2f3276c1d3fd29757))
+* **billing:** minutes and the student's name on the calendar occurrences ([#460](https://github.com/knotum/api/issues/460)) ([407824d](https://github.com/knotum/api/commit/407824d44cdc921d439f90300d4dd444d84bea7b))
+* **billing:** payer blocks and deferrals ([#461](https://github.com/knotum/api/issues/461)) ([a21624e](https://github.com/knotum/api/commit/a21624eb88160e0ef4c5947e736caf5fa1d5edca))
+* **billing:** post a top-up's credit at issue ([#477](https://github.com/knotum/api/issues/477)) ([7ae5c49](https://github.com/knotum/api/commit/7ae5c49c2ce7c1425c39aea5170f147ef5be3659))
+* **billing:** preview an invoice ([#457](https://github.com/knotum/api/issues/457)) ([b271a71](https://github.com/knotum/api/commit/b271a71ce9812fbb7863f371ea049dce4ebf7564))
+* **billing:** prices on the reads, the quote and the subjects ([#458](https://github.com/knotum/api/issues/458)) ([5f4b02d](https://github.com/knotum/api/commit/5f4b02dd712d8e3abd0f4c92fe56b58327380509))
+* **billing:** reconcile, refresh, discard and mark-cancelled an invoice ([#465](https://github.com/knotum/api/issues/465)) ([6f51756](https://github.com/knotum/api/commit/6f51756c2ad9e4b48fc34dc56c65f231540d07d0))
+* **billing:** record who cancelled a lesson, when and how ([#447](https://github.com/knotum/api/issues/447)) ([49c5f05](https://github.com/knotum/api/commit/49c5f05fe8bbf0c0d575b5c5e58d30d571299490))
+* **billing:** refresh the invoices from sevDesk once a day ([#471](https://github.com/knotum/api/issues/471)) ([20c606f](https://github.com/knotum/api/commit/20c606f37420fce2dd4180322a3febd28eea32bf))
+* **billing:** run the calendar import as a job ([#451](https://github.com/knotum/api/issues/451)) ([93d0193](https://github.com/knotum/api/commit/93d01937578d3c39048f7836bddd4b99500cb8ae))
+* **billing:** show a credit account's balance in hours ([#480](https://github.com/knotum/api/issues/480)) ([efb9d6e](https://github.com/knotum/api/commit/efb9d6e9d04a58314078fe9d8bb967cd3b794ac9))
+* **billing:** skip tentative appointments in the import ([#453](https://github.com/knotum/api/issues/453)) ([2c88fbb](https://github.com/knotum/api/commit/2c88fbb4c6fd0449e6fef707bce6205c050db576))
+* **billing:** store and show an invoice's payment state ([#468](https://github.com/knotum/api/issues/468)) ([e84187b](https://github.com/knotum/api/commit/e84187b8250ac170ff8f7b4994242bc37147e982))
+* **billing:** suggest billing a late cancellation ([#449](https://github.com/knotum/api/issues/449)) ([e0f5497](https://github.com/knotum/api/commit/e0f5497238e35b63d03e28e99ea12b38e72e2bd1))
+* **billing:** the invoice texts and pure builders ([#455](https://github.com/knotum/api/issues/455)) ([6db0a9f](https://github.com/knotum/api/commit/6db0a9f476725c0cce15b7b2fc13e8e4faab796d))
+* **billing:** the reason a cancelled lesson was let go ([#448](https://github.com/knotum/api/issues/448)) ([4d3352e](https://github.com/knotum/api/commit/4d3352e70c4002a068f6d1b63913d0a39ed5bd18))
+* **billing:** top-up invoices for credit accounts ([#473](https://github.com/knotum/api/issues/473)) ([16c658c](https://github.com/knotum/api/commit/16c658c5ea4325de7b806154c5c057c104dc7e99))
+
+
+### Bug Fixes
+
+* **auth:** send Cache-Control: no-store with every response that carries a secret ([#475](https://github.com/knotum/api/issues/475)) ([aa8273e](https://github.com/knotum/api/commit/aa8273ef608f323c6cff588dc20c4c04e00cd445))
+* **billing:** describe the corrected billing behaviour in the contract ([#495](https://github.com/knotum/api/issues/495)) ([fb70b15](https://github.com/knotum/api/commit/fb70b15aac7b2a812562538e97a3c26c51dd3ec8))
+* **billing:** keep balances, replaced lessons and top-up credits right ([#494](https://github.com/knotum/api/issues/494)) ([e47c666](https://github.com/knotum/api/commit/e47c6669ed55b31ea033d505670fde6b9d0a5082))
+* **billing:** return sevDesk's gross sum instead of the net sum ([#500](https://github.com/knotum/api/issues/500)) ([375826d](https://github.com/knotum/api/commit/375826dacd3116dd464bad188a09d845f725396c))
+
 ## [0.7.0](https://github.com/knotum/api/compare/v0.6.0...v0.7.0) (2026-12-15)
 
 
