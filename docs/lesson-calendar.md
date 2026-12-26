@@ -31,9 +31,11 @@ still wait for a lesson, and that list is "the list" below.
   hand counts only for the days it read.
 - The automatic import reads from 28 days back to 63 days ahead. What you enter or change in the calendar for an older
   day reaches no lesson: correct the lesson itself, or add a missing one by hand at exactly the appointment's start.
-- If an appointment has guests, what you change in it by hand can send them a mail. In the test rounds every mail found
-  belonged to an appointment created or changed by hand - one was probably caused by a mark set by hand -, and none to the
-  app's own writes in the cases tested ([mail to invited
+- Removing an alias corrects no lesson: the next import flags those within its days; give older ones the right student
+  by hand.
+- If an appointment has guests, entering, changing or deleting it by hand can send them a mail. In the test rounds every
+  mail found belonged to an appointment created or changed by hand - one was probably caused by a mark set by hand -,
+  and none to the app's own writes in the cases tested; whether a deletion sends one was not noted ([mail to invited
   guests](specs/calendar-categories.md#mail-to-invited-guests)).
 - Never tick a lesson that was already billed elsewhere, before the lesson calendar was named
   ([README](../README.md#naming-the-lesson-calendar), step 5), and record no billed cancellation for it.
@@ -61,15 +63,15 @@ still wait for a lesson, and that list is "the list" below.
 - After the next import, go through all lessons of the student from 28 days back (see [How](#how)), leaving out those
   set to not held: look for a second lesson, one on a day that should have none, and a missing one. If one is missing,
   look at the list (rule 3), then at its appointment in the calendar (rule 4); if there is none, enter it.
-- If there is a lesson too many, never tick both. Keep the one that is ticked or really was cancelled; if neither is,
-  the one whose appointment is still in the calendar. If the other one lies ahead, delete its appointment more than 15
-  minutes before it starts, and the next import removes the lesson. If its appointment is already gone, or it has
-  started, set it to not held.
-- On a coming day with a recorded cancellation or a time corrected by hand, keep the old lesson as it is, delete the new
-  appointment more than 15 minutes before it starts, then dismiss the old one. A lesson whose time you corrected then
-  has no appointment in the calendar any more.
-- If another coming lesson has an own rate, a note or a length corrected by hand, move them to the new lesson, set the
-  old one to not held, then dismiss the old appointment.
+- If there is a lesson too many, never tick both. For a coming lesson, first see whether one of the next three points
+  fits. Otherwise keep the one that is ticked or really was cancelled; if neither is, the one whose appointment is still
+  in the calendar. If the other one lies ahead, delete its appointment more than 15 minutes before it starts, and the
+  next import removes the lesson. If its appointment is already gone, or it has started, set it to not held.
+- If the old lesson is a coming one with a recorded cancellation or a time corrected by hand, keep it as it is, delete
+  the new appointment that stands for it more than 15 minutes before it starts, then dismiss the old one. A lesson whose
+  time you corrected then has no appointment in the calendar any more.
+- If another coming lesson with an own rate, a note or a length corrected by hand has a new lesson beside it, move them
+  to the new lesson, set the old one to not held, then dismiss the old appointment.
 - If a new appointment starts at exactly the time of an old lesson that stays, it gets no lesson and waits on the list.
   Keep the old lesson; once the old appointment is gone from the calendar, compare the lesson with the new appointment
   as in rule 3 and dismiss both. From then on that lesson no longer follows the calendar: correct it by hand.
@@ -128,8 +130,9 @@ it either ([series and their exceptions](specs/calendar-categories.md#series-and
   - Never move a past appointment to another day (rule 1). If only its place in the calendar is wrong, leave it and
     dismiss it.
   - If the appointment is gone, decide what happened: tick the lesson, record a cancellation, or set it to not held.
-    Leave a lesson that is already ticked or has a recorded cancellation as it is, if that is what happened. If a new
-    appointment took its place, go by rule 1.
+    Leave a lesson that is already ticked or has a recorded cancellation as it is, if that is what happened. If the same
+    lesson was entered again as a new appointment, go by rule 1. A replacement is a lesson of its own: leave it (rule
+    2).
 - An appointment on the list without a lesson: if it was or will be a lesson, assign it to its student, or correct its
   title, its times or the student's name. After a correction, check that the next import made the lesson; if not, assign
   it.
@@ -139,8 +142,8 @@ it either ([series and their exceptions](specs/calendar-categories.md#series-and
     student, in other series too. If it can mean two students, or the length or the title is the reason, assign each
     occurrence without an alias.
   - If two appointments of this student stand in the calendar at that start, delete the surplus one first. If the one on
-    the list stays, assign it after the next import; if the student's lesson is still there then, dismiss the
-    appointment instead.
+    the list stays, assign it after the next import; if the student's lesson is still there then, go by the next two
+    points instead.
   - If the student has a lesson at that start that was cancelled or set to not held: if it takes place after all, set
     that one back to planned or tick it instead of assigning. If the day stays cancelled, delete the appointment.
   - Dismiss the appointment only if it is no lesson, or if the student already has the lesson it stands for - at exactly
@@ -176,8 +179,8 @@ whose title names a student becomes a planned lesson.
 - After the next import, check that the lesson is there; an appointment more than 63 days ahead gets its lesson later.
   If it is missing, look at the list first and assign it there (rule 3). Then check whether `Telefon` or the number is
   back, or the appointment is shown as tentative.
-- Add the lesson by hand only once the appointment is over; for one more than 28 days back always do (see [How](#how)).
-  Give it exactly the appointment's start, and leave the appointment unchanged after that.
+- Add a missing lesson by hand only once the appointment is over; for one more than 28 days back this is the only way
+  (see [How](#how)). Give it exactly the appointment's start, and leave the appointment unchanged after that.
 - Before each billing run, look through last month's appointments that are marked `Telefon`, have a phone number as
   location or are still shown as tentative. If one is really an agreed lesson and its lesson was not added by hand,
   correct it as above; show a tentative one as busy.

@@ -885,12 +885,12 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   with an unknown outcome when an import ran in between. The lesson is then `cancelled` and not billable, unflagged
   but unconfirmed. And a cancellation taken back and recorded again before the next import is flagged once although
   nothing differs.
-- **An occurrence of a series** is written like a single event: the `PATCH` on its id makes it an exception, as a
-  mark set in a calendar client on "this occurrence only" does; in Outlook one mark landed on the whole series
-  ([Series and their exceptions](calendar-categories.md#series-and-their-exceptions)). The test rounds showed that the
-  app's write makes the one occurrence an exception and leaves the others alone (Q29 and Q30,
-  [Decided](#decided-formerly-open-questions)), and using ADR 0011 point 5's grant for it is M27, recorded in
-  [ADR 0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) (accepted 2026-12-21). The ADR names two
+- **An occurrence of a series** is written like a single event: the `PATCH` on its id makes it an exception, as a mark
+  set in a calendar client on "this occurrence only" does; in Outlook, by the maintainer's report, one mark landed on
+  the whole series ([Series and their exceptions](calendar-categories.md#series-and-their-exceptions)). The test rounds
+  showed that the app's write makes the one occurrence an exception and leaves the others alone (Q29 and Q30,
+  [Decided](#decided-formerly-open-questions)), and using ADR 0011 point 5's grant for it is M27, recorded in [ADR
+  0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) (accepted 2026-12-21). The ADR names two
   conditions before the write leaves. The probe run SP-CAL2 is replaced by the test rounds, which showed the write on
   the test mailbox (the maintainer, 2026-12-26), so the write no longer waits for a probe. The other condition stays:
   `GRAPH__MAILBOX` is a member of the group. The write leaves with `GRAPH__MODE=live` once `GRAPH__MAILBOX` and
