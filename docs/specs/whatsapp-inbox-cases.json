@@ -212,12 +212,12 @@
   "extension_format": "knotum-inbox-extensions/1",
   "extension_notes": {
     "fixtures": "Each extension starts from given. Steps run in array order. Each expect asserts only the named fields after the step. Times inherit the launch clock.",
-    "observations": "All outbound messages and reactions are confirmed unless marked automatic. A reaction refers to its target message. Repeated IDs denote the same event.",
-    "identities": "IDs are symbolic. A name such as old identifies the original channel. In F22 unassigned denotes its new segment. The old link ends at crm_remove.",
+    "observations": "All outbound messages and reactions are confirmed unless marked automatic. A reaction replaces the same actor's previous reaction to its target. A null emoji removes it. Repeated IDs denote the same event.",
+    "identities": "IDs are symbolic. A name such as old identifies the original channel. In F22 and F34 unassigned denotes its new segment. The old link ends at crm_remove.",
     "versions": "Revision labels stand for X-Inbox-Revision or the matching write precondition. Distinct labels require distinct versions within the same case.",
     "writes": "Use the current precondition unless a stale value is explicit. For a failed write, status refers to the subsequent authorized read. No external actions.",
-    "retention": "F25 evaluates the policy without deletion. Dates use day offsets at a fixed local hour. Due sources leave the review list. Replays preserve the first import date.",
-    "coverage": "F26 identifies a previously recorded gap. A gap warning stays visible while coverage is unverified. Only a verified recovery can substitute for live input."
+    "retention": "F25 and F30 evaluate the policy without deletion. Day offsets at a fixed local hour represent review_due_at and expires_at per source. Due sources leave the review list. Replays preserve the first import date.",
+    "coverage": "An ended gap warns until acknowledged. Acknowledgement preserves the interval and supplies no recovery evidence. F28 starts with an otherwise healthy connection. N/HH:MM:SS is day N after launch."
   },
   "extensions": [
     {
@@ -344,6 +344,99 @@
         {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open", "unique_messages": 2, "waiting_since": "09:00:00"}},
         {"kind": "live", "source": "old", "id": "m2", "direction": "out", "time": "09:01:00", "expect": {"status": "answered"}},
         {"kind": "history", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "answered", "unique_messages": 3}}
+      ]
+    },
+    {
+      "id": "F27",
+      "name": "Reversing the reviewed resolution restores the original wait and leaves follow-ups intact",
+      "given": {"links": {"old": "p"}, "pending_follow_up": "f"},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open", "revision": "r1"}},
+        {"kind": "resolve", "through_message_id": "m1", "expected_revision": "r1", "expect": {"status": "resolved", "revision": "r2", "undoable_resolution_id": "d1"}},
+        {"kind": "reverse_resolution", "resolution_id": "d1", "expected_revision": "r2", "time": "2/10:00:00", "expect": {"status": "open", "waiting_since": "09:00:00", "revision": "r3", "undoable_resolution_id": null, "pending_follow_up": "f", "sends": 0, "receipts": 0}},
+        {"kind": "resolve", "through_message_id": "m1", "expected_revision": "r3", "expect": {"status": "resolved", "revision": "r4", "undoable_resolution_id": "d2"}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "in", "time": "2/10:05:00", "expect": {"status": "open", "revision": "r5"}},
+        {"kind": "reverse_resolution", "resolution_id": "d2", "expected_revision": "r4", "expect": {"http": 409, "code": "messaging_revision_conflict", "status": "open", "waiting_since": "2/10:05:00", "pending_follow_up": "f"}}
+      ]
+    },
+    {
+      "id": "F28",
+      "name": "Only explicit review clears the warning for one ended gap",
+      "given": {"gaps": [{"id": "g1", "start": "09:00:00", "end": "10:00:00", "version": "v1", "acknowledged_at": null}]},
+      "steps": [
+        {"kind": "sync", "time": "10:01:00", "expect": {"state": "partial", "gap_warning": true}},
+        {"kind": "sync", "time": "14/10:01:00", "expect": {"state": "partial", "gap_warning": true}},
+        {"kind": "acknowledge_gap", "gap_id": "g1", "expected_version": "v0", "expect": {"http": 409, "code": "messaging_revision_conflict", "state": "partial", "gap_warning": true}},
+        {"kind": "acknowledge_gap", "gap_id": "g1", "expected_version": "v1", "time": "14/10:02:00", "expect": {"state": "connected", "gap_warning": false, "gaps": [{"id": "g1", "start": "09:00:00", "end": "10:00:00", "version": "v2", "acknowledged_at": "14/10:02:00"}]}},
+        {"kind": "gap", "id": "g2", "start": "15/09:00:00", "end": "15/10:00:00", "expect": {"state": "partial", "gap_warning": true, "gaps": [{"id": "g1", "acknowledged_at": "14/10:02:00"}, {"id": "g2", "acknowledged_at": null}]}}
+      ]
+    },
+    {
+      "id": "F29",
+      "name": "An unverified question in an answered chat needs a separate check",
+      "given": {"links": {"old": "p"}, "gap": {"start": "10:00:00", "end": "12:00:00"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open"}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "out", "time": "09:05:00", "expect": {"status": "answered"}},
+        {"kind": "history", "source": "old", "id": "m3", "direction": "in", "time": "11:00:00", "expect": {"status": "answered", "warnings": ["history_incomplete"], "gap_warning": true}},
+        {"kind": "list", "query": {"needs_check": true}, "expect": {"total": 1, "person_id": "p", "status": "answered"}},
+        {"kind": "verified_recovery", "source": "old", "id": "m3", "direction": "in", "time": "11:00:00", "expect": {"status": "open", "waiting_since": "11:00:00", "unique_messages": 3, "warnings": [], "gap_warning": true}},
+        {"kind": "list", "query": {"needs_check": true}, "expect": {"total": 0}}
+      ]
+    },
+    {
+      "id": "F30",
+      "name": "Assignment to a prospect preserves the original review floor",
+      "given": {"links": {}, "day_zero": "first_import_at", "last_message_day": {"older": -100}, "lifecycle": {"p": "prospect"}},
+      "steps": [
+        {"kind": "first_import", "day": 0, "expect": {"expiry_day": {"older": 15}, "review_ids": ["older"]}},
+        {"kind": "assign", "source": "older", "person": "p", "day": 5, "expect": {"expiry_day": {"older": 15}, "review_ids": [], "due_ids": []}},
+        {"kind": "evaluate", "day": 14, "expect": {"due_ids": []}},
+        {"kind": "evaluate", "day": 15, "expect": {"due_ids": ["older"]}}
+      ]
+    },
+    {
+      "id": "F31",
+      "name": "A late older question was outside the resolved snapshot",
+      "given": {"links": {"old": "p"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m2", "direction": "in", "time": "09:05:00", "expect": {"status": "open", "revision": "r1"}},
+        {"kind": "resolve", "through_message_id": "m2", "expected_revision": "r1", "expect": {"status": "resolved"}},
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open", "waiting_since": "09:00:00", "latest_incoming_id": "m1"}}
+      ]
+    },
+    {
+      "id": "F32",
+      "name": "Replacement, removal and late input can each invalidate a reaction",
+      "given": {"links": {"old": "p"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "old", "direction": "out", "id": "a1", "target": "m1", "emoji": "👍", "time": "09:01:00", "expect": {"status": "answered"}},
+        {"kind": "reaction", "source": "old", "direction": "out", "id": "a2", "target": "m1", "emoji": "😂", "time": "09:02:00", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "old", "direction": "out", "id": "a3", "target": "m1", "emoji": "✅", "time": "09:03:00", "expect": {"status": "answered"}},
+        {"kind": "reaction", "source": "old", "direction": "out", "id": "a4", "target": "m1", "emoji": null, "time": "09:04:00", "expect": {"status": "open"}},
+        {"kind": "reaction", "source": "old", "direction": "out", "id": "a5", "target": "m1", "emoji": "👍", "time": "09:06:00", "expect": {"status": "answered"}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "in", "time": "09:05:00", "expect": {"status": "open", "waiting_since": "09:00:00", "latest_incoming_id": "m2"}}
+      ]
+    },
+    {
+      "id": "F33",
+      "name": "Revoking the only message leaves a timed placeholder",
+      "given": {"links": {"old": "p"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "text": "question", "expect": {"status": "open"}},
+        {"kind": "revoke", "source": "old", "id": "e1", "target": "m1", "time": "09:01:00", "expect": {"status": "history_only", "excerpt": null, "waiting_since": null, "messages": [{"id": "m1", "kind": "revoked", "occurred_at": "09:00:00", "text": null}]}}
+      ]
+    },
+    {
+      "id": "F34",
+      "name": "The instant of CRM number removal belongs to the new interval",
+      "given": {"links": {"old": "p"}},
+      "steps": [
+        {"kind": "live", "source": "old", "id": "m1", "direction": "in", "time": "09:00:00", "expect": {"groups": {"p": ["m1"]}}},
+        {"kind": "crm_remove", "source": "old", "person": "p", "time": "09:05:00", "expect": {"groups": {"p": ["m1"]}}},
+        {"kind": "live", "source": "old", "id": "m3", "direction": "in", "time": "09:05:00", "expect": {"groups": {"p": ["m1"], "unassigned": ["m3"]}, "open": 2}},
+        {"kind": "live", "source": "old", "id": "m2", "direction": "in", "time": "09:04:59", "expect": {"groups": {"p": ["m1", "m2"], "unassigned": ["m3"]}, "open": 2}}
       ]
     }
   ]
