@@ -58,7 +58,9 @@ flagged in the days the import read, new or old.
 
 - Replace the phone number in the location and remove `Telefon`. Do both in one go, or the location first.
 - For one occurrence of a series, use a calendar client that edits a single occurrence.
-- After the next import, check that the lesson is there. If it is not, add it by hand.
+- After the next import, check that the lesson is there; an appointment more than 63 days ahead gets its lesson later.
+  If it is missing, check whether `Telefon` or the number is back. Add the lesson by hand only once the appointment is
+  over, because a lesson added by hand does not follow the calendar.
 - Before each billing run, look through last month's appointments that are marked `Telefon` or have a phone number as
   location.
 - If the correction comes later than 28 days after the appointment, add the lesson by hand.
@@ -73,7 +75,8 @@ job](specs/billing.md#the-import-as-a-job)).
 ## 5. The alert `ExceptionCategoryChanged`
 
 - Open the series that was changed last and check that the occurrences marked `Abgesagt` still carry the mark. If they
-  do, ignore the alert. If one has lost it, set it again.
+  do, ignore the alert. If one whose lesson really was cancelled has lost it, set it
+  again.
 - After a second false alert, propose narrowing it in an issue of its own.
 
 **Why:** the alert also comes when nothing was lost. An occurrence that was changed by itself and has no category of its

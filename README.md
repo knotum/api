@@ -90,19 +90,20 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
 
 1. The pull request for issue [#503](https://github.com/knotum/api/issues/503) is merged, and the deployed release is
    later than `v0.7.0`, which has neither the import job nor the `Abgesagt` write.
-2. The maintainer runs the read-only probe `sp3` against the tutoring mailbox - a member of the group from step 2
-   above -, with that mailbox and the exact calendar name in the env file
+2. The maintainer runs the read-only probe `sp3` against the tutoring mailbox, a member of the group from step 2 of the
+   previous section, with that mailbox and the exact calendar name in the env file
    ([_Maintainer's run_](docs/specs/calendar-categories.md#must-have-p0), step 4):
    `uv run scripts/graph/probe_notifications.py --env-file ~/.config/knotum/graph-spike.env sp3`. It should find the four
-   categories, and the calendar with `isDefaultCalendar true, owner equals the mailbox true`; if the
-   calendar's line says anything else, stop: the spec's decision T would not hold. Copy the name from the calendar: the
-   script accepts another upper or lower case spelling without saying so, the app does not.
+   categories, and the calendar with `isDefaultCalendar true, owner equals the mailbox true`. If it says `not found`,
+   correct the name and run it again; if it says anything else about the calendar, stop: the spec's decision T would not
+   hold. Copy the name from the calendar: the script accepts another upper or lower case spelling without saying so, the
+   app does not.
 3. Look once through the calendar, from 28 days back to 63 days ahead: no running series carries `Abgesagt` as a whole,
    and no appointment marked `Telefon`, or with a phone number as location, is really an online lesson. The reasons are
    in [`lesson-calendar.md`](docs/lesson-calendar.md), rules 2 and 4.
 4. Set both settings, to the real calendar only, and deploy again, so that the API and the jobs worker start with
-   them. The worker imports at once and then every 15 minutes. With `GRAPH__MODE=live` this also arms the `Abgesagt` write. A calendar that cannot be confirmed
-   changes nothing; the worker then reports `CalendarImportFailing`.
+   them. The worker imports at once and then every 15 minutes. With `GRAPH__MODE=live` this also arms the `Abgesagt`
+   write. A calendar that cannot be confirmed changes nothing; the worker then reports `CalendarImportFailing`.
 5. After the first import look at the counts (`GET /api/v1/billing/sync-status`) and at the flagged and unassigned
    appointments (`GET /api/v1/billing/calendar/events`).
 6. From then on, do not point the settings at another calendar: the next import would remove the future lessons nobody
