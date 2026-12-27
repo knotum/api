@@ -228,8 +228,9 @@ contract as deletion candidates.
 ## Commits
 
 - Conventional and in English. The PR title becomes the squash commit on `main` (GitHub appends `(#N)`) and the
-  commit gets no body, so mark a breaking change only with `!` in the title - here only once it is used
-  in production; 1.0 is the maintainer's call.
+  commit gets no body. Mark every breaking change with `!` in the title, e.g. `feat(crm)!: rename a response field`.
+  From `v1.0.0` this calls for a major release. Renaming or removing an operation or field also needs a
+  knotum Site PR in the same release window. See [API compatibility](docs/specs/release-flow.md#api-compatibility).
 - Commits are signed as configured, never bypassed (no `--no-gpg-sign`, `-c commit.gpgsign=false`, `-c gpg.*`, no
   `git config` or `GIT_CONFIG_*` for them; deny rules block these); a signing prompt or error means stop and ask.
 - Keep AI attribution and co-author trailers out of commits. Record models, roles and work only
