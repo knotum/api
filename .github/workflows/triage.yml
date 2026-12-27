@@ -20,7 +20,7 @@ permissions: {}
 jobs:
   triage:
     name: Triage
-    uses: knotum/workflows/.github/workflows/triage.yml@72d18ffc7d1a97bc6e079dd8f9f46a019daa9ba2 # v1
+    uses: knotum/workflows/.github/workflows/triage.yml@f3364cea37cb805c94fddb1355686cd84f6d3215 # v1
     # A called workflow only gets what its caller grants: `assign-author` and `issue-type` write with GITHUB_TOKEN.
     permissions:
       issues: write
