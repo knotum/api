@@ -17,6 +17,7 @@
 > what they did not show. For the stage with the test mailbox the maintainer let them stand for SP-2 and SP-3 on
 > 2026-12-24. The sentence in "Rules" on what the default rules change for billing is corrected; no decision changed.
 > How to work in the calendar is in [`lesson-calendar.md`](../lesson-calendar.md).
+> **Amended 2026-12-27:** the maintainer closed open question 4 with a working rule, without code.
 > Builds on the [project sketch](../PROJECT.md),
 > [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md),
 > [ADR 0010](../decisions/0010-outbound-integrations.md), [`api-conventions.md`](api-conventions.md) and the calendar
@@ -118,7 +119,7 @@ observation.
 | Does an event update honour `If-Match`? | **Open (SP-2):** not run; nothing waits for it. If it does, `set_categories` sends the event's `@odata.etag`, and a `412` is a retry that reads first. |
 | What does `calendarView/delta` return? | Docs ([event: delta](https://learn.microsoft.com/en-us/graph/api/event-delta?view=graph-rest-1.0)): single instances, occurrences and exceptions with all their properties, and removed items as `@removed`; `$select` is not supported; the tokens encode the window. An expired token is a 40x such as `syncStateNotFound`, or a `410` ([delta query](https://learn.microsoft.com/en-us/graph/delta-query-overview)). |
 | Is the lesson calendar the default calendar? | The maintainer: yes, always. **Open (SP-3)** as a check: `sp3` did not run on the tutoring mailbox. It is a step before the lesson calendar is named ([README](../../README.md#naming-the-lesson-calendar)). |
-| Which colours do the existing categories have? | Rounds (reported, 2026-12-24): in the test mailbox the four categories were created with the right colours; in production none had to be created there, and for the tutoring mailbox the log line was not kept. **Open (SP-3):** the colours of the categories the tutoring mailbox had already. The defaults follow the maintainer's description. Dry run: the category list answers under the grants the app holds today and has all four names - `calendar.ensure_mailbox` planned no category; it shows no colour. |
+| Which colours do the existing categories have? | Rounds (reported, 2026-12-24): in the test mailbox the four categories were created with the right colours; in production none had to be created in either mailbox, for the tutoring mailbox by the `dry_run` preview just before the live round. **Open (SP-3):** the colours of the categories the tutoring mailbox had already. The defaults follow the maintainer's description. Dry run: the category list answers under the grants the app holds today and has all four names - `calendar.ensure_mailbox` planned no category; it shows no colour. |
 | Where does a meeting link in an event's location arrive? | Dry run: in the location's display name, which `get_event` reads - `Discord` was planned for single instances, and of the default rules only the one on `*discord.gg/*` gives it. |
 | Which characters does an event id hold? | Dry run: every id a round would have sent fits `GRAPH_ID` (`unusable_ids=0`, 25 candidates). SP-2 prints the same for the ids it sees. |
 | What do many notifications cost? | Docs ([throttling](https://learn.microsoft.com/en-us/graph/throttling-limits)): 10,000 requests per 10 minutes and four concurrent requests per app and mailbox. |
@@ -166,15 +167,17 @@ That covers a category on a single appointment and on a series, and `Abgesagt` o
 occurrence of a series, with a guest inside the tenant and one outside.
 
 For the first live round on the tutoring mailbox - nine writes: six single appointments `Discord`, three `Teams` - the
-trace showed no mail either, also when repeated 30 minutes later; whether those appointments had guests was not noted.
+trace showed no mail either, also when it was repeated a good 30 minutes after the writes; whether those appointments
+had guests was not noted.
 Code: the write sends the category list only (`set_categories` and `set_lesson_event_categories` in `client.py`), and
 the client drops the attendees a delta item brings (`DeltaEvent`).
 
-**A mark set by hand may send one** (reported, one case). One of the eight deliveries was an update to the guest for
-exactly the occurrence that had just been marked `Abgesagt` by hand in a calendar client, 17 seconds after the
-invitation to the series. No worker of the app ran in those minutes, so the app did not cause it. The probable cause is
-the mark set by hand; that is not proven. Not ruled out: the guest was added only after the mark, so that the mail
-belongs to the invitation, or the client sent only the category and Exchange mailed for another reason.
+**A mark set by hand may send one** (reported, one case). One of the eight deliveries was an update to the
+guest, 17 seconds after the invitation to the series, for exactly the occurrence that was marked `Abgesagt` by hand in a
+calendar client in the same minutes; which came first was not noted. No worker of the app ran in those minutes, so the
+app did not cause it. The probable cause is the mark set by hand; that is not proven. Not ruled out: the guest was added
+only after the mark, so that the mail belongs to the invitation, or the client sent only the category and Exchange
+mailed for another reason.
 
 Both traces list only what the mailbox itself sent: a mail from another organizer or from a booking tool would not show
 there. For the booking tool that is CW-SP3 of [`calendar-week.md`](calendar-week.md).
@@ -243,11 +246,11 @@ What a `calendar.tag_event` job does, in this order:
   neither `Teams` nor `Discord`. The default rules set `Telefon` only where the location is a phone number, so for a
   single event they change nothing billing records while the location stays one. When the location later becomes a
   link, the category stays (decision N) and no lesson appears (seen in the test rounds). The lesson comes once a person
-  removes the category; that follows from `propose` ([`lesson-calendar.md`](../lesson-calendar.md), rule 4). For a
-  series see open question 4. A Teams meeting with a phone number as location gets `Teams` here and stays "no lesson" in
-  billing, which reads the location as a phone call whatever the category - as it did before these rules. A rule that
-  set `Telefon` on a lesson would take that lesson out of billing: the comment on `CALENDAR__RULES` in `.env.example`
-  says so.
+  removes the category; that follows from `propose` ([how](../lesson-calendar.md#a-phone-lesson-that-moves-online)).
+  For a series see open question 4. A Teams meeting with a phone number as location gets `Teams` here and stays "no
+  lesson" in billing, which reads the location as a phone call whatever the category - as it did before these rules. A
+  rule that set `Telefon` on a lesson would take that lesson out of billing: the comment on `CALENDAR__RULES` in
+  `.env.example` says so.
 - **The job's own write comes back** as an `updated` notification. Its job reads an event with a category and
   stops.
 
@@ -627,13 +630,13 @@ Decided by the maintainer on 2026-11-30:
 3. SP-3: the colour presets of the existing categories, and the default calendar. _Open for the tutoring mailbox._
 4. The phone rule on a series master: the category goes on the master (decision P), while billing reads each
    occurrence's own location. If SP-2 shows that an exception takes the master's category, an exception moved off the
-   phone would read as `Telefon` in billing. Decided with SP-2's answer. _Open. Seen in the test rounds, with `Discord`:
-   two changed occurrences without a category of their own showed the master's once it was set, and an exception with a
-   category of its own kept that one. Inferred: an occurrence moved online in a phone series most likely reads as
-   `Telefon`; if it does, billing makes no lesson for it (`propose`) until a person changes that. Not shown: an
-   occurrence moved or otherwise changed after its series was tagged, without a category being set on it, the same with
-   `Telefon`, and whether a `Telefon` removed from one occurrence of a phone series stays away. Rule 4 of
-   [`lesson-calendar.md`](../lesson-calendar.md) covers the case by hand._
+   phone would read as `Telefon` in billing. Decided with SP-2's answer. _Closed by the maintainer on 2026-12-27 with a
+   working rule, without code: [A phone lesson that moves
+   online](../lesson-calendar.md#a-phone-lesson-that-moves-online). Seen in the test rounds, with `Discord`: two changed
+   occurrences without a category of their own showed the master's once it was set, and an exception with a category of
+   its own kept that one. Inferred: an occurrence moved online in a phone series most likely reads as `Telefon`, and
+   then gives no lesson (`propose`) until a person changes that. Not shown: an occurrence changed after its series was
+   tagged, the same with `Telefon`, and whether a `Telefon` removed from one occurrence stays away._
 
 ## Timeline / phasing
 

@@ -142,6 +142,8 @@
 > import showed is in [What the test rounds showed](#what-the-test-rounds-showed), and how to work in the calendar in
 > [`lesson-calendar.md`](../lesson-calendar.md). These answers come from the maintainer's test rounds, and no records
 > were kept. No decision, requirement or money rule of the import changed.
+> **Amended 2026-12-27:** the maintainer confirmed SP-CAL2's last criterion, and decided that ADR 0012 keeps its text:
+> the note above says how its condition is met.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -344,7 +346,7 @@ the vendor's published description.
 | Can the knotum API send an invoice? | **Not verified.** Neither the knotum API nor the spike ever called a sevDesk send, enshrine or "mark as sent" endpoint; Q13 recorded only what the maintainer's sending in the UI does to the status (200, `enshrined`, `sendType`). Which call sends a draft created through the API, what it requires (an address, a number, a recipient), whether it assigns the number and how its failure reads are Q20 to Q23, answered by SP-SD2 from sevDesk's published description and the trial. _Added 2026-12-09._ |
 | How is an invoice's PDF read? | Recorded (SP-SD, rows S14 and S15): `POST /Invoice/{id}/render` with `forceReload`, then `GET /Invoice/{id}/getPdf` with `download` and `preventSendBy` answers with the document itself, not JSON; a draft's PDF is titled as a draft (Q2). Whether `getPdf` without the `render` write returns the current document, and that `preventSendBy` keeps an issued invoice's send data, is **not verified** (Q24). _Added 2026-12-09._ |
 | Can `GET /Invoice` list invoices without a contact filter? | **Not verified.** Every recorded listing filtered by contact, by `customerInternalNote` or (documented, Q19) by number. The scheduled refresh reads invoice by invoice (`GET /Invoice/{id}`, recorded), so it needs no such listing; Q27 asks it for a later refresh that lists. _Added 2026-12-09._ |
-| What does the import do with a vanished appointment today? | Read in the code (`_vanished` and `_untouched` in `app/services/billing/calendar.py`): an untouched `planned` lesson goes with its occurrence, and so does an occurrence without a lesson; a touched lesson stays and its occurrence is flagged `vanished` and `changed` once. Only an occurrence that starts inside the imported range can vanish. Nothing runs the import but `POST /calendar/import`. _Added 2026-12-09._ |
+| What does the import do with a vanished appointment today? | Read in the code (`_vanished` and `_untouched` in `app/services/billing/calendar.py`): an untouched `planned` lesson goes with its occurrence, and so does an occurrence without a lesson; a touched lesson stays and its occurrence is flagged `vanished` and `changed` once. Only an occurrence that starts inside the imported range can vanish. Nothing runs the import but `POST /calendar/import`. _Added 2026-12-09. Amended 2026-12-27: the job `billing.import_calendar` runs it too ([The import as a job](#the-import-as-a-job))._ |
 | Can billing's Graph client write a category on a lesson? | Read in the code: `GraphClient.set_categories` replaces an event's whole category list with one `PATCH` after the caller read it, so a change made between the read and the write is lost unless `If-Match` is honoured (calendar-categories SP-2 asks); `_require_mailbox_row` refuses every event read and write - on the mailbox-wide path `/users/{mailbox}/events/{id}` - to the client billing uses (the named calendar, `GraphClient.connect` without a mailbox; `test_billing_s_client_reaches_no_event`). Calendar-categories decision T makes the lesson calendar the mailbox's default calendar, the one that arc subscribes to and tags. Seen in the test rounds, on the test mailbox: a `PATCH` of the categories of one occurrence of a series turns it into an exception and leaves the other occurrences alone (Q29), and the write on the calendar-scoped path is accepted (Q30); that it ran under ADR 0011 point 5's grant is a conclusion. **Not shown:** the same write on the tutoring mailbox. _Added 2026-12-09; amended 2026-12-26, was "Not verified"._ |
 
 ## What exists: reuse, change, rebuild
@@ -647,7 +649,7 @@ into occurrences. It asks for times in UTC and converts with `Europe/Berlin`. It
 fixture G1 - never a body, attendees or an organizer.
 
 How to work in the calendar so that lessons and appointments stay together is in
-[`lesson-calendar.md`](../lesson-calendar.md): five working rules, each with its reason.
+[`lesson-calendar.md`](../lesson-calendar.md): working rules, not checks of the software.
 
 What happens to an occurrence, first match wins:
 
@@ -804,7 +806,8 @@ the code.
 - Seen: a series changed in a calendar client to a new time - "all occurrences", as far as the maintainer remembers -
   came back with a new series id and new appointment ids. Future lessons nobody had touched were removed and new ones
   created; two of the new ones already lay in the past, `planned` and without a flag. A day deleted from the old series
-  was back. Of the old series only its past part was left, one moved appointment.
+  was back, and a mark on one coming day and the move of another were missing in the new series. Of the old series only
+  its past part was left, one moved appointment.
 - Not established: what caused the new series. No single simple action explains what the calendar extracts showed.
 - Seen: on three days an old and a new lesson stood side by side. A recorded cancellation stayed on the old appointment,
   while a new `planned` lesson stood on the same day without a hint.
@@ -823,6 +826,27 @@ the code.
 - Code: a `cancelled` lesson counts as touched (`_untouched`) and no longer follows its appointment. A lesson set back
   to `planned` gets no flag if the category is gone too before the next import, at most `IMPORT_INTERVAL` (15 minutes)
   later (`_agrees`).
+
+**Lessons corrected, assigned or added by hand**
+
+Code, not seen in a round:
+
+- A coming lesson whose student or subject was corrected by hand still goes with its old series, because `_untouched`
+  compares neither. The new series brings back the title's student and subject, and nothing is on the list.
+- A `cancelled` or `not_held` lesson stays when its appointment goes: `_untouched` requires `planned`, and `_vanished`
+  only marks the occurrence of a `not_held` one.
+- An assignment stores the subject and the length the request sends (`assign_event`). Nothing compares the length with
+  the appointment afterwards; with an alias a wrong subject is flagged, without one it is not while the name matches
+  nobody or several.
+- An alias removed before the next import leaves the lesson of the assigned appointment with its student, without a
+  flag. With an import in between, every lesson of the alias in the import window is flagged.
+- A lesson added by hand is not linked to an appointment. An appointment at another start gets a lesson of its own
+  beside it, without a flag; one at exactly that start gets none and is flagged instead.
+- An appointment gets no lesson while its student has any lesson at that start, a `cancelled` or `not_held` one
+  included. It is flagged and not proposed again, also when that lesson goes later; an assignment is refused until then
+  (`lesson_already_exists`).
+- An appointment keeps its one lesson when it moves. If that lesson was ticked, cancelled or set to `not_held`, the new
+  day gets no lesson of its own: the appointment is flagged, and after a dismiss nothing points to it.
 
 **Flags**
 
@@ -847,11 +871,12 @@ the code.
   `app/integrations/graph/identity.py` wants exactly one calendar of that name, owned by the mailbox; otherwise the
   import stops and the job reports `CalendarImportFailing`.
 - Code: a setting that points at another readable calendar removes, at the worker's next start, every future lesson in
-  the import window that nobody touched, and flags the others there, without a limit; a `not_held` lesson's occurrence is
-  only marked `vanished`. The very first import has nothing to remove. With the right calendar back, lessons are created
-  anew; assignments made by hand, a corrected student or subject on a removed `planned` lesson, and the dismissals of
-  removed occurrences are gone. The flags raised meanwhile stay until each is dismissed, and a lesson that came from the
-  other calendar and has started stays too, flagged.
+  the import window that nobody touched, and flags the others there, without a limit; a `not_held` lesson's occurrence
+  is only marked `vanished` while the other calendar is read, and flagged once the right one is back. The very first
+  import has nothing to remove. With the right calendar back, lessons are created anew; assignments made by hand, a
+  corrected student or subject on a removed `planned` lesson, and the dismissals of removed occurrences are gone. The
+  flags raised meanwhile stay until each is dismissed, and a lesson that came from the other calendar and has started
+  stays too, flagged.
 
 ### `Abgesagt` in the calendar
 
@@ -893,8 +918,8 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   0012](../decisions/0012-lesson-mailbox-writes-use-the-group-grant.md) (accepted 2026-12-21). The ADR names two
   conditions before the write leaves. The probe run SP-CAL2 is replaced by the test rounds, which showed the write on
   the test mailbox (the maintainer, 2026-12-26), so the write no longer waits for a probe. The other condition stays:
-  `GRAPH__MAILBOX` is a member of the group. The write leaves with `GRAPH__MODE=live` once `GRAPH__MAILBOX` and
-  `GRAPH__CALENDAR_NAME` are set.
+  `GRAPH__MAILBOX` is a member of the group. The ADR keeps its text (the maintainer, 2026-12-27). The write leaves with
+  `GRAPH__MODE=live` once `GRAPH__MAILBOX` and `GRAPH__CALENDAR_NAME` are set.
 - **The first real mark** is looked at once in the calendar, because the write was not yet seen on the tutoring mailbox:
   `Abgesagt` stands on that one occurrence and on no other. After the next import its appointment is not newly on the
   list of flagged appointments; had the occurrence got a new id, its old one would be flagged `vanished`. A flag from
@@ -927,12 +952,12 @@ _Added 2026-12-09 (roadmap goal 1, decision AD)._ Billing's one write to the les
   `lesson_event_categories` and `set_lesson_event_categories` of it. The path names the confirmed calendar; its ids
   come from that calendar's `calendarView`. Two checks of SP-CAL2's run were not shown by the test rounds: whether Graph
   refuses an id of another calendar of the mailbox on it - billing uses ids of its own calendar only -, and whether an
-  occurrence keeps its id once the `PATCH` makes it an exception; one that is moved keeps it (Q16). One round speaks for
-  it (seen): after the app marked one occurrence, exactly one entry of the calendar had changed in content, in its type
-  and its categories, and the other occurrence of the series had only a newer modification time; with a new id one entry
-  would have gone and another come. The mailbox-row
-  methods (`get_event`, `set_categories`, subscriptions, the category list, the delta) keep `_require_mailbox_row`
-  untouched.
+  occurrence keeps its id once the `PATCH` makes it an exception; one that is moved keeps it (Q16). Two rounds speak
+  for it (seen). After the app marked one occurrence, exactly one entry of the calendar had changed in content, in its
+  type and its categories, and the other occurrence of the series had only a newer modification time; with a new id one
+  entry would have gone and another come. And after the app's mark on an occurrence whose flag was already up, the
+  number of flagged appointments stayed the same. The mailbox-row methods (`get_event`, `set_categories`, subscriptions,
+  the category list, the delta) keep `_require_mailbox_row` untouched.
 
 ## Cancellations
 
@@ -3047,10 +3072,10 @@ one._
         ([Decided](#decided-formerly-open-questions)), without the script's summary._
   - [ ] `calendar-categories.md`'s SP-2 gains one sentence in this slice's PR: its step also answers `billing.md`'s
         Q29 and Q30 (SP-CAL2). _Replaced: SP-2's status there says that the rounds answer both._
-  - [ ] _Added 2026-12-26, after the lesson calendar is named:_ the maintainer looked at the first real cancellation mark
-        in the calendar, saw after the next import that its appointment is not newly flagged, and ran one message
-        trace after the first real mark on an appointment with a guest who accepted ([`Abgesagt` in the
-        calendar](#abgesagt-in-the-calendar)).
+  - [ ] _Added 2026-12-26, confirmed by the maintainer 2026-12-27; after the lesson calendar is named:_ the maintainer
+        looked at the first real cancellation mark in the calendar, saw after the next import that its appointment is
+        not newly flagged, and ran one message trace after the first real mark on an appointment with a guest who
+        accepted ([`Abgesagt` in the calendar](#abgesagt-in-the-calendar)).
 
 **SF2-4 - Lesson reads for the screens.** _Needs SF2-2. Can start at once._
 

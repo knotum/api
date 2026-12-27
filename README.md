@@ -97,20 +97,22 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
    correct the name and run it again; if it says anything else about the calendar, stop: the spec's decision T would not
    hold. Copy the name from the calendar: the script accepts another upper or lower case spelling without saying so, the
    app does not.
-3. Look once through the calendar, from 28 days back to 63 days ahead: no running series carries `Abgesagt` as a whole,
-   no appointment marked `Telefon`, or with a phone number as location, is really an online lesson, and no appointment
-   shown as tentative is really an agreed lesson. The reasons are in [`lesson-calendar.md`](docs/lesson-calendar.md),
-   rules 2 and 4.
+3. Look once through the calendar, from 28 days back to 63 days ahead: no test appointment is left, no running series
+   carries `Abgesagt` as a whole, no appointment marked `Telefon`, or with a phone number as location, is really an
+   online lesson, and no appointment shown as tentative is really an agreed lesson
+   ([why](docs/lesson-calendar.md#before-each-billing-run)). `GET /api/v1/billing/lessons` should show `total` 0.
+   Otherwise every lesson of these days must start exactly when its appointment does: beside a lesson entered by hand at
+   another start the first import puts a second one, without a flag.
 4. Set both settings, to the real calendar only, and deploy again, so that the API and the jobs worker start with
    them. The worker imports at once and then every 15 minutes. With `GRAPH__MODE=live` this also arms the `Abgesagt`
    write. A calendar that cannot be confirmed changes nothing; the worker then reports `CalendarImportFailing`.
 5. Within 15 minutes after the first import look at its counts (`GET /api/v1/billing/sync-status`): the next import
    overwrites them. Later the jobs worker's log has them, one line `calendar_imported` per successful run. Then go
-   through the flagged and unassigned appointments (`GET /api/v1/billing/calendar/events`, in pages of 50): assign every
-   unassigned one that is a lesson, and dismiss only what rule 3 of [`lesson-calendar.md`](docs/lesson-calendar.md) lets
-   you dismiss. The first import also brings the appointments of the last 28 days as planned or, with `Abgesagt`,
-   cancelled lessons. If one was already billed elsewhere, do not tick it and record no billed cancellation for it: it
-   would be billed again. What to do with it instead is the maintainer's decision.
+   through the flagged and unassigned appointments (`GET /api/v1/billing/calendar/events`, in pages of 50): settle them
+   as [Before each billing run](docs/lesson-calendar.md#before-each-billing-run) says. The first import also brings the
+   appointments of the last 28 days as planned or, with `Abgesagt`, cancelled lessons. Record a lesson that is or will
+   be billed elsewhere as what it was, with `billable: false` in the same request, through the knotum API ([Lessons
+   billed elsewhere](docs/lesson-calendar.md#lessons-billed-elsewhere)).
 6. From then on, do not point the settings at another calendar: the next import would remove the future lessons nobody
    touched and flag most of the others - the appointment of a lesson set to not held is only marked as vanished -,
    without a limit, and not everything comes back
