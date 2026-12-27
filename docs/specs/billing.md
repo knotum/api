@@ -829,7 +829,7 @@ the code.
 
 **Lessons corrected, assigned or added by hand**
 
-Code, not seen in a round:
+Code:
 
 - A coming lesson whose student or subject was corrected by hand still goes with its old series, because `_untouched`
   compares neither. The new series brings back the title's student and subject, and nothing is on the list.
@@ -839,7 +839,8 @@ Code, not seen in a round:
   the appointment afterwards; with an alias a wrong subject is flagged, without one it is not while the name matches
   nobody or several.
 - An alias removed before the next import leaves the lesson of the assigned appointment with its student, without a
-  flag. With an import in between, every lesson of the alias in the import window is flagged.
+  flag while the name still matches nobody or several. With an import in between, every lesson of the alias in the
+  import window is flagged.
 - A lesson added by hand is not linked to an appointment. An appointment at another start gets a lesson of its own
   beside it, without a flag; one at exactly that start gets none and is flagged instead.
 - An appointment gets no lesson while its student has any lesson at that start, a `cancelled` or `not_held` one

@@ -100,7 +100,7 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
 3. Look once through the calendar, from 28 days back to 63 days ahead: no test appointment is left, no running series
    carries `Abgesagt` as a whole, no appointment marked `Telefon`, or with a phone number as location, is really an
    online lesson, and no appointment shown as tentative is really an agreed lesson
-   ([why](docs/lesson-calendar.md#before-each-billing-run)). `GET /api/v1/billing/lessons` should show `total` 0.
+   ([why](docs/specs/billing.md#calendar-import)). `GET /api/v1/billing/lessons` should show `total` 0.
    Otherwise every lesson of these days must start exactly when its appointment does: beside a lesson entered by hand at
    another start the first import puts a second one, without a flag.
 4. Set both settings, to the real calendar only, and deploy again, so that the API and the jobs worker start with
@@ -123,8 +123,8 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
    After the next import check that this appointment is not newly on the list of flagged ones ([billing
    spec](docs/specs/billing.md#abgesagt-in-the-calendar); tracked in [#361](https://github.com/knotum/api/issues/361)).
 
-Day to day, [Working in the lesson calendar](docs/lesson-calendar.md) says how to change series, mark cancellations and
-handle flagged appointments.
+Day to day, [Working in the lesson calendar](docs/lesson-calendar.md) says how to change series, record cancellations
+and handle flagged appointments.
 
 ## API
 

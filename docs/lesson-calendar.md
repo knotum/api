@@ -2,8 +2,7 @@
 
 For the person who runs the lesson calendar; the knotum API reads it every 15 minutes. The maintainer decided these
 rules on 2026-12-26 and 2026-12-27; they are habits, the software does not enforce them. "Ticked" means recorded as
-held; a lesson is "planned" until it is ticked, cancelled or set to not held. "The list" shows flagged appointments and
-those that wait for a lesson.
+held; a lesson is "planned" until it is ticked, cancelled or set to not held.
 
 ## Routes
 
@@ -35,12 +34,12 @@ those that wait for a lesson.
 1. Look through the appointments back to the last billing run, at least of the last four weeks, that are marked
    `Telefon`, have a phone number as location or are shown as tentative; no list shows them. If one is really an agreed
    lesson and the student has no lesson for it, [correct it](#a-phone-lesson-that-moves-online); show a tentative one as
-   busy. For a day more than 28 days back add the lesson by hand instead, at exactly the appointment's start.
+   busy. For a day 28 or more days back add the lesson by hand instead, at exactly the appointment's start.
 2. Go through the list, as described below.
 3. If you changed anything in the calendar, wait for the next import and go through the list again.
-4. Go through the ended lessons nobody has decided on. First check [one lesson per day](#one-lesson-per-day) and
-   [lessons billed elsewhere](#lessons-billed-elsewhere), then tick what took place, record a late cancellation or a
-   no-show, and set to not held what was neither.
+4. Go through the ended lessons nobody has decided on. First check, among all lessons of the student, [one lesson per
+   day](#one-lesson-per-day) and [lessons billed elsewhere](#lessons-billed-elsewhere), then tick what took place,
+   record a late cancellation or a no-show, and set to not held what was neither.
 5. Bill. For a payer with prepaid credit the tick, or a billed cancellation, is the charge, so steps 1 to 3 come before
    step 4.
 
@@ -50,15 +49,16 @@ On the list:
   nothing and see the last line of this page. Otherwise compare student, subject, day, time, length and status, decide
   whether the lesson or the calendar is right, and correct the wrong one, in the calendar only on that one day or by
   [changing the series](#changing-a-series) - also a title that names the wrong student or subject, or the entry comes
-  back. If the appointment is gone, decide only about the lesson. Dismiss last, after a change in the calendar only
-  after the next import.
-- **An appointment without a lesson:** if it was or will be a lesson, assign it to its student with the appointment's
+  back. If the appointment is gone, correct only the lesson. Dismiss last, after a change in the calendar only after the
+  next import.
+- **A lesson nobody has decided on** is ticked or cancelled in [step 4](#before-each-billing-run), not here: its checks
+  come first.
+- **An appointment without a lesson:** if it is or was an agreed lesson, assign it to its student with the appointment's
   own subject and length; a wrong one may never be flagged. If the student has that lesson already or the request is
-  refused, see the last line of this page. Dismiss it only if it is no lesson: it is never proposed again.
+  refused, see the last line of this page. Dismiss it only if it never was one: it is never proposed again.
 - **An `alias`** only for a full name that can mean one student only, now and later, written exactly as the list shows
   it (`title_name`). Removing an alias corrects no lesson: give every lesson it made the right student by hand, first
-  the one you assigned when you stored the alias. Why: the import does not flag every wrong decision ([calendar
-  import](specs/billing.md#calendar-import)).
+  the one you assigned when you stored the alias.
 
 ## One lesson per day
 
@@ -75,9 +75,10 @@ one day ([what the test rounds showed](specs/billing.md#what-the-test-rounds-sho
 
 A lesson that is or will be billed elsewhere - from before the lesson calendar was named, from the month in parallel, or
 from the running cycle of a prepaid family - must not stay billable here. Record it as what it was, with
-`billable: false` in the same request: `held`, or a late cancellation by its own route. Do this through the knotum API.
-Afterwards never change its status: the next tick would bill it. Why: a tick bills unless its request says otherwise ([a
-lesson's life](specs/billing.md#a-lessons-life); [decisions U and Z](specs/billing.md#decided-defaults)).
+`billable: false` in the same request: `held`, or a late cancellation by its own route. Do this through the knotum API;
+the portal cannot yet ([knotum/site#468](https://github.com/knotum/site/issues/468)). Afterwards never change its
+status: the next tick would bill it. Why: a tick bills unless its request says otherwise ([a lesson's
+life](specs/billing.md#a-lessons-life); [decisions U and Z](specs/billing.md#decided-defaults)).
 
 ## Changing a series
 
@@ -90,33 +91,30 @@ lesson's life](specs/billing.md#a-lessons-life); [decisions U and Z](specs/billi
 4. Make the noted changes again in the new series, with the title that is right for student and subject.
 5. After the next import go through the student's lessons from 28 days back: [one lesson per day](#one-lesson-per-day),
    only a replacement on a day cancelled in time, none missing. If one is missing, look at the list first. Why: a series
-   changed as a whole came back with doubled lessons and a deleted day, and a coming lesson goes with its old series
-   without a flag ([what the test rounds showed](specs/billing.md#what-the-test-rounds-showed)).
+   changed as a whole came back with doubled lessons and a deleted day, and an untouched coming lesson goes with its old
+   series without a flag ([what the test rounds showed](specs/billing.md#what-the-test-rounds-showed)).
 
 ## A late cancellation or a no-show
 
 - Once the lesson calendar is named and `GRAPH__MODE=live`, recording it sets `Abgesagt` on that one occurrence. Only if
   the mark does not appear, set it by hand on that one occurrence and check that the others stayed as they were. The
   mark alone bills nothing.
-- Never move or rename the appointment of such a lesson, and do not delete it before the cancellation is recorded. A
-  replacement is an appointment of its own.
+- Never move the appointment of such a lesson or use it for another one, and do not delete it before the cancellation is
+  recorded. A replacement is an appointment of its own.
 - `Abgesagt` never belongs on a series. If it landed on one, remove it from the series, record the real cancellations
   that are not recorded yet, and set the other cancelled lessons of that series nobody has decided on back to planned.
   Leave ticked lessons and recorded cancellations as they are. There is no deadline.
 - To set a lost mark again, record the same cancellation again with all its details and `billable`; details left out are
-  cleared. A lesson on an invoice refuses this: mark that one occurrence by hand. Why: the import cancels an untouched
-  planned lesson with the mark, without a flag and without billing it ([`Abgesagt` in the
-  calendar](specs/billing.md#abgesagt-in-the-calendar)).
+  cleared. Why: the import cancels an untouched planned lesson with the mark, without a flag and without billing it
+  ([what the test rounds showed](specs/billing.md#what-the-test-rounds-showed)).
 
 ## A phone lesson that moves online
 
 Only for an appointment that is a lesson; a plain call stays as it is. Replace the phone number in the location and
 remove `Telefon`, the location first or both in one go; the title reads `<subject> mit <name>`. For one occurrence of a
-series use a calendar client that edits a single occurrence, and set `Discord` or `Teams` in place of `Telefon`; this
-was not tested for a phone series. If a whole phone series moves online, end it and start a new one ([changing a
-series](#changing-a-series)). After the next import check that the lesson is there; if not, look at the list. Why:
-`Telefon` or a phone number as location means no lesson, and the app never removes the category
-([rules](specs/calendar-categories.md#rules)).
+series use a calendar client that edits a single occurrence, and set `Discord` or `Teams` in place of `Telefon`. If a
+whole phone series moves online, end it and start a new one ([changing a series](#changing-a-series)). After the next
+import check that the lesson is there; if not, look at the list.
 
 **The alert `ExceptionCategoryChanged`:** open the series that was changed last and check that the occurrences marked
 `Abgesagt` still carry the mark; if one lost it, set it again as above. `ExceptionCategoryUnchecked` asks for the same

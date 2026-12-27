@@ -635,7 +635,7 @@ Decided by the maintainer on 2026-11-30:
    online](../lesson-calendar.md#a-phone-lesson-that-moves-online). Seen in the test rounds, with `Discord`: two changed
    occurrences without a category of their own showed the master's once it was set, and an exception with a category of
    its own kept that one. Inferred: an occurrence moved online in a phone series most likely reads as `Telefon`, and
-   then gives no lesson (`propose`) until a person changes that. Not shown: an occurrence changed after its series was
+   then gives no lesson (`propose`) until a person changes that. Not shown: an occurrence moved after its series was
    tagged, the same with `Telefon`, and whether a `Telefon` removed from one occurrence stays away._
 
 ## Timeline / phasing
