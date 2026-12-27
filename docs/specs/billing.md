@@ -3908,7 +3908,10 @@ No slice waits for a merge: dependent PRs form a stack ([`AGENTS.md`](../../AGEN
   the acceptance of its ADR._
 - **Cut-over:** families billed after the lesson switch on the first day of a month, after one month in parallel
   and the full export from the time tracker. A prepaid family switches when its running cycle is used up
-  (decision U).
+  (decision U). _Added 2026-12-27 (the maintainer):_ in the month in parallel the lessons of families billed after
+  the lesson are ticked and recorded as usual; each draft is compared with the invoice written by hand, deleted in
+  sevDesk and discarded here, and only then are the lessons on invoices written by hand set to `billable: false`
+  ([Lessons billed elsewhere](../lesson-calendar.md#lessons-billed-elsewhere)).
 
 ## Rules for implementing agents
 

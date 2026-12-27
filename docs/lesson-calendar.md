@@ -16,6 +16,7 @@ held; a lesson is "planned" until it is ticked, cancelled or set to not held.
 | Tick or correct a lesson, set it to not held or back to planned | `PATCH /api/v1/billing/lessons/{lesson_id}` |
 | Record a cancellation, and whether it is billed | `PUT /api/v1/billing/lessons/{lesson_id}/cancellation` |
 | Add a lesson by hand | `POST /api/v1/billing/lessons` |
+| Discard a draft, once it is deleted in sevDesk | `POST /api/v1/billing/invoices/{invoice_id}/discard` |
 | List ended lessons nobody has decided on: neither ticked, cancelled by a person nor set to not held | `GET /api/v1/billing/lessons?ended=true&confirmed=false` |
 | List cancelled lessons nobody has decided on; there is no filter for a series | `GET /api/v1/billing/lessons?status=cancelled&confirmed=false`, with `student_id` for one student |
 | See all lessons of a student from a day on | `GET /api/v1/billing/lessons?student_id=...&from=...` |
@@ -79,9 +80,9 @@ prepaid family - must not stay billable here. Record it as what it was, with `bi
 
 In the month in parallel tick and record as usual for families billed after the lesson: the draft is compared with the
 invoice written by hand. When all are compared, before the next billing run, delete these drafts in sevDesk and discard
-them here. Then, until `GET /api/v1/billing/billable-lessons` shows none of them, `PATCH` all lessons on invoices
-written by hand to `billable: false` alone: any left is billed twice. Then the rule above holds. Why: a tick bills by
-default ([a lesson's life](specs/billing.md#a-lessons-life); [decisions U and Z](specs/billing.md#decided-defaults)).
+them here. Then, until `GET /api/v1/billing/lessons?billable=true` shows none of them, `PATCH` all lessons on invoices
+written by hand to `billable: false` alone; for them the rule above holds. Any left is billed twice. Why: a tick bills
+by default ([a lesson's life](specs/billing.md#a-lessons-life); [decisions U and Z](specs/billing.md#decided-defaults)).
 
 ## Changing a series
 
@@ -107,7 +108,7 @@ default ([a lesson's life](specs/billing.md#a-lessons-life); [decisions U and Z]
 - `Abgesagt` never belongs on a series. If it landed on one, remove it from the series, record the real cancellations
   that are not recorded yet, and set the other cancelled lessons of that series nobody has decided on back to planned.
   Leave ticked lessons and recorded cancellations as they are. There is no deadline.
-- To set a lost mark again, record the same cancellation again with all its details and `billable`; details left out are
+- To set a lost mark again, repeat the cancellation with the details and `billable` its read shows; details left out are
   cleared. If refused, set it by hand. Why: the import cancels an untouched planned lesson with the mark, without a flag
   ([what the test rounds showed](specs/billing.md#what-the-test-rounds-showed)).
 

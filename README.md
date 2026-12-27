@@ -113,7 +113,7 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
    appointments of the last 28 days as planned or, with `Abgesagt`, cancelled lessons. Record a lesson that is or will
    be billed elsewhere as what it was, with `billable: false` in the same request, through the knotum API; but for
    families billed after the lesson record the month in parallel as usual and set its lessons to `billable: false` only
-   after their draft was compared ([Lessons billed elsewhere](docs/lesson-calendar.md#lessons-billed-elsewhere)).
+   after their draft is discarded ([Lessons billed elsewhere](docs/lesson-calendar.md#lessons-billed-elsewhere)).
 6. From then on, do not point the settings at another calendar: the next import would remove the future lessons nobody
    touched and flag most of the others - the appointment of a lesson set to not held is only marked as vanished -,
    without a limit, and not everything comes back
