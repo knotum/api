@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.8.0](https://github.com/knotum/api/compare/v0.7.0...v0.8.0) (2026-12-26)
+## [1.0.0](https://github.com/knotum/api/compare/v0.7.0...v1.0.0) (2026-12-27)
 
 
 ### Features
