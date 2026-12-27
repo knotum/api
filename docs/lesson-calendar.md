@@ -51,8 +51,7 @@ On the list:
   [changing the series](#changing-a-series) - also a title that names the wrong student or subject, or the entry comes
   back. If the appointment is gone, correct only the lesson. Dismiss last, after a change in the calendar only after the
   next import.
-- **A lesson nobody has decided on** is ticked or cancelled in [step 4](#before-each-billing-run), not here: its checks
-  come first.
+- **An ended lesson nobody has decided on:** tick or cancel it only in [step 4](#before-each-billing-run), then dismiss.
 - **An appointment without a lesson:** if it is or was an agreed lesson, assign it to its student with the appointment's
   own subject and length; a wrong one may never be flagged. If the student has that lesson already or the request is
   refused, see the last line of this page. Dismiss it only if it never was one: it is never proposed again.
@@ -75,7 +74,7 @@ one day ([what the test rounds showed](specs/billing.md#what-the-test-rounds-sho
 
 A lesson that is or will be billed elsewhere - from before the lesson calendar was named, from the month in parallel, or
 from the running cycle of a prepaid family - must not stay billable here. Record it as what it was, with
-`billable: false` in the same request: `held`, or a late cancellation by its own route. Do this through the knotum API;
+`billable: false` in the same request: `held`, or a late cancellation by its own route. For `held` use the knotum API;
 the portal cannot yet ([knotum/site#468](https://github.com/knotum/site/issues/468)). Afterwards never change its
 status: the next tick would bill it. Why: a tick bills unless its request says otherwise ([a lesson's
 life](specs/billing.md#a-lessons-life); [decisions U and Z](specs/billing.md#decided-defaults)).
@@ -105,7 +104,7 @@ life](specs/billing.md#a-lessons-life); [decisions U and Z](specs/billing.md#dec
   that are not recorded yet, and set the other cancelled lessons of that series nobody has decided on back to planned.
   Leave ticked lessons and recorded cancellations as they are. There is no deadline.
 - To set a lost mark again, record the same cancellation again with all its details and `billable`; details left out are
-  cleared. Why: the import cancels an untouched planned lesson with the mark, without a flag and without billing it
+  cleared. If refused, set it by hand. Why: the import cancels an untouched planned lesson with the mark, without a flag
   ([what the test rounds showed](specs/billing.md#what-the-test-rounds-showed)).
 
 ## A phone lesson that moves online
