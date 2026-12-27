@@ -72,12 +72,16 @@ one day ([what the test rounds showed](specs/billing.md#what-the-test-rounds-sho
 
 ## Lessons billed elsewhere
 
-A lesson that is or will be billed elsewhere - from before the lesson calendar was named, from the month in parallel, or
-from the running cycle of a prepaid family - must not stay billable here. Record it as what it was, with
-`billable: false` in the same request: `held`, or a late cancellation by its own route. For `held` use the knotum API;
-the portal cannot yet ([knotum/site#468](https://github.com/knotum/site/issues/468)). Afterwards never change its
-status: the next tick would bill it. Why: a tick bills unless its request says otherwise ([a lesson's
-life](specs/billing.md#a-lessons-life); [decisions U and Z](specs/billing.md#decided-defaults)).
+A lesson that is or will be billed elsewhere - from before the lesson calendar was named, or from the running cycle of a
+prepaid family - must not stay billable here. Record it as what it was, with `billable: false` in the same request:
+`held`, or a late cancellation by its own route. For `held` use `PATCH`, as `POST` ignores it; the portal cannot yet
+([knotum/site#468](https://github.com/knotum/site/issues/468)). Afterwards never change its status: a new tick bills it.
+
+In the month in parallel tick and record as usual for families billed after the lesson: the draft is compared with the
+invoice written by hand. When all are compared, before the next billing run, delete these drafts in sevDesk and discard
+them here. Then, until `GET /api/v1/billing/billable-lessons` shows none of them, `PATCH` all lessons on invoices
+written by hand to `billable: false` alone: any left is billed twice. Then the rule above holds. Why: a tick bills by
+default ([a lesson's life](specs/billing.md#a-lessons-life); [decisions U and Z](specs/billing.md#decided-defaults)).
 
 ## Changing a series
 
