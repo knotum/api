@@ -2058,8 +2058,8 @@ into a stack, with the reason in the PR. A slice without a _Tests that change_ l
   (`/Contact/{id}`, never an id), status, duration.
   Under pytest the transport refuses any real network and refuses `live`, unless the contract run is active
   (`KNOTUM_API_CONTRACT_RUN=1`; the gate is in `tests/conftest.py`). Integration settings are nested in `Settings`
-  and optional. `httpx` becomes a direct runtime dependency (decision Y). A nested `app/integrations/AGENTS.md`,
-  with a `CLAUDE.md` that holds `@AGENTS.md`.
+  and optional. `httpx` becomes a direct runtime dependency (decision Y). The integration rules live in
+  [`app/integrations/AGENTS.md`](../../app/integrations/AGENTS.md).
 - _Acceptance criteria:_
   - [x] A request to a host outside the allowlist, over plain http, or following a redirect is refused before a
         connection opens.
@@ -2068,7 +2068,7 @@ into a stack, with the reason in the PR. A slice without a _Tests that change_ l
   - [x] Architecture tests: no module under `app/` imports `httpx`, except the transport module; `app/integrations/`
         imports only `app.core`.
   - [x] The app starts, and `just check` passes, with no integration setting present.
-  - [x] `app/integrations/AGENTS.md` exists; the `CLAUDE.md` beside it holds only `@AGENTS.md`.
+  - [x] `app/integrations/AGENTS.md` exists.
 
 **SF1-2 - sevDesk client.** _Lands as two PRs: SF1-2, the client and its identity check; SF1-2b, the invoice
 write (`invoices.py`)._
@@ -2400,8 +2400,8 @@ write (`invoices.py`)._
 
 - _Technique:_ `app/services/billing/texts.py` (the one home of family-visible German text), `money.py`
   (`amount_cents`, `quantity`), `builder.py` (`resolve_rate`, `position_description`,
-  `build_invoice` returning a frozen `PlannedInvoice`). A nested `app/services/billing/AGENTS.md` carries the
-  [money rules](#money-rules) verbatim, with a `CLAUDE.md` that holds `@AGENTS.md`.
+  `build_invoice` returning a frozen `PlannedInvoice`). [`app/services/billing/AGENTS.md`](../../app/services/billing/AGENTS.md)
+  carries the [money rules](#money-rules) verbatim.
 - _Tests that change:_ `tests/test_architecture.py`: the purity table gains rows for the new pure modules, and
   `test_the_payment_request_lookup_holds_no_float` becomes `test_a_money_module_holds_no_float`, one row per money
   module - no scenario or golden file. _Slip corrected with SF5-2 (2026-12-16): the line said "none"._

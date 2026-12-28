@@ -17,8 +17,10 @@ interfaces and error catalogs, and success metrics. Group requirements into must
   or decision requires a maintainer answer.
 - Add a _Tests that change_ line listing existing tests the slice may edit. Treat an unexpected change to
   another assertion as a finding. Older specs inherit their test contract from the testing guide.
-- Count migrations and tests towards the review budget. Exclude docs and generated files. Say which slices
-  share files. Regenerate `openapi.json` instead of resolving conflicts by hand.
+- A slice describes what to verify. Several slices can share an issue or PR, and one slice can span PRs.
+  Keep dependencies, required checks and approval points explicit. Count migrations and tests when sizing
+  a review. Exclude docs and generated files. Say which slices share files. Regenerate `openapi.json`
+  instead of resolving conflicts by hand.
 
 ## Rules
 
