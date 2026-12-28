@@ -657,7 +657,7 @@ criteria of P0-5 in `api-conventions.md`, which this spec supersedes.
   - [x] **End to end:** an API test performs the four-call reference flow and then reads the student's detail and
         relations.
   - [x] Docs: a CRM section in [`ARCHITECTURE.md`](../ARCHITECTURE.md), the layout in
-        [`CLAUDE.md`](../../CLAUDE.md), and this spec's checkboxes ticked.
+        `CLAUDE.md` (now [`AGENTS.md`](../../AGENTS.md)), and this spec's checkboxes ticked.
 - _Deviations:_
   - `put_relation` is one `INSERT ... ON CONFLICT DO NOTHING`: idempotent also for two racing requests, without a
     savepoint. **An existing relation is not a write** (the rule of P0-2 and P0-4), so the repeated `PUT` leaves

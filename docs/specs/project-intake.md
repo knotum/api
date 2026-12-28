@@ -144,7 +144,7 @@ Checked on 2026-09-20 against the live org (read-only API calls).
   platform contract as part of `just check`: no checkout, no `${{ }}` inside a `run:` block, top-level
   `permissions: {}`, every action pinned, the narrowed App token, and `MODULE` coming from `vars.PROJECT_MODULE`
   (no module name in the file).
-- *Technique:* docs in the same PR - the `.github/` line of the layout block in [`CLAUDE.md`](../../CLAUDE.md)
+- *Technique:* docs in the same PR - the workflow pointers in [`AGENTS.md`](../../AGENTS.md)
   and a pointer from the *Platform contract* of `release-flow.md` to this spec.
 - *Acceptance criteria:*
   - [x] `actionlint` (with `shellcheck`) passes on `triage.yml`; the hygiene tests are part of `just check`.
@@ -276,7 +276,7 @@ branches of the repo and get the secret.
 ## Rules for implementing agents
 
 - Follow [`AGENTS.md`](../../AGENTS.md): English only, symbol references instead of line numbers, conventional
-  commits, `just check` green before every commit, one PR per slice.
+  commits and `just check` green before every commit.
 - Pin every action by full SHA with a version comment, as the existing workflows do.
 - Keep this repo's `triage.yml` a caller. The workflow itself is changed in `knotum/workflows` - and
   there: never add a checkout step, and never use `${{ github.event.* }}` inside a `run:` block.
