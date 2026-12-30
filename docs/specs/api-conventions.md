@@ -422,7 +422,7 @@ written against the target shape, so steps 1-4 come before the CRM surface grows
 
 ## Rules for implementing agents
 
-- Follow the repo conventions in [`CLAUDE.md`](../../CLAUDE.md): English only, symbol references instead of line
+- Follow the repo conventions in [`AGENTS.md`](../../AGENTS.md): English only, symbol references instead of line
   numbers in docs, never hand-edit `openapi.json` (run `just openapi`), `just check` green before every commit,
   conventional commits with PR number.
 - Do not change paths, status codes, query parameter names or response field names, and rename schemas or
