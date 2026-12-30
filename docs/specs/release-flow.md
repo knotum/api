@@ -12,9 +12,8 @@
 > [knotum/workflows#6][workflows-6]). **Amended 2026-11-03:** only the maintainer merges, every PR lands
 > by squash, and `git ship` is no longer a way onto `main` (decisions C and F, *Merging*). **Amended 2026-11-04:**
 > branch commits are signed as configured (decision F); squash commits take the PR title and an empty body (decision
-> D); goal 5 and the signature trade-off keep `git ship` as history. **Amended 2026-12-02:** an agent merges only
-> when the maintainer asks for it in the session and confirms the agent guard's dialog (decision C, *Merging*).
-> **Amended 2026-12-12:** that dialog comes from the `ask` rule in `.claude/settings.json`; the guard hook is gone.
+> D); goal 5 and the signature trade-off keep `git ship` as history. **Amended 2026-12-30.** Machine settings
+> now govern merge prompts. An agent still needs an explicit request in the session (decision C, *Merging*).
 > This spec is also the decision record (no separate ADR: *Decided defaults*, *Verified behavior* and
 > *Trade-offs accepted* carry the why). Every GitHub behavior this spec relies on was verified in a
 > throwaway repo (see *Verified behavior*); nothing here assumes a feature GitHub does not have.
@@ -81,7 +80,7 @@ Three mental models for one person is friction on every release. On top of that:
 |---|---|---|
 | **A - Release mechanism** | [release-please](https://github.com/googleapis/release-please) (`release-please-action`, pinned by SHA). It keeps one *release PR* up to date (version bump + `CHANGELOG.md`); shipping that PR is the release. | Same tool for Python and Node; version derived from conventional commits; replaces the hand-written bump workflow. Verified with `git ship` and the rulesets; squash merging is release-please's own default. |
 | **B - Environments** | Prod only. One GitHub Environment `production` per repo. | Decided 2026-09-19. |
-| **C - Branching** | Short-lived feature branches -> PR -> squash-merged onto `main` with `gh pr merge <n> -sd --auto` (waits for `check`, deletes the branch); a GitHub stack with `gh stack merge <n> --squash`. The maintainer merges, and every PR lands by squash, so `main` stays "Verified"; `git ship` (local fast-forward) is no longer a way onto `main`. No release branch. Tags `vX.Y.Z` on `main`. _(Amended 2026-11-03: who merges, and squash only; 2026-12-02: an agent merges at the maintainer's request in the session, after confirming the agent guard's dialog.)_ | Linear history and signatures already enforced; a second branch would be a second history to keep in sync. The maintainer is the one review before a merge feeds the release PR and the changelog; a squash gives one GitHub-signed commit per PR (D, F). |
+| **C - Branching** | Short-lived feature branches -> PR -> squash-merged onto `main` with `gh pr merge <n> -sd --auto` (waits for `check`, deletes the branch); a GitHub stack with `gh stack merge <n> --squash`. The maintainer merges, and every PR lands by squash, so `main` stays "Verified"; `git ship` (local fast-forward) is no longer a way onto `main`. No release branch. Tags `vX.Y.Z` on `main`. _(Amended 2026-11-03: who merges, and squash only; 2026-12-30: an agent merges only at the maintainer's explicit request in the session and after the maintainer confirms any machine prompt.)_ | Linear history and signatures already enforced; a second branch would be a second history to keep in sync. The maintainer is the one review before a merge feeds the release PR and the changelog; a squash gives one GitHub-signed commit per PR (D, F). |
 | **D - History on `main`** | One focused change per PR. Group related requirements or split a large one so each PR can be reviewed and tested on its own. Fold fixups and spec updates into that PR. Squash to one green commit with the conventional PR title and an empty body. *(Amended 2026-12-28: replaced one PR per spec slice.)* | A coherent change keeps `git bisect` useful and the changelog readable. The right unit of review can differ from a planning estimate. |
 | **E - Release PR author** | An org-wide **GitHub App**; release-please runs with its installation token. The App is **`knotum-automation`**, created for the `knotum` org on 2026-12-02 (no `bot` in the name: GitHub appends `[bot]`, and it keeps clear of the bot's name). Its predecessor in the old org started as the installed release bot of the site, renamed and extended to the other repos. It started as releases only; since 2026-09-20 it is the platform's one automation App and also puts issues and PRs on the project board ([`project-intake.md`](project-intake.md)) - each workflow narrows its token to the permissions it needs. | PRs opened with `GITHUB_TOKEN` get no CI run, so the required check (G) would reject the release PR. Verified; see below. |
 | **F - Signatures** | Feature commits on `main` carry GitHub's signature, because every PR is squash-merged; branch commits, an agent's included, are signed as configured. _(Amended 2026-11-03: no `git ship` path; 2026-11-04: branch signing.)_ The one release commit per version is created through the GitHub API and carries GitHub's signature ("Verified"). Tags are lightweight and unsigned. | Satisfies the `required_signatures` rule; same trust level as today's bump PR. |
@@ -343,9 +342,9 @@ platform contract): a new adopter copies the callers from its README and `ci.yml
 - **Squash via `gh pr merge <n> -sd --auto` is the default merge path** (decisions C and G). `git ship`
   stayed allowed but needed a green tip; once the required check was live it failed in daily use, which settled it.
   _Amended 2026-11-03:_ only the maintainer merges, and every PR lands only by squash (a stack with
-  `gh stack merge <n> --squash`); `git ship` is no longer a way onto `main`. _Amended 2026-12-02:_ an agent merges
-  only at the maintainer's request in the session, after confirming the agent guard's dialog. _Amended 2026-12-12:_
-  the dialog comes from the `ask` rule in `.claude/settings.json`; the guard hook is gone.
+  `gh stack merge <n> --squash`); `git ship` is no longer a way onto `main`. _Amended 2026-12-30._ Machine settings
+  govern merge prompts. The maintainer must explicitly request the merge in the session even if no prompt appears,
+  and must confirm any prompt that does appear.
 - **No local hooks and no deploy notifications** - P1-2 and P1-3 were dropped on 2026-09-20; P1 is P1-1 and P1-4.
 - **knotum Bot's Dokploy target** (decided at adoption, 2026-09-21): a repo `compose.yml` with the pinned image and
   a Dokploy *compose* service on it - the uniform option. The deploy script did not have to learn
