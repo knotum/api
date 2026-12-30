@@ -15,6 +15,6 @@ permissions: {}
 jobs:
   pr-check:
     name: PR check
-    uses: knotum/workflows/.github/workflows/pr-check.yml@72d18ffc7d1a97bc6e079dd8f9f46a019daa9ba2 # v1
+    uses: knotum/workflows/.github/workflows/pr-check.yml@f3364cea37cb805c94fddb1355686cd84f6d3215 # v1
     permissions:
       contents: read
