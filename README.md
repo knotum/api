@@ -79,9 +79,11 @@ only to change the defaults. Going live, in this order (the spec's _Timeline / p
 
 ## API
 
-[`openapi.json`](openapi.json) is the contract the frontends build on. It is generated, never edited by hand.
-Every release publishes a matching Python client,
+The first stable release, `v1.0.0`, keeps the existing `/api/v1` routes. Minor and patch releases preserve the contract.
+Build against the generated [`openapi.json`](openapi.json) at the release tag you target, as knotum Site does.
+Never edit it by hand. Every release publishes a matching Python client,
 [`knotum-api-client`](https://pypi.org/project/knotum-api-client/).
+See [API compatibility](docs/specs/release-flow.md#api-compatibility) for changes that require a major release.
 
 ## Releasing
 

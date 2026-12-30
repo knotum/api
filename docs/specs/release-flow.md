@@ -18,6 +18,8 @@
 > *Trade-offs accepted* carry the why). Every GitHub behavior this spec relies on was verified in a
 > throwaway repo (see *Verified behavior*); nothing here assumes a feature GitHub does not have.
 > **Amended 2026-12-18** — The [shared platform contract](https://github.com/knotum/workflows/blob/main/docs/specs/release-flow.md) moved beside its workflow.
+> **Amended 2026-12-27** — The maintainer chose `v1.0.0` as the next knotum API release after `v0.7.0`
+> and the first stable contract for knotum Site (decision L).
 
 ## Problem statement
 
@@ -89,7 +91,38 @@ Three mental models for one person is friction on every release. On top of that:
 | **I - Deployed version** | `compose.yml` pins `image: ...:vX.Y.Z`, rewritten by release-please in the release commit (P1-1; P0 deployed `:latest`). | One annotation per `image:` line; `main` then records what prod runs, and a restart cannot pull another version. |
 | **J - Health contract** | Every service with a public HTTP endpoint answers `GET /health` with at least `status` and `version`. Services without HTTP (knotum Bot) are verified by the Dokploy deployment status alone. | Lets the deploy job prove that the *new* version is the one answering. |
 | **K - Local hooks** | None. (Originally: lefthook calling `just` recipes; dropped on 2026-09-20 together with P1-2.) | CI is the gate; a hook can be skipped with `--no-verify` anyway. |
-| **L - Pre-1.0 versioning** | `bump-minor-pre-major: true`: while `0.x`, a breaking change bumps the minor, `feat` bumps the minor, `fix` the patch. | Nothing is live yet; `1.0.0` should be a deliberate decision, not a side effect of one `!`. |
+| **L - API versioning** | From `v1.0.0`, incompatible changes require a major release. The [compatibility rules](#api-compatibility) apply to the knotum API. | knotum Site builds against a released contract and deploys independently. |
+
+## API compatibility
+
+The contract for a release is [`openapi.json`](../../openapi.json) at its Git tag
+([ADR 0001](../decisions/0001-openapi-as-contract.md)). For example, `v1.0.0` sets `info.version` to `1.0.0`
+and keeps the existing `/api/v1` routes. knotum Site reads the file from the tag without a separate release asset.
+
+Compare proposed changes with the latest release, including documented behavior. `just openapi-check`
+verifies that the file matches the code. Reviewers still need to check compatibility.
+
+- A previously valid request must keep working. Requiring a new field or scope, or tightening validation
+  so that it rejects such a request, is breaking.
+- Preserve the documented status codes, response types and meaning. Adding a value to a closed response
+  enum is breaking because a generated client can reject the entire response.
+- Preserve generated names. Renaming an operation ID can break a client even when the URL stays the same.
+
+The squash commit takes the PR title (decision D). From `v1.0.0`, release-please takes the highest applicable bump.
+Documentation alone (`docs:`) does not trigger a release. During `0.x`, breaking changes bumped the minor
+version under [`bump-minor-pre-major`](../../release-please-config.json). That setting has no effect from `1.0.0`.
+
+| Change | PR title starts with | Next version from `v1.0.0` |
+|---|---|---|
+| Compatible fix, performance improvement or revert | `fix:`, `perf:` or `revert:` | `v1.0.1` |
+| Compatible feature, such as an optional filter | `feat:` | `v1.1.0` |
+| Breaking change | A type and optional scope followed by `!`, e.g. `feat(crm)!:` | `v2.0.0` |
+
+Prefer adding the replacement and deprecating the old operation or field before removing it in a major release.
+Renaming or removing an operation or field needs both `!` in the API PR title and a knotum Site PR in the
+same release window
+([knotum Site decision A-U6](https://github.com/knotum/site/blob/main/docs/specs/admin-app.md#decided-by-the-maintainer),
+[billing timeline](billing.md#timeline--phasing)).
 
 ## Verified behavior
 

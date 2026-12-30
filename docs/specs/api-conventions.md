@@ -8,6 +8,8 @@
 > `tests/api/test_auth_token_grants.py`; the paths below name the new home.
 > Error contract decided in [ADR 0006](../decisions/0006-error-envelope.md) (Accepted). Written to be executed
 > by coding agents: every requirement names its symbols, files, and checkable acceptance criteria.
+> **Amended 2026-12-27** — The pre-launch window in decision L is closed. From `v1.0.0`, follow
+> [API compatibility](release-flow.md#api-compatibility).
 
 ## Problem statement
 
@@ -40,9 +42,8 @@ Today each endpoint re-declares that behavior by hand, so it drifts:
 3. **One error contract** across all domains (ADR 0006).
 4. **Clean, stable contract names.** Operation IDs are short, predictable, and survive function renames.
 5. **Uniform, evolvable lists.** Same parameters, same envelope, never a bare JSON array.
-6. **Use the pre-launch window, then stay stable.** Neither the knotum API nor knotum Bot is live yet, so contract
-   renames (operation IDs, schema names) cost a knotum Bot source update, not a broken deployment. Do all renames
-   now, once. Paths, status codes and query parameter names stay as they are - nothing is gained by moving them.
+6. **Keep released contracts stable.** Preserve operation IDs and schema names for generated clients as well as
+   paths, status codes and parameter names for HTTP callers within a major version.
 
 ## Non-goals
 
@@ -70,7 +71,7 @@ Today each endpoint re-declares that behavior by hand, so it drifts:
 | **I - Field docs** | New schemas derive from `ApiModel` (`use_attribute_docstrings=True`); a docstring under a field becomes its description. | Docs feed from code; bot schemas (class docstrings only) are unaffected. |
 | **J - Scope descriptions** | Stored on the `Scope` enum members; `DEFAULT_SCOPES` is removed. | A scope without a description becomes unrepresentable. |
 | **K - Location** | API vocabulary in `app/api/v1/common/`; the HTTP-agnostic error taxonomy in `app/core/errors.py`. | The auth services in `app/services/auth` raise domain errors too; `app/core/auth` must not import from `app/services`. |
-| **L - Pre-launch window** | Contract *renames* are free as of 2026-09 (nothing is live) and are done in this arc; *semantics* (paths, status codes, parameter names) do not change. | Renames only get more expensive; semantic changes have no upside here. |
+| **L - Pre-launch window (closed)** | The September 2026 renames kept paths, status codes and parameter names stable. Later changes follow the [release policy](release-flow.md#api-compatibility). | Generated clients depend on operation IDs and schema names too. |
 
 ## Verified framework behavior
 
@@ -315,7 +316,7 @@ the CRM one (CRM owns parties).
       [`test_error_taxonomy.py`](../../tests/api/test_error_taxonomy.py) passes with a single `party_not_found`.
 
 **P1-2 - Bot lists adopt the vocabulary.** `JobPage` and `OperationPage` are deleted in favor of
-`Page[JobListItem]` / `Page[...]` (the schema rename is free pre-launch, decision L); the list endpoints move to
+`Page[JobListItem]` / `Page[...]` (a pre-launch rename under decision L). The list endpoints move to
 `PageParams` subclasses with unchanged parameter names (`status` stays an alias). Behavior change to flag in the
 PR: unknown query parameters become 422.
 - [x] Done. `status` needs no alias any more: inside a params model the field can simply be named `status` (the
@@ -369,12 +370,11 @@ keeps a local 400 mapping (non-goal: changing status codes).
 
 ## Consumer impact
 
-**Nothing is live (2026-09), so no change in this spec breaks a deployed consumer.** knotum Bot's source builds on
-the generated `knotum-api-client` (`just generate-python-client`, `openapi-python-client`). It branches on status
-codes only and never parses error bodies, so P0-2 to P0-5 need no knotum Bot change. P0-1 renames the generated
-names it imports; knotum Bot updates them when it picks up the regenerated client:
+**September 2026 rollout.** No consumer was deployed at the time. knotum Bot used the generated
+`knotum-api-client` (`just generate-python-client`, `openapi-python-client`). It checked status codes and
+ignored error bodies, so P0-2 to P0-5 needed no knotum Bot change. P0-1 affected all five names it imported.
 
-| Today | After P0-1 |
+| Before P0-1 | After P0-1 |
 |---|---|
 | `create_token_api_v1_auth_token_post` | `auth_create_token` |
 | `upsert_discord_user_endpoint_api_v1_bot_users_discord_id_put` | `bot_upsert_discord_user` |
@@ -382,8 +382,8 @@ names it imports; knotum Bot updates them when it picks up the regenerated clien
 | `liveness_check_health_live_get` | `system_liveness_check` |
 | model `BodyCreateTokenApiV1AuthTokenPost` | derived from `Body_auth_create_token` |
 
-These five are all the generated names knotum Bot imports today. The cost grows with every feature it adds and
-jumps once either side is live, which is why the rename happens first.
+From `v1.0.0`, changing a published operation ID or schema name requires a major release. Coordinate operation
+and field renames with knotum Site in the [same release window](release-flow.md#api-compatibility).
 
 ## Success metrics
 
@@ -398,8 +398,7 @@ jumps once either side is live, which is why the rename happens first.
 
 - **422:** keep the status for domain validation, unify the body (ADR 0006) - *not* a move to 400. knotum Bot reads
   status codes, not bodies, so this is the variant without consumer impact.
-- **Operation IDs now, not later** - nothing is live, knotum Bot imports only five generated names; both facts
-  have an expiry date.
+- **Operation IDs** were settled before launch, when knotum Bot imported only five generated names.
 - **`code` is auto-derived** from the class name, overridable explicitly; examples in `openapi.json` make renames
   visible in review.
 - **`Page[T]` directly everywhere**, including the bot lists (P1-2). Named subclasses such as
