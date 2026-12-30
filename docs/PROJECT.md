@@ -49,6 +49,7 @@ This is the target picture. Parts of today's code still look different - see
 | Permissions: which client and which person may do what                                          | Their own picture of the data - for the bot: servers, channels, categories, workspaces, command setups, Discord roles |
 | Domain rules and actions that mean something for the business                                   | Rules that only concern their own medium                                                                              |
 | Lessons and billing: what took place, what it costs, who pays, invoices and their payment state, prepaid credit | The screens for it: knotum Site's admin app is UI and backend-for-frontend, with no billing data of its own           |
+| Planned [WhatsApp inbox](specs/whatsapp-inbox.md): retained conversations, source links, reply status, deadlines and coverage | The inbox views, selection and local reading position in the portal |
 | The calls to third-party systems its domain rules need (sevDesk, Microsoft 365)                 | No call to those systems, and no way through the knotum API to reach them                                                 |
 
 The test for a rule: **would the other frontend need the same rule?** Then it belongs in the knotum API.
