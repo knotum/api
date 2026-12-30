@@ -144,6 +144,11 @@
 > were kept. No decision, requirement or money rule of the import changed.
 > **Amended 2026-12-27:** the maintainer confirmed SP-CAL2's last criterion, and decided that ADR 0012 keeps its text:
 > the note above says how its condition is met.
+> **Amended 2026-12-30** (the maintainer chose links in the database, managed in the admin portal; knotum/api#511): a
+> subject's sevDesk part is a link in `billing.subject_part`, kept per sevDesk account, and `SEVDESK__PART_IDS` is no
+> longer read (PD4, [ADR 0014](../decisions/0014-subject-parts-are-data.md),
+> [Subjects and their parts](#subjects-and-their-parts), the new slice SF5-7). Where an earlier slice names the
+> setting, it describes what that slice built.
 > Builds on the [project sketch](../PROJECT.md), [ADR 0010](../decisions/0010-outbound-integrations.md) (outbound
 > integrations), [ADR 0011](../decisions/0011-integration-jobs-and-graph-notifications.md) (integration jobs),
 > [ADR 0007](../decisions/0007-crm-system-of-record.md) (the CRM is the system of record),
@@ -301,7 +306,7 @@ The maintainer made every row below a decision at the freeze of SP-SD (2026-11).
 | Topic | Decision | Rationale |
 |---|---|---|
 | **PD2 - Preview and create** | The preview is pure and stores nothing. It returns the planned invoice and a fingerprint; creating takes the same selection and that fingerprint, rebuilds, and refuses if they differ. | "Frozen at the preview" without a second write path: the maintainer gets exactly what was shown, or a fresh preview. |
-| **PD4 - Subject and part** | A lesson's subject is the label from the calendar title (`Mathe`). Configuration maps labels to sevDesk part ids (`SEVDESK__PART_IDS`); a label without a part blocks the preview. No foreign key to `core.subject`. The preview reads the part's name from sevDesk and freezes it in the fingerprint and on the charge (`part_name`); the draft sends it as the position's `name`, because sevDesk shows none otherwise (Q5). | Parts are account data and so configuration (ADR 0010); `core.subject` and its closed error catalog stay untouched. |
+| **PD4 - Subject and part** | A lesson's subject is the label from the calendar title (`Mathe`). The label names the CRM subject with exactly that title, and the subject's link in `billing.subject_part` names the part, per sevDesk account; a label without a linked subject blocks the preview. A lesson keeps its label and gets no foreign key to `core.subject`. _Amended 2026-12-30 ([ADR 0014](../decisions/0014-subject-parts-are-data.md)): was "Configuration maps labels to sevDesk part ids (`SEVDESK__PART_IDS`)"._ The preview reads the part's name from sevDesk and freezes it in the fingerprint and on the charge (`part_name`); the draft sends it as the position's `name`, because sevDesk shows none otherwise (Q5). | Subjects change with the work, so a new one must not need a deployment; a part belongs to one account, so its link names the account. `core.subject` and its closed error catalog stay untouched. |
 | **PD5 - Payers billed by hand** | A payer is marked in `billing.manual_payer`. Their lessons show as "bill manually" and never reach a draft. A payer with an open credit account cannot be marked, and a marked one gets no account ([Credit accounts](#credit-accounts); _decided 2026-12-21_). | Decision V needs a marker, and "company" is not one: companies also get normal invoices. |
 | **PD7 - Refresh only reads** | A refresh updates status, number, sums and the drift flag. It never voids a charge - not on a 404 either. Voiding is an explicit action, `mark-cancelled` or `discard`, and each first reads from sevDesk that the invoice is cancelled or gone. | A read error never changes money (decision Q), and one click must not undo a charge sevDesk still holds. |
 | **PD8 - Billing scopes need a password** | `billing:read` and `billing:write` do not join `VOUCHED_SCOPES`. | A token the bot vouched for should not move money ([ADR 0009](../decisions/0009-bot-owns-its-discord-workflows.md), point 6). |
@@ -580,13 +585,19 @@ counts JSONB NULL                                        -- the last successful 
 -- billing.topup_position  (SFP-2a) - a top-up's positions as sent; a top-up has no lesson_charge
 invoice_id UUID NOT NULL REFERENCES billing.invoice(id) ON DELETE RESTRICT
 student_party_id UUID NOT NULL                           -- the child
-subject TEXT NOT NULL                                    -- a label of SEVDESK__PART_IDS (GET /subjects), as
+subject TEXT NOT NULL                                    -- a label of GET /subjects, as
                                                          --   requested; the next proposal reads it (2026-12-10)
 part_name TEXT NOT NULL                                  -- the position's name as sent (PD4)
 minutes INTEGER NOT NULL CHECK (minutes > 0 AND minutes % 15 = 0)  -- N x 60; quarter hours for a remainder (M6)
 rate_cents_per_hour INTEGER NOT NULL CHECK (rate_cents_per_hour >= 0 AND rate_cents_per_hour % 4 = 0)  -- rule G
 amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0)  -- the one formula; sent as quantity minutes / 60
 description TEXT NOT NULL                                -- TOPUP_POSITION_DESCRIPTION as sent
+
+-- billing.subject_part  (SF5-7) - a CRM subject's sevDesk part in one sevDesk account (PD4, ADR 0014); no id column
+sevdesk_account_id BIGINT NOT NULL CHECK (sevdesk_account_id >= 0)  -- the SevClient id; 0 is the fake's
+subject_id INTEGER NOT NULL REFERENCES core.subject(id) ON DELETE CASCADE
+part_id BIGINT NOT NULL CHECK (part_id > 0)
+PRIMARY KEY (sevdesk_account_id, subject_id)
 ```
 
 No table stores a balance, a "billed" flag or a link from a lesson to its invoice: all three are derived from
@@ -1066,8 +1077,54 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   at the request's time (decision AO). The amount shown in mockup A4 and in A2's "edit lesson" popover is this answer
   and is never sent back: an own rate (PD3) is the only override, set as a rate, never as an amount - PD3 rejected an
   own total per lesson.
-- **Subjects.** `GET /subjects` lists the subject labels that have a sevDesk part (`SEVDESK__PART_IDS`), so a lesson
-  added by hand never meets `subject_without_part`; it reads configuration only.
+- **Subjects.** `GET /subjects` lists the subject labels that have a sevDesk part, so a lesson added by hand never
+  meets `subject_without_part`: the titles of the linked subjects
+  ([Subjects and their parts](#subjects-and-their-parts)). It calls no sevDesk.
+
+## Subjects and their parts
+
+_Added 2026-12-30 (PD4, [ADR 0014](../decisions/0014-subject-parts-are-data.md), SF5-7)._
+
+The CRM holds the subjects, billing the link from a subject to its part, sevDesk the part and its name.
+
+- **From a label to a part.** `linked_parts(session, account_id)` in `app/services/billing/subject_parts.py` is the one
+  place a label gets its part: it answers each linked subject's title with its part, for one sevDesk account. A
+  lesson's or a top-up position's label takes the part of the title it equals exactly, case included, as the setting
+  compared it. Titles are unique ignoring case (`uq_subject_title_lower`), so one label never has two parts. Any other
+  label is `subject_without_part`: nothing trims, guesses or falls back.
+- **Aliases** are RG-20's ([`registration.md`](registration.md#subject-aliases)). Billing reads titles only until RG-20
+  is built; whether a label may then match by alias is decided with that slice, and `linked_parts` is where it lands.
+- **The account.** `sevdesk_account_id(settings)` in `sevdesk.py` answers `SEVDESK__EXPECTED_ACCOUNT_ID`, or
+  `FAKE_ACCOUNT_ID` (0, which no real account has) in `SEVDESK__MODE=fake`. Without an expected account no subject is
+  linked. A write stores the account the identity check just confirmed, not the setting.
+- **When it is read.** The preview, the create and the payer blocks read the links in their own transaction. The create
+  repeats its preview, whose fingerprint covers the part's id and name, so a link changed after the preview is
+  `preview_outdated`.
+- **`GET /subject-parts`** pages every CRM subject by title, each with its `part_id` or `null`: the unlinked ones are
+  listed, not left out. It calls no sevDesk, so it carries no part name.
+- **`GET /sevdesk-parts`** pages the account's parts - id and name, by name - read from sevDesk at the request.
+- **`PUT /subject-parts/{subject_id}`** takes `part_id` and `expected_part_id`, the part the caller saw linked (`null`
+  for none). It reads the account's parts first: a part sevDesk does not list is `sevdesk_part_unknown`. A link that is
+  not the expected one by then is `subject_part_changed`; storing the part that is linked already changes nothing and is
+  no conflict, so a retry is harmless. It works in `dry_run`: it writes nothing to sevDesk.
+- **`DELETE /subject-parts/{subject_id}`** removes the link in the configured account, idempotently. It can only stop a
+  subject from being billed, so it takes no expectation. Without an expected account it is `sevdesk_refused`.
+- **What a change of the CRM does.** Billing follows the title. A renamed subject no longer matches the lessons with the
+  old label: they are blocked until their subject is corrected. A deleted subject loses its links. Neither touches a
+  charge or an invoice.
+
+**The transition** is the maintainer's, once, after the release that carries SF5-7 is deployed:
+
+1. Keep `SEVDESK__PART_IDS` set. The new release ignores it, and the previous one needs it if it has to come back.
+2. Write the setting's value, `{"<label>": <part id>, ...}`, into a file outside every repository.
+3. `just billing-link-subjects <file>` checks it and changes nothing: every label must be a CRM subject's exact title,
+   every part must be listed by the confirmed account, and no subject may be linked to another part. One problem
+   refuses the whole file. A label without a subject is first added to the CRM.
+4. `just billing-link-subjects <file> --apply` stores the links in one transaction. A second run changes nothing.
+5. Remove the setting once the invoices of the new release look right.
+
+Until step 4 every preview is blocked by `subject_without_part`. The command prints counts, reasons and the file's
+labels, never a part's name or an account id, and it refuses to run in an agent session.
 
 ## Pricing, charges and invoices
 
@@ -1148,8 +1205,8 @@ _Added 2026-12-09 (roadmap deviation 1, decisions C, AB, AL and AN)._
   of the real one. SF1 builds `IntegrationMode` with `dry_run` and `live`; `fake` is SF5-4's addition, with the
   one place the client is injected. The mode is refused together with `SEVDESK__ACCOUNT=live`. The process that runs
   the API sets it: the checks of the admin screens and the test of the command-line stage. `just seed-demo` runs in a
-  process of its own and does not set it; it links its payers to the fake's contacts, and without
-  `SEVDESK__PART_IDS` the mode takes the fake's parts.
+  process of its own and does not set it; it links its payers to the fake's contacts and, from SF5-7, its subjects
+  to the fake's parts in the fake's account.
 - **A missing token selects nothing.** Without a token and without `fake`, every sevDesk call is
   `sevdesk_refused`. A production that lost its token refuses; it never stores an invoice with a fake id.
 
@@ -1864,6 +1921,9 @@ Target shape, under `/api/v1/billing`, tag `billing`. R is `billing:read`, W is 
 | `GET /billable-payers`, `GET /billable-payers/summary` | R, R | SF5-6 | Open lessons as one block per payer and route, and the numbers above them ([Open lessons per payer](#open-lessons-per-payer)). |
 | `PUT`, `DELETE /parties/{party_id}/deferral` | W | SF5-6 | Defers a payer's block until a day, or releases it (decision AB). |
 | `GET /subjects` | R | SF5-5 | The subject labels that have a sevDesk part. |
+| `GET /subject-parts` | R | SF5-7 | `Page` of every CRM subject with its linked part or `null` ([Subjects and their parts](#subjects-and-their-parts)). |
+| `PUT`, `DELETE /subject-parts/{subject_id}` | W | SF5-7 | Links the subject to a part the account lists, or unlinks it. |
+| `GET /sevdesk-parts` | R | SF5-7 | `Page` of the account's parts, id and name; reads sevDesk, stores nothing (ADR 0014). |
 | `POST /invoices/preview` | R | SF5-4 | The planned invoice for lesson ids of one payer; stores nothing. |
 | `POST /invoices` | W | SF6-1 | Creates the draft from a selection and its fingerprint: `201` with the invoice, or `200` with a `PlannedDraft` in `dry_run` (PD10). |
 | `GET /invoices`, `GET /invoices/{invoice_id}` | R | SF6-1 | Invoices with state, number, sums and drift; from SF6-3 with the payment state, from SF6-4 with filters, names, positions and history ([The invoice list](#the-invoice-list)). |
@@ -1904,8 +1964,8 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 | Category | Classes |
 |---|---|
 | `NotFoundError` (404) | `LessonNotFoundError`, `RateNotFoundError`, `CalendarEventNotFoundError`, `CalendarAliasNotFoundError`, `InvoiceNotFoundError`, `PrepaidAccountNotFoundError`, `PrepaidEntryNotFoundError`, `InvoiceNotPayableError` |
-| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PayerBilledByHandError` (SFP-1a), `InvoiceReconcileTooEarlyError` (SF6-2), `PrepaidAccountAlreadyOpenError`, `PrepaidAccountChargedAheadError` (SFP-1c), `PrepaidAccountClosedError` (SFP-1b), `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidAccountTopupOutstandingError` (SFP-2b), `PrepaidEntryAlreadyVoidedError` |
-| `DomainValidationError` (422) | `DeferralNotAfterTodayError` (SF5-6), `SevdeskInvoiceNotRecordableError` (SF6-9, M19), `UnknownStudentError`, `RateNotQuarterHourError`, `LessonNotBillableError`, `LessonNotStartedError` (SF2-8), `CalendarEventNotAssignableError`, `MixedPayersError`, `InvoiceBlockedError`, `PrepaidEntryNotVoidableError`, `TopupAmountOutOfRangeError` |
+| `ConflictError` (409) | `InvoiceSendingOffError` (SF6-8), `NoInvoiceRecipientError` (SF6-8), `LessonAlreadyExistsError`, `LessonChargedError`, `CalendarAliasAlreadyExistsError`, `CalendarEventAlreadyAssignedError`, `SevdeskContactAlreadyLinkedError`, `PreviewOutdatedError`, `InvoiceStateError`, `PayerBilledByHandError` (SFP-1a), `InvoiceReconcileTooEarlyError` (SF6-2), `PrepaidAccountAlreadyOpenError`, `PrepaidAccountChargedAheadError` (SFP-1c), `PrepaidAccountClosedError` (SFP-1b), `PrepaidAccountNotSettledError`, `PrepaidAccountStartsBeforeLastCloseError`, `PrepaidAccountTopupOutstandingError` (SFP-2b), `PrepaidEntryAlreadyVoidedError`, `SubjectPartChangedError` (SF5-7) |
+| `DomainValidationError` (422) | `DeferralNotAfterTodayError` (SF5-6), `SevdeskInvoiceNotRecordableError` (SF6-9, M19), `UnknownStudentError`, `RateNotQuarterHourError`, `LessonNotBillableError`, `LessonNotStartedError` (SF2-8), `CalendarEventNotAssignableError`, `MixedPayersError`, `InvoiceBlockedError`, `PrepaidEntryNotVoidableError`, `TopupAmountOutOfRangeError`, `SevdeskPartUnknownError` (SF5-7) |
 | `UpstreamError` (502; PD6) | `SevdeskUnavailableError`, `SevdeskRefusedError`, `CalendarUnavailableError` |
 
 - A preview never raises for a blocker: it lists them. `InvoiceBlockedError` answers a create whose preview has
@@ -1940,6 +2000,9 @@ Closed. The classes live in `app/services/billing/errors.py`; the `code` is deri
 - `TopupAmountOutOfRangeError` answers a top-up whose total is below 1 cent (there is no upper bound, M28), or
   whose positions leave the whole hour outside a remainder top-up (M6); `accept-sevdesk-amount` on an invoice that
   is no issued top-up is `InvoiceStateError`. _Amended 2026-12-10._
+- `SubjectPartChangedError` answers a link whose subject meanwhile has another part than the request expected, or
+  none; `SevdeskPartUnknownError` a part the account does not list. A subject that does not exist is the CRM's
+  `SubjectNotFoundError`. _Added 2026-12-30 (SF5-7)._
 - `SevdeskInvoiceNotRecordableError` answers a record of an invoice written by hand (`POST /invoices/manual`) whose
   sevDesk number is not exactly one invoice of type `RE` of the payer's linked contact with status 200, 750, or
   1000 with `paidAmount` above 0, whose sevDesk id an invoice row already holds (`sevdesk_invoice_id`), also when
@@ -1967,7 +2030,6 @@ repository.
 | `SEVDESK__EXPECTED_ACCOUNT_ID` | SF1-2 | The identity the account must report before any other call. |
 | `SEVDESK__CONTACT_PERSON_ID` | SF1-2 | The contact person on invoices. |
 | `SEVDESK__HOUR_UNIT_ID` | SF1-2 | The unit `Std`. |
-| `SEVDESK__PART_IDS` | SF5-4 | Subject label to sevDesk part id (PD4). |
 | `SEVDESK__CUSTOMER_CATEGORY_ID` | RG-9 of [`registration.md`](registration.md) | The category id of a new contact; account data; empty means unset; checked by `just sevdesk-doctor`. |
 | `GRAPH__MODE` | SF4-1 | As for sevDesk. Billing's import only reads, so both values behave alike for it; from SF2-7 the `Abgesagt` write leaves only in `live`. The Graph client's writes are the calendar categories arc's (`set_categories` and the subscription calls), SF2-7's, and the lesson-calendar event writes of `calendar-week.md` (CW-3) and `calendar-series.md` (CS-2). _Amended 2026-12-04 by the calendar-categories arc: the calendar client now writes - an event's categories, a subscription, the category list - and in `dry_run` only plans those writes; billing's reads behave alike in both modes._ _Amended 2026-12-09: said "The calendar client has no write - its token request is declared a read"._ |
 | `GRAPH__TENANT_ID`, `GRAPH__CLIENT_ID` | SF4-1 | The Entra app `knotum-api`. |
@@ -1977,6 +2039,8 @@ repository.
 | `BILLING__SEND_INVOICES` | SF6-8 | `false` (default) or `true`: whether `POST /invoices/{invoice_id}/send` may send (decision B). The maintainer turns it on after the trial phase. |
 | `BILLING__PAYPAL_BLOCKED_CUSTOMER_NUMBERS` | SF-PAY | The sevDesk customer numbers that may not pay by PayPal, comma-separated; default empty, about five entries. Read only by the payment-request lookup and never logged. |
 
+- `SEVDESK__PART_IDS` (SF5-4) is gone with SF5-7: the links are data (PD4). A variable left over in a deployment is
+  ignored. _Amended 2026-12-30._
 - `SEVDESK__PAYMENT_METHOD_FIELD_SETTING_ID` (SF1-2) is gone with decision K; SF1-4 removes it from the code and
   `.env.example`. _Amended 2026-11-25._
 - Production reads the real sevDesk account before knotum Site releases its payment page: `SEVDESK__ACCOUNT=live`
@@ -3411,6 +3475,38 @@ with the maintainer's approval, for knotum Site's assign form (its screen L10, k
   - [x] Mutation probe: with `until` compared by `<=`, a named test fails
         (`test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_lets_it_go_on_that_day[until]`).
 
+**SF5-7 - Subjects linked to their parts in the database.** _Needs SF5-6 and SFP-2a. knotum/api#511._
+
+- _Technique:_ [Subjects and their parts](#subjects-and-their-parts). `SubjectPart` in
+  `app/core/db/models/billing/subject_part.py` and one revision creating `billing.subject_part`, without data;
+  `app/services/billing/subject_parts.py` with `linked_parts`, `list_subject_parts`, `list_sevdesk_parts`,
+  `link_subject` and `unlink_subject`; `sevdesk_account_id` in `sevdesk.py` and `account_id` on `SevdeskApi`;
+  `app/api/v1/billing/subject_parts.py`; `app/cli/link_subjects.py` with `just billing-link-subjects`. `part_ids`
+  gives way to the account id in `preview.py`, `invoice_create.py`, `topups.py` and `blocks.py`. `SEVDESK__PART_IDS`,
+  `part_ids` and `FAKE_PART_IDS` go; `just seed-demo` writes the demo subjects and their links.
+- _Contract:_ compatible with v1.0.0: `GET /subjects` keeps its shape and meaning, no response enum gains a value, and
+  the new error codes are on new routes only.
+- _Tests that change:_ those that override `get_part_ids` or pass `part_ids` link subjects instead
+  (`test_billing_invoice_preview_api.py`, `test_billing_invoice_create.py`, `test_billing_topups.py`,
+  `test_billing_payer_blocks.py`); `test_billing_subjects_api.py` moves to the database tests, as the route now reads
+  it; `test_sevdesk_settings.py` loses the setting's row; the registries of the route tests gain the four routes. No
+  scenario, golden or recorded file changes.
+- _Tests:_ BIL-54.
+- _Acceptance criteria:_
+  - [ ] A subject created in the CRM is listed as unlinked at once; linked, it is in `GET /subjects` and previews
+        without a restart.
+  - [ ] An unlinked subject, another spelling of a title and a link of another account each block the preview with
+        `subject_without_part`, and sevDesk's parts are not read.
+  - [ ] A part the account does not list, a refused or failed read and an outdated expectation store nothing; of two
+        writers with the same expectation one gets `subject_part_changed`.
+  - [ ] A link changed between preview and create is `preview_outdated`, with nothing stored or sent. A stored charge and
+        its invoice stay as they are.
+  - [ ] `billing:read` alone cannot link or unlink.
+  - [ ] The command changes nothing without `--apply` or with one problem in the file, and a second `--apply` changes
+        nothing.
+  - [ ] Mutation probes: without the account in `linked_parts`, without the check of the part list, without the
+        comparison with `expected_part_id`, and with a comparison ignoring case, a named test fails each time.
+
 **SF6-3 - Payment state.** _Needs SF6-2 and SF-PAY (the invoice's type and `paidAmount` on `Invoice`)._
 
 - _Technique:_ `Invoice` in `app/integrations/sevdesk/models.py` gains `time_to_pay` (the string `"14"` or `null`),
@@ -3713,6 +3809,7 @@ marks a row that costs money, rights or data when it is wrong: its tests get a m
 | BIL-51 $ | An action on a stored invoice voids only on proof read from sevDesk, and a read that fails or is incomplete changes nothing: reconcile reads the frozen contact's whole list, binds exactly one draft whose gross sum, net sum and positions - quantity, price, description - equal the charges, fails the invoice only when the list holds no candidate, and refuses a `pending` row while its create's sevDesk calls may still run and an `unknown` row for 15 minutes from its insert; refresh never changes a charge and sets `drift` exactly when the gross sum, the net sum or the positions differ, naming which; discard voids a draft only after sevDesk's `404`; mark-cancelled voids an issued invoice only on one `SR` that names it and negates its gross sum exactly; no other action changes an issued invoice's charges or snapshot. | DB | SF6-2 |
 | BIL-52 $ | A top-up's preview refuses quarter hours unless its total pays the account's minus exactly, a total below 1 cent (`topup_amount_out_of_range`), a child the account's payer does not pay for now - another payer's, one with a second payer, a person without the student role (`mixed_payers`) - and a closed account (`prepaid_account_closed`), all before sevDesk is read; it reports a payer without a sevDesk contact and a subject without a part as blockers, with no invoice and no sevDesk read; without positions it proposes the composition of the last top-up that sevDesk may hold - not a failed one - and that is in whole hours, no remainder top-up, at today's rates, and none without one. | DB | SFP-2a |
 | BIL-53 $ | A person's write leaves a lesson `held` only from 30 minutes before its start - exactly 30 minutes included - on create, tick and move alike; one that starts later is `lesson_not_started` and stores and charges nothing; a cancellation is never refused for its time; the list's and the quote's `holdable` answer the same rule. | DB | SF2-8 |
+| BIL-54 $ | A label is billed only to the part its CRM subject, by exact title, is linked to in the expected sevDesk account: another account's link, another spelling and an unlinked subject are `subject_without_part`, never another part. A link is stored only for a part the confirmed account lists, and only over the part the caller saw; a link changed after the preview makes the create `preview_outdated`; no link change moves a charge or an invoice. The transition command writes nothing without `--apply`, and nothing at all when one label has a problem. | DB | SF5-7 |
 
 - **BIL-9 changes with SF4-5:** an untouched planned lesson follows a vanished appointment only before it starts.
 - **BIL-20 changes with SF6-8:** the client's writes are `saveInvoice` and the one send call; nothing cancels,
@@ -3882,6 +3979,7 @@ No slice waits for a merge: dependent PRs form a stack ([`AGENTS.md`](../../AGEN
 | **SF2-7** | SF2-5, SF4-4 | _Added 2026-12-09._ Its write leaves in `live`; Q29 and Q30 are answered (2026-12-26), and M27's ADR 0012 is accepted (2026-12-21). |
 | **SP-CAL2** | SF4-1 | _Added 2026-12-09._ Extends calendar-categories' SP-2 step; can be written at once, ideally before the maintainer runs SP-2, so one run answers both; the maintainer runs it before the release of SF2-7's write. _Replaced 2026-12-26 by the calendar test rounds; open is the look at the first real mark._ |
 | **SF5-5**, **SF5-6** | SF5-4 and SF2-4; each the one before | _Added 2026-12-09._ |
+| **SF5-7** | SF5-6, SFP-2a | _Added 2026-12-30._ knotum Site's subject management follows the release that carries it; the maintainer runs the [transition](#subjects-and-their-parts) right after that release is deployed. |
 | **SF6-3**, **SF6-4** | SF6-2 and SF-PAY; SF6-4 also SF6-3 and SF5-5 | _Added 2026-12-09._ |
 | **SF6-5** | SF6-3, SF4-4 | _Added 2026-12-09._ M17 is approved (2026-12-13), with one run a day; its ADR 0013 is accepted (2026-12-21). M23 is approved (2026-12-13): whichever of SF6-5 and SFP-2b lands second proves the job's credit at issue (BIL-33). |
 | **SF1-5**, **SP-SD2** | SF1-4; SP-SD2 also SF1-5 | _Added 2026-12-09._ The maintainer creates the new trial only when SF1-5 is merged. |
