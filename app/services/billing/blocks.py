@@ -8,10 +8,10 @@ sevDesk read (``preview.lesson_findings``), so neither rule exists twice. A defe
 groups and never blocks: the preview and the create never read it.
 
 Reads only, at a fixed number of statements whatever the number of blocks: the open lessons, their reads, the
-students' payers now, the payers' sevDesk links and deferrals, and the students' next planned lessons. Every block
-is built before a page is cut, since a block's state needs all of its lessons. A ``prepaid`` block names the open
-account it is settled to (``prepaid_account_id``): the one whose window routed its lessons, as their reads carry it
-(``routed_account_id``), so the route and the account come from the same marks.
+students' payers now, the payers' sevDesk links and deferrals, the subjects' linked parts, and the students' next
+planned lessons. Every block is built before a page is cut, since a block's state needs all of its lessons. A
+``prepaid`` block names the open account it is settled to (``prepaid_account_id``): the one whose window routed its
+lessons, as their reads carry it (``routed_account_id``), so the route and the account come from the same marks.
 """
 
 import enum
@@ -31,6 +31,7 @@ from .invoices import is_open
 from .lessons import LessonRead, lesson_filters, lesson_reads
 from .payers import LessonRoute, linked_payers
 from .preview import Finding, PreviewBlocker, PreviewWarning, findings, lesson_findings
+from .subject_parts import linked_parts
 
 
 class BlockState(enum.StrEnum):
@@ -103,21 +104,25 @@ async def list_payer_blocks(
     offset: int,
     now: datetime,
     default_cents_per_hour: int,
-    part_ids: Mapping[str, int],
+    sevdesk_account_id: int | None,
     state: BlockState | None = None,
 ) -> tuple[list[PayerBlock], int]:
     """Return one page of the blocks at ``now`` - only those in ``state``, if given - plus their number."""
-    blocks = await payer_blocks(session, now=now, default_cents_per_hour=default_cents_per_hour, part_ids=part_ids)
+    blocks = await payer_blocks(
+        session, now=now, default_cents_per_hour=default_cents_per_hour, sevdesk_account_id=sevdesk_account_id
+    )
     if state is not None:
         blocks = [block for block in blocks if block.state is state]
     return blocks[offset : offset + limit], len(blocks)
 
 
 async def block_summary(
-    session: AsyncSession, *, now: datetime, default_cents_per_hour: int, part_ids: Mapping[str, int]
+    session: AsyncSession, *, now: datetime, default_cents_per_hour: int, sevdesk_account_id: int | None
 ) -> BlockSummary:
     """Sum up the blocks at ``now`` by state, and count the lessons not confirmed yet."""
-    blocks = await payer_blocks(session, now=now, default_cents_per_hour=default_cents_per_hour, part_ids=part_ids)
+    blocks = await payer_blocks(
+        session, now=now, default_cents_per_hour=default_cents_per_hour, sevdesk_account_id=sevdesk_account_id
+    )
     unconfirmed = await session.scalar(
         select(func.count()).select_from(Lesson).where(*lesson_filters(ended=True, confirmed=False, now=now))
     )
@@ -134,10 +139,10 @@ async def block_summary(
 
 
 async def payer_blocks(
-    session: AsyncSession, *, now: datetime, default_cents_per_hour: int, part_ids: Mapping[str, int]
+    session: AsyncSession, *, now: datetime, default_cents_per_hour: int, sevdesk_account_id: int | None
 ) -> list[PayerBlock]:
-    """Every block of the lessons open at ``now``, ordered by its oldest lesson. ``part_ids`` is
-    ``SEVDESK__PART_IDS``, read from the configuration: ``subject_without_part`` needs no sevDesk read."""
+    """Every block of the lessons open at ``now``, ordered by its oldest lesson. ``sevdesk_account_id``
+    is the account whose subject links count: ``subject_without_part`` needs no sevDesk read."""
     lessons = list(await session.scalars(select(Lesson).where(is_open(now)).order_by(Lesson.starts_at, Lesson.id)))
     reads = await lesson_reads(session, lessons, default_cents_per_hour=default_cents_per_hour)
     students = {lesson.student_party_id for lesson in lessons}
@@ -147,7 +152,7 @@ async def payer_blocks(
         linked=await linked_payers(session, payer_ids),
         deferrals=await _deferrals(session, payer_ids),
         next_starts=await _next_starts(session, students, now),
-        part_ids=part_ids,
+        part_ids=await linked_parts(session, sevdesk_account_id),
         today=berlin_day(now),
     )
 

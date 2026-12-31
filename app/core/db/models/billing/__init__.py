@@ -8,6 +8,7 @@ from .payer_deferral import PayerDeferral
 from .prepaid_account import PrepaidAccount
 from .prepaid_entry import PrepaidEntry, PrepaidEntryKind
 from .rate import Rate
+from .subject_part import SubjectPart
 from .sync_state import SyncFailure, SyncSource, SyncState
 from .topup_position import TopupPosition
 
@@ -30,6 +31,7 @@ __all__ = [
     "PrepaidEntryKind",
     "Rate",
     "RateSource",
+    "SubjectPart",
     "SyncFailure",
     "SyncSource",
     "SyncState",

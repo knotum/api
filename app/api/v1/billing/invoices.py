@@ -32,8 +32,8 @@ from .params import (
     BillingWriter,
     InvoiceId,
     InvoiceListQuery,
-    PartIds,
     Sevdesk,
+    SevdeskAccountId,
 )
 from .schemas import (
     InvoiceCreateRequest,
@@ -84,7 +84,7 @@ async def preview_invoice(
     request: InvoicePreviewRequest,
     session: DBSession,
     sevdesk: Sevdesk,
-    part_ids: PartIds,
+    account: SevdeskAccountId,
     settings: BillingConfig,
 ) -> InvoicePreviewResponse:
     """Preview the invoice for lessons of one payer: the positions with their frozen rates, the texts, the dates, the
@@ -92,14 +92,14 @@ async def preview_invoice(
 
     Only a selection without a blocker reads sevDesk, for the parts' names. Lessons of more than one stored payer are
     `mixed_payers`; an id without a lesson `lesson_not_found`. A sevDesk read that fails, or answers what the preview
-    cannot use - a configured part sevDesk does not list - is `sevdesk_unavailable`; a configuration that is refused
+    cannot use - a linked part sevDesk does not list - is `sevdesk_unavailable`; a configuration that is refused
     - no token, the account not confirmed - is `sevdesk_refused`.
     """
     preview = await preview_service.preview_invoice(
         session,
         sevdesk,
         request.lesson_ids,
-        part_ids=part_ids,
+        sevdesk_account_id=account,
         default_cents_per_hour=settings.default_rate_cents_per_hour,
         now=datetime.now(UTC),
     )
@@ -136,7 +136,6 @@ async def create_invoice(
     response: Response,
     database: BillingDatabase,
     sevdesk: Sevdesk,
-    part_ids: PartIds,
     settings: BillingConfig,
     principal: BillingWriter,
 ) -> InvoiceResponse | PlannedDraftResponse:
@@ -160,7 +159,6 @@ async def create_invoice(
         sevdesk,
         request.lesson_ids,
         request.fingerprint,
-        part_ids=part_ids,
         default_cents_per_hour=settings.default_rate_cents_per_hour,
         principal_type=principal.principal_type,
         principal_id=str(principal.principal_id),

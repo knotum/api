@@ -179,6 +179,12 @@ seed-demo:
 billing-backfill *args:
     uv run python -m app.cli.billing_backfill "$@"
 
+# The maintainer's step from SEVDESK__PART_IDS to subject links, against the configured database and sevDesk account:
+# an agent never runs it. Check a JSON file of labels and part ids, and store it only with --apply: <file> [--apply]
+[positional-arguments]
+billing-link-subjects *args:
+    uv run python -m app.cli.link_subjects "$@"
+
 # --- sevDesk ---
 # These call sevDesk: only the maintainer runs them, never CI. The trial's settings come from its env file, outside
 # the repository (KNOTUM_API_SEVDESK_TRIAL_ENV overrides the path), and never mix with SEVDESK__ variables of the

@@ -24,7 +24,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import delete, func, select, update
 
-from app.api.v1.billing.params import get_billing_settings, get_part_ids, get_sevdesk
+from app.api.v1.billing.params import get_billing_settings, get_sevdesk, get_sevdesk_account_id
 from app.core.auth import AuthSettings, Scope, create_application_access_token
 from app.core.auth.dependencies import get_auth_settings
 from app.core.config import BillingSettings
@@ -43,6 +43,7 @@ from app.core.db.models import (
     PrepaidAccount,
     PrepaidEntry,
     Rate,
+    Subject,
     TopupPosition,
 )
 from app.core.logging import LogFormat, LoggingSettings, configure_logging
@@ -50,6 +51,7 @@ from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.errors import IntegrationRefusedError
 from app.integrations.sevdesk.client import SevdeskClient
 from app.integrations.sevdesk.config import SevdeskSettings
+from app.integrations.sevdesk.fake import FAKE_ACCOUNT_ID, FAKE_PARTS
 from app.integrations.sevdesk.invoices import InvoiceDraft, euros, hours
 from app.integrations.sevdesk.models import SavedInvoice
 from app.integrations.transport import DEFAULT_TIMEOUT_SECONDS
@@ -57,10 +59,11 @@ from app.main import app
 from app.services.billing import invoice_actions, invoices, lessons, payers, prepaid
 from app.services.billing.berlin import berlin_midnight
 from app.services.billing.errors import InvoiceStateError
-from app.services.billing.sevdesk import sevdesk_connect
+from app.services.billing.sevdesk import sevdesk_account_id, sevdesk_connect
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
 from tests.db.billing.charge_support import CHARGING
+from tests.db.billing.subject_support import link_parts
 from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, page, recorded, recorded_object
 
 pytestmark = pytest.mark.db
@@ -125,8 +128,11 @@ class Family:
 @pytest.fixture
 async def family(db: Database) -> AsyncIterator[Family]:
     """A committed payer linked to a sevDesk contact and a student with two held lessons of an hour at the default
-    rate (3000 cents); afterwards everything is removed, charges and invoices first."""
+    rate (3000 cents), their subject linked to its part in the trial and in the fake's account; afterwards everything
+    is removed, charges and invoices first."""
     async with db.session() as setup:
+        [subject_id] = await link_parts(setup, PART_IDS)
+        await link_parts(setup, {"Mathe": FAKE_PARTS[0].id}, account_id=FAKE_ACCOUNT_ID)
         student = await persons.create_person(
             setup,
             firstname="Student",
@@ -158,6 +164,7 @@ async def family(db: Database) -> AsyncIterator[Family]:
             await cleanup.execute(delete(Lesson).where(Lesson.student_party_id.in_(ids)))
             await cleanup.execute(delete(Rate).where(Rate.student_party_id.in_(ids)))
             await cleanup.execute(delete(Party).where(Party.id.in_(ids)))
+            await cleanup.execute(delete(Subject).where(Subject.id == subject_id))
 
 
 @pytest.fixture
@@ -185,7 +192,6 @@ async def api(db: Database, fake: FakeSevdesk) -> AsyncIterator[AsyncClient]:
     app.dependency_overrides[get_billing_settings] = lambda: BillingSettings(
         _env_file=None, default_rate_cents_per_hour=3000
     )
-    app.dependency_overrides[get_part_ids] = lambda: PART_IDS
     _use(fake, _settings())
     token = create_application_access_token(
         _AUTH,
@@ -205,6 +211,7 @@ async def api(db: Database, fake: FakeSevdesk) -> AsyncIterator[AsyncClient]:
 
 
 def _use(fake: FakeSevdesk, settings: SevdeskSettings) -> None:
+    app.dependency_overrides[get_sevdesk_account_id] = lambda: sevdesk_account_id(settings)
     app.dependency_overrides[get_sevdesk] = lambda: sevdesk_connect(settings, transport=fake.transport)
 
 
@@ -446,10 +453,24 @@ async def _blocked(api: AsyncClient, family: Family) -> str:
     return fingerprint
 
 
+async def _relinked(api: AsyncClient, family: Family) -> str:
+    """The subject linked to another part after the preview."""
+    fingerprint = (await api.post("/invoices/preview", json={"lesson_ids": family.lesson_ids})).json()["fingerprint"]
+    [subject] = (await api.get("/subject-parts")).json()["items"]
+    body = {"part_id": "58956697", "expected_part_id": subject["part_id"]}
+    response = await api.put(f"/subject-parts/{subject['subject_id']}", json=body)
+    assert response.status_code == 200, response.text
+    return fingerprint
+
+
 @pytest.mark.parametrize(
     ("change", "status", "code"),
-    [(_outdated, 409, "preview_outdated"), (_blocked, 422, "invoice_blocked")],
-    ids=["outdated", "blocked"],
+    [
+        (_outdated, 409, "preview_outdated"),
+        (_relinked, 409, "preview_outdated"),
+        (_blocked, 422, "invoice_blocked"),
+    ],
+    ids=["outdated", "relinked", "blocked"],
 )
 async def test_an_outdated_or_blocked_preview_stores_nothing_and_sends_nothing(
     api: AsyncClient,
@@ -563,8 +584,6 @@ async def test_a_create_that_could_not_send_its_draft_or_must_not_store_it_is_re
     """`sevdesk_refused`, no row and no request: a missing setting would leave a `failed` row on every click, and the
     fake's drafts exist only in memory - on a database not local its charges would bill real lessons."""
     _use(fake, settings)
-    if settings.mode is IntegrationMode.FAKE:
-        app.dependency_overrides[get_part_ids] = lambda: {"Mathe": 9001}
     fingerprint = (await api.post("/invoices/preview", json={"lesson_ids": family.lesson_ids})).json()["fingerprint"]
     remote = database() if database is not None else None
     if remote is not None:
@@ -586,7 +605,6 @@ async def test_the_fake_mode_creates_against_the_fake_client_and_sends_nothing(
 ):
     """`SEVDESK__MODE=fake`: the draft is saved and read back in-process; not one request reaches a transport."""
     _use(fake, SevdeskSettings(_env_file=None, mode=IntegrationMode.FAKE))
-    app.dependency_overrides[get_part_ids] = lambda: {"Mathe": 9001}
 
     created = (await _create(api, family.lesson_ids)).json()
 

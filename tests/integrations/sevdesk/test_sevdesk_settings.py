@@ -40,18 +40,19 @@ def test_the_app_settings_load_without_any_sevdesk_variable(clean_env):
     assert sevdesk.token is None and sevdesk.expected_account_id is None
 
 
-@pytest.mark.parametrize(
-    ("field", "value", "hidden"),
-    [("HOUR_UNIT_ID", "0", None), ("PART_IDS", '{"Mathe": 58956695, " Mathe": 58956697}', "58956697")],
-    ids=["hour unit", "a subject twice"],
-)
-def test_an_invalid_value_is_refused(clean_env, field: str, value: str, hidden: str | None):
-    """A refusal repeats nothing of the input: ``hidden`` is a part of it the error must not name."""
-    clean_env.setenv(f"SEVDESK__{field}", value)
+def test_an_invalid_value_is_refused(clean_env):
+    clean_env.setenv("SEVDESK__HOUR_UNIT_ID", "0")
 
-    with pytest.raises(ValueError, match=f"SEVDESK__{field}|{field.lower()}") as raised:
+    with pytest.raises(ValueError, match="SEVDESK__HOUR_UNIT_ID|hour_unit_id"):
         SevdeskSettings(_env_file=None)
-    assert hidden is None or hidden not in str(raised.value)
+
+
+def test_the_retired_part_ids_do_not_stop_the_start(clean_env):
+    """A deployment keeps ``SEVDESK__PART_IDS`` until the subject links are checked (billing spec, SF5-7); nothing
+    else would show before production that the leftover variable is refused."""
+    clean_env.setenv("SEVDESK__PART_IDS", '{"Mathe": 1}')
+
+    assert "part_ids" not in Settings(_env_file=None).sevdesk.model_dump()
 
 
 def test_an_empty_variable_means_unset(clean_env):

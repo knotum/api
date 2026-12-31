@@ -91,7 +91,7 @@ class SevdeskClient:
     def __init__(self, http: IntegrationHttp, settings: SevdeskSettings) -> None:
         self._http = http
         self._settings = settings
-        self._confirmed = False
+        self._account_id: int | None = None
 
     def __repr__(self) -> str:
         return f"SevdeskClient(mode={self._settings.mode.value!r}, account={self._settings.account.value!r})"
@@ -104,8 +104,7 @@ class SevdeskClient:
         """A client whose account passed the identity check (fail closed: ``IdentityCheckError``)."""
         async with _sevdesk_http(settings, observer=observer, transport=transport) as http:
             client = cls(http, settings)
-            await verify_account(client.account, settings)
-            client._confirmed = True
+            client._account_id = (await verify_account(client.account, settings)).id
             yield client
 
     @classmethod
@@ -134,6 +133,11 @@ class SevdeskClient:
         return self._settings.mode is IntegrationMode.DRY_RUN
 
     @property
+    def account_id(self) -> int:
+        """The ``SevClient`` id the identity check confirmed: whose parts and contacts this client reads."""
+        return self._confirmed_account()
+
+    @property
     def hour_unit_id(self) -> int | None:
         """The ``Unity`` of a position counted in hours (``SEVDESK__HOUR_UNIT_ID``); ``None`` while unset."""
         return self._settings.hour_unit_id
@@ -150,7 +154,7 @@ class SevdeskClient:
     @property
     def http(self) -> IntegrationHttp:
         """The guarded HTTP client of the confirmed account, for the calls this client does not model (the spike's)."""
-        self._ensure_confirmed()
+        self._confirmed_account()
         return self._http
 
     # --- reads ---
@@ -226,7 +230,7 @@ class SevdeskClient:
 
     async def save_invoice(self, draft: InvoiceDraft) -> SavedInvoice | PlannedRequest:
         """Create a draft invoice with its positions (System 2.0 creates drafts only)."""
-        self._ensure_confirmed()
+        self._confirmed_account()
         if self._settings.contact_person_id is None:
             raise IntegrationRefusedError("SEVDESK__CONTACT_PERSON_ID is not set")
         body = invoice_payload(draft, contact_person_id=self._settings.contact_person_id)
@@ -235,12 +239,13 @@ class SevdeskClient:
 
     # --- plumbing ---
 
-    def _ensure_confirmed(self) -> None:
-        if not self._confirmed:
+    def _confirmed_account(self) -> int:
+        if self._account_id is None:
             raise IdentityCheckError("the sevDesk account is not confirmed: a client comes from SevdeskClient.connect")
+        return self._account_id
 
     async def _reply(self, path: str, params: Params | None) -> Reply:
-        self._ensure_confirmed()
+        self._confirmed_account()
         return await self._http.read(path, params=params)
 
     async def _read(self, path: str, params: Params | None) -> object:

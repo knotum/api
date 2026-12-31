@@ -20,8 +20,11 @@ from app.core.db.models import (
     PayerDeferral,
     Person,
     Rate,
+    SubjectPart,
 )
 from app.core.db.models.base import Base
+from app.integrations.sevdesk.fake import FAKE_ACCOUNT_ID
+from app.services.billing.subject_parts import linked_parts
 
 pytestmark = pytest.mark.db
 
@@ -111,6 +114,9 @@ async def test_the_demo_set_has_what_the_screens_need(session: AsyncSession):
     # Student D's block is deferred until after today (SF5-6).
     deferrals = list(await session.scalars(select(PayerDeferral)))
     assert [(deferral.payer_party_id, deferral.until) for deferral in deferrals] == [(ids["D"], date(2026, 12, 1))]
+    # Every demo subject is linked to its part of the fake sevDesk, and in the fake's account only (SF5-7).
+    assert {lesson.subject for lesson in lessons} == set(await linked_parts(session, FAKE_ACCOUNT_ID))
+    assert set(await session.scalars(select(SubjectPart.sevdesk_account_id))) == {FAKE_ACCOUNT_ID}
 
 
 async def test_the_command_seeds_through_the_checked_url_and_prints_counts_only(
@@ -150,10 +156,11 @@ async def test_the_command_seeds_through_the_checked_url_and_prints_counts_only(
         "relations: 4 in place",
         "rates: 3 in place",
         "sevdesk contacts: 2 in place, the fake's",
+        "subjects: 3 linked to the fake's parts",
         "lessons: 12 created, 0 already there",
         "deferrals: 1 in place",
     ]
-    assert second.splitlines()[1::4] == ["persons: 0 created, 4 already there", "lessons: 0 created, 12 already there"]
+    assert second.splitlines()[1::5] == ["persons: 0 created, 4 already there", "lessons: 0 created, 12 already there"]
     assert "secret-pw-4711" not in first + second
 
 

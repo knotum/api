@@ -43,6 +43,9 @@ Everything runs through [`just`](justfile), which wraps `uv`:
 - `just billing-backfill <file> [--apply]` - the maintainer's data step: apply a confirmed payer mapping CSV from
   outside the repository to the configured database, production included; a dry run without `--apply`. It has no
   host guard, so an agent never runs it; agents exercise it only in tests.
+- `just billing-link-subjects <file> [--apply]` - the maintainer's step from the old `SEVDESK__PART_IDS` value to
+  subject links: reads the configured sevDesk account and writes the configured database, production included. It
+  refuses an agent session; agents exercise it only in tests.
 - `just sevdesk-doctor trial|live [--discover | --invoice-number <number> ...]` - check the configured sevDesk ids,
   read-only, or list what the `invoiceNumber` filter finds (count, exact match, type, status);
   `just contract-sevdesk` - the contract tests against the sevDesk trial; `just sevdesk-spike [--step ...]` - the
@@ -100,7 +103,7 @@ Everything runs through [`just`](justfile), which wraps `uv`:
   [Claude settings](.claude/settings.json) contain only command patterns specific to this API. Keep hooks out of
   that file. Follow these instructions even when no prompt appears. Never work around a refusal.
 - **Maintainer only.** Never run `just bootstrap-client` or `just bootstrap-admin` (they can print credentials),
-  `just billing-backfill` (even a dry run reads real data), the scripts under `scripts/graph/` or their equivalents.
+  `just billing-backfill` or `just billing-link-subjects` (even a dry run reads real data), the scripts under `scripts/graph/` or their equivalents.
 - **Runtime checks.** With `CLAUDECODE=1`, the application and online migrations refuse remote database hosts
   (`app/core/db/local_host.py`). The integration layer permits network access only to trial accounts
   (`app/integrations/guards.py`), which excludes Graph and the alerts webhook. Other tools may lack these

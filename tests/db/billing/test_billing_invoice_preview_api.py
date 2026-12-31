@@ -7,7 +7,7 @@ sevDesk is a synthetic one behind ``httpx.MockTransport`` (``FakeSevdesk``): its
 """
 
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,20 +19,21 @@ from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.billing.params import get_billing_settings, get_part_ids, get_sevdesk
+from app.api.v1.billing.params import get_billing_settings, get_sevdesk, get_sevdesk_account_id
 from app.core.config import BillingSettings
 from app.core.db.models import PartyRelationType, PreferredMeetingTool, PrepaidAccount
 from app.core.db.models.base import Base
 from app.integrations.config import IntegrationAccount, IntegrationMode
 from app.integrations.sevdesk.config import SevdeskSettings
-from app.integrations.sevdesk.fake import FAKE_CONTACTS
+from app.integrations.sevdesk.fake import FAKE_ACCOUNT_ID, FAKE_CONTACTS, FAKE_PARTS
 from app.main import app
-from app.services.billing.sevdesk import part_ids, sevdesk_connect
+from app.services.billing.sevdesk import sevdesk_account_id, sevdesk_connect
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
 from tests.billing.scenarios.schema import Scenario
 from tests.billing.scenarios.test_billing_scenarios import SCENARIOS
 from tests.db.billing.charge_support import charge
+from tests.db.billing.subject_support import link_parts
 from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, page, recorded
 
 pytestmark = pytest.mark.db
@@ -72,17 +73,20 @@ def _settings(**fields: Any) -> SevdeskSettings:
 
 
 @pytest.fixture
-def fake(client: AsyncClient) -> FakeSevdesk:
-    """sevDesk for the routes of ``client``, whose teardown clears the overrides."""
+async def fake(client: AsyncClient, session: AsyncSession) -> FakeSevdesk:
+    """sevDesk for the routes of ``client``, whose teardown clears the overrides, and the subjects linked to its parts -
+    in the account next to it too, which a refused configuration expects."""
+    for account_id in (ACCOUNT_ID, ACCOUNT_ID + 1):
+        await link_parts(session, PART_IDS, account_id=account_id)
     fake = FakeSevdesk()
     fake.on("GET", "/Part", page(_recorded_parts()))
     _use(fake, _settings())
     return fake
 
 
-def _use(fake: FakeSevdesk, settings: SevdeskSettings, parts: Mapping[str, int] = PART_IDS) -> None:
+def _use(fake: FakeSevdesk, settings: SevdeskSettings) -> None:
     app.dependency_overrides[get_sevdesk] = lambda: sevdesk_connect(settings, transport=fake.transport)
-    app.dependency_overrides[get_part_ids] = lambda: parts
+    app.dependency_overrides[get_sevdesk_account_id] = lambda: sevdesk_account_id(settings)
     app.dependency_overrides[get_billing_settings] = lambda: BillingSettings(
         _env_file=None, default_rate_cents_per_hour=3000
     )
@@ -301,9 +305,21 @@ async def _unmapped(client: AsyncClient, session: AsyncSession, student: uuid.UU
     return await _held(client, student, _NOW - timedelta(days=3), subject="Physik")
 
 
-async def _no_part_ids_configured(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
-    """A `dry_run` sevDesk without `SEVDESK__PART_IDS`: the fake's parts stand in only in `fake` mode."""
-    app.dependency_overrides[get_part_ids] = lambda: part_ids(_settings())
+async def _another_spelling(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    await _payer(client, session, student)
+    return await _held(client, student, _NOW - timedelta(days=3), subject="mathe")
+
+
+async def _linked_in_another_account(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    """The links of the account the settings expected before, and the fake's, stay out of this one's preview."""
+    await link_parts(session, PART_IDS, account_id=FAKE_ACCOUNT_ID)
+    app.dependency_overrides[get_sevdesk_account_id] = lambda: ACCOUNT_ID + 2
+    await _payer(client, session, student)
+    return await _held(client, student, _NOW - timedelta(days=3))
+
+
+async def _no_account_configured(client: AsyncClient, session: AsyncSession, student: uuid.UUID) -> str:
+    app.dependency_overrides[get_sevdesk_account_id] = lambda: None
     await _payer(client, session, student)
     return await _held(client, student, _NOW - timedelta(days=3))
 
@@ -320,7 +336,9 @@ async def _no_part_ids_configured(client: AsyncClient, session: AsyncSession, st
         (_by_hand, "manual_payer"),
         (_prepaid, "prepaid_payer"),
         (_unmapped, "subject_without_part"),
-        (_no_part_ids_configured, "subject_without_part"),
+        (_another_spelling, "subject_without_part"),
+        (_linked_in_another_account, "subject_without_part"),
+        (_no_account_configured, "subject_without_part"),
     ],
     ids=[
         "not billable",
@@ -332,7 +350,9 @@ async def _no_part_ids_configured(client: AsyncClient, session: AsyncSession, st
         "manual payer",
         "prepaid payer",
         "subject without part",
-        "no part ids outside fake",
+        "another spelling",
+        "linked in another account",
+        "no account configured",
     ],
 )
 async def test_each_blocker_is_reported_with_its_lesson_and_plans_nothing(
@@ -441,7 +461,8 @@ async def test_the_fake_mode_plans_against_the_fake_client_and_sends_nothing(
     """`SEVDESK__MODE=fake` without a token: the fake's parts and contacts, through the production choice of client
     and parts - and not one request on the transport the real client would use."""
     settings = SevdeskSettings(_env_file=None, mode=IntegrationMode.FAKE)
-    _use(fake, settings, part_ids(settings))
+    _use(fake, settings)
+    await link_parts(session, {"Mathe": FAKE_PARTS[0].id}, account_id=FAKE_ACCOUNT_ID)
     await _payer(client, session, student, contact=str(FAKE_CONTACTS[0].id))
     lesson_id = await _held(client, student, _NOW - timedelta(days=3))
 

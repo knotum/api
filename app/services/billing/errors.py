@@ -69,6 +69,19 @@ class CalendarEventAlreadyAssignedError(ConflictError):
     message = "The calendar event already has a lesson"
 
 
+class SubjectPartChangedError(ConflictError):
+    """The subject's sevDesk part is not the one the request expected: it was linked, changed or unlinked meanwhile.
+    Nothing was changed (billing spec, "Subjects and their parts")."""
+
+    message = "The subject's sevDesk part was changed meanwhile"
+
+
+class SevdeskPartUnknownError(DomainValidationError):
+    """The confirmed sevDesk account lists no such part, so no subject is linked to it."""
+
+    message = "The sevDesk account has no such part"
+
+
 class SevdeskContactAlreadyLinkedError(ConflictError):
     """The sevDesk contact is linked to another party, or the party to another contact: a party has at most one
     contact and a contact one party (``ext.sevdesk_contact``). A link is removed before another one is made."""

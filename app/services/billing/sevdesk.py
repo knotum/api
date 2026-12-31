@@ -3,14 +3,14 @@ spec, "sevDesk in ``dry_run`` and without a token", "Errors from an integration"
 
 ``sevdesk_connect`` picks the client from the settings: the fake in ``SEVDESK__MODE=fake``, the real one otherwise.
 The real one refuses without a token, so a missing token selects nothing - every call is ``sevdesk_refused``.
-``part_ids`` reads the parts' configuration the same way.
+``sevdesk_account_id`` names the account whose subject links count, from the same settings.
 ``translated`` turns an integration error into the catalog's ``UpstreamError``: a refusal - mode, allowlist, token or
 identity said no, nothing was sent - is ``SevdeskRefusedError``, every other failure of a read
 ``SevdeskUnavailableError``. The create's ``saveInvoice`` is never translated: its outcome is stored on the invoice
 (``invoice_create.py``). No message, log line or chained cause carries the remote system's text, an id or a name.
 """
 
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Protocol
 
@@ -19,7 +19,7 @@ from app.integrations.config import IntegrationMode
 from app.integrations.errors import IntegrationError, IntegrationRefusedError
 from app.integrations.sevdesk.client import SevdeskClient
 from app.integrations.sevdesk.config import SevdeskSettings
-from app.integrations.sevdesk.fake import FAKE_PART_IDS, FakeSevdeskClient
+from app.integrations.sevdesk.fake import FAKE_ACCOUNT_ID, FakeSevdeskClient
 from app.integrations.sevdesk.invoices import InvoiceDraft
 from app.integrations.sevdesk.models import Contact, Invoice, InvoicePosition, Part, SavedInvoice
 from app.integrations.transport import InnerTransport, PlannedRequest
@@ -36,6 +36,11 @@ class SevdeskApi(Protocol):
     @property
     def plans_writes(self) -> bool:
         """Whether a write returns its planned request instead of leaving (``dry_run``)."""
+        ...
+
+    @property
+    def account_id(self) -> int:
+        """The confirmed account's id."""
         ...
 
     @property
@@ -77,12 +82,10 @@ def sevdesk_connect(settings: SevdeskSettings, *, transport: InnerTransport | No
     return lambda: SevdeskClient.connect(settings, transport=transport)
 
 
-def part_ids(settings: SevdeskSettings) -> Mapping[str, int]:
-    """Each subject label's part (``SEVDESK__PART_IDS``, PD4); in the mode ``fake`` without one configured, the
-    fake's own parts, so the demo data previews against the fake as it is."""
-    if settings.mode is IntegrationMode.FAKE and not settings.part_ids:
-        return FAKE_PART_IDS
-    return settings.part_ids
+def sevdesk_account_id(settings: SevdeskSettings) -> int | None:
+    """The account whose subject links a read takes (``linked_parts``): the expected one, which every connect
+    confirms; the fake's own in the mode ``fake``; ``None`` while none is configured."""
+    return FAKE_ACCOUNT_ID if settings.mode is IntegrationMode.FAKE else settings.expected_account_id
 
 
 @asynccontextmanager

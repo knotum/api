@@ -4232,6 +4232,76 @@
         "title": "Page[RelationResponse]",
         "type": "object"
       },
+      "Page_SevdeskPartResponse_": {
+        "properties": {
+          "items": {
+            "description": "The items of this page, in the order of the list.",
+            "items": {
+              "$ref": "#/components/schemas/SevdeskPartResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "The page size that was applied.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of items skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of items matching the request across all pages.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[SevdeskPartResponse]",
+        "type": "object"
+      },
+      "Page_SubjectPartResponse_": {
+        "properties": {
+          "items": {
+            "description": "The items of this page, in the order of the list.",
+            "items": {
+              "$ref": "#/components/schemas/SubjectPartResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "The page size that was applied.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of items skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Number of items matching the request across all pages.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[SubjectPartResponse]",
+        "type": "object"
+      },
       "Page_SubjectResponse_": {
         "properties": {
           "items": {
@@ -6534,6 +6604,27 @@
         "title": "SevdeskContactResponse",
         "type": "object"
       },
+      "SevdeskPartResponse": {
+        "description": "A part of the configured sevDesk account.",
+        "properties": {
+          "id": {
+            "description": "ID of the part in sevDesk.",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "The part's name in sevDesk, which an invoice position shows.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SevdeskPartResponse",
+        "type": "object"
+      },
       "StatementRowKind": {
         "enum": [
           "topup",
@@ -6667,6 +6758,76 @@
           "title"
         ],
         "title": "SubjectCreateRequest",
+        "type": "object"
+      },
+      "SubjectPartRequest": {
+        "description": "The sevDesk part to bill a subject as.",
+        "properties": {
+          "expected_part_id": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1234567"
+                ],
+                "pattern": "^[1-9][0-9]{0,17}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `part_id` the caller read for the subject, `null` for none: another link by now is a conflict.",
+            "title": "Expected Part Id"
+          },
+          "part_id": {
+            "description": "ID of the part in sevDesk, as `GET /sevdesk-parts` lists it.",
+            "examples": [
+              "1234567"
+            ],
+            "pattern": "^[1-9][0-9]{0,17}$",
+            "title": "Part Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "part_id",
+          "expected_part_id"
+        ],
+        "title": "SubjectPartRequest",
+        "type": "object"
+      },
+      "SubjectPartResponse": {
+        "description": "A CRM subject and the sevDesk part it is billed as.",
+        "properties": {
+          "part_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the part in the configured sevDesk account; `null` while the subject is not linked.",
+            "title": "Part Id"
+          },
+          "subject_id": {
+            "description": "ID of the subject in the CRM.",
+            "title": "Subject Id",
+            "type": "integer"
+          },
+          "title": {
+            "description": "The subject's title: the label its lessons carry (`Mathe`).",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject_id",
+          "title",
+          "part_id"
+        ],
+        "title": "SubjectPartResponse",
         "type": "object"
       },
       "SubjectResponse": {
@@ -13452,7 +13613,7 @@
     },
     "/api/v1/billing/invoices/preview": {
       "post": {
-        "description": "Preview the invoice for lessons of one payer: the positions with their frozen rates, the texts, the dates, the\ntotal and a fingerprint - or every blocker at once, with no invoice. Warnings block nothing. Stores nothing.\n\nOnly a selection without a blocker reads sevDesk, for the parts' names. Lessons of more than one stored payer are\n`mixed_payers`; an id without a lesson `lesson_not_found`. A sevDesk read that fails, or answers what the preview\ncannot use - a configured part sevDesk does not list - is `sevdesk_unavailable`; a configuration that is refused\n- no token, the account not confirmed - is `sevdesk_refused`.",
+        "description": "Preview the invoice for lessons of one payer: the positions with their frozen rates, the texts, the dates, the\ntotal and a fingerprint - or every blocker at once, with no invoice. Warnings block nothing. Stores nothing.\n\nOnly a selection without a blocker reads sevDesk, for the parts' names. Lessons of more than one stored payer are\n`mixed_payers`; an id without a lesson `lesson_not_found`. A sevDesk read that fails, or answers what the preview\ncannot use - a linked part sevDesk does not list - is `sevdesk_unavailable`; a configuration that is refused\n- no token, the account not confirmed - is `sevdesk_refused`.",
         "operationId": "billing_preview_invoice",
         "requestBody": {
           "content": {
@@ -18834,6 +18995,155 @@
         ]
       }
     },
+    "/api/v1/billing/sevdesk-parts": {
+      "get": {
+        "description": "List the parts of the configured sevDesk account by name, for the choice of a subject's part. Reads sevDesk and\nstores nothing: a read that fails is `sevdesk_unavailable`, a refused configuration `sevdesk_refused`.",
+        "operationId": "billing_list_sevdesk_parts",
+        "parameters": [
+          {
+            "description": "Maximum number of items to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items to skip before the first returned item.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of items to skip before the first returned item.",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SevdeskPartResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "List Sevdesk Parts",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/students/{party_id}/payer": {
       "get": {
         "description": "Read who pays for a student now, whether that payer has a sevDesk contact, and whether it is billed by hand.\n\nA lesson that becomes billable stores this payer; lessons that are billable already keep theirs.",
@@ -19435,9 +19745,467 @@
         ]
       }
     },
+    "/api/v1/billing/subject-parts": {
+      "get": {
+        "description": "List every CRM subject by title with the sevDesk part it is billed as: `part_id` is `null` while the subject has\nno link in the configured sevDesk account, and its lessons are `subject_without_part`. Calls no sevDesk; the\nparts' names are in `GET /sevdesk-parts`.",
+        "operationId": "billing_list_subject_parts",
+        "parameters": [
+          {
+            "description": "Maximum number of items to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of items to skip before the first returned item.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of items to skip before the first returned item.",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SubjectPartResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:read"
+            ]
+          }
+        ],
+        "summary": "List Subject Parts",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/subject-parts/{subject_id}": {
+      "delete": {
+        "description": "Remove the subject's link in the configured sevDesk account; idempotent. Its open lessons are\n`subject_without_part` until it is linked again; stored charges and invoices stay as they are. Without a configured\naccount it is `sevdesk_refused`. Calls no sevDesk.",
+        "operationId": "billing_delete_subject_part",
+        "parameters": [
+          {
+            "description": "ID of the CRM subject.",
+            "in": "path",
+            "name": "subject_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the CRM subject.",
+              "examples": [
+                1
+              ],
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Subject Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "subject_not_found": {
+                    "value": {
+                      "code": "subject_not_found",
+                      "detail": "Subject not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Subject not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "validation_error",
+                  "detail": "Request validation failed",
+                  "errors": [
+                    {
+                      "loc": [
+                        "query",
+                        "limit"
+                      ],
+                      "message": "Input should be less than or equal to 100",
+                      "type": "less_than_equal"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Delete Subject Part",
+        "tags": [
+          "billing"
+        ]
+      },
+      "put": {
+        "description": "Link the subject to a sevDesk part, from now on: a lesson whose label is the subject's title is billed as it,\nwithout a restart. Stored charges and invoices stay as they are.\n\nsevDesk is read first: a part the account does not list is `sevdesk_part_unknown`. When the subject has another\nlink than `expected_part_id` by now, it is `subject_part_changed` and nothing changes; the part that is linked\nalready is no conflict. Writes nothing to sevDesk. A read that fails is `sevdesk_unavailable`, a refused\nconfiguration `sevdesk_refused`.",
+        "operationId": "billing_put_subject_part",
+        "parameters": [
+          {
+            "description": "ID of the CRM subject.",
+            "in": "path",
+            "name": "subject_id",
+            "required": true,
+            "schema": {
+              "description": "ID of the CRM subject.",
+              "examples": [
+                1
+              ],
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Subject Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubjectPartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubjectPartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Invalid authentication credentials"
+                    }
+                  },
+                  "missing_token": {
+                    "value": {
+                      "code": "unauthorized",
+                      "detail": "Not authenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Not enough permissions"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing required scope: billing:write"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "subject_not_found": {
+                    "value": {
+                      "code": "subject_not_found",
+                      "detail": "Subject not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Subject not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "subject_part_changed": {
+                    "value": {
+                      "code": "subject_part_changed",
+                      "detail": "The subject's sevDesk part was changed meanwhile"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The subject's sevDesk part was changed meanwhile"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_part_unknown": {
+                    "value": {
+                      "code": "sevdesk_part_unknown",
+                      "detail": "The sevDesk account has no such part"
+                    }
+                  },
+                  "validation_error": {
+                    "value": {
+                      "code": "validation_error",
+                      "detail": "Request validation failed",
+                      "errors": [
+                        {
+                          "loc": [
+                            "query",
+                            "limit"
+                          ],
+                          "message": "Input should be less than or equal to 100",
+                          "type": "less_than_equal"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The sevDesk account has no such part"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sevdesk_refused": {
+                    "value": {
+                      "code": "sevdesk_refused",
+                      "detail": "The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+                    }
+                  },
+                  "sevdesk_unavailable": {
+                    "value": {
+                      "code": "sevdesk_unavailable",
+                      "detail": "sevDesk could not be read"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "sevDesk could not be read / The knotum API refused to use sevDesk: the configuration or the account could not be confirmed"
+          }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "billing:write"
+            ]
+          }
+        ],
+        "summary": "Put Subject Part",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/subjects": {
       "get": {
-        "description": "List the subject labels that have a sevDesk part (`SEVDESK__PART_IDS`), alphabetically: a lesson with one of\nthem never meets `subject_without_part`. Reads the configuration only - in `SEVDESK__MODE=fake` without\n`SEVDESK__PART_IDS`, the fake's labels, as the invoice preview takes them.",
+        "description": "List the subject labels that have a sevDesk part, alphabetically: the titles of the CRM subjects linked to one in\nthe configured sevDesk account. A lesson with one of them never meets `subject_without_part`. Calls no sevDesk;\n`GET /subject-parts` lists the subjects without a link too.",
         "operationId": "billing_list_subjects",
         "parameters": [
           {

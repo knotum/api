@@ -34,6 +34,7 @@ from app.core.db.models import (
 )
 from app.services.billing.blocks import BlockState, BlockStudent, BlockSummary, PayerBlock
 from app.services.billing.builder import (
+    Part,
     PlannedInvoice,
     PlannedPosition,
     PlannedTopup,
@@ -60,6 +61,7 @@ from app.services.billing.payment_state import DisplayState
 from app.services.billing.prepaid import AccountStudent, PrepaidAccountRead
 from app.services.billing.preview import Finding, InvoicePreview, PreviewBlocker, PreviewWarning
 from app.services.billing.statement import ChildLessons, Statement, StatementRow, StatementRowKind, StatementSection
+from app.services.billing.subject_parts import SubjectLink
 from app.services.billing.sync_state import SyncStatus
 from app.services.billing.topups import PlannedTopupDraft, TopupBlocker, TopupPreview
 from app.services.crm.inputs import require_storable_text
@@ -512,6 +514,54 @@ class LessonQuote(ApiModel):
             route=quote.route,
             holdable=quote.holdable,
         )
+
+
+SevdeskPartId = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, pattern=r"^[1-9][0-9]{0,17}$"),
+    Field(examples=["1234567"]),
+]
+
+
+class SubjectPartRequest(ApiModel):
+    """The sevDesk part to bill a subject as."""
+
+    part_id: SevdeskPartId
+    """ID of the part in sevDesk, as `GET /sevdesk-parts` lists it."""
+    expected_part_id: SevdeskPartId | None
+    """The `part_id` the caller read for the subject, `null` for none: another link by now is a conflict."""
+
+
+class SubjectPartResponse(ApiModel):
+    """A CRM subject and the sevDesk part it is billed as."""
+
+    subject_id: int
+    """ID of the subject in the CRM."""
+    title: str
+    """The subject's title: the label its lessons carry (`Mathe`)."""
+    part_id: str | None
+    """ID of the part in the configured sevDesk account; `null` while the subject is not linked."""
+
+    @classmethod
+    def from_model(cls, link: SubjectLink) -> Self:
+        return cls(
+            subject_id=link.subject_id,
+            title=link.title,
+            part_id=str(link.part_id) if link.part_id is not None else None,
+        )
+
+
+class SevdeskPartResponse(ApiModel):
+    """A part of the configured sevDesk account."""
+
+    id: str
+    """ID of the part in sevDesk."""
+    name: str
+    """The part's name in sevDesk, which an invoice position shows."""
+
+    @classmethod
+    def from_model(cls, part: Part) -> Self:
+        return cls(id=str(part.id), name=part.name)
 
 
 class BillableSubject(ApiModel):

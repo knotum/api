@@ -15,7 +15,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.billing.params import get_part_ids
+from app.api.v1.billing.params import get_sevdesk_account_id
 from app.core.db.models import PartyRelationType, PayerDeferral, PreferredMeetingTool, PrepaidAccount
 from app.main import app
 from app.services.billing import blocks, payers
@@ -24,6 +24,8 @@ from app.services.billing.errors import DeferralNotAfterTodayError
 from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
 from tests.db.billing.charge_support import charge
+from tests.db.billing.subject_support import link_parts
+from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID
 
 pytestmark = pytest.mark.db
 
@@ -34,9 +36,10 @@ BY = {"principal_type": "application", "principal_id": "operator"}
 
 
 @pytest.fixture(autouse=True)
-def _parts(client: AsyncClient) -> None:
-    """``SEVDESK__PART_IDS`` for the routes of ``client``, whose teardown clears the overrides."""
-    app.dependency_overrides[get_part_ids] = lambda: PART_IDS
+async def _parts(client: AsyncClient, session: AsyncSession) -> None:
+    """The subjects linked in the account the routes of ``client`` read, whose teardown clears the overrides."""
+    await link_parts(session, PART_IDS)
+    app.dependency_overrides[get_sevdesk_account_id] = lambda: ACCOUNT_ID
 
 
 async def _student(session: AsyncSession, letter: str) -> uuid.UUID:
@@ -68,7 +71,7 @@ async def _link(client: AsyncClient, party: uuid.UUID, contact: str = "1234567")
 
 
 async def _blocks_at(session: AsyncSession, now: datetime) -> list[blocks.PayerBlock]:
-    return await blocks.payer_blocks(session, now=now, default_cents_per_hour=3000, part_ids=PART_IDS)
+    return await blocks.payer_blocks(session, now=now, default_cents_per_hour=3000, sevdesk_account_id=ACCOUNT_ID)
 
 
 def _berlin_today() -> date:
@@ -320,7 +323,7 @@ async def test_a_deferral_holds_an_invoice_block_until_the_day_before_until_and_
         account_id = account.id
 
     (block,) = await _blocks_at(session, now)
-    summary = await blocks.block_summary(session, now=now, default_cents_per_hour=3000, part_ids=PART_IDS)
+    summary = await blocks.block_summary(session, now=now, default_cents_per_hour=3000, sevdesk_account_id=ACCOUNT_ID)
 
     assert (block.state, block.deferred_until, block.prepaid_account_id) == (state, deferred_until, account_id)
     assert [finding.code for finding in block.blockers] == blockers

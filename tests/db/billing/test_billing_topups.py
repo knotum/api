@@ -18,7 +18,7 @@ from httpx import AsyncClient
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.billing.params import get_part_ids, get_sevdesk
+from app.api.v1.billing.params import get_sevdesk, get_sevdesk_account_id
 from app.core.db.models import (
     Invoice,
     InvoiceKind,
@@ -44,6 +44,7 @@ from app.services.crm import persons, relations
 from app.services.crm.inputs import StudentRoleData
 from tests.billing.scenarios.test_billing_scenarios import TOPUPS
 from tests.billing.scenarios.topup_schema import TopupScenario
+from tests.db.billing.subject_support import link_parts
 from tests.integrations.sevdesk.fake_sevdesk import ACCOUNT_ID, TOKEN, FakeSevdesk, objects, page, recorded
 
 pytestmark = pytest.mark.db
@@ -140,6 +141,7 @@ async def test_the_preview_plans_a_golden_topup_exactly_and_the_create_sends_its
         await _stored_topup(session, payer, account, [(kids[0], "Mathe", 60, 3000)], day=day, state=state)
     parts = {subject: (part.id, part.name) for subject, part in given.sevdesk.parts.items()}
     fake = _parts(parts)
+    await link_parts(session, {subject: part_id for subject, (part_id, _) in parts.items()})
 
     preview = await preview_topup(
         session,
@@ -148,7 +150,7 @@ async def test_the_preview_plans_a_golden_topup_exactly_and_the_create_sends_its
         None
         if given.positions is None
         else [TopupRequest(students[p.student], p.subject, p.minutes) for p in given.positions],
-        part_ids={subject: part_id for subject, (part_id, _) in parts.items()},
+        sevdesk_account_id=ACCOUNT_ID,
         default_cents_per_hour=given.default_rate_cents_per_hour,
         now=given.now,
     )
@@ -261,11 +263,12 @@ PART_IDS = {"Mathe": 31}
 
 
 @pytest.fixture
-def fake(client: AsyncClient) -> FakeSevdesk:
-    """sevDesk for the routes of ``client``, whose teardown clears the overrides."""
+async def fake(client: AsyncClient, session: AsyncSession) -> FakeSevdesk:
+    """sevDesk for the routes of ``client``, whose teardown clears the overrides, and the subject linked to its part."""
+    await link_parts(session, PART_IDS)
     fake = _parts({"Mathe": (31, "Mathe-Online")})
     app.dependency_overrides[get_sevdesk] = lambda: sevdesk_connect(_settings(), transport=fake.transport)
-    app.dependency_overrides[get_part_ids] = lambda: PART_IDS
+    app.dependency_overrides[get_sevdesk_account_id] = lambda: ACCOUNT_ID
     return fake
 
 

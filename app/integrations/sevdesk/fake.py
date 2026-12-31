@@ -36,8 +36,9 @@ FAKE_PARTS = (
     Part(id=9003, name="Physik-Online"),
 )
 """The fake's parts, one per subject of the demo data."""
-FAKE_PART_IDS = {"Mathe": 9001, "Englisch": 9002, "Physik": 9003}
-"""``SEVDESK__PART_IDS`` for the fake: each demo subject's part."""
+FAKE_ACCOUNT_ID = 0
+"""The account the fake's subject links belong to: no real account has it (``SEVDESK__EXPECTED_ACCOUNT_ID`` is
+positive), so a link made against the fake is never read for a real one."""
 FAKE_CONTACTS = (Contact(id=9101, customer_number="9101"), Contact(id=9102, customer_number="9102"))
 """The fake's contacts, which ``just seed-demo`` links to its two payers."""
 FAKE_HOUR_UNIT_ID = 9201
@@ -54,6 +55,7 @@ class FakeSevdeskClient:
 
     plans_writes = False
     """The fake saves what it is given: there is no ``dry_run`` in the mode ``fake``."""
+    account_id = FAKE_ACCOUNT_ID
     hour_unit_id: int | None = FAKE_HOUR_UNIT_ID
     contact_person_id: int | None = FAKE_CONTACT_PERSON_ID
     writes_in_process = True

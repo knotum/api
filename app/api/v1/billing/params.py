@@ -1,7 +1,6 @@
 """Path and query vocabulary of the billing routes; endpoint signatures use these aliases only."""
 
 import uuid
-from collections.abc import Mapping
 from datetime import date
 from typing import Annotated
 
@@ -20,7 +19,7 @@ from app.services.billing.calendar import CalendarReader, graph_calendar
 from app.services.billing.invoices import InvoiceView
 from app.services.billing.payment_requests import INVOICE_NUMBER_PATTERN
 from app.services.billing.prepaid import Charging
-from app.services.billing.sevdesk import SevdeskConnect, part_ids, sevdesk_connect
+from app.services.billing.sevdesk import SevdeskConnect, sevdesk_account_id, sevdesk_connect
 from app.services.crm.inputs import require_storable_text
 
 LessonId = Annotated[
@@ -46,6 +45,11 @@ AliasId = Annotated[
 EventId = Annotated[
     uuid.UUID,
     Path(description="ID of the calendar occurrence.", examples=["4e8a0c2b-6d1f-4b3a-9c5e-7f9a1b3d5e7c"]),
+]
+
+SubjectId = Annotated[
+    int,
+    Path(ge=1, le=2**31 - 1, description="ID of the CRM subject.", examples=[1]),
 ]
 
 InvoiceNumber = Annotated[
@@ -248,13 +252,13 @@ def get_sevdesk() -> SevdeskConnect:
 type Sevdesk = Annotated[SevdeskConnect, Depends(get_sevdesk)]
 
 
-def get_part_ids() -> Mapping[str, int]:
-    """`SEVDESK__PART_IDS`: each subject label's sevDesk part (PD4) - in `SEVDESK__MODE=fake` without one, the fake's
-    parts; tests override this dependency."""
-    return part_ids(get_settings().sevdesk)
+def get_sevdesk_account_id() -> int | None:
+    """The sevDesk account whose subject links count (PD4): the configured one, or the fake's in `SEVDESK__MODE=fake`;
+    tests override this dependency beside `get_sevdesk`."""
+    return sevdesk_account_id(get_settings().sevdesk)
 
 
-type PartIds = Annotated[Mapping[str, int], Depends(get_part_ids)]
+type SevdeskAccountId = Annotated[int | None, Depends(get_sevdesk_account_id)]
 
 
 def get_billing_settings() -> BillingSettings:
