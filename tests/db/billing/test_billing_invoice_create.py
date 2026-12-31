@@ -438,7 +438,7 @@ async def test_a_create_waiting_for_a_lesson_changed_meanwhile_is_preview_outdat
     assert await _stored(db, family.payer) == []
 
 
-async def _outdated(api: AsyncClient, family: Family) -> str:
+async def _outdated(api: AsyncClient, family: Family, _: FakeSevdesk) -> str:
     """A rate set after the preview: the fingerprint the request carries is the old one."""
     fingerprint = (await api.post("/invoices/preview", json={"lesson_ids": family.lesson_ids})).json()["fingerprint"]
     response = await api.put(f"/students/{family.student}/rates/2000-01-01", json={"cents_per_hour": 3200})
@@ -446,17 +446,20 @@ async def _outdated(api: AsyncClient, family: Family) -> str:
     return fingerprint
 
 
-async def _blocked(api: AsyncClient, family: Family) -> str:
+async def _blocked(api: AsyncClient, family: Family, _: FakeSevdesk) -> str:
     """Goodwill on a lesson after the preview."""
     fingerprint = (await api.post("/invoices/preview", json={"lesson_ids": family.lesson_ids})).json()["fingerprint"]
     assert (await api.patch(f"/lessons/{family.lesson_ids[0]}", json={"billable": False})).status_code == 200
     return fingerprint
 
 
-async def _relinked(api: AsyncClient, family: Family) -> str:
-    """The subject linked to another part after the preview."""
+async def _relinked(api: AsyncClient, family: Family, fake: FakeSevdesk) -> str:
+    """The subject linked to another part after the preview, one of the same name: the id alone tells them apart."""
     fingerprint = (await api.post("/invoices/preview", json={"lesson_ids": family.lesson_ids})).json()["fingerprint"]
     [subject] = (await api.get("/subject-parts")).json()["items"]
+    parts = recorded("discovery-07")["response"]["body"]["objects"]
+    [name] = [part["name"] for part in parts if part["id"] == subject["part_id"]]
+    fake.on("GET", "/Part", page([{**part, "name": name} if part["id"] == "58956697" else part for part in parts]))
     body = {"part_id": "58956697", "expected_part_id": subject["part_id"]}
     response = await api.put(f"/subject-parts/{subject['subject_id']}", json=body)
     assert response.status_code == 200, response.text
@@ -477,11 +480,11 @@ async def test_an_outdated_or_blocked_preview_stores_nothing_and_sends_nothing(
     db: Database,
     fake: FakeSevdesk,
     family: Family,
-    change: Callable[[AsyncClient, Family], Awaitable[str]],
+    change: Callable[[AsyncClient, Family, FakeSevdesk], Awaitable[str]],
     status: int,
     code: str,
 ):
-    fingerprint = await change(api, family)
+    fingerprint = await change(api, family, fake)
 
     response = await _create(api, family.lesson_ids, fingerprint)
 

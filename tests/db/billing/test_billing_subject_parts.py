@@ -7,6 +7,7 @@ SF5-7). What an unlinked label does to a preview is a row of the blocker table i
 import json
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -247,6 +248,32 @@ def test_the_file_is_one_object_of_distinct_labels(tmp_path: Path, text: str, li
     with pytest.raises(MappingRefusedError) as refused:
         link_subjects.read_links(str(path))
     assert "31" not in str(refused.value)
+
+
+async def test_the_command_commits_only_with_apply_and_names_no_url_when_it_fails(
+    db: Database, db_url: str, committed_subject: int, fake: FakeSevdesk, tmp_path: Path, monkeypatch, capsys
+):
+    path = tmp_path / "parts.json"
+    path.write_text(json.dumps({"Synthetic subject": MATHE}))
+    settings = SimpleNamespace(db=SimpleNamespace(url=db_url), sevdesk=_settings())
+    monkeypatch.setattr(link_subjects, "get_settings", lambda: settings)
+    monkeypatch.setattr(link_subjects, "sevdesk_connect", lambda s: sevdesk_connect(s, transport=fake.transport))
+
+    async def stored() -> set[tuple[int, int, int]]:
+        async with db.session(write=False) as session:
+            return {link for link in await _links(session) if link[1] == committed_subject}
+
+    await link_subjects.run(str(path), apply=False)
+    assert await stored() == set()
+    await link_subjects.run(str(path), apply=True)
+    assert await stored() == {(ACCOUNT_ID, committed_subject, MATHE)}
+    assert "written in one transaction" in capsys.readouterr().out
+
+    settings.db.url = "postgresql+asyncpg://synthetic:secret-pw-4711@127.0.0.1:1/none"
+    with pytest.raises(SystemExit) as failed:
+        await link_subjects.run(str(path), apply=True)
+    assert "secret-pw-4711" not in str(failed.value)
+    assert "127.0.0.1" not in str(failed.value)
 
 
 def test_an_agent_session_is_refused_before_anything_is_read(monkeypatch):
