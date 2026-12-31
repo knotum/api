@@ -35,7 +35,7 @@ class TopupPosition(TimestampMixin, BillingBase):
     )
     """The child the credit is bought for."""
     subject: Mapped[str] = mapped_column(Text, nullable=False)
-    """The subject's label of ``SEVDESK__PART_IDS`` (``GET /subjects``), as requested: the next proposal reads it, since
+    """The subject's label (``GET /subjects``), as requested: the next proposal reads it, since
     a part's name cannot be mapped back to its label."""
     part_name: Mapped[str] = mapped_column(Text, nullable=False)
     """The position's name as sent: the sevDesk part's name (PD4)."""

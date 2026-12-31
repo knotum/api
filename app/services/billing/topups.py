@@ -61,6 +61,7 @@ from .prepaid import prepaid_account_read
 from .preview import fingerprint, first_names, read_parts
 from .rates import student_rates
 from .sevdesk import SevdeskConnect, translated
+from .subject_parts import linked_parts
 
 MINUTES_PER_HOUR = 60
 MAX_CENTS = 2**31 - 1
@@ -119,7 +120,7 @@ async def preview_topup(
     account_id: uuid.UUID,
     positions: Sequence[builder.TopupRequest] | None,
     *,
-    part_ids: Mapping[str, int],
+    sevdesk_account_id: int | None,
     default_cents_per_hour: int,
     now: datetime,
 ) -> TopupPreview:
@@ -148,6 +149,7 @@ async def preview_topup(
     contact_id = await session.scalar(
         select(SevdeskContact.sevdesk_id).where(SevdeskContact.party_id == account.payer_party_id)
     )
+    part_ids = await linked_parts(session, sevdesk_account_id)
     blockers = [TopupBlocker.NO_SEVDESK_CONTACT] if contact_id is None else []
     if any(position.subject not in part_ids for position in ordered):
         blockers.append(TopupBlocker.SUBJECT_WITHOUT_PART)
@@ -199,7 +201,6 @@ async def create_topup(
     positions: Sequence[builder.TopupRequest],
     fingerprint: str,
     *,
-    part_ids: Mapping[str, int],
     default_cents_per_hour: int,
     principal_type: str,
     principal_id: str,
@@ -225,7 +226,7 @@ async def create_topup(
                 lambda: nullcontext(client),
                 account_id,
                 positions,
-                part_ids=part_ids,
+                sevdesk_account_id=client.account_id,
                 default_cents_per_hour=default_cents_per_hour,
                 now=now,
             )

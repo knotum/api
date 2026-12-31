@@ -563,6 +563,32 @@ ROUTES: dict[tuple[str, str], Route] = {
         json={key: LESSON[key] for key in ("student_id", "starts_at", "minutes")},
     ),
     ("GET", "/api/v1/billing/subjects"): Route(Scope.BILLING_READ),
+    ("GET", "/api/v1/billing/subject-parts"): Route(Scope.BILLING_READ),
+    ("PUT", "/api/v1/billing/subject-parts/{subject_id}"): _billing(
+        "subject_parts.link_subject",
+        SUBJECT_NOT_FOUND,
+        (
+            billing.SubjectPartChangedError(INTERNAL),
+            409,
+            "subject_part_changed",
+            "The subject's sevDesk part was changed meanwhile",
+        ),
+        (
+            billing.SevdeskPartUnknownError(INTERNAL),
+            422,
+            "sevdesk_part_unknown",
+            "The sevDesk account has no such part",
+        ),
+        SEVDESK_UNAVAILABLE,
+        SEVDESK_REFUSED,
+        json={"part_id": "1", "expected_part_id": None},
+    ),
+    ("DELETE", "/api/v1/billing/subject-parts/{subject_id}"): _billing(
+        "subject_parts.unlink_subject", SUBJECT_NOT_FOUND, SEVDESK_REFUSED
+    ),
+    ("GET", "/api/v1/billing/sevdesk-parts"): _billing(
+        "subject_parts.list_sevdesk_parts", SEVDESK_UNAVAILABLE, SEVDESK_REFUSED, scope=Scope.BILLING_READ
+    ),
     ("GET", "/api/v1/billing/students/{party_id}/rates"): _billing(
         "rates.list_rates", PARTY_NOT_FOUND, scope=Scope.BILLING_READ
     ),
@@ -1194,6 +1220,7 @@ BILLING_SPEC_CATALOG = {
     "CalendarEventNotAssignableError", "DeferralNotAfterTodayError",
     "MixedPayersError", "InvoiceBlockedError", "PrepaidEntryNotVoidableError", "TopupAmountOutOfRangeError",
     "SevdeskUnavailableError", "SevdeskRefusedError", "CalendarUnavailableError", "InvoiceNotPayableError",
+    "SubjectPartChangedError", "SevdeskPartUnknownError",
 }  # fmt: skip
 
 

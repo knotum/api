@@ -375,6 +375,13 @@ principal_type TEXT NOT NULL              -- who set it, as in auth.auth_audit_l
 principal_id TEXT NOT NULL
 created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 
+-- billing.subject_part  (a CRM subject's sevDesk part in one sevDesk account, ADR 0014; there is no id)
+sevdesk_account_id BIGINT NOT NULL        -- the SevClient id, 0 for the fake client; ck_subject_part_account: >= 0
+subject_id INTEGER NOT NULL REFERENCES core.subject(id) ON DELETE CASCADE
+part_id BIGINT NOT NULL                   -- ck_subject_part_part: > 0
+created_at/updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+PRIMARY KEY (sevdesk_account_id, subject_id)
+
 -- billing.calendar_alias  (a name as written in the lesson calendar, mapped to a student)
 id UUID PRIMARY KEY DEFAULT uuid4
 name_normalized TEXT NOT NULL UNIQUE      -- as the import compares it (normalize_name in calendar_rules.py)

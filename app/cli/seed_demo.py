@@ -1,7 +1,7 @@
 """`just seed-demo`: synthetic families, students, payers, rates, lessons and a deferral for local screens (billing
 spec, SF2-3, SF5-6).
 
-Its payers are linked to the contacts of the fake sevDesk client, whose parts name its subjects
+Its payers are linked to the contacts of the fake sevDesk client and its subjects to that client's parts
 (``app/integrations/sevdesk/fake.py``): a local API with ``SEVDESK__MODE=fake`` previews and plans their invoices
 without a token and without reaching sevDesk.
 
@@ -34,14 +34,15 @@ from app.core.db.models import (
     LessonStatus,
     PartyRelationType,
     PreferredMeetingTool,
+    Subject,
 )
 from app.core.errors import DomainError
-from app.integrations.sevdesk.fake import FAKE_CONTACTS
-from app.services.billing import lessons, payers, rates
+from app.integrations.sevdesk.fake import FAKE_ACCOUNT_ID, FAKE_CONTACTS, FAKE_PARTS
+from app.services.billing import lessons, payers, rates, subject_parts
 from app.services.billing.berlin import BILLING_TIME_ZONE, berlin_midnight
 from app.services.billing.errors import LessonAlreadyExistsError
 from app.services.billing.prepaid import Charging
-from app.services.crm import persons, relations
+from app.services.crm import persons, relations, subjects
 from app.services.crm.inputs import NewContactInfo, StudentRoleData, normalize_contact_value
 
 # --- The demo data ---------------------------------------------------------------------------------------------
@@ -101,6 +102,9 @@ SEVDESK_CONTACTS = {"A": str(FAKE_CONTACTS[0].id), "D": str(FAKE_CONTACTS[1].id)
 """Each payer's sevDesk contact: one of the fake's (``SEVDESK__MODE=fake``), so a preview of the demo data plans an
 invoice against the fake client and never names a real contact."""
 
+SUBJECT_PARTS = dict(zip(("Mathe", "Englisch", "Physik"), (part.id for part in FAKE_PARTS), strict=True))
+"""Each demo subject's sevDesk part: one of the fake's, linked in the fake's account."""
+
 DEFERRED = "D"
 """The payer whose block is deferred until the first day of the next Berlin month (decision AB): the same day all
 month, so a rerun changes nothing, and always after today."""
@@ -140,6 +144,7 @@ class SeedReport:
     relations: int
     rates: int
     sevdesk_contacts: int
+    subject_parts: int
     deferrals: int
 
     def lines(self) -> list[str]:
@@ -148,6 +153,7 @@ class SeedReport:
             f"relations: {self.relations} in place",
             f"rates: {self.rates} in place",
             f"sevdesk contacts: {self.sevdesk_contacts} in place, the fake's",
+            f"subjects: {self.subject_parts} linked to the fake's parts",
             f"lessons: {self.lessons_created} created, {len(LESSONS) - self.lessons_created} already there",
             f"deferrals: {self.deferrals} in place",
         ]
@@ -174,6 +180,9 @@ async def seed(session: AsyncSession, *, today: date, default_cents_per_hour: in
     for key, contact_id in SEVDESK_CONTACTS.items():
         await payers.link_sevdesk_contact(session, party_ids[key], contact_id)
 
+    for title, part_id in SUBJECT_PARTS.items():
+        await _ensure_subject_part(session, title, part_id)
+
     current_month = today.replace(day=1)
     previous_month = (current_month - timedelta(days=1)).replace(day=1)
     lessons_created = 0
@@ -199,6 +208,7 @@ async def seed(session: AsyncSession, *, today: date, default_cents_per_hour: in
         relations=len(RELATIONS),
         rates=len(RATES),
         sevdesk_contacts=len(SEVDESK_CONTACTS),
+        subject_parts=len(SUBJECT_PARTS),
         deferrals=1,
     )
 
@@ -223,6 +233,15 @@ async def _ensure_person(session: AsyncSession, person: DemoPerson) -> tuple[uui
         student=StudentRoleData(preferred_meeting_tool=PreferredMeetingTool.DISCORD) if person.student else None,
     )
     return party.id, True
+
+
+async def _ensure_subject_part(session: AsyncSession, title: str, part_id: int) -> None:
+    """The CRM subject with this title, created when there is none, linked to the fake's part."""
+    subject_id = await session.scalar(select(Subject.id).where(Subject.title == title))
+    if subject_id is None:
+        subject_id = (await subjects.create_subject(session, title=title)).id
+    linked = (await subject_parts.linked_parts(session, FAKE_ACCOUNT_ID)).get(title)
+    await subject_parts.store_link(session, FAKE_ACCOUNT_ID, subject_id, part_id=part_id, expected_part_id=linked)
 
 
 async def _ensure_lesson(

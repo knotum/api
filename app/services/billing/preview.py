@@ -2,7 +2,8 @@
 fingerprint (billing spec, "Pricing, charges and invoices", PD2, PD4; SF5-4).
 
 The preview stores nothing and changes no row. It reads the lessons, their charges, the CRM's payers now, the
-payer's sevDesk contact, manual mark and open credit account, the students' rates and first names. Every blocker of
+payer's sevDesk contact, manual mark and open credit account, the subjects' linked parts, the students' rates and
+first names. Every blocker of
 the closed list is reported at once (``PreviewBlocker``); a warning blocks nothing (``PreviewWarning``). Only a
 selection without a blocker is planned: then sevDesk is read for the parts' names (PD4) - through ``translated``, so a
 failed read is ``sevdesk_unavailable`` and a refusal ``sevdesk_refused`` - and ``build_invoice`` plans the invoice at
@@ -36,6 +37,7 @@ from .lessons import lesson_end
 from .payers import LessonRoute, RouteMarks, route_lesson, route_marks
 from .rates import as_billable, student_rates
 from .sevdesk import SevdeskConnect, translated
+from .subject_parts import linked_parts
 
 FINGERPRINT_VERSION = 1
 """Part of every fingerprint: a change of what it covers changes the version, so no old preview passes for new."""
@@ -61,7 +63,7 @@ class PreviewBlocker(StrEnum):
     PREPAID_PAYER = "prepaid_payer"
     """The lesson belongs to a credit account: its route is ``prepaid``, so it is settled to the account."""
     SUBJECT_WITHOUT_PART = "subject_without_part"
-    """No sevDesk part is configured for the lesson's subject (PD4)."""
+    """The lesson's label is no CRM subject linked to a part in the sevDesk account (PD4)."""
 
 
 class PreviewWarning(StrEnum):
@@ -102,11 +104,12 @@ async def preview_invoice(
     connect: SevdeskConnect,
     lesson_ids: Sequence[uuid.UUID],
     *,
-    part_ids: Mapping[str, int],
+    sevdesk_account_id: int | None,
     default_cents_per_hour: int,
     now: datetime,
 ) -> InvoicePreview:
-    """Preview the invoice for ``lesson_ids``, one payer's lessons, at ``now``; reads only."""
+    """Preview the invoice for ``lesson_ids``, one payer's lessons, at ``now``; reads only.
+    ``sevdesk_account_id`` is the account whose subject links count (``linked_parts``)."""
     selected = await _lessons(session, lesson_ids, now)
     lessons = [state.lesson for state in selected]
     payers = {lesson.payer_party_id for lesson in lessons if lesson.payer_party_id is not None}
@@ -117,6 +120,7 @@ async def preview_invoice(
     students = {lesson.student_party_id for lesson in lessons}
     resolutions = {student: await resolve_payer(session, student) for student in sorted(students)}
     contact_id, marks = await _payer_marks(session, payer_id)
+    part_ids = await linked_parts(session, sevdesk_account_id)
 
     blockers: dict[PreviewBlocker, list[uuid.UUID]] = {code: [] for code in PreviewBlocker}
     warnings: dict[PreviewWarning, list[uuid.UUID]] = {code: [] for code in PreviewWarning}
@@ -299,13 +303,13 @@ def findings[Code: StrEnum](found: Mapping[Code, list[uuid.UUID]]) -> tuple[Find
 async def read_parts(
     connect: SevdeskConnect, wanted: Mapping[str, int], *, event: str = "invoice_preview"
 ) -> dict[str, builder.Part]:
-    """Each subject's part with the name sevDesk holds now (PD4). A configured part sevDesk does not list is
+    """Each subject's part with the name sevDesk holds now (PD4). A linked part sevDesk does not list is
     ``sevdesk_unavailable``: sevDesk answered what the preview cannot use."""
     async with translated(event), connect() as client:
         listed = {part.id: part.name for part in await client.parts()}
     if missing := set(wanted.values()) - listed.keys():
         logger.warning(f"{event}_part_unknown", count=len(missing))
-        raise SevdeskUnavailableError(f"{len(missing)} configured parts are not in sevDesk")
+        raise SevdeskUnavailableError(f"{len(missing)} linked parts are not in sevDesk")
     return {subject: builder.Part(part_id, listed[part_id]) for subject, part_id in wanted.items()}
 
 

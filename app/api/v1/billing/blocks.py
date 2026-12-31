@@ -6,7 +6,7 @@ from app.api.v1.common import DBSession, Page
 from app.core.auth import Scope, require_scopes
 from app.services.billing import blocks as blocks_service
 
-from .params import BillingConfig, PartIds, PayerBlockListQuery
+from .params import BillingConfig, PayerBlockListQuery, SevdeskAccountId
 from .schemas import PayerBlockResponse, PayerBlockSummaryResponse
 
 router = APIRouter(prefix="/billable-payers")
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/billable-payers")
 
 @router.get("", dependencies=[require_scopes(Scope.BILLING_READ)])
 async def list_payer_blocks(
-    params: PayerBlockListQuery, session: DBSession, settings: BillingConfig, part_ids: PartIds
+    params: PayerBlockListQuery, session: DBSession, settings: BillingConfig, account: SevdeskAccountId
 ) -> Page[PayerBlockResponse]:
     """List the open lessons as blocks, one per payer and route - one block is one invoice - ordered by the block's
     oldest lesson. A lesson without a stored payer forms a block of its own under its student.
@@ -27,7 +27,7 @@ async def list_payer_blocks(
         offset=params.offset,
         now=datetime.now(UTC),
         default_cents_per_hour=settings.default_rate_cents_per_hour,
-        part_ids=part_ids,
+        sevdesk_account_id=account,
         state=params.state,
     )
     return Page.of([PayerBlockResponse.from_model(block) for block in blocks], total=total, params=params)
@@ -35,7 +35,7 @@ async def list_payer_blocks(
 
 @router.get("/summary", dependencies=[require_scopes(Scope.BILLING_READ)])
 async def get_payer_block_summary(
-    session: DBSession, settings: BillingConfig, part_ids: PartIds
+    session: DBSession, settings: BillingConfig, account: SevdeskAccountId
 ) -> PayerBlockSummaryResponse:
     """The numbers above the blocks: the `ready` blocks and their total, the `deferred` blocks and their total, the
     `blocked` blocks, and the lessons not confirmed yet. Calls no sevDesk."""
@@ -43,6 +43,6 @@ async def get_payer_block_summary(
         session,
         now=datetime.now(UTC),
         default_cents_per_hour=settings.default_rate_cents_per_hour,
-        part_ids=part_ids,
+        sevdesk_account_id=account,
     )
     return PayerBlockSummaryResponse.from_model(summary)

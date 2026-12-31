@@ -155,7 +155,7 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   `app.integrations.sevdesk.config`, `app.integrations.graph.config` and `app.integrations.alerts.config`, so that
   `Settings` nests `SevdeskSettings`, `GraphSettings` and `AlertSettings`.
 - **sevDesk** (`sevdesk/`): settings `SEVDESK__*` (`SevdeskSettings`, all optional, an empty id means unset, an empty
-  token is refused; account-specific ids are configuration). A `SevdeskClient` comes from `connect`, which first
+  token is refused; account-specific ids are configuration, but for the subjects' parts, ADR 0014). A `SevdeskClient` comes from `connect`, which first
   confirms the account (`verify_account` in `identity.py`): the `SevClient` the token belongs to must have
   `SEVDESK__EXPECTED_ACCOUNT_ID` and, for a `trial` account, a company name containing `TRIAL` - anything else, a failed
   read included, is an `IdentityCheckError`, and an unconfirmed client refuses every other call. A listing is read whole
@@ -167,8 +167,7 @@ worker's reports (`post_alert`), which keep no row of their own: the job is thei
   sevDesk's string-typed numbers and booleans into strict types, hold amounts in whole cents and read no field the
   knotum API does not use; `invoices.py` builds the `saveInvoice` body of a draft under § 19 UStG (`taxRule` 11) with
   its delivery date or period, from integer cents and minutes sent as exact decimal strings - never a float; a position
-  keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4). `SEVDESK__PART_IDS` maps a
-  subject label to its part, as JSON; a label named twice once stripped is refused. `SEVDESK__MODE=fake` selects
+  keeps the quarter-hour rule (minutes in steps of 15, cents per hour divisible by 4). `SEVDESK__MODE=fake` selects
   `FakeSevdeskClient` (`fake.py`): the reads the billing services make, answered in-process from a synthetic catalog -
   parts for the demo subjects, contacts for the demo payers - and a draft it saves, kept for the client's life, with no
   token, no identity check and nothing sent; `SevdeskSettings` refuses it with `SEVDESK__ACCOUNT=live`, and the fake
@@ -563,8 +562,15 @@ payment page's client, in no role and never vouched.
   prices a lesson not yet added the same way, with the payer the CRM resolves now, its route and whether it could be
   ticked now (`holdable`) - with `lesson_id`, what `update_lesson` would leave that lesson at, by the write's own rules
   (`_reprices`, `price_after_edit` in `prepaid.py`); the cancellation preview takes the lesson read's amount. None of
-  them stores anything or calls sevDesk. `GET /billing/subjects` pages the labels of `part_ids` - the configuration the
-  preview checks `subject_without_part` against, so in the fake mode without `SEVDESK__PART_IDS` the fake's.
+  them stores anything or calls sevDesk. `GET /billing/subjects` pages the labels of `linked_parts`, which
+  the preview checks `subject_without_part` against.
+- **Subjects and their parts.** `subject_parts.py` is the one writer of `billing.subject_part`, the link of a CRM
+  subject to its sevDesk part in one sevDesk account ([ADR 0014](decisions/0014-subject-parts-are-data.md)).
+  `linked_parts` is the one place a label gets a part: by a linked subject's exact title, in one account. `GET
+  /billing/subject-parts` lists every CRM subject, linked or not; `PUT` and `DELETE .../{subject_id}` hold the subject's
+  row (`FOR NO KEY UPDATE`), so two writes of one link run one after the other. The `PUT` reads the account's parts
+  first (`sevdesk_part_unknown`) and compares the link with the one the caller saw (`subject_part_changed`). `GET
+  /billing/sevdesk-parts` reads the account's parts and stores nothing.
 - **Sync status.** `billing.sync_state` holds per source - `calendar_import`, `invoice_refresh` - the last success,
   the last run, the failing run's code (`SyncFailure`) and the last success's counts (decision AJ); `record_sync` is its
   one writer, called by the import job and the refresh job for every configured run and by `POST
@@ -580,7 +586,8 @@ payment page's client, in no role and never vouched.
 - **sevDesk for billing.** `get_sevdesk` in `app/api/v1/billing/params.py` is the one place the billing services get
   sevDesk, through `sevdesk_connect` in `sevdesk.py`: the fake client in `SEVDESK__MODE=fake`, else the real one,
   which refuses without a token - so a missing token selects nothing - and confirms the account on every connect.
-  `part_ids` reads `SEVDESK__PART_IDS`, in the fake mode without one the fake's parts. `translated` is the one
+  `sevdesk_account_id` answers the account whose subject links count: `SEVDESK__EXPECTED_ACCOUNT_ID`, or
+  `FAKE_ACCOUNT_ID` in the fake mode; the creates take the account their client confirmed. `translated` is the one
   mapping of "Errors from an integration": a refusal (`IntegrationRefusedError`, the identity check's included) is
   `sevdesk_refused`, every other integration error of a read `sevdesk_unavailable` (`502`, `UpstreamError`); the log
   line holds the error's class and status only. No endpoint names an integration error (architecture test).
@@ -647,7 +654,7 @@ payment page's client, in no role and never vouched.
   lessons (`is_open`) into one block per stored payer and route, ordered by the block's oldest lesson; a lesson without
   a stored payer forms a block under its student. A block's amounts are its lessons' reads (`lesson_reads`, so
   `builder.price`), its blockers and warnings the preview's that need no sevDesk read (`lesson_findings` in
-  `preview.py`, which the preview calls too), with `SEVDESK__PART_IDS` for `subject_without_part`; the students' payers
+  `preview.py`, which the preview calls too), with `linked_parts` for `subject_without_part`; the students' payers
   now come from the CRM's batch `resolve_payers`. `next_lesson_on` is the Berlin day of the earliest `planned` lesson
   not started of the block's students, `until_next_lesson` that day, at the earliest tomorrow, and `null` without a
   payer. The state follows decision AN, in this order: a route other than `invoice` is `blocked`, deferred or not; an
@@ -772,7 +779,7 @@ payment page's client, in no role and never vouched.
   `invoice_not_payable`.
 - **Demo data.** `just seed-demo` ([`app/cli/seed_demo.py`](../app/cli/seed_demo.py)) writes a synthetic family with two
   siblings at different rates, a student who pays for themselves, and lessons in every status, through the CRM and
-  billing services; it links both payers to contacts of the fake sevDesk client, so a local API with
+  billing services; it links both payers to contacts and the subjects to parts of the fake sevDesk client, so a local API with
   `SEVDESK__MODE=fake` previews their invoices against the fake, and defers the self-paying student's block until the
   first day of the next Berlin month. The lessons fall in the current Berlin month and the one before: a second run in
   the same month changes no row, a run in a later month adds that month's lessons. It checks the configured database URL
@@ -780,6 +787,10 @@ payment page's client, in no role and never vouched.
   `postgresql+asyncpg` without query parameters, and only `localhost` or a loopback address pass. In an agent session
   (`CLAUDECODE=1`, `app/core/agent_session.py`) `Database.from_url` and the online migrations apply the same check to
   every connection.
+- **Subject links.** `just billing-link-subjects <file> [--apply]`
+  ([`app/cli/link_subjects.py`](../app/cli/link_subjects.py)) is the maintainer's step from the value of the former
+  `SEVDESK__PART_IDS` to `billing.subject_part`: it reads the parts of the confirmed account, refuses the whole file on
+  one problem and only adds. It refuses an agent session.
 - **Backfill.** `just billing-backfill <file> [--apply]`
   ([`app/cli/billing_backfill.py`](../app/cli/billing_backfill.py)) is the maintainer's data step: it applies a mapping
   CSV - `student_party_id`, `payer_party_id`, `sevdesk_contact_id`, `manual_billing`, `rate_cents_per_hour`,

@@ -32,7 +32,7 @@ never a ``customerInternalNote`` (decision R). No log line names a person, a con
 """
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from contextlib import AsyncExitStack, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -94,7 +94,6 @@ async def create_invoice(
     lesson_ids: Sequence[uuid.UUID],
     fingerprint: str,
     *,
-    part_ids: Mapping[str, int],
     default_cents_per_hour: int,
     principal_type: str,
     principal_id: str,
@@ -120,7 +119,6 @@ async def create_invoice(
                 client,
                 lesson_ids,
                 fingerprint,
-                part_ids=part_ids,
                 default_cents_per_hour=default_cents_per_hour,
                 now=now,
             )
@@ -206,7 +204,6 @@ async def _ready(
     lesson_ids: Sequence[uuid.UUID],
     fingerprint: str,
     *,
-    part_ids: Mapping[str, int],
     default_cents_per_hour: int,
     now: datetime,
 ) -> InvoicePreview:
@@ -222,7 +219,7 @@ async def _ready(
         session,
         lambda: nullcontext(client),
         lesson_ids,
-        part_ids=part_ids,
+        sevdesk_account_id=client.account_id,
         default_cents_per_hour=default_cents_per_hour,
         now=now,
     )

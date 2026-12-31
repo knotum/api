@@ -41,10 +41,10 @@ from .params import (
     BillingWriter,
     Charger,
     EntryId,
-    PartIds,
     PrepaidAccountListQuery,
     PrepaidStatementQuery,
     Sevdesk,
+    SevdeskAccountId,
 )
 from .schemas import (
     InvoiceResponse,
@@ -265,7 +265,7 @@ async def preview_topup(
     request: TopupPreviewRequest,
     session: DBSession,
     sevdesk: Sevdesk,
-    part_ids: PartIds,
+    account: SevdeskAccountId,
     settings: BillingConfig,
 ) -> TopupPreviewResponse:
     """Preview a top-up invoice for the account: one position per child and subject - the subject's part, the minutes
@@ -285,7 +285,7 @@ async def preview_topup(
         sevdesk,
         account_id,
         None if request.positions is None else [position.as_request() for position in request.positions],
-        part_ids=part_ids,
+        sevdesk_account_id=account,
         default_cents_per_hour=settings.default_rate_cents_per_hour,
         now=datetime.now(UTC),
     )
@@ -317,7 +317,6 @@ async def create_topup(
     response: Response,
     database: BillingDatabase,
     sevdesk: Sevdesk,
-    part_ids: PartIds,
     settings: BillingConfig,
     principal: BillingWriter,
 ) -> InvoiceResponse | PlannedTopupDraftResponse:
@@ -340,7 +339,6 @@ async def create_topup(
         account_id,
         [position.as_request() for position in request.positions],
         request.fingerprint,
-        part_ids=part_ids,
         default_cents_per_hour=settings.default_rate_cents_per_hour,
         principal_type=principal.principal_type,
         principal_id=str(principal.principal_id),

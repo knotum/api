@@ -450,6 +450,8 @@ core.subject_alias
   `uq_subject_alias_lower` stay the backstop within each table, and an `IntegrityError` is the same error, as today.
   Race: the second of two concurrent writes waits for the lock until the first commits, and its check then sees the
   committed names (Postgres reads each statement against a fresh snapshot in `READ COMMITTED`).
+- **Billing.** `linked_parts` ([`billing.md`](billing.md#subjects-and-their-parts), SF5-7) matches a lesson's label by
+  title only. Whether it may match by alias too is decided with RG-20. _Added 2026-12-30._
 - **Matching.** `subjects_by_title` (RG-5) answers per title the subject whose `lower(title)` equals it, else the
   one whose `lower(alias)` does, in one statement; the name space makes both at once impossible, and the order is
   the tie-break the spec fixes should a row ever bypass the service.

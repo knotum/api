@@ -478,6 +478,17 @@ def _title_name_refused(index: int, reason: str, dismissed: str) -> object:
                 ),
             ]
         ),
+        *(
+            pytest.param(
+                f"INSERT INTO billing.subject_part (sevdesk_account_id, subject_id, part_id) VALUES ({values})",
+                constraint,
+                id=name,
+            )
+            for name, values, constraint in [
+                ("a link in no account", "-1, 1, 31", "ck_subject_part_account"),
+                ("a link to no part", "4711, 1, 0", "ck_subject_part_part"),
+            ]
+        ),
         # RESTRICT: a party keeps its lessons, rates, paid lessons, mark, aliases, deferral; an occurrence its lesson.
         pytest.param(f"DELETE FROM core.party WHERE id = '{_PARTY_ID}'", "lesson_student_party_id_fkey", id="student"),
         pytest.param(
@@ -1028,6 +1039,15 @@ _ROUND_TRIPS = [
                                      head_text, foot_text, total_cents, principal_type, principal_id)
             VALUES ('{_INVOICE_ID}', '{_PARTY_ID}', 'created', '1', '2026-11-11', '2026-11-02', 'Head', 'Foot', 4500,
                     'application', 'operator');
+        """,
+    ),
+    # A subject before the links to sevDesk parts; then its link.
+    _RoundTrip(
+        "0036_billing_subject_part",
+        before="INSERT INTO core.subject (title) VALUES ('Mathe');",
+        after="""
+        INSERT INTO billing.subject_part (sevdesk_account_id, subject_id, part_id)
+            SELECT 4711, id, 31 FROM core.subject;
         """,
     ),
 ]

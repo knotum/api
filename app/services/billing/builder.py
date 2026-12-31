@@ -231,7 +231,7 @@ def build_invoice(
 @dataclass(frozen=True, slots=True)
 class TopupRequest:
     """A top-up's position as requested, or as ``billing.topup_position`` stores it: a child, a subject's label of
-    ``SEVDESK__PART_IDS`` and the minutes bought."""
+    ``GET /subjects`` and the minutes bought."""
 
     student_id: UUID
     subject: str
